@@ -46,6 +46,7 @@ next-env.d.ts
 
 # supabase temp
 supabase/.temp/
+/supabase/tests/**/__pycache__/
 
 # playwright report
 /playwright-report/

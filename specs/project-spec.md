@@ -25,7 +25,7 @@ A **local-first personal finance PWA** that replaces a Google Sheets budget trac
 | E2E Tests | Playwright 1.61 (6 dev projects: 3 cross-browser desktop runs plus Chromium mobile/tablet/desktop; separate production-static-export Chromium config) |
 | Linting | ESLint 9 + eslint-config-next |
 
-**No Next.js server-side code.** Every component is `'use client'`. The app ships no API routes, server components, or server actions. Managed writes and CSV-import dataset replacement are enforced inside the Supabase database instead: authenticated `SECURITY DEFINER` RPCs (`apply_managed_write`, `replace_user_dataset`) own all writes to the six managed tables, and migration 007 removes their direct INSERT/UPDATE/DELETE policies.
+**No Next.js server-side code.** The static PWA ships no API routes, server components, or server actions. Authenticated browser writes to the six managed tables go through `apply_managed_write` or `replace_user_dataset`, not direct browser table writes. The separately launched [Expense Integration pilot](expense-integration.md) uses its own restricted database role and transaction; it preserves the same generation fence without changing the PWA's Next.js runtime.
 
 ---
 

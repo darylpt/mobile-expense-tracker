@@ -23,6 +23,8 @@ When Supabase is configured, changes sync across devices automatically.
 
 Everything is `'use client'` — no server components, API routes, or server actions.
 
+The separate [Expense Integration pilot](specs/expense-integration.md) runs on loopback against disposable PostgreSQL. It does not change the PWA's static deployment or use the portfolio server.
+
 ---
 
 ## Architecture
