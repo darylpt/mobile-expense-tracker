@@ -36,6 +36,7 @@ import {
   backgroundSync,
   resolveReplacementConflict,
   retryPausedEntries,
+  discardManualBlockedUploads,
   resolveRevisionBlockedUploads,
   getSyncFailureSummary,
 } from '@/lib/sync';
@@ -1591,26 +1592,61 @@ Date,Amount,Description,Type,Category,From Account,To Account
 
 function SyncSection() {
   const { state: authState, user } = useAuth();
+  const userId = user?.id ?? null;
+  const mountedRef = useRef(true);
+  const summaryRequestIdRef = useRef(0);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
   const router = useRouter();
   const [syncMsg, setSyncMsg] = useState<string | null>(null);
   const [isSyncing, setIsSyncing] = useState(false);
-  const [blockedCount, setBlockedCount] = useState(0);
+  const [summaryState, setSummaryState] = useState<{
+    userId: string;
+    blocked: number;
+    manual: number;
+    ownership: number;
+  } | null>(null);
+  const activeSummary = userId && summaryState?.userId === userId ? summaryState : null;
+  const blockedCount = activeSummary?.blocked ?? 0;
+  const manualCount = activeSummary?.manual ?? 0;
+  const ownershipCount = activeSummary?.ownership ?? 0;
 
   useEffect(() => {
+    if (!userId) return;
+    let cancelled = false;
     const refresh = () => {
-      getSyncFailureSummary().then(
-        (summary) => setBlockedCount(summary.blocked),
-        () => setBlockedCount(0),
+      const reqId = ++summaryRequestIdRef.current;
+      getSyncFailureSummary(userId).then(
+        (summary) => {
+          if (!cancelled && mountedRef.current && summaryRequestIdRef.current === reqId) {
+            setSummaryState({
+              userId,
+              blocked: summary.blocked,
+              manual: summary.manual,
+              ownership: summary.ownership,
+            });
+          }
+        },
+        () => {
+          if (!cancelled && mountedRef.current && summaryRequestIdRef.current === reqId) {
+            setSummaryState({ userId, blocked: 0, manual: 0, ownership: 0 });
+          }
+        },
       );
     };
     refresh();
     window.addEventListener('sync-status-changed', refresh);
     window.addEventListener('sync-complete', refresh);
     return () => {
+      cancelled = true;
       window.removeEventListener('sync-status-changed', refresh);
       window.removeEventListener('sync-complete', refresh);
     };
-  }, []);
+  }, [userId]);
 
   /**
    * An empty queue is not a finished sync: a pending, failed, or conflicting
@@ -1666,10 +1702,11 @@ function SyncSection() {
   };
 
   const handleRetryPaused = async () => {
+    if (!user) return;
     setIsSyncing(true);
     setSyncMsg(null);
     try {
-      const resumed = await retryPausedEntries();
+      const resumed = await retryPausedEntries(user.id);
       if (resumed === 0) {
         setSyncMsg('No paused uploads.');
         return;
@@ -1691,6 +1728,8 @@ function SyncSection() {
   };
 
   const handleResolveBlocked = async () => {
+    if (!userId) return;
+    const activeUserId = userId;
     if (!window.confirm(
       `Re-apply ${blockedCount} blocked local edit${blockedCount === 1 ? '' : 's'} on top of the current cloud row? ` +
       'The cloud version is replaced by your local version.',
@@ -1698,7 +1737,8 @@ function SyncSection() {
     setIsSyncing(true);
     setSyncMsg(null);
     try {
-      const resolved = await resolveRevisionBlockedUploads();
+      const resolved = await resolveRevisionBlockedUploads(activeUserId);
+      if (!mountedRef.current) return;
       setSyncMsg(
         resolved > 0
           ? `Re-queued ${resolved} blocked upload${resolved === 1 ? '' : 's'}.`
@@ -1706,13 +1746,66 @@ function SyncSection() {
       );
       if (resolved > 0) {
         await backgroundSync();
-        setBlockedCount((await getSyncFailureSummary()).blocked);
+      }
+      const reqId = ++summaryRequestIdRef.current;
+      const summary = await getSyncFailureSummary(activeUserId);
+      if (mountedRef.current && summaryRequestIdRef.current === reqId) {
+        setSummaryState({
+          userId: activeUserId,
+          blocked: summary.blocked,
+          manual: summary.manual,
+          ownership: summary.ownership,
+        });
       }
     } catch {
-      setSyncMsg('Could not resolve blocked uploads.');
+      if (mountedRef.current) {
+        setSyncMsg('Could not resolve blocked uploads.');
+      }
     } finally {
-      setIsSyncing(false);
-      router.refresh();
+      if (mountedRef.current) {
+        setIsSyncing(false);
+        router.refresh();
+      }
+    }
+  };
+
+  const handleDiscardManual = async () => {
+    if (!userId) return;
+    const activeUserId = userId;
+    if (!window.confirm(
+      `Discard ${manualCount} upload${manualCount === 1 ? '' : 's'} that need manual reconciliation? ` +
+      'This removes their local queue payloads without changing the cloud. ' +
+      'Export a backup first if you need to keep them.',
+    )) return;
+    setIsSyncing(true);
+    setSyncMsg(null);
+    try {
+      const discarded = await discardManualBlockedUploads(activeUserId);
+      const reqId = ++summaryRequestIdRef.current;
+      const summary = await getSyncFailureSummary(activeUserId);
+      if (!mountedRef.current) return;
+      if (summaryRequestIdRef.current === reqId) {
+        setSummaryState({
+          userId: activeUserId,
+          blocked: summary.blocked,
+          manual: summary.manual,
+          ownership: summary.ownership,
+        });
+      }
+      setSyncMsg(
+        discarded > 0
+          ? `Discarded ${discarded} manual upload${discarded === 1 ? '' : 's'}.`
+          : 'No manual uploads were discarded.',
+      );
+    } catch {
+      if (mountedRef.current) {
+        setSyncMsg('Could not discard manual uploads.');
+      }
+    } finally {
+      if (mountedRef.current) {
+        setIsSyncing(false);
+        router.refresh();
+      }
     }
   };
 
@@ -1765,6 +1858,23 @@ function SyncSection() {
           <Button variant="ghost" size="sm" onClick={handleResolveBlocked} disabled={isSyncing}>
             Resolve {blockedCount} blocked
           </Button>
+        )}
+        {manualCount > 0 && (
+          <>
+            <span className="text-xs font-medium text-amber-700 dark:text-amber-400">
+              {manualCount} upload{manualCount === 1 ? '' : 's'} need manual reconciliation
+              and will not retry.
+            </span>
+            <Button variant="ghost" size="sm" onClick={handleDiscardManual} disabled={isSyncing}>
+              Discard {manualCount} manual
+            </Button>
+          </>
+        )}
+        {ownershipCount > 0 && (
+          <span className="text-xs font-medium text-amber-700 dark:text-amber-400">
+            {ownershipCount} upload{ownershipCount === 1 ? '' : 's'} belong to another account
+            and need that account to sync.
+          </span>
         )}
         <Button variant="ghost" size="sm" onClick={handleResync} disabled={isSyncing}
           className="text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300">

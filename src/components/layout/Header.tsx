@@ -24,6 +24,8 @@ interface HeaderProps {
   showTabs?: boolean;
 }
 
+const ZERO_FAILURE_SUMMARY = { paused: 0, blocked: 0, manual: 0, ownership: 0 };
+
 // ── Inline SVG icon components (Heroicons-style) ──────────
 
 function HomeIcon({ className }: { className?: string }) {
@@ -142,12 +144,43 @@ export function Header({ title = 'Expense Tracker', showTabs = true }: HeaderPro
   const [lastSync, setLastSync] = useState<number | null>(() => {
     try { const ts = localStorage.getItem('last_sync_time'); return ts ? parseInt(ts, 10) : null; } catch { return null; }
   });
-  const [isSyncing, setIsSyncing] = useState(false);
-  const [failureSummary, setFailureSummary] = useState({ paused: 0, blocked: 0 });
-  const refreshFailures = useCallback(() => {
-    getSyncFailureSummary().then(setFailureSummary, () => setFailureSummary({ paused: 0, blocked: 0 }));
+  const userId = user?.id ?? null;
+  const mountedRef = useRef(true);
+  const failureRequestIdRef = useRef(0);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
   }, []);
-  const failedSyncCount = failureSummary.paused + failureSummary.blocked;
+
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [scopedFailureSummary, setScopedFailureSummary] = useState<{
+    userId: string;
+    summary: typeof ZERO_FAILURE_SUMMARY;
+  } | null>(null);
+  const failureSummary =
+    userId && scopedFailureSummary?.userId === userId
+      ? scopedFailureSummary.summary
+      : ZERO_FAILURE_SUMMARY;
+  const refreshFailures = useCallback(() => {
+    if (!userId) return;
+    const reqId = ++failureRequestIdRef.current;
+    getSyncFailureSummary(userId).then(
+      (summary) => {
+        if (mountedRef.current && failureRequestIdRef.current === reqId) {
+          setScopedFailureSummary({ userId, summary });
+        }
+      },
+      () => {
+        if (mountedRef.current && failureRequestIdRef.current === reqId) {
+          setScopedFailureSummary({ userId, summary: ZERO_FAILURE_SUMMARY });
+        }
+      },
+    );
+  }, [userId]);
+  const failedSyncCount = failureSummary.paused + failureSummary.blocked +
+    failureSummary.manual + failureSummary.ownership;
   const syncTimer = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
 
   useEffect(() => {
@@ -186,12 +219,13 @@ export function Header({ title = 'Expense Tracker', showTabs = true }: HeaderPro
   }, []);
 
   const handleRetrySync = useCallback(async () => {
-    // Only transient pauses retry automatically; blocked work needs the
-    // explicit resolution in Settings.
-    await retryPausedEntries();
+    // Only this authenticated account's transient pauses retry automatically;
+    // blocked work needs the explicit resolution in Settings.
+    if (!userId) return;
+    await retryPausedEntries(userId);
     await handleSync();
     refreshFailures();
-  }, [handleSync, refreshFailures]);
+  }, [handleSync, refreshFailures, userId]);
 
   const visibleTabs = tabs.filter(t =>
     t.core ||
@@ -242,7 +276,7 @@ export function Header({ title = 'Expense Tracker', showTabs = true }: HeaderPro
               <button
                 onClick={handleRetrySync}
                 className="hidden items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-medium text-amber-800 transition-colors hover:bg-amber-200 dark:bg-amber-900/30 dark:text-amber-300 dark:hover:bg-amber-900/50 md:inline-flex"
-                title={`${failureSummary.paused} paused, ${failureSummary.blocked} need review. Click to retry paused uploads.`}
+                title={`${failureSummary.paused} paused, ${failureSummary.blocked} need review, ${failureSummary.manual} need manual reconciliation, ${failureSummary.ownership} belong to another account. Click to retry paused uploads.`}
               >
                 <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="h-3 w-3">
                   <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z" />
@@ -279,7 +313,7 @@ export function Header({ title = 'Expense Tracker', showTabs = true }: HeaderPro
                   <button
                     onClick={handleRetrySync}
                     className="flex items-center gap-0.5 rounded-full bg-amber-100 px-1.5 py-0.5 text-[9px] font-medium text-amber-800 dark:bg-amber-900/30 dark:text-amber-300 md:hidden"
-                    title={`${failureSummary.paused} paused, ${failureSummary.blocked} need review. Click to retry paused uploads.`}
+                    title={`${failureSummary.paused} paused, ${failureSummary.blocked} need review, ${failureSummary.manual} need manual reconciliation, ${failureSummary.ownership} belong to another account. Click to retry paused uploads.`}
                   >
                     <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className="h-2.5 w-2.5">
                       <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z" />

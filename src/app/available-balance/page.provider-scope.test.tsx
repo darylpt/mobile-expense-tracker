@@ -102,7 +102,7 @@ jest.mock('@/lib/sync', () => ({
   retrySyncWork: jest.fn(),
   getFailedSyncCount: jest.fn(() => 0),
   clearFailedSyncCount: jest.fn(),
-  getSyncFailureSummary: jest.fn(async () => ({ paused: 0, blocked: 0 })),
+  getSyncFailureSummary: jest.fn(async () => ({ paused: 0, blocked: 0, manual: 0, ownership: 0 })),
   resolveRevisionBlockedUploads: jest.fn(async () => 0),
 }));
 

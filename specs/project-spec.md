@@ -22,7 +22,7 @@ A **local-first personal finance PWA** that replaces a Google Sheets budget trac
 | Auth | Supabase Auth (Google OAuth + magic link, invite-only) + local PIN app lock |
 | Language | TypeScript strict |
 | Unit Tests | Jest 30 + ts-jest + jsdom + fake-indexeddb |
-| E2E Tests | Playwright 1.61 (6 dev projects: 3 cross-browser desktop runs plus Chromium mobile/tablet/desktop; separate production-static-export Chromium config) |
+| E2E Tests | Playwright 1.61 (6 dev projects: 3 cross-browser desktop runs plus Chromium mobile/tablet/desktop; separate production-static-export Chromium config; isolated synthetic-auth manual-blocked Chromium config) |
 | Linting | ESLint 9 + eslint-config-next |
 
 **No Next.js server-side code.** The static PWA ships no API routes, server components, or server actions. Authenticated browser writes to the six managed tables go through `apply_managed_write` or `replace_user_dataset`, not direct browser table writes. The separately launched [Expense Integration pilot](expense-integration.md) uses its own restricted database role and transaction; it preserves the same generation fence without changing the PWA's Next.js runtime. Migration 010 creates that role restricted when absent and fails closed on an unsafe pre-existing role, including memberships in either direction, direct grants, schema/database `CREATE`, ownership and default privileges, and refuses to reuse a pre-existing `expense_integration` schema. Migration 007 revokes `PUBLIC`'s default `EXECUTE` on the managed-write RPCs so only `authenticated` can reach them; migration 011 repeats that revoke forward-only for databases where 007/009 were already applied. Migration 012 forward-binds `apply_revision_write` creates to `auth.uid()` and repairs replay receipt identity.
@@ -187,13 +187,14 @@ $$;
 10. Durable `datasetMarkers` snapshot gates managed push/pull until `replace_user_dataset` applies it
 11. Managed single-record writes use `apply_managed_write`; direct managed INSERT/UPDATE/DELETE policies are removed
 12. Exact generation match is enforced by the server fence; `dataset_generations` is client read-only
-13. A newer remote generation reconciles the full managed snapshot with paginated reads; queued managed edits produce a visible conflict
-14. A managed push fenced by `conflict` keeps its queue entry, stops the cycle, and records a conflict marker instead of retrying or pulling
-15. Conflict resolution re-reads and validates the marker inside its snapshot transaction and derives the next generation there
-16. A pending `local` marker is adopted under the authenticated user ID in one `datasetMarkers` transaction; an authenticated import deletes the obsolete local marker
-17. On first open, `getDB()` shares one initialization promise and resolves it only after `datasetMarkers` hydrates the active generation; a failed open or hydration clears the promise so a later call retries without exposing a partially initialized singleton
-18. A rejected auth lookup cannot retain the `syncInFlight` guard; the auth check and sync lifecycle share one `try/finally` cleanup path
-19. An authenticated online PWA syncs when its document becomes visible; `sync-complete` carries `userId`, `TransactionProvider` refreshes matching local data, and pulls reject stale cache ownership before applying rows
+13. Non-managed revision receipts bind to full request content; exact retries replay with a frozen expected revision, same-cycle writes chain the prior applied revision, colliding creates are acknowledged or explicitly resolved to an update (never a tombstone resurrection), resolved deletes may use the safe legacy soft-delete fallback when the RPC is absent while resolved updates become manual (including when no numeric revision exists), deleted-row deletes are satisfied and updates stay manual, legacy/changed requests block for manual reconciliation with an explicit verified-owner discard path, same-record follow-up edits wait in FIFO order when an earlier mutation blocks or fails, and the queue payload is retained
+14. A newer remote generation reconciles the full managed snapshot with paginated reads; queued managed edits produce a visible conflict
+15. A managed push fenced by `conflict` keeps its queue entry, stops the cycle, and records a conflict marker instead of retrying or pulling
+16. Conflict resolution re-reads and validates the marker inside its snapshot transaction and derives the next generation there
+17. A pending `local` marker is adopted under the authenticated user ID in one `datasetMarkers` transaction; an authenticated import deletes the obsolete local marker
+18. On first open, `getDB()` shares one initialization promise and resolves it only after `datasetMarkers` hydrates the active generation; a failed open or hydration clears the promise so a later call retries without exposing a partially initialized singleton
+19. A rejected auth lookup cannot retain the `syncInFlight` guard; the auth check and sync lifecycle share one `try/finally` cleanup path
+20. An authenticated online PWA syncs when its document becomes visible; `sync-complete` carries `userId`, `TransactionProvider` refreshes matching local data, and pulls reject stale cache ownership before applying rows
 
 ---
 
@@ -348,6 +349,7 @@ Date,Amount,Description,Type,Category,From Account,To Account
 | `e2e/budget-target-persistence.spec.ts` | Budget target reload persistence |
 | `e2e/transaction-filter-persistence.spec.ts` | Filter selection, direct-URL selection/clearing, tab restore, and full-load/reload restore against dev and the static export |
 | `e2e/settings-orphan-review-deeplink.spec.ts` | Orphan-review deep link hydration and scroll |
+| `e2e/settings-manual-blocked.spec.ts` | Manual-blocked sync review, verified discard confirmation, revision-block preservation, and Header badge (`playwright.manual-blocked.config.ts`) |
 
 `e2e/fixtures.ts` seeds through the running app: `seedIndexedDB` opens `/`, waits for the empty state so IndexedDB initializes at the current version, then writes fixtures without pinning an older version.
 

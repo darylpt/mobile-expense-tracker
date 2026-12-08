@@ -22,6 +22,7 @@ import { supabase } from './supabase';
 import {
   getDB,
   ensureUuids,
+  type SyncMetaEntry,
   getDatasetReplacementMarker,
   prepareConflictReplacement,
   setActiveDatasetGeneration,
@@ -136,6 +137,18 @@ class RemoteRevisionChangedError extends Error {
   }
 }
 
+/**
+ * The server has a receipt for this operation id but cannot prove it is the
+ * same request (a legacy receipt without a fingerprint, or changed content).
+ * Retrying cannot fix it; keep the entry for manual reconciliation.
+ */
+class ManualRevisionReconciliationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'ManualRevisionReconciliationError';
+  }
+}
+
 function errorCode(error: unknown): string | null {
   if (typeof error === 'object' && error !== null && 'code' in error) {
     const code = (error as { code?: unknown }).code;
@@ -188,6 +201,12 @@ function rowRevision(row: Record<string, unknown>): string | null {
     null);
 }
 
+function rowRevisionNumber(row: Record<string, unknown>): number | null {
+  return typeof row.revision === 'number' && Number.isFinite(row.revision)
+    ? row.revision
+    : null;
+}
+
 async function fetchRemoteRow(
   tableName: string,
   recordId: string,
@@ -218,17 +237,22 @@ type RevisionProtocolState = 'unknown' | 'available' | 'absent';
 let revisionProtocolState: RevisionProtocolState = 'unknown';
 
 interface RevisionWriteResponse {
-  status: 'applied' | 'replayed' | 'conflict';
+  status: 'applied' | 'replayed' | 'conflict' | 'manual_reconciliation';
   revision: number | null;
+  reason: string | null;
 }
 
 function readRevisionWriteResponse(value: unknown): RevisionWriteResponse | null {
   if (typeof value !== 'object' || value === null) return null;
-  const { status, revision } = value as { status?: unknown; revision?: unknown };
-  if (status !== 'applied' && status !== 'replayed' && status !== 'conflict') return null;
+  const { status, revision, reason } = value as {
+    status?: unknown; revision?: unknown; reason?: unknown;
+  };
+  if (status !== 'applied' && status !== 'replayed' && status !== 'conflict' &&
+    status !== 'manual_reconciliation') return null;
   return {
     status,
     revision: typeof revision === 'number' && Number.isFinite(revision) ? revision : null,
+    reason: typeof reason === 'string' ? reason : null,
   };
 }
 
@@ -242,15 +266,21 @@ export function resetRevisionProtocolState(): void {
   revisionProtocolState = 'unknown';
 }
 
+interface RevisionWriteOutcome {
+  handled: boolean;
+  revision: number | null;
+}
+
 async function tryRevisionWrite(
   entry: { id: string; storeName: string; recordId: string; operation: string },
   userId: string,
   expectedRevision: number,
   record: Record<string, unknown> | null,
-): Promise<boolean> {
-  if (revisionProtocolState === 'absent') return false;
+): Promise<RevisionWriteOutcome> {
+  if (revisionProtocolState === 'absent') return { handled: false, revision: null };
+  const tableName = storeNameToTable(entry.storeName);
   const { data, error } = await supabase!.rpc('apply_revision_write', {
-    p_store: entry.storeName,
+    p_store: tableName,
     p_operation: entry.operation,
     p_record_id: entry.recordId,
     p_expected_revision: expectedRevision,
@@ -260,20 +290,44 @@ async function tryRevisionWrite(
   if (error) {
     if (errorCode(error) === 'PGRST202') {
       revisionProtocolState = 'absent';
-      return false;
+      return { handled: false, revision: null };
     }
     throw error;
   }
   revisionProtocolState = 'available';
   const response = readRevisionWriteResponse(data);
   if (!response) throw new Error('Revision write returned an unexpected response.');
+  if (response.status === 'manual_reconciliation') {
+    throw new ManualRevisionReconciliationError(
+      response.reason === 'legacy_receipt'
+        ? 'This upload predates revision receipt fingerprints; reconcile it manually.'
+        : 'This operation id was already used with different content; reconcile this upload manually.',
+    );
+  }
   if (response.status === 'conflict') {
+    if (entry.operation === 'create') {
+      if (response.revision === null) {
+        throw new ManualRevisionReconciliationError(
+          'This record id is already used outside this account; reconcile or discard the local create manually.',
+        );
+      }
+      const remote = await fetchRemoteRow(tableName, entry.recordId, userId);
+      if (remote?.deleted_at) {
+        throw new ManualRevisionReconciliationError(
+          'The cloud row for this record id is deleted; reconcile or discard the local create manually.',
+        );
+      }
+      if (remote && record &&
+          persistedMatchesIntended(remote, withoutServerMetadata(record))) {
+        // The create already exists with exactly the intended business values.
+        return { handled: true, revision: rowRevisionNumber(remote) };
+      }
+    }
     throw new RemoteRevisionChangedError(
       'Server revision conflict; the queued edit needs reconciliation.',
     );
   }
-  await putSyncBaseline(entry.storeName, entry.recordId, userId, null, response.revision);
-  return true;
+  return { handled: true, revision: response.revision };
 }
 
 function assertManagedWriteApplied(data: unknown, action: 'write' | 'delete'): void {
@@ -354,21 +408,34 @@ export async function processSyncQueue(generation: number): Promise<void> {
   // Collect write operations to apply in a fresh transaction below.
   // IndexedDB transactions auto-commit when control returns to the event loop,
   // so we cannot hold one open across an await boundary.
-  const drops: IDBValidKey[] = [];
+  const drops: Array<{
+    id: string; storeName: string; recordId: string; revision: number | null;
+  }> = [];
   const retries: Array<typeof allEntries[number]> = [];
   let conflict: ManagedWriteConflictError | null = null;
   let managedFailure: unknown = null;
+  const appliedRevisions = new Map<string, number>();
+  const blockedRecords = new Set<string>();
 
   for (const entry of allEntries) {
+    const recordKey = `${entry.storeName}:${entry.recordId}`;
     // Paused work waits for an explicit retry; revision conflicts wait for an
     // explicit resolution. Neither is attempted or dropped automatically.
-    if (entry.state === 'paused') continue;
-    if (entry.state === 'blocked' && entry.blockReason === 'revision') continue;
+    if (entry.state === 'paused') {
+      blockedRecords.add(recordKey);
+      continue;
+    }
+    if (entry.state === 'blocked' &&
+      (entry.blockReason === 'revision' || entry.blockReason === 'manual')) {
+      blockedRecords.add(recordKey);
+      continue;
+    }
 
     // Ownership must be provable. Unstamped work is claimed only through the
     // marker-matched adoption above; anything still unowned or stamped for
     // another account is blocked in place, never replayed under this one.
     if (!entry.ownerId || entry.ownerId !== user.id) {
+      blockedRecords.add(recordKey);
       if (entry.state !== 'blocked') {
         await db.put(STORES.SYNC_QUEUE, {
           ...entry,
@@ -386,10 +453,13 @@ export async function processSyncQueue(generation: number): Promise<void> {
       continue;
     }
 
+    if (blockedRecords.has(recordKey)) continue;
+
     try {
       const tableName = storeNameToTable(entry.storeName);
       const managed = isManagedStore(entry.storeName);
       await requireAppliedGeneration(user.id, generation);
+      let appliedRevision: number | null = null;
 
       switch (entry.operation) {
         case 'create':
@@ -440,10 +510,38 @@ export async function processSyncQueue(generation: number): Promise<void> {
             const baseline = await getSyncBaseline(entry.storeName, entry.recordId);
 
             if (REVISION_PROTOCOL_STORES[entry.storeName]) {
-              const expected = entry.operation === 'create' ? 0 : baseline?.revision;
+              const revisionKey = `${entry.storeName}:${entry.recordId}`;
+              const expected = entry.expectedRevision ??
+                (entry.operation === 'create'
+                  ? 0
+                  : appliedRevisions.get(revisionKey) ?? baseline?.revision);
               if (typeof expected === 'number') {
-                const handled = await tryRevisionWrite(entry, user.id, expected, remotePayload);
-                if (handled) break;
+                if (entry.expectedRevision === undefined) {
+                  const current = await db.get(STORES.SYNC_QUEUE, entry.id);
+                  if (!current) {
+                    throw new StaleSyncCycleError('Queue entry changed during sync.');
+                  }
+                  await db.put(STORES.SYNC_QUEUE, { ...entry, expectedRevision: expected });
+                  entry.expectedRevision = expected;
+                }
+                const outcome = await tryRevisionWrite(
+                  entry, user.id, expected, remotePayload);
+                if (!outcome.handled && entry.requiresRevisionRpc) {
+                  throw new ManualRevisionReconciliationError(
+                    'The revision RPC is unavailable; this resolved edit cannot safely fall back to legacy writes. Reconcile or discard it manually.',
+                  );
+                }
+                if (outcome.handled) {
+                  appliedRevision = outcome.revision;
+                  if (typeof outcome.revision === 'number') {
+                    appliedRevisions.set(revisionKey, outcome.revision);
+                  }
+                  break;
+                }
+              } else if (entry.requiresRevisionRpc) {
+                throw new ManualRevisionReconciliationError(
+                  'The revision RPC cannot be used because no numeric revision is available; reconcile or discard this resolved update manually.',
+                );
               }
             }
 
@@ -544,9 +642,29 @@ export async function processSyncQueue(generation: number): Promise<void> {
           } else {
             if (REVISION_PROTOCOL_STORES[entry.storeName]) {
               const baseline = await getSyncBaseline(entry.storeName, entry.recordId);
-              if (typeof baseline?.revision === 'number') {
-                const handled = await tryRevisionWrite(entry, user.id, baseline.revision, null);
-                if (handled) break;
+              const revisionKey = `${entry.storeName}:${entry.recordId}`;
+              const expected = entry.expectedRevision ??
+                appliedRevisions.get(revisionKey) ?? baseline?.revision;
+              if (typeof expected === 'number') {
+                if (entry.expectedRevision === undefined) {
+                  const current = await db.get(STORES.SYNC_QUEUE, entry.id);
+                  if (!current) {
+                    throw new StaleSyncCycleError('Queue entry changed during sync.');
+                  }
+                  await db.put(STORES.SYNC_QUEUE, { ...entry, expectedRevision: expected });
+                  entry.expectedRevision = expected;
+                }
+                const outcome = await tryRevisionWrite(entry, user.id, expected, null);
+                // A resolved delete may safely use the legacy soft-delete
+                // fallback: it sets updated_at to now, so the LWW trigger
+                // accepts it. Resolved updates still refuse the legacy path.
+                if (outcome.handled) {
+                  appliedRevision = outcome.revision;
+                  if (typeof outcome.revision === 'number') {
+                    appliedRevisions.set(revisionKey, outcome.revision);
+                  }
+                  break;
+                }
               }
             }
             // Soft-delete, pinned to the recorded baseline. Without one, the
@@ -580,13 +698,31 @@ export async function processSyncQueue(generation: number): Promise<void> {
         }
       }
 
-      // Success — will drop from queue
-      drops.push(entry.id);
+      // Success — drop from the queue and persist any revision in the same
+      // final transaction so an interrupted cleanup retries the same request.
+      drops.push({
+        id: entry.id,
+        storeName: entry.storeName,
+        recordId: entry.recordId,
+        revision: appliedRevision,
+      });
     } catch (err) {
       if (err instanceof StaleSyncCycleError) throw err;
+      if (err instanceof ManualRevisionReconciliationError) {
+        // Never fall back to a direct write or drop the payload: the operation
+        // id is already tied to content the server cannot verify or match.
+        blockedRecords.add(recordKey);
+        retries.push({ ...entry, state: 'blocked', blockReason: 'manual', lastError: err.message });
+        try {
+          const prev = parseInt(localStorage.getItem('sync_failed_count') ?? '0', 10);
+          localStorage.setItem('sync_failed_count', String(prev + 1));
+        } catch { /* localStorage unavailable */ }
+        continue;
+      }
       if (err instanceof RemoteRevisionChangedError) {
         // Not retryable: the local mutation needs reconciling with the row the
         // server now holds. Keep it, blocked, with its payload.
+        blockedRecords.add(recordKey);
         retries.push({ ...entry, state: 'blocked', blockReason: 'revision', lastError: err.message });
         try {
           const prev = parseInt(localStorage.getItem('sync_failed_count') ?? '0', 10);
@@ -602,6 +738,7 @@ export async function processSyncQueue(generation: number): Promise<void> {
         managedFailure = err;
         break;
       }
+      blockedRecords.add(recordKey);
       console.warn('[Sync] Failed to sync entry, retrying later:', entry.id, err);
       entry.retryCount++;
       entry.lastError =
@@ -626,15 +763,31 @@ export async function processSyncQueue(generation: number): Promise<void> {
   }
 
   // ── 3. Write — fresh readwrite transaction (no network calls) ──
-  const tx = db.transaction([STORES.SYNC_QUEUE, STORES.DATASET_MARKERS], 'readwrite');
+  const tx = db.transaction(
+    [STORES.SYNC_QUEUE, STORES.DATASET_MARKERS, STORES.SYNC_META],
+    'readwrite',
+  );
   const currentMarker = await tx.objectStore(STORES.DATASET_MARKERS).get(user.id);
   if (!currentMarker || currentMarker.status !== 'applied' || currentMarker.generation !== generation) {
     await tx.done;
     throw new StaleSyncCycleError('Local dataset changed during sync.');
   }
   const queue = tx.objectStore(STORES.SYNC_QUEUE);
-  for (const id of drops) {
-    await queue.delete(id);
+  const meta = tx.objectStore(STORES.SYNC_META);
+  for (const drop of drops) {
+    await queue.delete(drop.id);
+    if (drop.revision !== null) {
+      const entry: SyncMetaEntry = {
+        id: `${drop.storeName}:${drop.recordId}`,
+        storeName: drop.storeName,
+        recordId: drop.recordId,
+        ownerId: user.id,
+        baselineRevision: null,
+        revision: drop.revision,
+        updatedAt: Date.now(),
+      };
+      await meta.put(entry);
+    }
   }
   for (const entry of retries) {
     // A dataset replacement may have deleted this entry while the network
@@ -1484,16 +1637,17 @@ export function getFailedSyncCount(): number {
  * Re-arm paused entries for the next cycle. Payloads are untouched, so this
  * cannot lose work; it only clears the failure counter.
  */
-export async function retryPausedEntries(): Promise<number> {
+export async function retryPausedEntries(userId: string): Promise<number> {
   const db = await getDB();
   const tx = db.transaction(STORES.SYNC_QUEUE, 'readwrite');
   const queue = tx.objectStore(STORES.SYNC_QUEUE);
   const all = await queue.getAll();
   let resumed = 0;
   for (const entry of all) {
-    // Only transient pauses are safe to retry. Ownership and revision
-    // conflicts need an explicit resolution, not another automatic attempt.
+    // Only this verified account's transient pauses are safe to retry.
+    // Ownership and revision conflicts need explicit resolution.
     if (entry.state !== 'paused') continue;
+    if (entry.ownerId !== userId) continue;
     await queue.put({ ...entry, state: 'pending', retryCount: 0 });
     resumed += 1;
   }
@@ -1508,41 +1662,141 @@ export async function retryPausedEntries(): Promise<number> {
  * becomes the baseline, so the next push can prove that base. Work whose remote
  * row is gone stays blocked — creating it again is a separate decision.
  */
-export async function resolveRevisionBlockedUploads(): Promise<number> {
+export async function resolveRevisionBlockedUploads(userId: string): Promise<number> {
   const db = await getDB();
   const all = await db.getAll(STORES.SYNC_QUEUE);
   let resolved = 0;
+  let changed = false;
   for (const entry of all) {
     if (entry.state !== 'blocked' || entry.blockReason !== 'revision') continue;
-    if (!entry.ownerId) continue;
+    if (entry.ownerId !== userId) continue;
     const tableName = storeNameToTable(entry.storeName);
-    const remote = await fetchRemoteRow(tableName, entry.recordId, entry.ownerId).catch(() => null);
-    if (!remote || remote.deleted_at) continue;
-    await putSyncBaseline(entry.storeName, entry.recordId, entry.ownerId, rowRevision(remote));
+    const remote = await fetchRemoteRow(tableName, entry.recordId, userId).catch(() => null);
+    if (!remote) continue;
+
+    if (entry.operation === 'create') {
+      if (remote.deleted_at) {
+        // Never resurrect a remote tombstone through the generic resolve
+        // action. Park it as manual so the operator can make a separate,
+        // explicit decision without losing the payload.
+        await db.put(STORES.SYNC_QUEUE, {
+          ...entry,
+          expectedRevision: undefined,
+          state: 'blocked',
+          blockReason: 'manual',
+          lastError: 'Cloud row is deleted; reconcile or discard this local create manually.',
+        });
+        changed = true;
+        continue;
+      }
+      // A restore/import create hit an existing cloud row. The explicit
+      // resolve action keeps the local payload and converts it to an update
+      // pinned to the fetched revision; it never loops on expected 0.
+      await putSyncBaseline(
+        entry.storeName,
+        entry.recordId,
+        userId,
+        rowRevision(remote),
+        rowRevisionNumber(remote),
+      );
+      await db.put(STORES.SYNC_QUEUE, {
+        ...entry,
+        operation: 'update',
+        expectedRevision: undefined,
+        requiresRevisionRpc: true,
+        state: 'pending',
+        retryCount: 0,
+        lastError: null,
+      });
+      resolved += 1;
+      changed = true;
+      continue;
+    }
+
+    if (remote.deleted_at) {
+      if (entry.operation === 'delete') {
+        // The row is already tombstoned; the delete is satisfied.
+        await db.delete(STORES.SYNC_QUEUE, entry.id);
+        resolved += 1;
+        changed = true;
+        continue;
+      }
+      // Never resurrect a tombstone through an update resolution. Keep the
+      // local payload for an explicit operator decision.
+      await db.put(STORES.SYNC_QUEUE, {
+        ...entry,
+        expectedRevision: undefined,
+        requiresRevisionRpc: false,
+        state: 'blocked',
+        blockReason: 'manual',
+        lastError: 'Cloud row is deleted; reconcile or discard this update manually.',
+      });
+      changed = true;
+      continue;
+    }
+    await putSyncBaseline(
+      entry.storeName,
+      entry.recordId,
+      userId,
+      rowRevision(remote),
+      rowRevisionNumber(remote),
+    );
     await db.put(STORES.SYNC_QUEUE, {
       ...entry,
+      expectedRevision: undefined,
+      requiresRevisionRpc: true,
       state: 'pending',
       retryCount: 0,
       lastError: null,
     });
     resolved += 1;
+    changed = true;
+  }
+  if (changed) {
+    window.dispatchEvent(new CustomEvent('sync-status-changed'));
   }
   return resolved;
 }
 
-/** Outstanding failures, derived from durable queue state for one account. */
-export async function getSyncFailureSummary(): Promise<{ paused: number; blocked: number }> {
-  let owner: string | null = null;
-  try {
-    owner = localStorage.getItem(LAST_USER_STORAGE_KEY);
-  } catch { /* unavailable */ }
+/**
+ * Explicitly discard manual-reconciliation blocks after the operator has
+ * reviewed them. This never writes to the server; it removes only the local
+ * queued payload for the verified account so the dead-end is resolvable.
+ */
+export async function discardManualBlockedUploads(userId: string): Promise<number> {
+  const db = await getDB();
+  const tx = db.transaction(STORES.SYNC_QUEUE, 'readwrite');
+  const queue = tx.objectStore(STORES.SYNC_QUEUE);
+  const all = await queue.getAll();
+  let discarded = 0;
+  for (const entry of all) {
+    if (entry.state !== 'blocked' || entry.blockReason !== 'manual') continue;
+    if (entry.ownerId !== userId) continue;
+    await queue.delete(entry.id);
+    discarded += 1;
+  }
+  await tx.done;
+  if (discarded > 0) {
+    window.dispatchEvent(new CustomEvent('sync-status-changed'));
+  }
+  return discarded;
+}
+
+/** Outstanding failures for one verified authenticated account. */
+export async function getSyncFailureSummary(userId: string): Promise<{
+  paused: number; blocked: number; manual: number; ownership: number;
+}> {
   const db = await getDB();
   const entries = await db.getAll(STORES.SYNC_QUEUE);
-  const summary = { paused: 0, blocked: 0 };
+  const summary = { paused: 0, blocked: 0, manual: 0, ownership: 0 };
   for (const entry of entries) {
-    if (!owner || entry.ownerId !== owner) continue;
+    if (entry.ownerId !== userId) continue;
     if (entry.state === 'paused') summary.paused += 1;
-    else if (entry.state === 'blocked') summary.blocked += 1;
+    else if (entry.state === 'blocked') {
+      if (entry.blockReason === 'manual') summary.manual += 1;
+      else if (entry.blockReason === 'ownership') summary.ownership += 1;
+      else summary.blocked += 1;
+    }
   }
   return summary;
 }

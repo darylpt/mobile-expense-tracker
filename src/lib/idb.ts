@@ -44,6 +44,18 @@ export interface SyncQueueEntry {
   /** Applied dataset generation when the entry was enqueued. */
   datasetGeneration?: number;
   /**
+   * Expected revision captured before the first revision-RPC attempt. Retries
+   * reuse this exact value so an interrupted cleanup cannot change the request
+   * fingerprint and force a false manual reconciliation.
+   */
+  expectedRevision?: number;
+  /**
+   * Set when a revision conflict was explicitly resolved. If the revision RPC
+   * is absent on retry, the entry must become manual/discardable instead of
+   * falling back to legacy compare-and-set with a stale timestamp.
+   */
+  requiresRevisionRpc?: boolean;
+  /**
    * Account that produced this mutation. `null`/absent means ownership is
    * unproven: the entry is never replayed for a different account.
    */
@@ -52,11 +64,15 @@ export interface SyncQueueEntry {
    * `paused` means automatic retries stopped after repeated failures. The entry
    * and its payload stay on disk until the user retries it; it is never deleted
    * for failing. `blocked` means it must not be attempted under the current
-   * account (ownership mismatch or a server revision it cannot prove).
+   * account (ownership mismatch, a server revision it cannot prove, or a
+   * receipt requiring manual reconciliation).
    */
   state?: 'pending' | 'paused' | 'blocked';
-  /** Why automatic replay is refused: another account's work, or a conflict. */
-  blockReason?: 'ownership' | 'revision';
+  /**
+   * Why automatic replay is refused: another account's work, a revision
+   * conflict, or a receipt whose content cannot be verified.
+   */
+  blockReason?: 'ownership' | 'revision' | 'manual';
   /** Last failure message, kept for the paused/retry UI and export. */
   lastError?: string | null;
 }
