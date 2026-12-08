@@ -4,7 +4,8 @@
 -- Preconditions
 --   * A disposable PostgreSQL 16 database.
 --   * supabase/tests/support/supabase_bootstrap.sql applied.
---   * Migrations 001 through 010 applied.
+--   * Migrations 001 through 014 applied (including the 011/012 forward security fixes
+--     and the 014 scoped summary read).
 --   * Run as a superuser/database owner (the script creates test roles and
 --     uses SET ROLE to prove the API login's privileges).
 --
@@ -137,6 +138,11 @@ DO $$
 DECLARE
   v_dispatch CONSTANT TEXT := 'expense_integration.dispatch(text,text,uuid,jsonb,uuid,text)';
   v_helper   CONSTANT TEXT := 'expense_integration.error_response(integer,text,text,jsonb)';
+  v_summary  CONSTANT TEXT := 'expense_integration.summary_snapshot(uuid,text)';
+  v_format   CONSTANT TEXT := 'expense_integration.format_centavos(numeric)';
+  v_managed  CONSTANT TEXT := 'public.apply_managed_write(bigint,text,text,uuid,jsonb)';
+  v_replace  CONSTANT TEXT := 'public.replace_user_dataset(uuid,bigint,jsonb,jsonb,jsonb,jsonb,jsonb,jsonb)';
+  v_revision CONSTANT TEXT := 'public.apply_revision_write(text,text,text,bigint,jsonb,text)';
   v_secdef   BOOLEAN;
   v_config   TEXT[];
 BEGIN
@@ -147,6 +153,12 @@ BEGIN
     'exp010_login must execute dispatch';
   ASSERT NOT has_function_privilege('exp010_login', v_helper, 'EXECUTE'),
     'internal helpers are not exposed';
+  ASSERT NOT has_function_privilege('exp010_login', v_summary, 'EXECUTE'),
+    'summary snapshot helper is not exposed';
+  ASSERT NOT has_function_privilege('exp010_login', v_format, 'EXECUTE'),
+    'centavo formatting helper is not exposed';
+  ASSERT has_function_privilege('exp010_login', v_dispatch, 'EXECUTE'),
+    'the new action stays on the existing dispatcher';
 
   ASSERT NOT has_table_privilege('exp010_login', 'expense_integration.credentials', 'SELECT'),
     'credentials must have no direct SELECT';
@@ -161,9 +173,35 @@ BEGIN
   ASSERT NOT has_table_privilege('exp010_login', 'public.accounts', 'SELECT'),
     'API login must not read accounts directly';
 
+  -- The PWA SECURITY DEFINER writes authenticate solely through auth.uid().
+  -- PUBLIC's default EXECUTE is revoked; only authenticated keeps the grants,
+  -- so the API login cannot spoof the session GUC and write another ledger.
+  ASSERT NOT has_function_privilege('exp010_login', v_managed, 'EXECUTE'),
+    'API login must not call apply_managed_write';
+  ASSERT NOT has_function_privilege('exp010_login', v_replace, 'EXECUTE'),
+    'API login must not call replace_user_dataset';
+  ASSERT NOT has_function_privilege('exp010_login', v_revision, 'EXECUTE'),
+    'API login must not call apply_revision_write';
+  ASSERT has_function_privilege('authenticated', v_managed, 'EXECUTE'),
+    'authenticated keeps apply_managed_write';
+  ASSERT has_function_privilege('authenticated', v_replace, 'EXECUTE'),
+    'authenticated keeps replace_user_dataset';
+  ASSERT has_function_privilege('authenticated', v_revision, 'EXECUTE'),
+    'authenticated keeps apply_revision_write';
+  ASSERT NOT has_function_privilege('anon', v_managed, 'EXECUTE'),
+    'PUBLIC/anon must not call apply_managed_write';
+  ASSERT NOT has_function_privilege('anon', v_replace, 'EXECUTE'),
+    'PUBLIC/anon must not call replace_user_dataset';
+  ASSERT NOT has_function_privilege('anon', v_revision, 'EXECUTE'),
+    'PUBLIC/anon must not call apply_revision_write';
+
   -- No default PUBLIC/anon/authenticated/service_role execution.
   ASSERT NOT has_function_privilege('exp010_probe', v_dispatch, 'EXECUTE'),
     'PUBLIC must not execute dispatch';
+  ASSERT NOT has_function_privilege('exp010_probe', v_summary, 'EXECUTE'),
+    'PUBLIC must not execute the summary helper';
+  ASSERT NOT has_function_privilege('exp010_probe', v_format, 'EXECUTE'),
+    'PUBLIC must not execute the format helper';
   ASSERT NOT has_schema_privilege('exp010_probe', 'expense_integration', 'USAGE'),
     'PUBLIC must not see the private schema';
   ASSERT NOT has_function_privilege('anon', v_dispatch, 'EXECUTE'),
@@ -942,5 +980,119 @@ $$;
 \else
 \echo 'NOTICE: dblink unavailable; concurrency cases skipped'
 \endif
+
+
+-- ============================================================
+-- 10. Scoped summary: one snapshot, Summary-card effective targets, precise money
+-- ============================================================
+
+-- User one is at generation 2 after the replacement above, with one 10.00
+-- expense on 2026-11-04. Add a second current expense category with the same
+-- name: calculateExpenseBreakdown emits one row per category record, so a
+-- duplicate name must count the effective target twice.
+INSERT INTO public.categories
+  (id, name, type, sort_order, user_id, dataset_generation, deleted_at) VALUES
+  ('c0000000-0000-4000-8000-000000000032', 'Groceries 2', 'expense', 2,
+   '11111111-1111-4111-8111-111111111111', 2, NULL);
+
+INSERT INTO public.budget_targets
+  (id, category, month, amount, user_id, dataset_generation, deleted_at) VALUES
+  ('b0000000-0000-4000-8000-000000000001', 'Groceries 2', NULL, 25.00,
+   '11111111-1111-4111-8111-111111111111', 2, NULL),
+  ('b0000000-0000-4000-8000-000000000004', 'Groceries 2', NULL, 75.00,
+   '11111111-1111-4111-8111-111111111111', 2, NULL),
+  ('b0000000-0000-4000-8000-000000000003', 'Groceries 2', '2026-11', 99.00,
+   '11111111-1111-4111-8111-111111111111', 2, NULL),
+  ('b0000000-0000-4000-8000-000000000002', 'Groceries 2', '2026-11', 15.00,
+   '11111111-1111-4111-8111-111111111111', 2, NULL),
+  ('b0000000-0000-4000-8000-000000000005', 'HistoricalOnly', NULL, 500.00,
+   '11111111-1111-4111-8111-111111111111', 2, NULL);
+
+DO $$
+DECLARE
+  r JSONB;
+  v_before BIGINT;
+BEGIN
+  SELECT count(*) INTO v_before
+  FROM public.transactions
+  WHERE user_id = '11111111-1111-4111-8111-111111111111';
+
+  SET LOCAL ROLE exp010_login;
+  r := expense_integration.dispatch(
+    repeat('a', 64), 'summary', NULL, '{"month":"2026-11"}'::jsonb, NULL, NULL);
+  RESET ROLE;
+  ASSERT (r->>'status')::int = 200, 'summary failed: ' || r::text;
+  ASSERT r#>>'{body,principal_id}' = '11111111-1111-4111-8111-111111111111';
+  ASSERT (r#>>'{body,dataset_generation}')::bigint = 2;
+  ASSERT r#>>'{body,month}' = '2026-11';
+  ASSERT (r#>>'{body,expense_count}')::int = 1;
+  ASSERT r#>>'{body,spent}' = '10.00';
+  ASSERT r#>>'{body,planned}' = '198.00',
+    'the LAST duplicate monthly target must apply once per category record: ' || r::text;
+  ASSERT r#>>'{body,difference}' = '188.00';
+  ASSERT r#>>'{body,source}' = 'server_dataset';
+  ASSERT r#>>'{body,currency}' = 'PHP';
+
+  -- No override in this month: the LAST duplicate global target applies once
+  -- per duplicate current category name. HistoricalOnly is not a current
+  -- category, so its 500.00 target is ignored.
+  SET LOCAL ROLE exp010_login;
+  r := expense_integration.dispatch(
+    repeat('a', 64), 'summary', NULL, '{"month":"2026-10"}'::jsonb, NULL, NULL);
+  RESET ROLE;
+  ASSERT (r#>>'{body,expense_count}')::int = 0;
+  ASSERT r#>>'{body,spent}' = '0.00';
+  ASSERT r#>>'{body,planned}' = '150.00',
+    'the LAST duplicate global target must apply once per category record: ' || r::text;
+  ASSERT r#>>'{body,difference}' = '150.00';
+
+  -- Missing/extra/duplicate query fields are validation failures.
+  SET LOCAL ROLE exp010_login;
+  r := expense_integration.dispatch(
+    repeat('a', 64), 'summary', NULL, '{}'::jsonb, NULL, NULL);
+  ASSERT (r->>'status')::int = 400;
+  r := expense_integration.dispatch(
+    repeat('a', 64), 'summary', NULL, '[]'::jsonb, NULL, NULL);
+  ASSERT (r->>'status')::int = 400;
+  r := expense_integration.dispatch(
+    repeat('a', 64), 'summary', NULL, NULL, NULL, NULL);
+  ASSERT (r->>'status')::int = 400;
+  r := expense_integration.dispatch(
+    repeat('a', 64), 'summary', NULL,
+    '{"month":"2026-11","other":"x"}'::jsonb, NULL, NULL);
+  ASSERT (r->>'status')::int = 400;
+  r := expense_integration.dispatch(
+    repeat('a', 64), 'summary', NULL, '{"month":"2026-13"}'::jsonb, NULL, NULL);
+  ASSERT (r->>'status')::int = 400;
+  RESET ROLE;
+
+  ASSERT (SELECT count(*) FROM public.transactions
+          WHERE user_id = '11111111-1111-4111-8111-111111111111') = v_before,
+    'summary must not create or modify transactions';
+END
+$$;
+
+-- Unsupported source precision is a domain error, never zero totals.
+DO $$
+DECLARE
+  r JSONB;
+BEGIN
+  INSERT INTO public.transactions
+    (id, amount, date, type, category, from_account, user_id, dataset_generation)
+  VALUES
+    ('b1000000-0000-4000-8000-000000000001', 1.005, '2026-09-01', 'expense',
+     'Groceries 2', 'a0000000-0000-4000-8000-000000000031',
+     '11111111-1111-4111-8111-111111111111', 2);
+  SET LOCAL ROLE exp010_login;
+  r := expense_integration.dispatch(
+    repeat('a', 64), 'summary', NULL, '{"month":"2026-09"}'::jsonb, NULL, NULL);
+  RESET ROLE;
+  ASSERT (r->>'status')::int = 422, 'sub-cent source must be 422: ' || r::text;
+  ASSERT r#>>'{body,error,code}' = 'domain_error';
+  ASSERT NOT (r::text LIKE '%"spent"%'), 'unsupported money must not look like zero totals';
+  DELETE FROM public.transactions
+   WHERE id = 'b1000000-0000-4000-8000-000000000001';
+END
+$$;
 
 \echo 'expense_integration tests passed'

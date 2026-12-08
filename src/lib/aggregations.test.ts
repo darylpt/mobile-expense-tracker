@@ -390,6 +390,19 @@ describe('calculateExpenseBreakdown', () => {
     expect(entertainment.difference).toBe(0);
   });
 
+  it('counts duplicate current category names once per category record', () => {
+    const txs: Transaction[] = [
+      tx({ date: '2026-06-02', type: 'expense', amount: 10, category: 'Shared', fromAccount: 'cash' }),
+    ];
+    const result = calculateExpenseBreakdown(txs, { Shared: 30 }, ['Shared', 'Shared']);
+
+    expect(result.filter((row) => row.category === 'Shared')).toHaveLength(2);
+    const total = result.find((row) => row.category === 'Total')!;
+    expect(total.planned).toBe(60);
+    expect(total.amount).toBe(10);
+    expect(total.difference).toBe(50);
+  });
+
   it('handles budget target not set (defaults to 0)', () => {
     const txs: Transaction[] = [
       tx({ date: '2026-06-02', type: 'expense', amount: 500, category: 'Food', fromAccount: 'cash' }),

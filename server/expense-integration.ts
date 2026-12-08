@@ -3,10 +3,21 @@ import canonicalize from 'canonicalize';
 import express, { type ErrorRequestHandler, type Request, type Response } from 'express';
 import { Pool } from 'pg';
 
+import { assertLoopbackDatabaseUrl, assertPublicHostResolution, redactDatabaseUrl, stagingDatabaseFromWriterEnvironment } from './staging/database';
+import type { StagingDatabase } from './staging/database';
+import { stagingClientConfig } from './staging/client';
+import { assertWriterBoundary } from './staging/preflight';
+
 const prefix = '/api/integrations/v1';
 const expensePath = `${prefix}/expenses`;
+const summaryPath = `${prefix}/summary`;
+const transactionsPath = `${prefix}/transactions`;
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const credential = /^Bearer ([-A-Za-z0-9._~+/]{43,256}={0,2})$/i;
+const summaryMonth = /^[0-9]{4}-(0[1-9]|1[0-2])$/;
+const transactionTypes = new Set(['expense', 'income', 'transaction', 'all']);
+const transactionLimit = /^([1-9]|1[0-9]|20)$/;
+const transactionCursor = /^[0-9a-f]{2,1024}$/;
 const dbUrl = process.env.EXPENSE_INTEGRATION_DATABASE_URL;
 const portText = process.env.EXPENSE_INTEGRATION_PORT ?? '43188';
 const port = Number(portText);
@@ -14,8 +25,39 @@ if (!dbUrl || !/^postgres(?:ql)?:\/\//.test(dbUrl) || !/^\d+$/.test(portText) ||
   console.error('Expense writer requires a PostgreSQL connection URL and a valid loopback port.');
   process.exit(1);
 }
+const stagingProfile = process.env.EXPENSE_INTEGRATION_STAGING ?? 'false';
+if (stagingProfile !== 'true' && stagingProfile !== 'false') {
+  console.error('EXPENSE_INTEGRATION_STAGING must be true or false.');
+  process.exit(1);
+}
+let staging: StagingDatabase | undefined;
+if (stagingProfile === 'true') {
+  // The WSL staging profile keeps the HTTP listener on 127.0.0.1 and changes
+  // only the outbound database session. A remote database must use verified TLS
+  // with a pinned project CA; a loopback database or sslmode=require is refused.
+  try {
+    staging = stagingDatabaseFromWriterEnvironment(process.env);
+  } catch (cause) {
+    console.error(cause instanceof Error ? cause.message : 'Invalid WSL staging database configuration.');
+    process.exit(1);
+  }
+} else {
+  // Never fall back to an unchecked remote database connection when the
+  // staging opt-in is absent. Local Unix-socket development remains supported.
+  try {
+    assertLoopbackDatabaseUrl(dbUrl);
+  } catch (cause) {
+    console.error(cause instanceof Error ? cause.message : 'Invalid local expense database configuration.');
+    process.exit(1);
+  }
+}
 
-const pool = new Pool({ connectionString: dbUrl, connectionTimeoutMillis: 3000, statement_timeout: 4000, max: 8 });
+const pool = new Pool({
+  ...(staging ? stagingClientConfig(staging) : { connectionString: dbUrl }),
+  connectionTimeoutMillis: 3000,
+  statement_timeout: 4000,
+  max: 8,
+});
 pool.on('error', () => console.error('Expense writer lost an idle database connection.'));
 
 const app = express();
@@ -49,7 +91,59 @@ function sha256(text: string) {
   return createHash('sha256').update(text).digest('hex');
 }
 
-type Action = 'identity' | 'accounts' | 'categories' | 'receipt' | 'create';
+// Only a single `month` query parameter is accepted. Express's parsed query
+// object collapses duplicates, so inspect the raw URL instead. The month's
+// calendar shape is validated again in the dispatcher after authentication.
+function strictSummaryMonth(originalUrl: string): string | null {
+  try {
+    const params = new URL(originalUrl, 'http://localhost').searchParams;
+    const keys = [...params.keys()];
+    if (keys.length !== 1 || keys[0] !== 'month') return null;
+    const months = params.getAll('month');
+    return months.length === 1 ? months[0] : null;
+  } catch {
+    return null;
+  }
+}
+
+function strictTransactionsQuery(originalUrl: string): Record<string, string | number> | null {
+  try {
+    const params = new URL(originalUrl, 'http://localhost').searchParams;
+    const entries = [...params.entries()];
+    if (entries.length === 0) return null;
+    const keys = entries.map(([key]) => key);
+    if (new Set(keys).size !== keys.length) return null;
+    if (params.has('cursor')) {
+      if (entries.length !== 1) return null;
+      const cursor = params.get('cursor');
+      if (cursor === null || cursor.length % 2 !== 0 || !transactionCursor.test(cursor)) {
+        return null;
+      }
+      return { cursor };
+    }
+    for (const key of keys) {
+      if (key !== 'month' && key !== 'type' && key !== 'limit') return null;
+    }
+    const month = params.get('month');
+    if (month === null || !summaryMonth.test(month) || month.startsWith('0000-')) return null;
+    const body: Record<string, string | number> = { month };
+    const type = params.get('type');
+    if (type !== null) {
+      if (!transactionTypes.has(type)) return null;
+      body.type = type;
+    }
+    const limit = params.get('limit');
+    if (limit !== null) {
+      if (!transactionLimit.test(limit)) return null;
+      body.limit = Number(limit);
+    }
+    return body;
+  } catch {
+    return null;
+  }
+}
+
+type Action = 'identity' | 'accounts' | 'categories' | 'summary' | 'transactions' | 'receipt' | 'create';
 type Reply = { status: number; body: Record<string, unknown> };
 
 async function dispatch(hash: string, action: Action, operation: string | null = null,
@@ -76,6 +170,38 @@ for (const action of ['identity', 'accounts', 'categories'] as const) {
     send(res, await dispatch(hash, action));
   });
 }
+
+app.get(summaryPath, async (req, res) => {
+  const hash = tokenHash(req);
+  if (hash === undefined) return unauthorized(res);
+  const month = strictSummaryMonth(req.originalUrl);
+  if (month === null || !summaryMonth.test(month) || month.startsWith('0000-')) {
+    // Keep the existing credential precedence: an unauthenticated request is
+    // 401 even when the query string is also malformed.
+    const identity = await dispatch(hash, 'identity');
+    if (identity.status !== 200) return send(res, identity);
+    return error(res, 400, 'validation_error', 'Summary requires exactly one YYYY-MM month query parameter.');
+  }
+  send(res, await dispatch(hash, 'summary', null, JSON.stringify({ month })));
+});
+
+app.get(transactionsPath, async (req, res) => {
+  const hash = tokenHash(req);
+  if (hash === undefined) return unauthorized(res);
+  const query = strictTransactionsQuery(req.originalUrl);
+  if (query === null) {
+    // Keep credential precedence ahead of query validation.
+    const identity = await dispatch(hash, 'identity');
+    if (identity.status !== 200) return send(res, identity);
+    return error(
+      res,
+      400,
+      'validation_error',
+      'Transactions requires either month (with optional type and limit 1..20) or a single cursor.',
+    );
+  }
+  send(res, await dispatch(hash, 'transactions', null, JSON.stringify(query)));
+});
 
 app.get(`${prefix}/operations/:id`, async (req, res) => {
   const hash = tokenHash(req);
@@ -140,14 +266,33 @@ const handleError: ErrorRequestHandler = (cause: unknown, _req, res, next) => {
 };
 app.use(handleError);
 
-const server = app.listen(port, '127.0.0.1');
-server.requestTimeout = 10_000;
-server.headersTimeout = 5_000;
-server.once('error', () => {
-  console.error('Expense writer could not bind its configured loopback port.');
-  process.exitCode = 1;
-  void pool.end();
-});
-for (const signal of ['SIGINT', 'SIGTERM'] as const) {
-  process.once(signal, () => server.close(() => void pool.end()));
+async function start() {
+  if (staging) {
+    await assertPublicHostResolution(staging);
+  }
+  const client = await pool.connect();
+  try {
+    // The boundary is verified against the live connection, not just the
+    // configuration CLI, before the writer accepts any HTTP request.
+    await assertWriterBoundary(client);
+  } finally {
+    client.release();
+  }
+  const server = app.listen(port, '127.0.0.1');
+  server.requestTimeout = 10_000;
+  server.headersTimeout = 5_000;
+  server.once('error', () => {
+    console.error('Expense writer could not bind its configured loopback port.');
+    process.exitCode = 1;
+    void pool.end();
+  });
+  for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+    process.once(signal, () => server.close(() => void pool.end()));
+  }
 }
+
+start().catch((cause: unknown) => {
+  const message = cause instanceof Error ? cause.message : 'Expense writer startup checks failed.';
+  console.error(redactDatabaseUrl(message, staging));
+  void pool.end().finally(() => process.exit(1));
+});

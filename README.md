@@ -23,7 +23,7 @@ When Supabase is configured, changes sync across devices automatically.
 
 Everything is `'use client'` — no server components, API routes, or server actions.
 
-The separate [Expense Integration pilot](specs/expense-integration.md) runs on loopback against disposable PostgreSQL. It does not change the PWA's static deployment or use the portfolio server.
+The separate [Expense Integration pilot](specs/expense-integration.md) runs on loopback against disposable PostgreSQL. A hardened WSL local-only writer profile keeps that loopback listener and connects only outbound to the separate synthetic Supabase staging database with pinned verified TLS and a project-reference check; it is not a hosted writer or deployment. A scoped data-only restore drill into a new socket-only disposable local PostgreSQL cluster is shipped; hosted/off-machine recovery remains an explicit blocker. It does not change the PWA's static deployment or use the portfolio server.
 
 ---
 
@@ -180,7 +180,7 @@ Data on mobile). Choose Import from Google Sheets for a CSV export.
    NEXT_PUBLIC_SUPABASE_ANON_KEY=your-anon-key
    ```
 3. Run the migrations in `supabase/migrations/` via Supabase Dashboard →
-   SQL Editor (run every file in order: 001 through 007)
+   SQL Editor (run every file in order: 001 through 013)
    > **Cutover warning:** migration `007_dataset_generation.sql` revokes direct
    > INSERT/UPDATE/DELETE on the six CSV-managed tables (`accounts`,
    > `categories`, `transactions`, `cash_denominations`, `payouts`,
@@ -188,6 +188,21 @@ Data on mobile). Choose Import from Google Sheets for a CSV export.
    > `replace_user_dataset`. An older client build that still writes those
    > tables directly fails with an RLS error once 007 runs. Upgrade every
    > active client and run 007 during a coordinated maintenance window.
+   >
+   > Migration `011_revoke_public_managed_writes.sql` is forward-only: apply
+   > it to an existing project (including one already on 007/009) to remove
+   > `PUBLIC` execution of `apply_managed_write`, `replace_user_dataset` and
+   > `apply_revision_write` while keeping the `authenticated` grants.
+   >
+   > Migration `012_bind_revision_write_owner.sql` is forward-only too: if 009
+   > is already applied, apply 012 to bind revision-protocol creates to
+   > `auth.uid()` and repair replay receipt identity. It fails closed if 008/009
+   > are absent, and 011/012 must run as the documented `postgres`/function owner.
+   >
+   > Migration `013_revision_receipt_fingerprint.sql` adds a request fingerprint
+   > to revision receipts. Exact retries replay; legacy receipts without a
+   > fingerprint and changed payload/revision are flagged for manual
+   > reconciliation and are never replayed or applied.
 4. **Enable Google OAuth** (optional but recommended):
    - Dashboard → Authentication → Providers → Google → Enable
    - Configure OAuth credentials (Google Cloud Console → Credentials)

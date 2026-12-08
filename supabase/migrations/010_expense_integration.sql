@@ -26,6 +26,19 @@
 --   CREATE ROLE expense_integration_login LOGIN PASSWORD '...';
 --   GRANT expense_integration_api TO expense_integration_login;
 --
+-- When expense_integration_api is absent the migration creates it with
+-- NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS, so the runner
+-- needs CREATEROLE (or an operator pre-creates the role). A pre-existing
+-- role is never altered: it must be a bare container with those attributes
+-- and no memberships in either direction, direct table/column/function
+-- privileges, schema/database CREATE privileges, object ownership or
+-- default privileges, or the migration stops and leaves everything
+-- untouched. Grant writer logins the role only after this migration.
+-- A pre-existing expense_integration schema is refused rather than reused,
+-- because its owner could replace the dispatcher.
+-- This lets the migration run as a non-superuser database owner without
+-- ever elevating a role or silently widening what a login inherits.
+--
 -- The login role can execute dispatch but cannot read or write any table.
 -- dispatch is SECURITY DEFINER with a fixed search_path, and every object
 -- it touches is schema-qualified.
@@ -43,21 +56,192 @@
 -- after the lock is held.
 -- ============================================================
 
-CREATE SCHEMA IF NOT EXISTS expense_integration;
-
-REVOKE ALL ON SCHEMA expense_integration FROM PUBLIC;
-
 DO $$
+DECLARE
+  v_role       RECORD;
+  v_runner_oid OID;
+  v_privileges TEXT;
 BEGIN
-  IF NOT EXISTS (
-    SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'expense_integration_api'
-  ) THEN
-    CREATE ROLE expense_integration_api NOLOGIN;
+  SELECT r.oid
+    INTO v_runner_oid
+  FROM pg_catalog.pg_roles r
+  WHERE r.rolname = current_user;
+
+  SELECT r.oid, r.rolsuper, r.rolcreatedb, r.rolcreaterole, r.rolbypassrls,
+         r.rolreplication, r.rolcanlogin
+    INTO v_role
+  FROM pg_catalog.pg_roles r
+  WHERE r.rolname = 'expense_integration_api';
+
+  IF NOT FOUND THEN
+    -- Configure least privilege at creation. A non-superuser migration role
+    -- with CREATEROLE may create roles, but PostgreSQL refuses ALTER ROLE
+    -- that sets NOSUPERUSER/NOBYPASSRLS for any non-superuser (even the
+    -- creator), so the attributes must be set here, not afterward.
+    CREATE ROLE expense_integration_api
+      NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS;
+    RETURN;
   END IF;
-  -- Enforce the least-privilege shape even if an operator pre-created it.
-  EXECUTE 'ALTER ROLE expense_integration_api NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS';
+
+  -- An operator may have provisioned the role ahead of the migration.
+  -- Never ALTER it: the migration runner may own only the database and lack
+  -- SUPERUSER/BYPASSRLS, and silently accepting an over-privileged role
+  -- would weaken the boundary. Fail closed and leave the role untouched.
+  IF v_role.rolsuper
+     OR v_role.rolcreatedb
+     OR v_role.rolcreaterole
+     OR v_role.rolbypassrls
+     OR v_role.rolreplication
+     OR v_role.rolcanlogin THEN
+    RAISE EXCEPTION 'expense_integration_api exists with unsafe attributes'
+      USING DETAIL = pg_catalog.format(
+        'superuser=%s createdb=%s createrole=%s bypassrls=%s replication=%s login=%s',
+        v_role.rolsuper, v_role.rolcreatedb, v_role.rolcreaterole,
+        v_role.rolbypassrls, v_role.rolreplication, v_role.rolcanlogin
+      ),
+      HINT = 'As a superuser, make the role NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS (or drop it so this migration creates it), then re-run migration 010.';
+  END IF;
+
+  -- Restricted attributes are not enough. Every login granted this role
+  -- inherits its memberships and its own object privileges, so a pre-existing
+  -- role must be a bare container. A membership held by the role, another
+  -- role (for example authenticated) being a member of it, a direct
+  -- table/column/function grant, CREATE on a schema or database, ownership
+  -- of a relation/function/schema/database, or a default privilege would
+  -- give the login direct ledger or RPC access, or control over the objects,
+  -- that dispatch() is supposed to be the only path to. The migration runner
+  -- itself may hold the admin membership PostgreSQL creates with a
+  -- CREATEROLE-created role; it cannot use that to log in. Never revoke here:
+  -- report the offending objects and fail so an operator can fix them.
+  SELECT pg_catalog.string_agg(DISTINCT offender, ', ' ORDER BY offender)
+    INTO v_privileges
+  FROM (
+    SELECT 'role ' || granted.rolname AS offender
+    FROM pg_catalog.pg_auth_members m
+    JOIN pg_catalog.pg_roles granted ON granted.oid = m.roleid
+    WHERE m.member = v_role.oid
+
+    UNION
+
+    SELECT 'member ' || COALESCE(applicant.rolname, 'PUBLIC')
+    FROM pg_catalog.pg_auth_members m
+    LEFT JOIN pg_catalog.pg_roles applicant ON applicant.oid = m.member
+    WHERE m.roleid = v_role.oid
+      AND m.member IS DISTINCT FROM v_runner_oid
+
+    UNION
+
+    SELECT pg_catalog.pg_describe_object(
+             'pg_catalog.pg_class'::pg_catalog.regclass, c.oid, 0)
+    FROM pg_catalog.pg_class c
+    WHERE c.relowner = v_role.oid
+      AND c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S')
+
+    UNION
+
+    SELECT pg_catalog.pg_describe_object(
+             'pg_catalog.pg_class'::pg_catalog.regclass, c.oid, 0)
+    FROM pg_catalog.pg_class c
+    CROSS JOIN LATERAL pg_catalog.aclexplode(c.relacl) acl
+    WHERE c.relacl IS NOT NULL
+      AND acl.grantee = v_role.oid
+      AND c.relkind IN ('r', 'p', 'v', 'm', 'f', 'S')
+
+    UNION
+
+    SELECT pg_catalog.pg_describe_object(
+             'pg_catalog.pg_class'::pg_catalog.regclass, a.attrelid, a.attnum)
+    FROM pg_catalog.pg_attribute a
+    CROSS JOIN LATERAL pg_catalog.aclexplode(a.attacl) acl
+    WHERE a.attacl IS NOT NULL
+      AND acl.grantee = v_role.oid
+
+    UNION
+
+    SELECT pg_catalog.pg_describe_object(
+             'pg_catalog.pg_proc'::pg_catalog.regclass, p.oid, 0)
+    FROM pg_catalog.pg_proc p
+    WHERE p.proowner = v_role.oid
+
+    UNION
+
+    SELECT pg_catalog.pg_describe_object(
+             'pg_catalog.pg_proc'::pg_catalog.regclass, p.oid, 0)
+    FROM pg_catalog.pg_proc p
+    CROSS JOIN LATERAL pg_catalog.aclexplode(p.proacl) acl
+    WHERE p.proacl IS NOT NULL
+      AND acl.grantee = v_role.oid
+
+    UNION
+
+    SELECT pg_catalog.pg_describe_object(
+             'pg_catalog.pg_namespace'::pg_catalog.regclass, n.oid, 0)
+    FROM pg_catalog.pg_namespace n
+    WHERE n.nspowner = v_role.oid
+
+    UNION
+
+    SELECT 'schema ' || n.nspname || ' CREATE'
+    FROM pg_catalog.pg_namespace n
+    CROSS JOIN LATERAL pg_catalog.aclexplode(n.nspacl) acl
+    WHERE n.nspacl IS NOT NULL
+      AND acl.grantee = v_role.oid
+      AND acl.privilege_type = 'CREATE'
+
+    UNION
+
+    SELECT 'database ' || d.datname
+    FROM pg_catalog.pg_database d
+    WHERE d.datdba = v_role.oid
+
+    UNION
+
+    SELECT 'database ' || d.datname || ' CREATE'
+    FROM pg_catalog.pg_database d
+    CROSS JOIN LATERAL pg_catalog.aclexplode(d.datacl) acl
+    WHERE d.datacl IS NOT NULL
+      AND acl.grantee = v_role.oid
+      AND acl.privilege_type = 'CREATE'
+
+    UNION
+
+    SELECT pg_catalog.pg_describe_object(
+             'pg_catalog.pg_default_acl'::pg_catalog.regclass, d.oid, 0)
+    FROM pg_catalog.pg_default_acl d
+    CROSS JOIN LATERAL pg_catalog.aclexplode(d.defaclacl) acl
+    WHERE d.defaclacl IS NOT NULL
+      AND acl.grantee = v_role.oid
+  ) offenders;
+
+  IF v_privileges IS NOT NULL THEN
+    RAISE EXCEPTION 'expense_integration_api has pre-existing memberships or object privileges'
+      USING DETAIL = 'a login would inherit: ' || v_privileges,
+      HINT = 'Revoke these memberships/grants as a superuser (or drop the role so this migration creates it); the migration never alters them. Grant writer logins the role only after migration, and a login granted this role must reach only expense_integration.dispatch().';
+  END IF;
 END
 $$;
+
+-- Never reuse a pre-existing expense_integration schema. It may be owned by
+-- another role that can rename it and substitute a malicious dispatcher, and
+-- its grants would reach the credential and receipt tables created below.
+-- CREATE SCHEMA is deliberately not IF NOT EXISTS, so a schema that appears
+-- between the check and creation fails the migration instead of being used.
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1 FROM pg_catalog.pg_namespace
+    WHERE nspname = 'expense_integration'
+  ) THEN
+    RAISE EXCEPTION 'expense_integration schema already exists'
+      USING DETAIL = 'migration 010 refuses to reuse a schema it did not create',
+      HINT = 'Drop the pre-existing schema as a superuser so migration 010 creates it, then re-run.';
+  END IF;
+
+  CREATE SCHEMA expense_integration;
+END
+$$;
+
+REVOKE ALL ON SCHEMA expense_integration FROM PUBLIC;
 
 -- ============================================================
 -- 1. Operator-owned integration records

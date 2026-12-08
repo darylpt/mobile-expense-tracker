@@ -4,6 +4,8 @@
 import argparse
 import concurrent.futures
 import contextlib
+from datetime import datetime, timezone
+from decimal import Decimal
 import hashlib
 import json
 import os
@@ -44,9 +46,9 @@ class Ledger:
     def pg(self, command, *args, **kwargs):
         return subprocess.run([str(self.bin / command), *map(str, args)], check=True, env=self.env, **kwargs)
 
-    def psql_args(self):
+    def psql_args(self, user=PG_OWNER):
         return ['-X', '-qAt', '-v', 'ON_ERROR_STOP=1', '-h', str(self.socket),
-                '-p', PG_PORT, '-U', PG_OWNER, '-d', 'postgres']
+                '-p', PG_PORT, '-U', user, '-d', 'postgres']
 
     def sql(self, statement=None, *, file=None):
         options = self.psql_args()
@@ -103,8 +105,11 @@ class Ledger:
             time.sleep(0.05)
         raise RuntimeError(f'Isolated writer did not start:\n{log.read_text()}')
 
-    def request(self, route, *, principal=0, body=None, operation=None, method=None):
-        headers = {} if principal is None else {'Authorization': f'Bearer {self.tokens[principal]}'}
+    def request(self, route, *, principal=0, body=None, operation=None, method=None, token=None):
+        if token is not None:
+            headers = {'Authorization': f'Bearer {token}'}
+        else:
+            headers = {} if principal is None else {'Authorization': f'Bearer {self.tokens[principal]}'}
         if operation:
             headers['Idempotency-Key'] = str(operation)
         if body is not None:
@@ -117,6 +122,13 @@ class Ledger:
             response = error
         with response:
             return response.status, json.load(response)
+
+    def writer_sql(self, statement):
+        return subprocess.run(
+            [str(self.bin / 'psql'), *self.psql_args('expense_pilot_writer')],
+            input=statement, text=True, env=self.env, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
 
     def stop(self):
         if self.server and self.server.poll() is None:
@@ -231,6 +243,626 @@ def verify(ledger):
     print('Expense HTTP verification passed: principal scope, concurrent replay, persisted row, refusals, replacement race and replay, revocation.')
 
 
+def verify_summary(ledger):
+    ask = ledger.request
+    s_user = fixture_id(100)
+    f_user = fixture_id(200)
+    r_user = fixture_id(300)
+    d_user = fixture_id(700)
+    s_acct, s_savings = fixture_id(110), fixture_id(111)
+    f_acct, r_acct, d_acct = fixture_id(210), fixture_id(310), fixture_id(710)
+    (s_food, s_dining, s_zero, s_missing, s_extra, s_deleted,
+     s_salary, s_transfer, s_superseded) = (fixture_id(n) for n in range(120, 129))
+    f_cat, r_cat = fixture_id(220), fixture_id(320)
+    d_shared_a, d_shared_b = fixture_id(720), fixture_id(721)
+
+    s_token, f_token, r_token, d_token = (secrets.token_urlsafe(32) for _ in range(4))
+    ledger.tokens.extend([s_token, f_token, r_token, d_token])
+    s = len(ledger.tokens) - 4
+    f = s + 1
+    r = s + 2
+    d = s + 3
+
+    def digest(token):
+        return hashlib.sha256(token.encode()).hexdigest()
+
+    def q(value):
+        return "'" + value.replace("'", "''") + "'"
+
+    def sql_json(value):
+        return q(json.dumps(value)) + '::jsonb'
+
+    # Seed without a generation row first, so both current and superseded
+    # generations can be inserted. The API role never receives table access.
+    ledger.sql(f'''
+        insert into auth.users (id) values
+          ('{s_user}'), ('{f_user}'), ('{r_user}'), ('{d_user}');
+        insert into expense_integration.credentials (token_hash, user_id) values
+          ('{digest(s_token)}', '{s_user}'),
+          ('{digest(f_token)}', '{f_user}'),
+          ('{digest(r_token)}', '{r_user}'),
+          ('{digest(d_token)}', '{d_user}');
+        insert into public.accounts (id, user_id, name, starting_balance, dataset_generation) values
+          ('{s_acct}', '{s_user}', 'Cash', 1000, 3),
+          ('{s_savings}', '{s_user}', 'Savings', 0, 3),
+          ('{f_acct}', '{f_user}', 'Foreign Cash', 0, 4),
+          ('{r_acct}', '{r_user}', 'Race Cash', 0, 0),
+          ('{d_acct}', '{d_user}', 'Duplicate Cash', 0, 5);
+        insert into public.categories
+          (id, user_id, name, type, dataset_generation, deleted_at) values
+          ('{s_food}', '{s_user}', 'Food', 'expense', 3, NULL),
+          ('{s_dining}', '{s_user}', 'Dining', 'expense', 3, NULL),
+          ('{s_zero}', '{s_user}', 'ZeroOverride', 'expense', 3, NULL),
+          ('{s_missing}', '{s_user}', 'Missing', 'expense', 3, NULL),
+          ('{s_extra}', '{s_user}', 'Extra', 'expense', 3, NULL),
+          ('{s_deleted}', '{s_user}', 'Deleted category', 'expense', 3, now()),
+          ('{s_salary}', '{s_user}', 'Salary', 'income', 3, NULL),
+          ('{s_transfer}', '{s_user}', 'Transfer', 'transaction', 3, NULL),
+          ('{s_superseded}', '{s_user}', 'Superseded', 'expense', 2, NULL),
+          ('{f_cat}', '{f_user}', 'Foreign', 'expense', 4, NULL),
+          ('{r_cat}', '{r_user}', 'Race', 'expense', 0, NULL),
+          ('{d_shared_a}', '{d_user}', 'Shared', 'expense', 5, NULL),
+          ('{d_shared_b}', '{d_user}', 'Shared', 'expense', 5, NULL);
+        insert into public.transactions
+          (id, amount, date, type, category, from_account, to_account,
+           description, user_id, dataset_generation, deleted_at) values
+          ('{fixture_id(402)}', 50.00, '2026-12-31', 'expense', 'Dining',
+           '{s_acct}', '{s_savings}', 'Destination account expense', '{s_user}', 3, NULL),
+          ('{fixture_id(403)}', 1000.00, '2026-12-10', 'income', 'Salary',
+           NULL, NULL, 'Income excluded', '{s_user}', 3, NULL),
+          ('{fixture_id(404)}', 500.00, '2026-12-11', 'transaction', 'Transfer',
+           '{s_acct}', '{s_savings}', 'Transfer excluded', '{s_user}', 3, NULL),
+          ('{fixture_id(405)}', 999.99, '2026-12-15', 'expense', 'Deleted category',
+           '{s_acct}', NULL, 'Soft deleted', '{s_user}', 3, now()),
+          ('{fixture_id(406)}', 888.88, '2026-12-15', 'expense', 'Superseded',
+           '{s_acct}', NULL, 'Superseded generation', '{s_user}', 2, NULL),
+          ('{fixture_id(407)}', 40.00, '2026-12-20', 'expense', 'Legacy',
+           '{s_acct}', NULL, 'Historical category label', '{s_user}', 3, NULL),
+          ('{fixture_id(408)}', 77.77, '2026-11-30', 'expense', 'Food',
+           '{s_acct}', NULL, 'Previous month', '{s_user}', 3, NULL),
+          ('{fixture_id(409)}', 66.66, '2027-01-01', 'expense', 'Food',
+           '{s_acct}', NULL, 'Next month', '{s_user}', 3, NULL),
+          ('{fixture_id(410)}', 1.01, '2028-02-29', 'expense', 'Food',
+           '{s_acct}', NULL, 'Leap day', '{s_user}', 3, NULL),
+          ('{fixture_id(411)}', 2.02, '2028-03-01', 'expense', 'Food',
+           '{s_acct}', NULL, 'After leap month', '{s_user}', 3, NULL),
+          ('{fixture_id(412)}', 9999999999999.99, '2026-10-01', 'expense', 'Food',
+           '{s_acct}', NULL, 'Large total one', '{s_user}', 3, NULL),
+          ('{fixture_id(413)}', 0.01, '2026-10-31', 'expense', 'Food',
+           '{s_acct}', NULL, 'Large total two', '{s_user}', 3, NULL),
+          ('{fixture_id(414)}', 70368744177663.99, '2026-07-01', 'expense', 'Food',
+           '{s_acct}', NULL, 'High exact cents', '{s_user}', 3, NULL),
+          ('{fixture_id(415)}', 0.10, '2026-09-01', 'expense', 'Food',
+           '{s_acct}', NULL, 'Decimal one', '{s_user}', 3, NULL),
+          ('{fixture_id(416)}', 0.20, '2026-09-02', 'expense', 'Food',
+           '{s_acct}', NULL, 'Decimal two', '{s_user}', 3, NULL),
+          ('{fixture_id(417)}', 9999.99, '2026-12-01', 'expense', 'Foreign',
+           '{f_acct}', NULL, 'Foreign owner', '{f_user}', 4, NULL),
+          ('{fixture_id(418)}', 111.11, '2026-12-05', 'expense', 'Race',
+           '{r_acct}', NULL, 'Before replacement', '{r_user}', 0, NULL),
+          ('{fixture_id(430)}', 10.00, '2026-12-03', 'expense', 'Shared',
+           '{d_acct}', NULL, 'Duplicate category name', '{d_user}', 5, NULL),
+          ('{fixture_id(431)}', 5.00, '2026-12-04', 'expense', 'HistoricalOnly',
+           '{d_acct}', NULL, 'Historical-only target must be ignored', '{d_user}', 5, NULL);
+        insert into public.budget_targets
+          (id, user_id, category, month, amount, dataset_generation, deleted_at) values
+          ('{fixture_id(500)}', '{s_user}', 'Food', NULL, 1000.00, 3, NULL),
+          ('{fixture_id(509)}', '{s_user}', 'Food', '2026-12', 900.00, 3, NULL),
+          ('{fixture_id(501)}', '{s_user}', 'Food', '2026-12', 300.00, 3, NULL),
+          ('{fixture_id(519)}', '{s_user}', 'Dining', NULL, 700.00, 3, NULL),
+          ('{fixture_id(511)}', '{s_user}', 'Dining', NULL, 200.00, 3, NULL),
+          ('{fixture_id(520)}', '{s_user}', 'Legacy', NULL, 50.00, 3, NULL),
+          ('{fixture_id(530)}', '{s_user}', 'ZeroOverride', NULL, 500.00, 3, NULL),
+          ('{fixture_id(541)}', '{s_user}', 'Extra', NULL, 777.00, 3, now()),
+          ('{fixture_id(550)}', '{s_user}', 'Food', NULL, 777.00, 2, NULL),
+          ('{fixture_id(580)}', '{r_user}', 'Race', NULL, 200.00, 0, NULL),
+          ('{fixture_id(730)}', '{d_user}', 'Shared', NULL, 40.00, 5, NULL),
+          ('{fixture_id(731)}', '{d_user}', 'Shared', '2026-12', 10.00, 5, NULL),
+          ('{fixture_id(732)}', '{d_user}', 'Shared', '2026-12', 30.00, 5, NULL),
+          ('{fixture_id(733)}', '{d_user}', 'HistoricalOnly', NULL, 999.00, 5, NULL);
+        insert into public.dataset_generations (user_id, generation) values
+          ('{s_user}', 3), ('{f_user}', 4), ('{d_user}', 5);
+    ''')
+
+    # App-managed writes exercise the same generation-fenced path as the PWA.
+    ledger.sql(
+        f"select set_config('request.jwt.claim.sub', {q(s_user)}, false);\n"
+        "select public.apply_managed_write(3, 'transactions', 'create', "
+        f"'{fixture_id(401)}'::uuid, {sql_json({'id': fixture_id(401), 'amount': 100.25, 'date': '2026-12-01', 'type': 'expense', 'category': 'Dining', 'from_account': s_acct, 'to_account': None, 'description': 'App-managed expense'})});\n"
+        "select public.apply_managed_write(3, 'budget_targets', 'create', "
+        f"'{fixture_id(531)}'::uuid, {sql_json({'id': fixture_id(531), 'category': 'ZeroOverride', 'month': '2026-12', 'amount': 0})});"
+    )
+
+    # A real bot-created expense uses the existing POST workflow.
+    bot_status, bot_receipt = ask(
+        'expenses', principal=s, operation=uuid4(),
+        body={'amount': '250.50', 'currency': 'PHP', 'date': '2026-12-05',
+              'category_id': s_food, 'from_account_id': s_acct,
+              'expected_dataset_generation': 3})
+    assert bot_status == 201, bot_receipt
+
+    fields = {'principal_id', 'dataset_generation', 'as_of_utc', 'source',
+              'currency', 'month', 'expense_count', 'spent', 'planned',
+              'difference'}
+
+    def check(principal, user, month, generation, count, spent, planned):
+        status, body = ask(f'summary?month={month}', principal=principal)
+        assert status == 200, (month, status, body)
+        assert set(body) == fields, (month, body)
+        assert body['principal_id'] == user, body
+        assert body['dataset_generation'] == generation, body
+        assert body['source'] == 'server_dataset' and body['currency'] == 'PHP', body
+        assert body['month'] == month and body['expense_count'] == count, body
+        assert body['spent'] == spent, (month, body)
+        assert body['planned'] == planned, (month, body)
+        difference = (Decimal(planned) - Decimal(spent))
+        assert body['difference'] == f'{difference:.2f}', (month, body)
+        observed = datetime.strptime(body['as_of_utc'], '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=timezone.utc)
+        assert abs((datetime.now(timezone.utc) - observed).total_seconds()) < 120, body
+        return body
+
+    # Authentication precedence and strict query validation.
+    for kwargs in ({'principal': None}, {'token': 'A' * 43}):
+        status, body = ask('summary?month=2026-12', **kwargs)
+        assert status == 401 and body['error']['code'] == 'invalid_credential', body
+    status, body = ask('summary?month=2026-12&other=1', principal=None)
+    assert status == 401 and body['error']['code'] == 'invalid_credential', body
+    revoked = secrets.token_urlsafe(32)
+    ledger.sql(
+        "insert into expense_integration.credentials (token_hash, user_id, revoked_at) "
+        f"values ('{digest(revoked)}', '{s_user}', now());")
+    status, body = ask('summary?month=2026-12', token=revoked)
+    assert status == 401 and body['error']['code'] == 'invalid_credential', body
+    invalid_queries = [
+        'summary',
+        'summary?month=2026-12&month=2026-11',
+        'summary?month=2026-12&unknown=1',
+        'summary?month%5B%5D=2026-12',
+        'summary?month=',
+        'summary?month=2026-13',
+        'summary?month=2026-1',
+        'summary?month=2026-00',
+        'summary?month=0000-01',
+        'summary?month=2026-12-01',
+        'summary?month=2026-12%00',
+        'summary?month=%E2%9C%93',
+    ]
+    for route in invalid_queries:
+        status, body = ask(route, principal=s)
+        assert status == 400 and body['error']['code'] == 'validation_error', (route, body)
+
+    # Monthly override (LAST duplicate key), global fallback (LAST duplicate
+    # key), historical-only label with a target (spending included, planned 0),
+    # explicit zero, missing and deleted targets, bot + app workflows,
+    # income/transfer/deleted/superseded excluded.
+    check(s, s_user, '2026-12', 3, 4, '440.75', '1600.00')
+    check(s, s_user, '2026-11', 3, 1, '77.77', '2200.00')
+    check(s, s_user, '2027-01', 3, 1, '66.66', '2200.00')
+    check(s, s_user, '2026-10', 3, 2, '10000000000000.00', '2200.00')
+    check(s, s_user, '2026-09', 3, 2, '0.30', '2200.00')
+    check(s, s_user, '2026-07', 3, 1, '70368744177663.99', '2200.00')
+    # The private helper pins extra_float_digits=3. A caller session that sets
+    # 0 must not make the high-value cents disappear during validation.
+    guc_summary = json.loads(ledger.sql(
+        "set extra_float_digits = 0; "
+        f"select expense_integration.dispatch('{digest(s_token)}', 'summary', NULL, "
+        "'{\"month\":\"2026-07\"}'::jsonb, NULL, NULL);"))
+    assert guc_summary['body']['spent'] == '70368744177663.99', guc_summary
+    check(s, s_user, '2026-05', 3, 0, '0.00', '2200.00')
+    check(s, s_user, '2028-02', 3, 1, '1.01', '2200.00')
+    check(s, s_user, '2028-03', 3, 1, '2.02', '2200.00')
+
+    # Foreign owner data and credentials never affect another principal.
+    check(f, f_user, '2026-12', 4, 1, '9999.99', '0.00')
+    check(s, s_user, '2026-12', 3, 4, '440.75', '1600.00')
+
+    # Duplicate current category names: calculateExpenseBreakdown emits one
+    # row per category record, so the same effective target is counted twice.
+    # The LAST duplicate monthly target wins; the historical-only label's
+    # target is ignored while its spending remains counted.
+    check(d, d_user, '2026-12', 5, 2, '15.00', '60.00')
+    check(d, d_user, '2026-11', 5, 0, '0.00', '80.00')
+
+    # The writer login still reaches only dispatch; helpers and tables are private.
+    assert ledger.sql(
+        "select has_function_privilege('expense_pilot_writer', "
+        "'expense_integration.dispatch(text,text,uuid,jsonb,uuid,text)', 'EXECUTE');") == 't'
+    for helper in ('expense_integration.summary_snapshot(uuid,text)',
+                   'expense_integration.format_centavos(numeric)'):
+        assert ledger.sql(
+            f"select has_function_privilege('expense_pilot_writer', '{helper}', 'EXECUTE');") == 'f'
+        assert ledger.sql(
+            f"select has_function_privilege('expense_integration_api', '{helper}', 'EXECUTE');") == 'f'
+    for relation in ('public.transactions', 'public.budget_targets', 'public.categories'):
+        for privilege in ('SELECT', 'INSERT', 'UPDATE', 'DELETE'):
+            assert ledger.sql(
+                f"select has_table_privilege('expense_pilot_writer', '{relation}', '{privilege}');") == 'f'
+    for statement in (
+        'select count(*) from public.transactions;',
+        'select count(*) from public.budget_targets;',
+        f"select expense_integration.summary_snapshot('{s_user}'::uuid, '2026-12');",
+        'select expense_integration.format_centavos(1);',
+    ):
+        denied = ledger.writer_sql(statement)
+        assert denied.returncode != 0 and 'permission denied' in denied.stderr, denied.stderr
+
+    # Unsupported source money is a definitive domain error, never zero totals.
+    def invalid_expense(amount_sql):
+        tx = uuid4()
+        ledger.sql(
+            "insert into public.transactions "
+            "(id, amount, date, type, category, from_account, user_id, dataset_generation) "
+            f"values ('{tx}', {amount_sql}, '2026-08-01', 'expense', 'Food', "
+            f"'{s_acct}', '{s_user}', 3);")
+        status, body = ask('summary?month=2026-08', principal=s)
+        assert status == 422 and body['error']['code'] == 'domain_error', body
+        assert 'spent' not in json.dumps(body), body
+        ledger.sql(f"delete from public.transactions where id = '{tx}';")
+
+    invalid_expense('0.001')
+    invalid_expense('1.005')
+    invalid_expense("'Infinity'::double precision")
+    invalid_expense("'NaN'::double precision")
+    invalid_expense('70368744177664.01')
+    invalid_expense('9007199254740992.01')
+    check(s, s_user, '2026-08', 3, 0, '0.00', '2200.00')
+
+    bad_cat, bad_target = fixture_id(129), fixture_id(560)
+    ledger.sql(
+        "insert into public.categories (id, user_id, name, type, dataset_generation) "
+        f"values ('{bad_cat}', '{s_user}', 'BadBudget', 'expense', 3);")
+    for amount_sql in ('1.005', "'Infinity'::double precision"):
+        ledger.sql(
+            "insert into public.budget_targets "
+            "(id, user_id, category, month, amount, dataset_generation) "
+            f"values ('{bad_target}', '{s_user}', 'BadBudget', NULL, {amount_sql}, 3);")
+        status, body = ask('summary?month=2026-12', principal=s)
+        assert status == 422 and body['error']['code'] == 'domain_error', body
+        assert 'spent' not in json.dumps(body), body
+        ledger.sql(f"delete from public.budget_targets where id = '{bad_target}';")
+    ledger.sql(f"delete from public.categories where id = '{bad_cat}';")
+    check(s, s_user, '2026-12', 3, 4, '440.75', '1600.00')
+
+    # A replacement racing a read yields one coherent generation, never a mix.
+    check(r, r_user, '2026-12', 0, 1, '111.11', '200.00')
+    snapshot = uuid4()
+    new_acct, new_cat, new_tx, new_target = (fixture_id(n) for n in (330, 321, 450, 581))
+    new_accounts = [{'id': new_acct, 'name': 'Race Cash 1', 'starting_balance': 0, 'sort_order': 1}]
+    new_categories = [{'id': new_cat, 'name': 'Race New', 'type': 'expense', 'sort_order': 1}]
+    new_transactions = [{'id': new_tx, 'amount': 222.22, 'date': '2026-12-05',
+                         'type': 'expense', 'category': 'Race New',
+                         'from_account': new_acct, 'to_account': None,
+                         'description': 'After replacement'}]
+    new_targets = [{'id': new_target, 'category': 'Race New', 'month': None, 'amount': 300.00}]
+    replacement_sql = (
+        "begin;\n"
+        f"select set_config('request.jwt.claim.sub', {q(r_user)}, true);\n"
+        "select public.replace_user_dataset("
+        f"'{snapshot}'::uuid, 1, {sql_json(new_accounts)}, {sql_json(new_categories)}, "
+        f"{sql_json(new_transactions)}, '[]'::jsonb, '[]'::jsonb, {sql_json(new_targets)});\n"
+        "\\echo replacement_locked\n")
+    with ledger.pg_transaction() as replacement:
+        replacement.stdin.write(replacement_sql)
+        replacement.stdin.flush()
+        for line in replacement.stdout:
+            if line.strip() == 'replacement_locked':
+                break
+        else:
+            raise AssertionError('summary replacement transaction did not lock')
+        assert check(r, r_user, '2026-12', 0, 1, '111.11', '200.00')['spent'] == '111.11'
+        with concurrent.futures.ThreadPoolExecutor(max_workers=6) as workers:
+            def commit():
+                time.sleep(0.05)
+                replacement.stdin.write('commit;\n')
+                replacement.stdin.flush()
+            committing = workers.submit(commit)
+            futures = [workers.submit(ask, 'summary?month=2026-12', principal=r) for _ in range(12)]
+            results = [future.result() for future in futures]
+            committing.result()
+        replacement.stdin.close()
+        replacement.wait(timeout=5)
+    allowed = {(0, 1, '111.11', '200.00'), (1, 1, '222.22', '300.00')}
+    for status, body in results:
+        assert status == 200, (status, body)
+        observed = (body['dataset_generation'], body['expense_count'],
+                    body['spent'], body['planned'])
+        assert observed in allowed, (observed, body)
+    check(r, r_user, '2026-12', 1, 1, '222.22', '300.00')
+    print('Summary HTTP verification passed: snapshot scope/order, strict queries, 401/roles, precision and replacement race.')
+
+
+def verify_transactions(ledger):
+    ask = ledger.request
+    u1, u2, u_race = fixture_id(1000), fixture_id(1100), fixture_id(1200)
+    a1_cash, a1_bank, a1_del, a1_sup = (fixture_id(n) for n in (1010, 1011, 1012, 1013))
+    a2_wallet = fixture_id(1110)
+    ar_old, cr_old = fixture_id(1210), fixture_id(1220)
+    t_ids = {k: fixture_id(1300 + k) for k in range(1, 15)}
+    t_high = fixture_id(1320)
+    t_long = fixture_id(1321)
+    t_foreign_1, t_foreign_2 = fixture_id(1401), fixture_id(1402)
+    t_race_old = fixture_id(1501)
+
+    tok1, tok2, tok_rev, tok_race = (secrets.token_urlsafe(32) for _ in range(4))
+    ledger.tokens.extend([tok1, tok2, tok_rev, tok_race])
+    p1 = len(ledger.tokens) - 4
+    p2 = p1 + 1
+    p_rev = p1 + 2
+    p_race = p1 + 3
+
+    def digest(token):
+        return hashlib.sha256(token.encode()).hexdigest()
+
+    def q(value):
+        return "'" + value.replace("'", "''") + "'"
+
+    def sql_json(value):
+        return q(json.dumps(value)) + '::jsonb'
+
+    long_desc = 'z' * 600
+    ledger.sql(f'''
+        insert into auth.users (id) values ('{u1}'), ('{u2}'), ('{u_race}');
+        insert into expense_integration.credentials (token_hash, user_id, revoked_at) values
+          ('{digest(tok1)}', '{u1}', NULL),
+          ('{digest(tok2)}', '{u2}', NULL),
+          ('{digest(tok_rev)}', '{u1}', now()),
+          ('{digest(tok_race)}', '{u_race}', NULL);
+        insert into public.accounts
+          (id, user_id, name, sort_order, starting_balance, dataset_generation, deleted_at) values
+          ('{a1_cash}', '{u1}', 'Cash', 1, 1000, 7, NULL),
+          ('{a1_bank}', '{u1}', 'Bank', 2, 0, 7, NULL),
+          ('{a1_del}', '{u1}', 'Deleted account', NULL, 0, 7, now()),
+          ('{a1_sup}', '{u1}', 'Superseded account', NULL, 0, 6, NULL),
+          ('{a2_wallet}', '{u2}', 'Foreign Wallet', 1, 0, 7, NULL),
+          ('{ar_old}', '{u_race}', 'Race Old Cash', 1, 0, 0, NULL);
+        insert into public.categories
+          (id, user_id, name, type, sort_order, dataset_generation) values
+          ('{cr_old}', '{u_race}', 'Race Old', 'expense', 1, 0);
+        insert into public.transactions
+          (id, amount, date, type, category, from_account, to_account,
+           description, user_id, dataset_generation, deleted_at) values
+          ('{t_high}', 70368744177663.99, '2026-12-08', 'expense', 'High',
+           '{a1_cash}', NULL, 'High exact cents', '{u1}', 7, NULL),
+          ('{t_ids[3]}', 30.00, '2026-12-05', 'transaction', 'Transfer',
+           '{a1_cash}', '{a1_bank}', 'Third same date', '{u1}', 7, NULL),
+          ('{t_ids[2]}', 20.00, '2026-12-05', 'income', 'Salary',
+           NULL, NULL, 'Second same date', '{u1}', 7, NULL),
+          ('{t_ids[1]}', 10.00, '2026-12-05', 'expense', 'Food',
+           '{a1_cash}', NULL, 'First same date', '{u1}', 7, NULL),
+          ('{t_ids[4]}', 40.00, '2026-12-04', 'expense', 'Food',
+           '{a1_cash}', NULL, 'Fourth', '{u1}', 7, NULL),
+          ('{t_ids[5]}', 50.00, '2026-12-03', 'expense', 'Legacy Food',
+           '{a1_sup}', NULL, 'Superseded account ref', '{u1}', 7, NULL),
+          ('{t_ids[6]}', 0.10, '2026-12-02', 'expense', 'Food',
+           '{a1_del}', NULL, 'Deleted account ref', '{u1}', 7, NULL),
+          ('{t_ids[7]}', 60.00, '2026-12-01', 'income', 'Salary',
+           NULL, NULL, 'Last December', '{u1}', 7, NULL),
+          ('{t_ids[8]}', 70.00, '2026-11-30', 'expense', 'Food',
+           '{a1_cash}', NULL, 'Previous month', '{u1}', 7, NULL),
+          ('{t_ids[9]}', 80.00, '2027-01-01', 'expense', 'Food',
+           '{a1_cash}', NULL, 'Next month', '{u1}', 7, NULL),
+          ('{t_ids[10]}', 90.00, '2026-12-06', 'expense', 'Deleted',
+           '{a1_cash}', NULL, 'Soft deleted', '{u1}', 7, now()),
+          ('{t_ids[11]}', 100.00, '2026-12-07', 'expense', 'Superseded',
+           '{a1_cash}', NULL, 'Superseded gen', '{u1}', 6, NULL),
+          ('{t_long}', 12.34, '2026-04-01', 'expense', 'Long',
+           '{a1_cash}', NULL, '{long_desc}', '{u1}', 7, NULL),
+          ('{t_foreign_1}', 999.00, '2026-12-05', 'expense', 'Foreign',
+           '{a2_wallet}', NULL, 'Foreign SECRET one', '{u2}', 7, NULL),
+          ('{t_foreign_2}', 888.00, '2026-12-04', 'expense', 'Foreign',
+           '{a2_wallet}', NULL, 'Foreign SECRET two', '{u2}', 7, NULL),
+          ('{t_race_old}', 111.11, '2026-12-05', 'expense', 'Race Old',
+           '{ar_old}', NULL, 'Before replacement', '{u_race}', 0, NULL);
+        insert into public.dataset_generations (user_id, generation) values
+          ('{u1}', 7), ('{u2}', 7);
+    ''')
+
+    tx_before = ledger.sql('select count(*) from public.transactions;')
+    rec_before = ledger.sql('select count(*) from expense_integration.receipts;')
+
+    # Auth precedes query validation (including malformed queries).
+    for route in ('transactions?month=2026-12', 'transactions?bad=1',
+                  'transactions?cursor=bad&month=2026-12'):
+        for kwargs in ({'principal': None}, {'token': 'A' * 43}, {'principal': p_rev}):
+            status, body = ask(route, **kwargs)
+            assert status == 401 and body['error']['code'] == 'invalid_credential', (route, kwargs, body)
+
+    # Strict query parameter checks for authenticated caller.
+    bad_queries = [
+        'transactions',
+        'transactions?type=expense',
+        'transactions?month=2026-12&month=2026-11',
+        'transactions?month=2026-12&type=expense&type=income',
+        'transactions?month=2026-12&limit=5&limit=5',
+        'transactions?month=2026-12&unknown=1',
+        'transactions?month=2026-13',
+        'transactions?month=0000-01',
+        'transactions?month=2026-1',
+        'transactions?month=2026-00',
+        'transactions?month=2026-12-01',
+        'transactions?month=2026-12%00',
+        'transactions?month=2026-12&type=transfer',
+        'transactions?month=2026-12&type=other',
+        'transactions?month=2026-12&limit=0',
+        'transactions?month=2026-12&limit=21',
+        'transactions?month=2026-12&limit=05',
+        'transactions?month=2026-12&limit=+5',
+        'transactions?month=2026-12&limit=1.5',
+        'transactions?month=2026-12&limit=abc',
+        'transactions?month=2026-12&limit=',
+        'transactions?cursor=',
+        'transactions?cursor=abc',
+        'transactions?cursor=zzzz',
+        f'transactions?cursor={"0" * 1026}',
+        'transactions?cursor=00',
+        'transactions?cursor=7b7d&month=2026-12',
+        'transactions?cursor=7b7d&type=all',
+        'transactions?cursor=7b7d&limit=5',
+        'transactions?cursor=7b7d&cursor=7b7d',
+    ]
+    for route in bad_queries:
+        status, body = ask(route, principal=p1)
+        assert status == 400 and body['error']['code'] == 'validation_error', (route, body)
+
+    # First page defaults: limit=5, type='all', date DESC, id DESC ordering.
+    status, page1 = ask('transactions?month=2026-12', principal=p1)
+    assert status == 200, page1
+    assert set(page1) == {
+        'principal_id', 'dataset_generation', 'as_of_utc', 'source',
+        'currency', 'month', 'type', 'items', 'next_cursor',
+    }, page1
+    assert page1['principal_id'] == u1 and page1['dataset_generation'] == 7, page1
+    assert page1['source'] == 'server_dataset' and page1['currency'] == 'PHP', page1
+    assert page1['month'] == '2026-12' and page1['type'] == 'all', page1
+    observed_as_of = datetime.strptime(page1['as_of_utc'], '%Y-%m-%dT%H:%M:%SZ').replace(tzinfo=timezone.utc)
+    assert abs((datetime.now(timezone.utc) - observed_as_of).total_seconds()) < 120, page1
+    assert [item['id'] for item in page1['items']] == [
+        t_high, t_ids[3], t_ids[2], t_ids[1], t_ids[4],
+    ], page1['items']
+    assert page1['items'][0]['amount'] == '70368744177663.99'
+    assert page1['items'][0]['from_account'] == {'id': a1_cash, 'name': 'Cash'}
+    assert page1['items'][0]['to_account'] is None
+    assert page1['items'][1]['type'] == 'transaction'
+    assert page1['items'][1]['from_account'] == {'id': a1_cash, 'name': 'Cash'}
+    assert page1['items'][1]['to_account'] == {'id': a1_bank, 'name': 'Bank'}
+    assert page1['items'][2]['from_account'] is None and page1['items'][2]['to_account'] is None
+    assert isinstance(page1['next_cursor'], str) and page1['next_cursor'], page1
+
+    # Continuation carries month, type and limit; missing/deleted accounts keep ID with null name.
+    status, page2 = ask(f"transactions?cursor={page1['next_cursor']}", principal=p1)
+    assert status == 200, page2
+    assert page2['month'] == '2026-12' and page2['type'] == 'all', page2
+    assert page2['next_cursor'] is None, page2
+    assert [item['id'] for item in page2['items']] == [t_ids[5], t_ids[6], t_ids[7]], page2
+    assert page2['items'][0]['from_account'] == {'id': a1_sup, 'name': None}
+    assert page2['items'][1]['from_account'] == {'id': a1_del, 'name': None}
+    assert page2['items'][1]['amount'] == '0.10'
+
+    # Multi-page walk with limit=2 across all 8 rows, plus limit=20 type filters.
+    walked, cur = [], None
+    for idx in range(4):
+        route = 'transactions?month=2026-12&type=all&limit=2' if idx == 0 else f'transactions?cursor={cur}'
+        st, pg = ask(route, principal=p1)
+        assert st == 200 and len(pg['items']) == 2, (idx, st, pg)
+        walked.extend(item['id'] for item in pg['items'])
+        cur = pg['next_cursor']
+    assert cur is None and walked == [
+        t_high, t_ids[3], t_ids[2], t_ids[1], t_ids[4], t_ids[5], t_ids[6], t_ids[7],
+    ], walked
+
+    for tx_type, expected_ids in (
+        ('expense', [t_high, t_ids[1], t_ids[4], t_ids[5], t_ids[6]]),
+        ('income', [t_ids[2], t_ids[7]]),
+        ('transaction', [t_ids[3]]),
+    ):
+        st, pg = ask(f'transactions?month=2026-12&type={tx_type}&limit=20', principal=p1)
+        assert st == 200 and pg['type'] == tx_type, (tx_type, st, pg)
+        assert [i['id'] for i in pg['items']] == expected_ids, (tx_type, pg)
+        assert pg['next_cursor'] is None
+
+    # Limit=1 carried across income continuation.
+    st, inc1 = ask('transactions?month=2026-12&type=income&limit=1', principal=p1)
+    assert st == 200 and [i['id'] for i in inc1['items']] == [t_ids[2]] and inc1['next_cursor']
+    st, inc2 = ask(f"transactions?cursor={inc1['next_cursor']}", principal=p1)
+    assert st == 200 and inc2['type'] == 'income' and [i['id'] for i in inc2['items']] == [t_ids[7]]
+    assert inc2['next_cursor'] is None
+
+    # Bounded 500-char description and empty month.
+    st, long_pg = ask('transactions?month=2026-04', principal=p1)
+    assert st == 200 and len(long_pg['items']) == 1 and len(long_pg['items'][0]['description']) == 500
+    st, empty_pg = ask('transactions?month=2026-05', principal=p1)
+    assert st == 200 and empty_pg['items'] == [] and empty_pg['next_cursor'] is None
+
+    # Cross-principal cursor isolation and tampered cursor refusal.
+    st, p2_pg = ask('transactions?month=2026-12&limit=1', principal=p2)
+    assert st == 200 and p2_pg['next_cursor']
+    st, foreign_resp = ask(f"transactions?cursor={p2_pg['next_cursor']}", principal=p1)
+    assert st == 400 and foreign_resp['error']['code'] == 'validation_error', foreign_resp
+    assert 'Foreign SECRET' not in json.dumps(foreign_resp)
+    tampered_payload = json.loads(bytes.fromhex(page1['next_cursor']).decode())
+    tampered_payload['l'] = 6
+    tampered_hex = json.dumps(tampered_payload, separators=(',', ':')).encode().hex()
+    st, tampered_resp = ask(f'transactions?cursor={tampered_hex}', principal=p1)
+    assert st == 400 and tampered_resp['error']['code'] == 'validation_error', tampered_resp
+
+    # Unsupported source precision returns 422 domain_error without items.
+    for amount_sql in ('0.001', '1.005', "'Infinity'::double precision", "'NaN'::double precision", '70368744177664.01'):
+        bad_id = uuid4()
+        ledger.sql(
+            'insert into public.transactions '
+            '(id, amount, date, type, category, from_account, user_id, dataset_generation) '
+            f"values ('{bad_id}', {amount_sql}, '2026-08-01', 'expense', 'Food', '{a1_cash}', '{u1}', 7);")
+        st, bad_body = ask('transactions?month=2026-08', principal=p1)
+        assert st == 422 and bad_body['error']['code'] == 'domain_error', (amount_sql, bad_body)
+        assert 'items' not in bad_body
+        ledger.sql(f"delete from public.transactions where id='{bad_id}';")
+
+    # No read mutated transactions or receipts; writer role keeps narrowest scope.
+    assert ledger.sql('select count(*) from public.transactions;') == tx_before
+    assert ledger.sql('select count(*) from expense_integration.receipts;') == rec_before
+    assert ledger.sql(
+        "select count(*) from pg_catalog.pg_proc p join pg_catalog.pg_namespace n "
+        "on n.oid = p.pronamespace where n.nspname = 'expense_integration';") == '5'
+    assert ledger.sql("select has_table_privilege('expense_pilot_writer', 'public.transactions', 'SELECT');") == 'f'
+
+    # Dataset replacement invalidates old cursor (409 dataset_changed) and races cleanly.
+    st, r_p1 = ask('transactions?month=2026-12&limit=1', principal=p_race)
+    assert st == 200 and [i['id'] for i in r_p1['items']] == [t_race_old] and r_p1['next_cursor'] is None
+    # Insert a second row at gen 0 so a cursor exists before replacement.
+    t_race_old_2 = fixture_id(1502)
+    ledger.sql(
+        'insert into public.transactions '
+        '(id, amount, date, type, category, from_account, description, user_id, dataset_generation) '
+        f"values ('{t_race_old_2}', 22.22, '2026-12-04', 'expense', 'Race Old', '{ar_old}', 'Second old', '{u_race}', 0);")
+    st, r_page1 = ask('transactions?month=2026-12&limit=1', principal=p_race)
+    assert st == 200 and r_page1['next_cursor'] is not None
+    r_cursor = r_page1['next_cursor']
+
+    snapshot = uuid4()
+    ar_new, cr_new, tr_new = fixture_id(1510), fixture_id(1520), fixture_id(1530)
+    new_accounts = [{'id': ar_new, 'name': 'Race New Cash', 'starting_balance': 0, 'sort_order': 1}]
+    new_categories = [{'id': cr_new, 'name': 'Race New', 'type': 'expense', 'sort_order': 1}]
+    new_transactions = [{'id': tr_new, 'amount': 333.33, 'date': '2026-12-05',
+                         'type': 'expense', 'category': 'Race New',
+                         'from_account': ar_new, 'to_account': None,
+                         'description': 'After replacement'}]
+    replacement_sql = (
+        'begin;\n'
+        f"select set_config('request.jwt.claim.sub', {q(u_race)}, true);\n"
+        'select public.replace_user_dataset('
+        f"'{snapshot}'::uuid, 1, {sql_json(new_accounts)}, {sql_json(new_categories)}, "
+        f"{sql_json(new_transactions)}, '[]'::jsonb, '[]'::jsonb, '[]'::jsonb);\n"
+        '\\echo replacement_locked\n')
+    with ledger.pg_transaction() as replacement:
+        replacement.stdin.write(replacement_sql)
+        replacement.stdin.flush()
+        for line in replacement.stdout:
+            if line.strip() == 'replacement_locked':
+                break
+        else:
+            raise AssertionError('transactions replacement transaction did not lock')
+        with concurrent.futures.ThreadPoolExecutor(max_workers=6) as workers:
+            def commit():
+                time.sleep(0.05)
+                replacement.stdin.write('commit;\n')
+                replacement.stdin.flush()
+            committing = workers.submit(commit)
+            futures = [workers.submit(ask, 'transactions?month=2026-12&limit=5', principal=p_race) for _ in range(12)]
+            race_results = [future.result() for future in futures]
+            committing.result()
+        replacement.stdin.close()
+        replacement.wait(timeout=5)
+    for st, body in race_results:
+        assert st == 200, (st, body)
+        if body['dataset_generation'] == 0:
+            assert [i['id'] for i in body['items']] == [t_race_old, t_race_old_2], body
+        else:
+            assert body['dataset_generation'] == 1 and [i['id'] for i in body['items']] == [tr_new], body
+    st, stale = ask(f'transactions?cursor={r_cursor}', principal=p_race)
+    assert st == 409 and stale['error']['code'] == 'dataset_changed', stale
+    print('Transactions HTTP verification passed: pagination, filters, bounds, isolation, precision and replacement race.')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--port', type=int, default=43188)
@@ -243,9 +875,12 @@ def main():
             ledger.start_http(args.port)
             if not args.serve:
                 verify(ledger)
-                sql_evidence = ledger.sql(file=ROOT / 'supabase/tests/010_expense_integration_test.sql')
-                if sql_evidence:
-                    print(sql_evidence)
+                verify_summary(ledger)
+                verify_transactions(ledger)
+                for sql_file in ('010_expense_integration_test.sql', '015_integration_ledger_test.sql'):
+                    sql_evidence = ledger.sql(file=ROOT / 'supabase/tests' / sql_file)
+                    if sql_evidence:
+                        print(sql_evidence)
                 return
             env = Path(directory) / 'expense.env'
             values = {'PILOT_EXPENSES_BASE_URL': ledger.base,

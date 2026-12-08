@@ -25,7 +25,14 @@ A **local-first personal finance PWA** that replaces a Google Sheets budget trac
 | E2E Tests | Playwright 1.61 (6 dev projects: 3 cross-browser desktop runs plus Chromium mobile/tablet/desktop; separate production-static-export Chromium config) |
 | Linting | ESLint 9 + eslint-config-next |
 
-**No Next.js server-side code.** The static PWA ships no API routes, server components, or server actions. Authenticated browser writes to the six managed tables go through `apply_managed_write` or `replace_user_dataset`, not direct browser table writes. The separately launched [Expense Integration pilot](expense-integration.md) uses its own restricted database role and transaction; it preserves the same generation fence without changing the PWA's Next.js runtime.
+**No Next.js server-side code.** The static PWA ships no API routes, server components, or server actions. Authenticated browser writes to the six managed tables go through `apply_managed_write` or `replace_user_dataset`, not direct browser table writes. The separately launched [Expense Integration pilot](expense-integration.md) uses its own restricted database role and transaction; it preserves the same generation fence without changing the PWA's Next.js runtime. Migration 010 creates that role restricted when absent and fails closed on an unsafe pre-existing role, including memberships in either direction, direct grants, schema/database `CREATE`, ownership and default privileges, and refuses to reuse a pre-existing `expense_integration` schema. Migration 007 revokes `PUBLIC`'s default `EXECUTE` on the managed-write RPCs so only `authenticated` can reach them; migration 011 repeats that revoke forward-only for databases where 007/009 were already applied. Migration 012 forward-binds `apply_revision_write` creates to `auth.uid()` and repairs replay receipt identity.
+
+Migration 014 adds a read-only `/summary?month=YYYY-MM` action to the same dispatcher: one MVCC snapshot for generation, current expense categories, month expenses and effective budget targets; authenticated current-generation and soft-delete filtering; last-key duplicate target resolution matching the actual `MonthlySummaryCard` map load; a current-expense-category-only plan with historical labels counted as spending only; duplicate current category names counted per category row; exact PHP decimal strings; and `422 domain_error` for non-finite, sub-cent or high-magnitude source money rather than zero or a rounded total.
+
+Migration 015 adds a read-only `/transactions` action to the same dispatcher for bounded ledger history (`date DESC, id DESC`, default `limit=5` up to `20`, `type` in `expense|income|transaction|all`): one MVCC snapshot for generation, rows and account names (`name: null` when missing, deleted or superseded), principal- and filter-scoped opaque hex cursors, `409 dataset_changed` on stale cursors without silently switching datasets, 500-character bounded descriptions and the same exact PHP centavo validation.
+
+The prepared WSL local-only staging profile in [expense-integration.md](expense-integration.md#wsl-local-only-staging-profile) keeps the writer on the developer host's loopback listener and permits only an outbound verified-TLS session to the separate synthetic Supabase staging database. It pins the project CA fingerprint, verifies the project reference and DNS answer, refuses query-string connection overrides, builds the pool only from the parsed values, and runs a full writer-boundary check before listening. A scoped local restore drill is shipped for data-only validation into a new socket-only disposable cluster; hosted/off-machine recovery remains an explicit blocker. It has not contacted the hosted project; pooler/Auth, PWA sync, recovery/restore and the separate hosted HTTPS writer remain unproven.
+
 
 ---
 
@@ -156,6 +163,14 @@ $$;
 5. `005_balance_snapshots.sql` — balance snapshots table
 6. `006_dividend_expansion.sql` — expanded dividend columns and legacy backfill
 7. `007_dataset_generation.sql` — dataset generation, read-only generation RLS, managed-write RPC, write fence, replacement RPC
+8. `008_record_revisions.sql` — per-row revisions and LWW baseline
+9. `009_revision_write_rpc.sql` — transactional revision write RPC
+10. `010_expense_integration.sql` — private expense integration schema, credentials, receipts and dispatcher
+11. `011_revoke_public_managed_writes.sql` — forward-only revocation of PUBLIC execution on the managed-write RPCs
+12. `012_bind_revision_write_owner.sql` — forward-only owner binding for apply_revision_write creates and replay receipt identity; fails closed if 008/009 are absent
+13. `013_revision_receipt_fingerprint.sql` — content fingerprint for revision receipts; exact replay only, legacy/changed requests become manual reconciliation
+14. `014_integration_summary.sql` — scoped summary read action with one-statement snapshot, exact centavo handling and private helpers
+15. `015_integration_ledger.sql` — scoped ledger history read action with keyset pagination, principal-bound cursors, generation checks and exact centavo validation
 ---
 
 ## 5. Sync Architecture (Outbox Pattern)
@@ -295,7 +310,11 @@ Date,Amount,Description,Type,Category,From Account,To Account
 
 | File | Focus |
 |---|---|
-| `src/lib/aggregations.test.ts` | Account balance computation, income/expense breakdowns |
+| `server/staging/database.test.ts` | Staging query-override, CA-pin, project-reference, IPv6/alias and DNS resolution checks |
+| `server/staging/database.integration.test.ts` | Live writer-boundary checks on disposable verified-TLS PostgreSQL, including superuser and column-granted refusal |
+| `server/staging/drill.integration.test.ts` | Local TLS source snapshot dump, data-only restore into a new socket-only local cluster, count comparison, write-capable-source refusal and artifact permissions |
+| `server/staging/non-superuser.integration.test.ts` | Non-superuser CREATEROLE migration creator membership and real writer startup |
+| `src/lib/aggregations.test.ts` | Account balance computation, income/expense breakdowns, and duplicate current category-name planned totals |
 | `src/lib/idb.test.ts` | IDB CRUD operations, sync queue, migrations |
 | `src/lib/idb-import.test.ts` | Atomic replacement, marker snapshot, obsolete local-marker removal, re-import convergence, failure rollback, explicit relinking |
 | `src/lib/idb-first-open-generation.test.ts` | First-open hydration barrier: a queue entry started during initialization carries the persisted generation |

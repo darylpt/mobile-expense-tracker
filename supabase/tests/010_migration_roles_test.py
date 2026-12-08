@@ -1,0 +1,1261 @@
+#!/usr/bin/env python3
+"""Apply the ledger migrations as a non-superuser database owner.
+
+Migration 010 provisions ``expense_integration_api``. PostgreSQL forbids any
+non-superuser (even the role's creator) from changing SUPERUSER/BYPASSRLS via
+ALTER ROLE, so the migration must configure the attributes at CREATE ROLE
+time and never ALTER a pre-existing role. A pre-existing role must also be a
+bare container: any membership in either direction, schema/database CREATE
+grant, direct table/column/function privilege, object ownership or default
+privilege is refused without being revoked, because every login granted the
+role would inherit it. A pre-existing expense_integration schema is refused;
+migration 010 creates its own instead of reusing one.
+
+Each scenario starts a disposable PostgreSQL cluster under a temporary
+directory, bootstraps the Supabase-compatible auth surface as the cluster
+superuser, then applies ``supabase/migrations/*.sql`` as a role that owns the
+database but is not a superuser. Nothing touches a hosted database.
+
+The successful paths also prove the writer login cannot spoof
+``request.jwt.claim.sub`` into the PWA SECURITY DEFINER write RPCs
+(``apply_managed_write``, ``replace_user_dataset``, ``apply_revision_write``),
+while ``authenticated`` keeps those grants.
+
+Scenarios:
+  created             CREATEROLE runner, role absent: 010 creates the role
+                      restricted and grants only the dispatcher.
+  safe_preexisting    superuser provisioned the role restricted first, with an
+                      unrelated schema grant; the runner has no CREATEROLE:
+                      migrations succeed, the role is not altered, and the
+                      unrelated grant survives.
+  safe_precreated_by_runner
+                      the migration role created the restricted role itself:
+                      PostgreSQL's automatic admin membership is tolerated.
+  forward_011         simulate a database where the original 007/009 left
+                      PUBLIC EXECUTE, then apply forward-only 011: the writer
+                      spoof is denied, authenticated keeps the grants and the
+                      dispatcher still works.
+  forward_011_no_009  009 deferred: 011 still revokes the 007 functions, then
+                      the deferred 009 can be applied later with its grants.
+  forward_012_missing_deps
+                      012 applied without 008/009: fails closed with the missing
+                      objects and exposes no function, then applies in order.
+  forward_012         simulate the vulnerable 009 create branch, prove a
+                      cross-user insert, then apply 012: rows bind to
+                      auth.uid(), legitimate create/update/delete/replay work
+                      and the victim ledger stays empty.
+  revision_fingerprint
+                      full migration flow: new receipts store a content
+                      fingerprint, exact replay works, changed payload or
+                      expected revision is manual reconciliation, legacy
+                      receipts are manual/no-write, and users are isolated.
+  unsafe_preexisting  the role carries each unsafe attribute in turn:
+                      migration 010 fails closed, leaves the role untouched and
+                      commits no dispatcher objects.
+  unsafe_membership   restricted flags, but membership in authenticated: the
+                      writer login would inherit the ledger write RPCs; 010
+                      fails closed and leaves the membership in place.
+  unsafe_reverse_membership
+                      restricted flags, but authenticated is a member of the
+                      API role: 010 fails closed and leaves the membership.
+  unsafe_table_grant  restricted flags, direct SELECT on public.transactions:
+                      010 fails closed and leaves the grant in place.
+  unsafe_column_grant restricted flags, direct SELECT on transactions.amount:
+                      010 fails closed and leaves the column grant in place.
+  unsafe_function     restricted flags, direct EXECUTE on
+                      replace_user_dataset: 010 fails closed and leaves it.
+  unsafe_ownership    restricted flags, but owning public.transactions: 010
+                      fails closed and changes no ownership.
+  unsafe_schema_ownership
+                      restricted flags, but owning the public schema: 010
+                      fails closed and changes no ownership.
+  unsafe_database_ownership
+                      restricted flags, but owning the database (and therefore
+                      the public schema): 010 fails closed.
+  unsafe_schema_create
+                      restricted flags, but CREATE on a schema: 010 fails
+                      closed and leaves the grant in place.
+  unsafe_database_create
+                      restricted flags, but CREATE on the database: 010 fails
+                      closed and leaves the grant in place.
+  unsafe_default_acl  restricted flags, but a default privilege grants it
+                      future tables: 010 fails closed and leaves it in place.
+  unsafe_schema_preexisting
+                      an empty expense_integration schema owned by the runner:
+                      010 refuses to reuse any pre-existing schema.
+  unsafe_schema_owner pre-existing expense_integration schema owned by another
+                      role: 010 fails closed and leaves it untouched.
+  unsafe_schema_acl   pre-existing schema with an unrelated grant: 010 refuses
+                      it and leaves the grant untouched.
+  absent_unprivileged no role and no CREATEROLE: 010 fails without partial
+                      objects; provisioning that role is the operator's job.
+
+Run:
+  python3 supabase/tests/010_migration_roles_test.py
+"""
+
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[2]
+PG_BIN = Path(subprocess.check_output(['pg_config', '--bindir'], text=True).strip())
+PORT = '55439'
+ROLE = 'expense_integration_api'
+DISPATCH = 'expense_integration.dispatch(text,text,uuid,jsonb,uuid,text)'
+HELPER = 'expense_integration.error_response(integer,text,text,jsonb)'
+SUMMARY_HELPER = 'expense_integration.summary_snapshot(uuid,text)'
+FORMAT_HELPER = 'expense_integration.format_centavos(numeric)'
+WRITE_RPCS = [
+    'public.apply_managed_write(bigint,text,text,uuid,jsonb)',
+    'public.replace_user_dataset(uuid,bigint,jsonb,jsonb,jsonb,jsonb,jsonb,jsonb)',
+    'public.apply_revision_write(text,text,text,bigint,jsonb,text)',
+]
+PWA_DENIED_ROLES = ('anon', 'authenticated', 'service_role')
+UNSAFE_ATTRIBUTES = ['LOGIN', 'SUPERUSER', 'CREATEDB', 'CREATEROLE', 'BYPASSRLS', 'REPLICATION']
+RESTRICTED = 'NOLOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS NOREPLICATION'
+
+
+class Cluster:
+    def __init__(self, directory):
+        self.directory = Path(directory)
+        self.data = self.directory / 'db'
+        self.socket = self.directory / 'socket'
+        self.socket.mkdir(mode=0o700)
+        self.env = {name: value for name, value in os.environ.items()
+                    if not name.startswith('PG')}
+
+    def pg(self, command, *args):
+        return subprocess.run(
+            [str(PG_BIN / command), *map(str, args)],
+            check=True, env=self.env, stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE, text=True,
+        )
+
+    def start(self):
+        self.pg('initdb', '-D', self.data, '-U', 'bootstrap', '-A', 'trust',
+                '--locale=C', '-E', 'UTF8')
+        self.pg('pg_ctl', '-D', self.data, '-l', self.directory / 'postgres.log',
+                '-w', '-o',
+                f"-p {PORT} -c listen_addresses='' -c unix_socket_directories={self.socket}",
+                'start')
+        resolved = self.scalar('bootstrap', 'postgres',
+                               "select current_setting('data_directory')")
+        if resolved != str(self.data.resolve()):
+            raise RuntimeError('PostgreSQL did not resolve to the disposable cluster')
+
+    def stop(self):
+        if (self.data / 'postmaster.pid').is_file():
+            self.pg('pg_ctl', '-D', self.data, '-w', '-m', 'fast', 'stop')
+
+    def psql(self, user, database, *args, input=None, check=True):
+        try:
+            return subprocess.run(
+                [str(PG_BIN / 'psql'), '-X', '-qAt', '-v', 'ON_ERROR_STOP=1',
+                 '-h', str(self.socket), '-p', PORT, '-U', user, '-d', database,
+                 *args],
+                input=input, text=True, env=self.env, check=check,
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            )
+        except subprocess.CalledProcessError as error:
+            raise RuntimeError(f'{error}\nstderr:\n{error.stderr}') from error
+
+    def sql(self, user, database, statement):
+        return self.psql(user, database, input=statement)
+
+    def scalar(self, user, database, statement):
+        return self.sql(user, database, statement).stdout.strip()
+
+    def row(self, user, database, statement):
+        return tuple(self.scalar(user, database, statement).split('|'))
+
+
+def create_database(cluster, owner, database, *, createrole):
+    cluster.sql('bootstrap', 'postgres',
+                f"CREATE ROLE {owner} LOGIN CREATEDB"
+                f"{' CREATEROLE' if createrole else ''}")
+    cluster.sql('bootstrap', 'postgres',
+                f"CREATE DATABASE {database} OWNER {owner}")
+
+
+def prepare_database(cluster, owner, database):
+    cluster.psql('bootstrap', database, '-f',
+                 str(ROOT / 'supabase/tests/support/supabase_bootstrap.sql'))
+    cluster.sql('bootstrap', database, f'''
+        GRANT USAGE ON SCHEMA auth TO {owner};
+        GRANT REFERENCES ON auth.users TO {owner};
+        GRANT EXECUTE ON FUNCTION auth.uid(), auth.role() TO {owner};
+    ''')
+
+
+def apply_migrations(cluster, owner, database, *, upto=None, check=True):
+    for migration in sorted((ROOT / 'supabase/migrations').glob('*.sql')):
+        if upto is not None and migration.name > upto:
+            break
+        cluster.psql(owner, database, '-1', '-f', str(migration), check=check)
+
+
+def apply_migration(cluster, owner, database, filename):
+    cluster.psql(owner, database, '-1', '-f',
+                 str(ROOT / 'supabase/migrations' / filename))
+
+
+def role_attributes(cluster, database):
+    return cluster.row(
+        'bootstrap', database,
+        'SELECT rolsuper, rolcreatedb, rolcreaterole, rolbypassrls, '
+        'rolreplication, rolcanlogin FROM pg_catalog.pg_roles '
+        f"WHERE rolname = '{ROLE}'",
+    )
+
+
+def assert_restricted(cluster, database):
+    attributes = role_attributes(cluster, database)
+    assert attributes == ('f',) * 6, attributes
+
+
+def privilege_surface(cluster, database):
+    assert cluster.scalar(
+        'bootstrap', database,
+        f"SELECT has_schema_privilege('{ROLE}', 'expense_integration', 'USAGE')") == 't'
+    assert cluster.scalar(
+        'bootstrap', database,
+        f"SELECT has_function_privilege('{ROLE}', '{DISPATCH}', 'EXECUTE')") == 't'
+    for relation in ('expense_integration.credentials',
+                     'expense_integration.receipts',
+                     'public.transactions'):
+        for privilege in ('SELECT', 'INSERT', 'UPDATE', 'DELETE'):
+            assert cluster.scalar(
+                'bootstrap', database,
+                f"SELECT has_table_privilege('{ROLE}', '{relation}', '{privilege}')") == 'f'
+    assert cluster.scalar(
+        'bootstrap', database,
+        f"SELECT has_function_privilege('{ROLE}', '{HELPER}', 'EXECUTE')") == 'f'
+
+    # Migration 014 adds private summary helpers. A partial-migration scenario
+    # applies only through 010/011, so check them when present.
+    for helper in (SUMMARY_HELPER, FORMAT_HELPER):
+        if cluster.scalar(
+                'bootstrap', database,
+                f"SELECT to_regprocedure('{helper}') IS NOT NULL") == 't':
+            assert cluster.scalar(
+                'bootstrap', database,
+                f"SELECT has_function_privilege('{ROLE}', '{helper}', 'EXECUTE')") == 'f'
+            for role in PWA_DENIED_ROLES:
+                assert cluster.scalar(
+                    'bootstrap', database,
+                    f"SELECT has_function_privilege('{role}', '{helper}', 'EXECUTE')") == 'f'
+
+    # PUBLIC's default EXECUTE on the PWA write RPCs must be revoked; only
+    # authenticated keeps them. The API role and the login it is granted to
+    # must not be able to spoof auth.uid() into another ledger.
+    for signature in WRITE_RPCS:
+        assert cluster.scalar(
+            'bootstrap', database,
+            f"SELECT has_function_privilege('{ROLE}', '{signature}', 'EXECUTE')") == 'f'
+        assert cluster.scalar(
+            'bootstrap', database,
+            "SELECT has_function_privilege('authenticated', "
+            f"'{signature}', 'EXECUTE')") == 't'
+        for role in ('anon', 'service_role'):
+            assert cluster.scalar(
+                'bootstrap', database,
+                f"SELECT has_function_privilege('{role}', '{signature}', 'EXECUTE')") == 'f'
+
+    for role in PWA_DENIED_ROLES:
+        assert cluster.scalar(
+            'bootstrap', database,
+            f"SELECT has_schema_privilege('{role}', 'expense_integration', 'USAGE')") == 'f'
+        assert cluster.scalar(
+            'bootstrap', database,
+            f"SELECT has_function_privilege('{role}', '{DISPATCH}', 'EXECUTE')") == 'f'
+
+
+def spoofed_write_attempts(cluster, database, writer, user):
+    """Spoof auth.uid() into every PWA SECURITY DEFINER write path."""
+    account = 'a0000000-0000-4000-8000-0000000000ff'
+    spoof = f"SET request.jwt.claim.sub = '{user}';\n"
+    attempts = {
+        'replace_user_dataset': (
+            spoof
+            + "SELECT public.replace_user_dataset("
+              "'99999999-9999-4999-8999-999999999990'::uuid, 1, "
+              "'[]'::jsonb, '[]'::jsonb, '[]'::jsonb, '[]'::jsonb, "
+              "'[]'::jsonb, '[]'::jsonb);"
+        ),
+        'apply_managed_write': (
+            spoof
+            + "SELECT public.apply_managed_write("
+              f"0, 'accounts', 'create', '{account}'::uuid, "
+              '\'{"id":"' + account + '","name":"Injected","starting_balance":1}\'::jsonb);'
+        ),
+        'apply_revision_write': (
+            spoof
+            + "SELECT public.apply_revision_write("
+              "'accounts'::text, 'create'::text, "
+              f"'{account}'::text, 0::bigint, '{{}}'::jsonb, "
+              "'11111111-2222-4333-8444-555555555556'::text);"
+        ),
+    }
+    for name, statement in attempts.items():
+        denied = cluster.psql(writer, database, input=statement, check=False)
+        assert denied.returncode != 0, f'writer called {name}'
+        assert 'permission denied' in denied.stderr, denied.stderr
+
+
+def dispatch_smoke(cluster, database):
+    """One create, its receipt/replay and a refused conflict stay atomic."""
+    user = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+    account = 'a0000000-0000-4000-8000-000000000001'
+    category = 'c0000000-0000-4000-8000-000000000001'
+    token = 'd' * 64
+    fingerprint = 'e' * 64
+    operation = '11111111-2222-4333-8444-555555555555'
+    writer = 'exp010_migration_writer'
+    body = ('{"amount":"12.34","currency":"PHP","date":"2026-11-02",'
+            f'"category_id":"{category}","from_account_id":"{account}",'
+            '"expected_dataset_generation":0}')
+    cluster.sql('bootstrap', database, f'''
+        INSERT INTO auth.users (id) VALUES ('{user}');
+        INSERT INTO public.dataset_generations (user_id, generation)
+            VALUES ('{user}', 0);
+        INSERT INTO public.accounts (id, user_id, name, starting_balance)
+            VALUES ('{account}', '{user}', 'Cash', 1000);
+        INSERT INTO public.categories (id, user_id, name, type)
+            VALUES ('{category}', '{user}', 'Food', 'expense');
+        INSERT INTO expense_integration.credentials (token_hash, user_id)
+            VALUES ('{token}', '{user}');
+    ''')
+    cluster.sql('bootstrap', 'postgres', f'CREATE ROLE {writer} LOGIN')
+    cluster.sql('bootstrap', 'postgres',
+                f'GRANT expense_integration_api TO {writer}')
+
+    # Reproduce the cross-principal write: the writer spoofs auth.uid() and
+    # tries every SECURITY DEFINER write path. Default PUBLIC EXECUTE on the
+    # migration-007/009 functions would let it rewrite another ledger.
+    spoofed_write_attempts(cluster, database, writer, user)
+    assert cluster.scalar(
+        'bootstrap', database,
+        f"SELECT count(*) FROM public.accounts WHERE user_id = '{user}' "
+        'AND deleted_at IS NULL') == '1'
+    assert cluster.scalar('bootstrap', database,
+                          'SELECT count(*) FROM public.transactions') == '0'
+
+    def call(value_fingerprint):
+        result = cluster.psql(
+            writer, database, input=(
+                f"SELECT expense_integration.dispatch('{token}', 'create', "
+                f"'{operation}'::uuid, '{body}'::jsonb, '{user}'::uuid, "
+                f"'{value_fingerprint}');"))
+        return json.loads(result.stdout.strip())
+
+    created = call(fingerprint)
+    assert created['status'] == 201, created
+    resource_id = created['body']['resource']['id']
+    envelope = created['body']
+
+    assert cluster.scalar('bootstrap', database,
+                          'SELECT count(*) FROM expense_integration.receipts') == '1'
+    assert cluster.scalar(
+        'bootstrap', database,
+        f"SELECT count(*) FROM public.transactions WHERE id = '{resource_id}'") == '1'
+
+    assert call(fingerprint) == {'status': 200, 'body': envelope}
+    assert cluster.scalar('bootstrap', database,
+                          'SELECT count(*) FROM expense_integration.receipts') == '1'
+    assert cluster.scalar('bootstrap', database,
+                          'SELECT count(*) FROM public.transactions') == '1'
+
+    conflict = call('f' * 64)
+    assert conflict['status'] == 409, conflict
+    assert conflict['body']['error']['code'] == 'idempotency_conflict', conflict
+    assert cluster.scalar('bootstrap', database,
+                          'SELECT count(*) FROM expense_integration.receipts') == '1'
+    assert cluster.scalar('bootstrap', database,
+                          'SELECT count(*) FROM public.transactions') == '1'
+
+    denied = cluster.psql(writer, database,
+                          input='SELECT count(*) FROM public.transactions;',
+                          check=False)
+    assert denied.returncode != 0, 'the API login must not read the ledger'
+
+    # Migration 014: summary is a dispatcher action, not a second entry point.
+    # Partial-migration scenarios legitimately do not have it yet.
+    if cluster.scalar(
+            'bootstrap', database,
+            f"SELECT to_regprocedure('{SUMMARY_HELPER}') IS NOT NULL") == 't':
+        summary = cluster.psql(
+            writer, database, input=(
+                f"SELECT expense_integration.dispatch('{token}', 'summary', "
+                "NULL, '{\"month\":\"2026-11\"}'::jsonb, NULL, NULL);"))
+        result = json.loads(summary.stdout.strip())
+        assert result['status'] == 200, result
+        body = result['body']
+        assert body['principal_id'] == user
+        assert body['dataset_generation'] == 0
+        assert body['expense_count'] == 1
+        assert body['spent'] == '12.34'
+        assert body['planned'] == '0.00'
+        assert body['difference'] == '-12.34'
+        assert body['source'] == 'server_dataset'
+        assert body['currency'] == 'PHP'
+        for statement in (
+            f"SELECT expense_integration.summary_snapshot('{user}'::uuid, '2026-11');",
+            "SELECT expense_integration.format_centavos(1::numeric);",
+        ):
+            denied = cluster.psql(writer, database, input=statement, check=False)
+            assert denied.returncode != 0, f'writer reached a private helper: {statement}'
+            assert 'permission denied' in denied.stderr, denied.stderr
+
+
+def call_as_authenticated(cluster, database, user, statement):
+    result = cluster.psql(
+        'bootstrap', database,
+        input=(f"SET request.jwt.claim.sub = '{user}';\n"
+               "SET ROLE authenticated;\n"
+               f"{statement}\n"
+               "RESET ROLE;"))
+    return result.stdout.strip()
+
+
+def scenario_created(cluster):
+    create_database(cluster, 'mig_owner', 'created_db', createrole=True)
+    prepare_database(cluster, 'mig_owner', 'created_db')
+    apply_migrations(cluster, 'mig_owner', 'created_db')
+
+    assert_restricted(cluster, 'created_db')
+    privilege_surface(cluster, 'created_db')
+    dispatch_smoke(cluster, 'created_db')
+
+
+def scenario_forward_011(cluster):
+    database = 'forward_011_db'
+    create_database(cluster, 'mig_owner', database, createrole=True)
+    prepare_database(cluster, 'mig_owner', database)
+    apply_migrations(cluster, 'mig_owner', database,
+                     upto='010_expense_integration.sql')
+
+    # Reconstruct the state left by the original 007/009: authorized grants
+    # exist, but PostgreSQL's default PUBLIC EXECUTE was never revoked.
+    for signature in WRITE_RPCS:
+        cluster.sql('bootstrap', database,
+                    f'GRANT EXECUTE ON FUNCTION {signature} TO PUBLIC')
+    writer = 'exp011_writer'
+    cluster.sql('bootstrap', 'postgres', f'CREATE ROLE {writer} LOGIN')
+    cluster.sql('bootstrap', 'postgres', f'GRANT {ROLE} TO {writer}')
+    for signature in WRITE_RPCS:
+        assert cluster.scalar(
+            'bootstrap', database,
+            f"SELECT has_function_privilege('{writer}', '{signature}', 'EXECUTE')") == 't'
+
+    apply_migration(cluster, 'mig_owner', database,
+                    '011_revoke_public_managed_writes.sql')
+
+    for signature in WRITE_RPCS:
+        assert cluster.scalar(
+            'bootstrap', database,
+            f"SELECT has_function_privilege('{writer}', '{signature}', 'EXECUTE')") == 'f'
+        assert cluster.scalar(
+            'bootstrap', database,
+            "SELECT has_function_privilege('authenticated', "
+            f"'{signature}', 'EXECUTE')") == 't'
+        assert cluster.scalar(
+            'bootstrap', database,
+            f"SELECT has_function_privilege('anon', '{signature}', 'EXECUTE')") == 'f'
+
+    assert_restricted(cluster, database)
+    privilege_surface(cluster, database)
+    spoofed_write_attempts(cluster, database, writer,
+                           'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb')
+    assert cluster.scalar('bootstrap', database,
+                          'SELECT count(*) FROM public.transactions') == '0'
+    dispatch_smoke(cluster, database)
+
+
+def scenario_forward_011_no_009(cluster):
+    database = 'forward_011_no_009_db'
+    create_database(cluster, 'mig_owner', database, createrole=False)
+    prepare_database(cluster, 'mig_owner', database)
+    apply_migrations(cluster, 'mig_owner', database,
+                     upto='008_record_revisions.sql')
+
+    revision_signature = WRITE_RPCS[2]
+    managed_signatures = WRITE_RPCS[:2]
+    assert cluster.scalar(
+        'bootstrap', database,
+        f"SELECT pg_catalog.to_regprocedure('{revision_signature}') IS NULL") == 't'
+    for signature in managed_signatures:
+        cluster.sql('bootstrap', database,
+                    f'GRANT EXECUTE ON FUNCTION {signature} TO PUBLIC')
+
+    # 009 is deliberately absent: 011 must still revoke the 007 functions.
+    apply_migration(cluster, 'mig_owner', database,
+                    '011_revoke_public_managed_writes.sql')
+    assert cluster.scalar(
+        'bootstrap', database,
+        f"SELECT pg_catalog.to_regprocedure('{revision_signature}') IS NULL") == 't'
+    for signature in managed_signatures:
+        assert cluster.scalar(
+            'bootstrap', database,
+            f"SELECT has_function_privilege('anon', '{signature}', 'EXECUTE')") == 'f'
+        assert cluster.scalar(
+            'bootstrap', database,
+            "SELECT has_function_privilege('authenticated', "
+            f"'{signature}', 'EXECUTE')") == 't'
+
+    # 012 must fail closed while 009 is absent instead of exposing a function
+    # whose receipt table does not exist.
+    missing_dep = cluster.psql(
+        'mig_owner', database, '-1', '-f',
+        str(ROOT / 'supabase/migrations/012_bind_revision_write_owner.sql'),
+        check=False)
+    assert missing_dep.returncode != 0, '012 did not fail without 009'
+    assert 'migration 012 requires 008 and 009' in missing_dep.stderr, missing_dep.stderr
+    assert cluster.scalar(
+        'bootstrap', database,
+        f"SELECT pg_catalog.to_regprocedure('{revision_signature}') IS NULL") == 't'
+
+    missing_013 = cluster.psql(
+        'mig_owner', database, '-1', '-f',
+        str(ROOT / 'supabase/migrations/013_revision_receipt_fingerprint.sql'),
+        check=False)
+    assert missing_013.returncode != 0, '013 did not fail without 009'
+    assert 'migration 013 requires 008 and 009' in missing_013.stderr, missing_013.stderr
+
+    # Deferred 009 and then 012/013 can still be applied in order with grants intact.
+    apply_migration(cluster, 'mig_owner', database,
+                    '009_revision_write_rpc.sql')
+    apply_migration(cluster, 'mig_owner', database,
+                    '012_bind_revision_write_owner.sql')
+    apply_migration(cluster, 'mig_owner', database,
+                    '013_revision_receipt_fingerprint.sql')
+    assert cluster.scalar(
+        'bootstrap', database,
+        f"SELECT pg_catalog.to_regprocedure('{revision_signature}') IS NOT NULL") == 't'
+    assert cluster.scalar(
+        'bootstrap', database,
+        "SELECT has_function_privilege('authenticated', "
+        f"'{revision_signature}', 'EXECUTE')") == 't'
+    assert cluster.scalar(
+        'bootstrap', database,
+        f"SELECT has_function_privilege('anon', '{revision_signature}', 'EXECUTE')") == 'f'
+    assert cluster.scalar(
+        'bootstrap', database,
+        "SELECT count(*) FROM information_schema.columns "
+        "WHERE table_schema = 'public' AND table_name = 'sync_operation_receipts' "
+        "AND column_name = 'request_fingerprint'") == '1'
+
+
+def scenario_forward_012_missing_deps(cluster):
+    database = 'forward_012_missing_deps_db'
+    create_database(cluster, 'mig_owner', database, createrole=False)
+    prepare_database(cluster, 'mig_owner', database)
+    apply_migrations(cluster, 'mig_owner', database,
+                     upto='007_dataset_generation.sql')
+
+    revision_signature = WRITE_RPCS[2]
+    missing = cluster.psql(
+        'mig_owner', database, '-1', '-f',
+        str(ROOT / 'supabase/migrations/012_bind_revision_write_owner.sql'),
+        check=False)
+    assert missing.returncode != 0, '012 did not fail without 008/009'
+    assert 'migration 012 requires 008 and 009' in missing.stderr, missing.stderr
+    assert 'public.sync_operation_receipts' in missing.stderr, missing.stderr
+    assert 'public.stocks.revision' in missing.stderr, missing.stderr
+    assert cluster.scalar(
+        'bootstrap', database,
+        f"SELECT pg_catalog.to_regprocedure('{revision_signature}') IS NULL") == 't'
+
+    missing_013 = cluster.psql(
+        'mig_owner', database, '-1', '-f',
+        str(ROOT / 'supabase/migrations/013_revision_receipt_fingerprint.sql'),
+        check=False)
+    assert missing_013.returncode != 0, '013 did not fail without 008/009'
+    assert 'migration 013 requires 008 and 009' in missing_013.stderr, missing_013.stderr
+    assert 'public.sync_operation_receipts' in missing_013.stderr, missing_013.stderr
+    assert cluster.scalar(
+        'bootstrap', database,
+        f"SELECT pg_catalog.to_regprocedure('{revision_signature}') IS NULL") == 't'
+
+    # The normal ordered flow remains valid.
+    for migration in ('008_record_revisions.sql', '009_revision_write_rpc.sql',
+                      '012_bind_revision_write_owner.sql',
+                      '013_revision_receipt_fingerprint.sql'):
+        apply_migration(cluster, 'mig_owner', database, migration)
+    assert cluster.scalar(
+        'bootstrap', database,
+        f"SELECT pg_catalog.to_regprocedure('{revision_signature}') IS NOT NULL") == 't'
+    assert cluster.scalar(
+        'bootstrap', database,
+        "SELECT has_function_privilege('authenticated', "
+        f"'{revision_signature}', 'EXECUTE')") == 't'
+    assert cluster.scalar(
+        'bootstrap', database,
+        f"SELECT has_function_privilege('anon', '{revision_signature}', 'EXECUTE')") == 'f'
+    assert cluster.scalar(
+        'bootstrap', database,
+        "SELECT count(*) FROM information_schema.columns "
+        "WHERE table_schema = 'public' AND table_name = 'sync_operation_receipts' "
+        "AND column_name = 'request_fingerprint'") == '1'
+
+
+def scenario_forward_012(cluster):
+    database = 'forward_012_db'
+    attacker = 'aaaaaaaa-1111-4111-8111-aaaaaaaaaaaa'
+    victim = 'bbbbbbbb-2222-4222-8222-bbbbbbbbbbbb'
+    create_database(cluster, 'mig_owner', database, createrole=True)
+    prepare_database(cluster, 'mig_owner', database)
+    apply_migrations(cluster, 'mig_owner', database,
+                     upto='011_revoke_public_managed_writes.sql')
+    cluster.sql('bootstrap', database,
+                f"INSERT INTO auth.users (id) VALUES ('{attacker}'), ('{victim}');")
+
+    # Recreate the vulnerable 009 create branch: it inserts p_record as the
+    # SECURITY DEFINER owner, so an attacker-chosen user_id bypasses RLS.
+    vulnerable = """
+        CREATE OR REPLACE FUNCTION public.apply_revision_write(
+          p_store text, p_operation text, p_record_id text,
+          p_expected_revision bigint, p_record jsonb, p_operation_id text
+        ) RETURNS jsonb
+        LANGUAGE plpgsql
+        SECURITY DEFINER
+        SET search_path = public
+        AS $fixture$
+        DECLARE
+          v_user uuid := auth.uid();
+        BEGIN
+          IF v_user IS NULL THEN
+            RAISE EXCEPTION 'apply_revision_write requires an authenticated user';
+          END IF;
+          IF p_operation = 'create' AND p_store = 'stocks' THEN
+            INSERT INTO public.stocks
+            SELECT * FROM jsonb_populate_record(NULL::public.stocks, p_record);
+            RETURN jsonb_build_object(
+              'status', 'applied',
+              'revision', (SELECT revision FROM public.stocks
+                            WHERE id = (p_record->>'id')::uuid)
+            );
+          END IF;
+          RAISE EXCEPTION 'vulnerable fixture only supports stocks create';
+        END;
+        $fixture$;
+        REVOKE ALL ON FUNCTION public.apply_revision_write(
+          text,text,text,bigint,jsonb,text) FROM PUBLIC;
+        GRANT EXECUTE ON FUNCTION public.apply_revision_write(
+          text,text,text,bigint,jsonb,text) TO authenticated;
+    """
+    cluster.sql('mig_owner', database, vulnerable)
+
+    def stock_record(row_id, ticker, name, user):
+        return {
+            'id': row_id, 'ticker': ticker, 'name': name, 'type': 'stock',
+            'sort_order': 0,
+            'created_at': '2026-01-01T00:00:00Z',
+            'updated_at': '2026-01-01T00:00:00Z',
+            'revision': 1, 'user_id': user,
+        }
+
+    pre_id = '10000000-0000-4000-8000-000000000001'
+    pre_record = stock_record(pre_id, 'VULN', 'Vulnerable', victim)
+    pre = call_as_authenticated(
+        cluster, database, attacker,
+        "SELECT public.apply_revision_write('stocks', 'create', "
+        f"'{pre_id}', 0, '{json.dumps(pre_record)}'::jsonb, 'op-pre');")
+    assert json.loads(pre)['status'] == 'applied'
+    assert cluster.scalar(
+        'bootstrap', database,
+        f"SELECT user_id FROM public.stocks WHERE id = '{pre_id}'") == victim
+    cluster.sql('bootstrap', database,
+                f"DELETE FROM public.stocks WHERE user_id = '{victim}'")
+
+    # Forward-only 012 replaces the vulnerable function.
+    apply_migration(cluster, 'mig_owner', database,
+                    '012_bind_revision_write_owner.sql')
+
+    cross_id = '10000000-0000-4000-8000-000000000002'
+    cross_record = stock_record(cross_id, 'CROSS', 'Cross', victim)
+    cross_call = ("SELECT public.apply_revision_write('stocks', 'create', "
+                  f"'{cross_id}', 0, '{json.dumps(cross_record)}'::jsonb, "
+                  "'op-cross');")
+    cross = json.loads(call_as_authenticated(
+        cluster, database, attacker, cross_call))
+    assert cross['status'] == 'applied', cross
+    assert cluster.scalar(
+        'bootstrap', database,
+        f"SELECT user_id FROM public.stocks WHERE id = '{cross_id}'") == attacker
+    assert cluster.scalar(
+        'bootstrap', database,
+        f"SELECT count(*) FROM public.stocks WHERE user_id = '{victim}'") == '0'
+    assert cluster.scalar(
+        'bootstrap', database,
+        "SELECT user_id FROM public.sync_operation_receipts "
+        "WHERE operation_id = 'op-cross'") == attacker
+    assert cluster.scalar(
+        'bootstrap', database,
+        f"SELECT count(*) FROM public.sync_operation_receipts "
+        f"WHERE user_id = '{victim}'") == '0'
+
+    # Legitimate authenticated create/update/delete still work.
+    legit_id = '10000000-0000-4000-8000-000000000003'
+    legit_record = stock_record(legit_id, 'LEGIT', 'Legitimate', attacker)
+    legit = json.loads(call_as_authenticated(
+        cluster, database, attacker,
+        "SELECT public.apply_revision_write('stocks', 'create', "
+        f"'{legit_id}', 0, '{json.dumps(legit_record)}'::jsonb, 'op-legit');"))
+    assert legit['status'] == 'applied', legit
+    assert cluster.scalar(
+        'bootstrap', database,
+        f"SELECT user_id FROM public.stocks WHERE id = '{legit_id}'") == attacker
+
+    update_json = json.dumps(dict(cross_record, name='Cross updated'))
+    updated = json.loads(call_as_authenticated(
+        cluster, database, attacker,
+        "SELECT public.apply_revision_write('stocks', 'update', "
+        f"'{cross_id}', 1, '{update_json}'::jsonb, 'op-update');"))
+    assert updated['status'] == 'applied' and updated['revision'] == 2, updated
+    assert cluster.scalar(
+        'bootstrap', database,
+        f"SELECT name FROM public.stocks WHERE id = '{cross_id}'") == 'Cross updated'
+
+    deleted = json.loads(call_as_authenticated(
+        cluster, database, attacker,
+        "SELECT public.apply_revision_write('stocks', 'delete', "
+        f"'{legit_id}', 1, '{{}}'::jsonb, 'op-delete');"))
+    assert deleted['status'] == 'applied' and deleted['revision'] == 2, deleted
+    assert cluster.scalar(
+        'bootstrap', database,
+        f"SELECT deleted_at IS NOT NULL FROM public.stocks WHERE id = '{legit_id}'") == 't'
+
+    replayed = json.loads(call_as_authenticated(
+        cluster, database, attacker, cross_call))
+    assert replayed['status'] == 'replayed', replayed
+    assert cluster.scalar(
+        'bootstrap', database,
+        "SELECT count(*) FROM public.stocks WHERE id = "
+        f"'{cross_id}'") == '1'
+
+    assert cluster.scalar(
+        'bootstrap', database,
+        "SELECT has_function_privilege('authenticated', "
+        "'public.apply_revision_write(text,text,text,bigint,jsonb,text)', "
+        "'EXECUTE')") == 't'
+    assert cluster.scalar(
+        'bootstrap', database,
+        "SELECT has_function_privilege('anon', "
+        "'public.apply_revision_write(text,text,text,bigint,jsonb,text)', "
+        "'EXECUTE')") == 'f'
+
+
+def scenario_revision_fingerprint(cluster):
+    database = 'revision_fingerprint_db'
+    attacker = 'cccccccc-3333-4333-8333-cccccccccccc'
+    victim = 'dddddddd-4444-4444-8444-dddddddddddd'
+    create_database(cluster, 'mig_owner', database, createrole=True)
+    prepare_database(cluster, 'mig_owner', database)
+    apply_migrations(cluster, 'mig_owner', database)
+    cluster.sql('bootstrap', database,
+                f"INSERT INTO auth.users (id) VALUES ('{attacker}'), ('{victim}');")
+
+    # sha256(bytea) must be a core built-in usable by the non-superuser
+    # migration role, with no pgcrypto extension installed.
+    assert cluster.scalar(
+        'mig_owner', database,
+        "SELECT pg_catalog.encode(pg_catalog.sha256("
+        "pg_catalog.convert_to('abc', 'UTF8')), 'hex')") == (
+            'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad')
+    assert cluster.scalar(
+        'bootstrap', database,
+        "SELECT count(*) FROM pg_catalog.pg_extension "
+        "WHERE extname = 'pgcrypto'") == '0'
+
+    def stock_record(row_id, ticker, name, user):
+        return {
+            'id': row_id, 'ticker': ticker, 'name': name, 'type': 'stock',
+            'sort_order': 0,
+            'created_at': '2026-01-01T00:00:00Z',
+            'updated_at': '2026-01-01T00:00:00Z',
+            'revision': 1, 'user_id': user,
+        }
+
+    def call(user, statement):
+        return json.loads(call_as_authenticated(
+            cluster, database, user, statement))
+
+    def receipt_fingerprint(user, operation):
+        return cluster.scalar(
+            'bootstrap', database,
+            "SELECT request_fingerprint FROM public.sync_operation_receipts "
+            f"WHERE user_id = '{user}' AND operation_id = '{operation}'")
+
+    create_id = '20000000-0000-4000-8000-000000000001'
+    create_record = stock_record(create_id, 'FP', 'Fingerprint', attacker)
+    create_sql = ("SELECT public.apply_revision_write('stocks', 'create', "
+                  f"'{create_id}', 0, '{json.dumps(create_record)}'::jsonb, "
+                  "'fp-create');")
+    created = call(attacker, create_sql)
+    assert created['status'] == 'applied' and created['revision'] == 1, created
+    fingerprint = receipt_fingerprint(attacker, 'fp-create')
+    assert len(fingerprint) == 64 and all(c in '0123456789abcdef' for c in fingerprint)
+
+    replay = call(attacker, create_sql)
+    assert replay['status'] == 'replayed' and replay['revision'] == 1, replay
+    assert receipt_fingerprint(attacker, 'fp-create') == fingerprint
+    assert cluster.scalar(
+        'bootstrap', database,
+        f"SELECT count(*) FROM public.stocks WHERE id = '{create_id}'") == '1'
+
+    # JSONB canonicalizes key order and whitespace; the same request content
+    # must produce the same fingerprint and replay rather than conflict.
+    reordered_record = dict(reversed(list(create_record.items())))
+    reordered_sql = ("SELECT public.apply_revision_write('stocks', 'create', "
+                     f"'{create_id}', 0, "
+                     f"'{json.dumps(reordered_record, indent=2)}'::jsonb, "
+                     "'fp-create');")
+    reordered = call(attacker, reordered_sql)
+    assert reordered['status'] == 'replayed' and reordered['revision'] == 1, reordered
+    assert receipt_fingerprint(attacker, 'fp-create') == fingerprint
+
+    changed_record = dict(create_record, name='Changed')
+    changed_sql = ("SELECT public.apply_revision_write('stocks', 'create', "
+                   f"'{create_id}', 0, '{json.dumps(changed_record)}'::jsonb, "
+                   "'fp-create');")
+    changed = call(attacker, changed_sql)
+    assert (changed['status'], changed['reason']) == (
+        'manual_reconciliation', 'request_mismatch'), changed
+    assert changed['revision'] == 1
+    assert receipt_fingerprint(attacker, 'fp-create') == fingerprint
+    assert cluster.scalar(
+        'bootstrap', database,
+        f"SELECT name FROM public.stocks WHERE id = '{create_id}'") == 'Fingerprint'
+    assert cluster.scalar(
+        'bootstrap', database,
+        f"SELECT count(*) FROM public.stocks WHERE id = '{create_id}'") == '1'
+
+    changed_expected_sql = ("SELECT public.apply_revision_write('stocks', 'create', "
+                            f"'{create_id}', 1, '{json.dumps(create_record)}'::jsonb, "
+                            "'fp-create');")
+    changed_expected = call(attacker, changed_expected_sql)
+    assert (changed_expected['status'], changed_expected['reason']) == (
+        'manual_reconciliation', 'request_mismatch'), changed_expected
+    assert receipt_fingerprint(attacker, 'fp-create') == fingerprint
+    assert cluster.scalar(
+        'bootstrap', database,
+        f"SELECT name FROM public.stocks WHERE id = '{create_id}'") == 'Fingerprint'
+
+    victim_create_id = '20000000-0000-4000-8000-000000000002'
+    victim_record = stock_record(victim_create_id, 'FP2', 'Victim', victim)
+    victim_sql = ("SELECT public.apply_revision_write('stocks', 'create', "
+                  f"'{victim_create_id}', 0, '{json.dumps(victim_record)}'::jsonb, "
+                  "'fp-create');")
+    victim_created = call(victim, victim_sql)
+    assert victim_created['status'] == 'applied', victim_created
+    assert receipt_fingerprint(attacker, 'fp-create') == fingerprint
+    assert receipt_fingerprint(victim, 'fp-create') is not None
+    assert cluster.scalar(
+        'bootstrap', database,
+        f"SELECT user_id FROM public.stocks WHERE id = '{victim_create_id}'") == victim
+    assert cluster.scalar(
+        'bootstrap', database,
+        f"SELECT user_id FROM public.stocks WHERE id = '{create_id}'") == attacker
+
+    legacy_id = '20000000-0000-4000-8000-000000000003'
+    legacy_record = stock_record(legacy_id, 'LEG', 'Legacy', attacker)
+    cluster.sql('bootstrap', database, f"""
+        INSERT INTO public.sync_operation_receipts
+          (user_id, operation_id, store, record_id, operation, result,
+           request_fingerprint)
+        VALUES (
+          '{attacker}', 'fp-legacy', 'stocks', '{legacy_id}', 'create',
+          '{json.dumps({'status': 'applied', 'revision': 1})}'::jsonb, NULL
+        );
+    """)
+    legacy_sql = ("SELECT public.apply_revision_write('stocks', 'create', "
+                  f"'{legacy_id}', 0, '{json.dumps(legacy_record)}'::jsonb, "
+                  "'fp-legacy');")
+    legacy = call(attacker, legacy_sql)
+    assert (legacy['status'], legacy['reason']) == (
+        'manual_reconciliation', 'legacy_receipt'), legacy
+    assert legacy['revision'] == 1
+    assert receipt_fingerprint(attacker, 'fp-legacy') == ''
+    assert cluster.scalar(
+        'bootstrap', database,
+        "SELECT result->>'status' || ':' || (result->>'revision') "
+        "FROM public.sync_operation_receipts "
+        f"WHERE user_id = '{attacker}' AND operation_id = 'fp-legacy'") == 'applied:1'
+    assert cluster.scalar(
+        'bootstrap', database,
+        f"SELECT count(*) FROM public.stocks WHERE id = '{legacy_id}'") == '0'
+
+    victim_legacy_id = '20000000-0000-4000-8000-000000000004'
+    victim_legacy_record = stock_record(victim_legacy_id, 'LEG2', 'Victim legacy', victim)
+    victim_legacy_sql = ("SELECT public.apply_revision_write('stocks', 'create', "
+                         f"'{victim_legacy_id}', 0, "
+                         f"'{json.dumps(victim_legacy_record)}'::jsonb, "
+                         "'fp-legacy');")
+    victim_legacy = call(victim, victim_legacy_sql)
+    assert victim_legacy['status'] == 'applied', victim_legacy
+    assert receipt_fingerprint(attacker, 'fp-legacy') == ''
+    assert receipt_fingerprint(victim, 'fp-legacy') is not None
+    assert cluster.scalar(
+        'bootstrap', database,
+        f"SELECT user_id FROM public.stocks WHERE id = '{victim_legacy_id}'") == victim
+
+
+def scenario_safe_preexisting(cluster):
+    cluster.sql('bootstrap', 'postgres',
+                f'CREATE ROLE {ROLE} {RESTRICTED}')
+    create_database(cluster, 'mig_owner', 'safe_db', createrole=False)
+    prepare_database(cluster, 'mig_owner', 'safe_db')
+    # A schema USAGE grant does not itself expose any table; the guard must
+    # leave it alone rather than revoke it.
+    cluster.sql('bootstrap', 'safe_db',
+                f'GRANT USAGE ON SCHEMA auth TO {ROLE}')
+    apply_migrations(cluster, 'mig_owner', 'safe_db')
+
+    assert_restricted(cluster, 'safe_db')
+    assert cluster.scalar(
+        'bootstrap', 'safe_db',
+        f"SELECT has_schema_privilege('{ROLE}', 'auth', 'USAGE')") == 't'
+    privilege_surface(cluster, 'safe_db')
+    dispatch_smoke(cluster, 'safe_db')
+
+
+def scenario_safe_precreated_by_runner(cluster):
+    create_database(cluster, 'mig_owner', 'safe_runner_db', createrole=True)
+    prepare_database(cluster, 'mig_owner', 'safe_runner_db')
+    # PostgreSQL gives a CREATEROLE creator an admin-only membership in the
+    # new role. It cannot inherit the role's privileges, and a pre-created
+    # role by the migration role itself must remain usable.
+    cluster.sql('mig_owner', 'postgres', f'CREATE ROLE {ROLE} {RESTRICTED}')
+    apply_migrations(cluster, 'mig_owner', 'safe_runner_db')
+
+    assert_restricted(cluster, 'safe_runner_db')
+    privilege_surface(cluster, 'safe_runner_db')
+    dispatch_smoke(cluster, 'safe_runner_db')
+
+
+def run_010_failure(cluster, database, expected):
+    migration = ROOT / 'supabase/migrations/010_expense_integration.sql'
+    failed = cluster.psql('mig_owner', database, '-f', str(migration),
+                          check=False)
+    assert failed.returncode != 0, f'migration was not refused: {expected}'
+    assert expected in failed.stderr, failed.stderr
+
+
+def scenario_unsafe_privilege(cluster, name, setup, still_present,
+                              postgres_setup=()):
+    """A restricted-attribute role with memberships or direct grants fails."""
+    database = f'{name}_db'
+    create_database(cluster, 'mig_owner', database, createrole=False)
+    prepare_database(cluster, 'mig_owner', database)
+    apply_migrations(cluster, 'mig_owner', database,
+                     upto='009_revision_write_rpc.sql')
+    cluster.sql('bootstrap', 'postgres', f'CREATE ROLE {ROLE} {RESTRICTED}')
+    for statement in postgres_setup:
+        cluster.sql('bootstrap', 'postgres', statement)
+    for statement in setup:
+        cluster.sql('bootstrap', database, statement)
+
+    migration = ROOT / 'supabase/migrations/010_expense_integration.sql'
+    failed = cluster.psql('mig_owner', database, '-f', str(migration),
+                          check=False)
+    assert failed.returncode != 0, f'{name} was not refused'
+    assert 'pre-existing memberships or object privileges' in failed.stderr, failed.stderr
+    assert_restricted(cluster, database)
+    assert cluster.scalar(
+        'bootstrap', database,
+        "SELECT to_regnamespace('expense_integration') IS NULL") == 't'
+    assert still_present(cluster, database), f'{name} was altered'
+
+
+def scenario_unsafe_membership(cluster):
+    scenario_unsafe_privilege(
+        cluster, 'unsafe_membership',
+        [f'GRANT authenticated TO {ROLE}'],
+        lambda c, db: c.scalar(
+            'bootstrap', db,
+            f"SELECT pg_has_role('{ROLE}', 'authenticated', 'member')") == 't',
+    )
+
+
+def scenario_unsafe_table_grant(cluster):
+    scenario_unsafe_privilege(
+        cluster, 'unsafe_table_grant',
+        [f'GRANT SELECT ON public.transactions TO {ROLE}'],
+        lambda c, db: c.scalar(
+            'bootstrap', db,
+            f"SELECT has_table_privilege('{ROLE}', 'public.transactions', 'SELECT')") == 't',
+    )
+
+
+def scenario_unsafe_column_grant(cluster):
+    scenario_unsafe_privilege(
+        cluster, 'unsafe_column_grant',
+        [f'GRANT SELECT (amount) ON public.transactions TO {ROLE}'],
+        lambda c, db: c.scalar(
+            'bootstrap', db,
+            f"SELECT has_column_privilege('{ROLE}', 'public.transactions', 'amount', 'SELECT')") == 't',
+    )
+
+
+def scenario_unsafe_function(cluster):
+    signature = 'public.replace_user_dataset(uuid,bigint,jsonb,jsonb,jsonb,jsonb,jsonb,jsonb)'
+    scenario_unsafe_privilege(
+        cluster, 'unsafe_function',
+        [f'GRANT EXECUTE ON FUNCTION {signature} TO {ROLE}'],
+        lambda c, db: c.scalar(
+            'bootstrap', db,
+            f"SELECT has_function_privilege('{ROLE}', '{signature}', 'EXECUTE')") == 't',
+    )
+
+
+def scenario_unsafe_ownership(cluster):
+    scenario_unsafe_privilege(
+        cluster, 'unsafe_ownership',
+        [f'ALTER TABLE public.transactions OWNER TO {ROLE}'],
+        lambda c, db: c.scalar(
+            'bootstrap', db,
+            "SELECT pg_catalog.pg_get_userbyid(c.relowner) = "
+            f"'{ROLE}' FROM pg_catalog.pg_class c "
+            "WHERE c.oid = 'public.transactions'::pg_catalog.regclass") == 't',
+    )
+
+
+def scenario_unsafe_schema_ownership(cluster):
+    scenario_unsafe_privilege(
+        cluster, 'unsafe_schema_ownership',
+        [f'ALTER SCHEMA public OWNER TO {ROLE}'],
+        lambda c, db: c.scalar(
+            'bootstrap', db,
+            "SELECT pg_catalog.pg_get_userbyid(n.nspowner) = "
+            f"'{ROLE}' FROM pg_catalog.pg_namespace n "
+            "WHERE n.nspname = 'public'") == 't',
+    )
+
+
+def scenario_unsafe_database_ownership(cluster):
+    name = 'unsafe_database_ownership'
+    scenario_unsafe_privilege(
+        cluster, name, [],
+        lambda c, db: c.scalar(
+            'bootstrap', db,
+            "SELECT pg_catalog.pg_get_userbyid(d.datdba) = "
+            f"'{ROLE}' FROM pg_catalog.pg_database d "
+            "WHERE d.datname = pg_catalog.current_database()") == 't',
+        postgres_setup=[f'ALTER DATABASE {name}_db OWNER TO {ROLE}'],
+    )
+
+
+def scenario_unsafe_schema_create(cluster):
+    scenario_unsafe_privilege(
+        cluster, 'unsafe_schema_create',
+        [f'GRANT CREATE ON SCHEMA public TO {ROLE}'],
+        lambda c, db: c.scalar(
+            'bootstrap', db,
+            f"SELECT has_schema_privilege('{ROLE}', 'public', 'CREATE')") == 't',
+    )
+
+
+def scenario_unsafe_database_create(cluster):
+    name = 'unsafe_database_create'
+    scenario_unsafe_privilege(
+        cluster, name, [],
+        lambda c, db: c.scalar(
+            'bootstrap', db,
+            "SELECT has_database_privilege("
+            f"'{ROLE}', pg_catalog.current_database(), 'CREATE')") == 't',
+        postgres_setup=[f'GRANT CREATE ON DATABASE {name}_db TO {ROLE}'],
+    )
+
+
+def scenario_unsafe_reverse_membership(cluster):
+    name = 'unsafe_reverse_membership'
+    database = f'{name}_db'
+    create_database(cluster, 'mig_owner', database, createrole=False)
+    prepare_database(cluster, 'mig_owner', database)
+    apply_migrations(cluster, 'mig_owner', database,
+                     upto='009_revision_write_rpc.sql')
+    cluster.sql('bootstrap', 'postgres', f'CREATE ROLE {ROLE} {RESTRICTED}')
+    cluster.sql('bootstrap', 'postgres', f'GRANT {ROLE} TO authenticated')
+
+    run_010_failure(cluster, database,
+                    'pre-existing memberships or object privileges')
+    assert_restricted(cluster, database)
+    assert cluster.scalar(
+        'bootstrap', database,
+        f"SELECT pg_has_role('authenticated', '{ROLE}', 'member')") == 't'
+    assert cluster.scalar(
+        'bootstrap', database,
+        "SELECT to_regnamespace('expense_integration') IS NULL") == 't'
+
+
+def scenario_unsafe_schema_preexisting(cluster):
+    name = 'unsafe_schema_preexisting'
+    database = f'{name}_db'
+    create_database(cluster, 'mig_owner', database, createrole=False)
+    prepare_database(cluster, 'mig_owner', database)
+    apply_migrations(cluster, 'mig_owner', database,
+                     upto='009_revision_write_rpc.sql')
+    cluster.sql('bootstrap', 'postgres', f'CREATE ROLE {ROLE} {RESTRICTED}')
+    cluster.sql('bootstrap', database,
+                'CREATE SCHEMA expense_integration AUTHORIZATION mig_owner')
+
+    run_010_failure(cluster, database, 'schema already exists')
+    assert_restricted(cluster, database)
+    assert cluster.scalar(
+        'bootstrap', database,
+        "SELECT to_regclass('expense_integration.credentials') IS NULL") == 't'
+
+
+def scenario_unsafe_schema_owner(cluster):
+    name = 'unsafe_schema_owner'
+    database = f'{name}_db'
+    create_database(cluster, 'mig_owner', database, createrole=False)
+    prepare_database(cluster, 'mig_owner', database)
+    apply_migrations(cluster, 'mig_owner', database,
+                     upto='009_revision_write_rpc.sql')
+    cluster.sql('bootstrap', 'postgres', f'CREATE ROLE {ROLE} {RESTRICTED}')
+    cluster.sql('bootstrap', 'postgres', 'CREATE ROLE exp010_attacker NOLOGIN')
+    cluster.sql('bootstrap', database,
+                'CREATE SCHEMA expense_integration AUTHORIZATION exp010_attacker')
+
+    run_010_failure(cluster, database, 'schema already exists')
+    assert_restricted(cluster, database)
+    assert cluster.scalar(
+        'bootstrap', database,
+        "SELECT pg_catalog.pg_get_userbyid(n.nspowner) "
+        "FROM pg_catalog.pg_namespace n "
+        "WHERE n.nspname = 'expense_integration'") == 'exp010_attacker'
+    assert cluster.scalar(
+        'bootstrap', database,
+        "SELECT to_regclass('expense_integration.credentials') IS NULL") == 't'
+
+
+def scenario_unsafe_schema_acl(cluster):
+    name = 'unsafe_schema_acl'
+    database = f'{name}_db'
+    create_database(cluster, 'mig_owner', database, createrole=False)
+    prepare_database(cluster, 'mig_owner', database)
+    apply_migrations(cluster, 'mig_owner', database,
+                     upto='009_revision_write_rpc.sql')
+    cluster.sql('bootstrap', 'postgres', f'CREATE ROLE {ROLE} {RESTRICTED}')
+    cluster.sql('bootstrap', 'postgres', 'CREATE ROLE exp010_observer NOLOGIN')
+    cluster.sql('bootstrap', database,
+                'CREATE SCHEMA expense_integration AUTHORIZATION mig_owner')
+    cluster.sql('bootstrap', database,
+                'GRANT USAGE ON SCHEMA expense_integration TO exp010_observer')
+
+    run_010_failure(cluster, database, 'schema already exists')
+    assert_restricted(cluster, database)
+    assert cluster.scalar(
+        'bootstrap', database,
+        "SELECT has_schema_privilege('exp010_observer', "
+        "'expense_integration', 'USAGE')") == 't'
+    assert cluster.scalar(
+        'bootstrap', database,
+        "SELECT to_regclass('expense_integration.credentials') IS NULL") == 't'
+
+
+def scenario_unsafe_default_acl(cluster):
+    scenario_unsafe_privilege(
+        cluster, 'unsafe_default_acl',
+        [f'ALTER DEFAULT PRIVILEGES FOR ROLE mig_owner '
+         f'GRANT SELECT ON TABLES TO {ROLE}'],
+        lambda c, db: c.scalar(
+            'bootstrap', db,
+            'SELECT count(*) FROM pg_catalog.pg_default_acl d '
+            'CROSS JOIN LATERAL pg_catalog.aclexplode(d.defaclacl) acl '
+            "WHERE acl.grantee = (SELECT oid FROM pg_catalog.pg_roles "
+            f"WHERE rolname = '{ROLE}')") != '0',
+    )
+
+
+def scenario_unsafe_preexisting(cluster):
+    create_database(cluster, 'mig_owner', 'unsafe_db', createrole=False)
+    prepare_database(cluster, 'mig_owner', 'unsafe_db')
+    cluster.sql('bootstrap', 'postgres', f'CREATE ROLE {ROLE} {RESTRICTED}')
+    apply_migrations(cluster, 'mig_owner', 'unsafe_db', upto='009_revision_write_rpc.sql')
+
+    migration = ROOT / 'supabase/migrations/010_expense_integration.sql'
+    for attribute in UNSAFE_ATTRIBUTES:
+        cluster.sql('bootstrap', 'postgres',
+                    f'ALTER ROLE {ROLE} {RESTRICTED}')
+        cluster.sql('bootstrap', 'postgres',
+                    f'ALTER ROLE {ROLE} {attribute}')
+        before = role_attributes(cluster, 'unsafe_db')
+
+        failed = cluster.psql('mig_owner', 'unsafe_db', '-f',
+                              str(migration), check=False)
+        assert failed.returncode != 0, f'{attribute} was not refused'
+        assert 'exists with unsafe attributes' in failed.stderr, failed.stderr
+        assert role_attributes(cluster, 'unsafe_db') == before, attribute
+        assert cluster.scalar(
+            'bootstrap', 'unsafe_db',
+            "SELECT to_regnamespace('expense_integration') IS NULL") == 't'
+
+    cluster.sql('bootstrap', 'postgres', f'ALTER ROLE {ROLE} {RESTRICTED}')
+
+
+def scenario_absent_unprivileged(cluster):
+    create_database(cluster, 'mig_owner', 'absent_db', createrole=False)
+    prepare_database(cluster, 'mig_owner', 'absent_db')
+    apply_migrations(cluster, 'mig_owner', 'absent_db', upto='009_revision_write_rpc.sql')
+
+    migration = ROOT / 'supabase/migrations/010_expense_integration.sql'
+    failed = cluster.psql('mig_owner', 'absent_db', '-f', str(migration),
+                          check=False)
+    assert failed.returncode != 0, 'role creation without CREATEROLE was not refused'
+    assert 'permission denied to create role' in failed.stderr, failed.stderr
+    assert cluster.scalar(
+        'bootstrap', 'absent_db',
+        "SELECT to_regnamespace('expense_integration') IS NULL") == 't'
+    assert cluster.scalar(
+        'bootstrap', 'postgres',
+        f"SELECT count(*) FROM pg_catalog.pg_roles WHERE rolname = '{ROLE}'") == '0'
+
+
+SCENARIOS = [
+    ('created', scenario_created),
+    ('safe_preexisting', scenario_safe_preexisting),
+    ('safe_precreated_by_runner', scenario_safe_precreated_by_runner),
+    ('forward_011', scenario_forward_011),
+    ('forward_011_no_009', scenario_forward_011_no_009),
+    ('forward_012_missing_deps', scenario_forward_012_missing_deps),
+    ('forward_012', scenario_forward_012),
+    ('revision_fingerprint', scenario_revision_fingerprint),
+    ('unsafe_preexisting', scenario_unsafe_preexisting),
+    ('unsafe_membership', scenario_unsafe_membership),
+    ('unsafe_reverse_membership', scenario_unsafe_reverse_membership),
+    ('unsafe_table_grant', scenario_unsafe_table_grant),
+    ('unsafe_column_grant', scenario_unsafe_column_grant),
+    ('unsafe_function', scenario_unsafe_function),
+    ('unsafe_ownership', scenario_unsafe_ownership),
+    ('unsafe_schema_ownership', scenario_unsafe_schema_ownership),
+    ('unsafe_database_ownership', scenario_unsafe_database_ownership),
+    ('unsafe_schema_create', scenario_unsafe_schema_create),
+    ('unsafe_database_create', scenario_unsafe_database_create),
+    ('unsafe_default_acl', scenario_unsafe_default_acl),
+    ('unsafe_schema_preexisting', scenario_unsafe_schema_preexisting),
+    ('unsafe_schema_owner', scenario_unsafe_schema_owner),
+    ('unsafe_schema_acl', scenario_unsafe_schema_acl),
+    ('absent_unprivileged', scenario_absent_unprivileged),
+]
+
+
+def main():
+    for name, scenario in SCENARIOS:
+        with tempfile.TemporaryDirectory(prefix=f'exp010-{name}-') as directory:
+            cluster = Cluster(directory)
+            try:
+                cluster.start()
+                scenario(cluster)
+            finally:
+                cluster.stop()
+        print(f'{name}: ok')
+    print('Migration 010 non-superuser role verification passed.')
+
+
+if __name__ == '__main__':
+    main()
