@@ -1,9 +1,9 @@
 project: "mobile-expense-tracker"
-version: "0.23.2"
+version: "0.23.3"
 phase: "build"
 current_epic: "auth-and-security"
 current_story: "ui-accessibility-onboarding"
-last_action: "2026-12-24 — Added repeatable hosted-writer verification script (`npm run verify:hosted-writer`, read-only or --write), documented Host 1 health/renewal checklist, and recorded passing hosted HTTPS automated checks plus simulated-Telegram bot-path confirm/duplicate/restart evidence; live Telegram delivery and PWA re-sync remain follow-up checks."
+last_action: "2026-12-24 — Proposed the credit/debit passbook revamp architecture in specs/credit-debit-revamp.md (Phase 1 UX/budget/passbook correctness, Phase 2 typed asset/liability accounts, Phase 3 refunds/fees/adjustments/category identity); folded into Household Assistant implementation plan, no code/schema/staging change authorized."
 story_end: "2026-10-31T00:00:00Z"
 stories:
   - "stock-schema"

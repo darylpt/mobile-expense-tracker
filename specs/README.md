@@ -4,6 +4,7 @@ Single source of truth for what's built, what's in progress, and what's next. Up
 
 | Spec | Status | Notes |
 |---|---|---|---|---|
+| [`credit-debit-revamp.md`](./credit-debit-revamp.md) | 🟣 Proposed | Architecture and phased plan for credit/debit passbook, typed asset/liability accounts, mobile budgets, passbook running balances, refunds/fees/adjustments and UX revamp. No code, schema or staging change authorized yet; open decisions in §7. |
 | [`phase-1-budget-tracker.md`](./phase-1-budget-tracker.md) | ✅ Done | All 9 Phase 1 tasks implemented. |
 | [`responsive-layout-pass.md`](./responsive-layout-pass.md) | ✅ Done | Multi-column grids on all 4 routes at `lg:`. Available Balance skipped (cash input embedded in table row). **Manual E2E check 2026-06-28:** Verified clean at 375/768/1280px. |
 | [`local-first-sync-supabase.md`](./local-first-sync-supabase.md) | ✅ Done | Generation fencing, queued-edit conflict/replay, visible-resume sync, user-tagged completion refresh, stale-pull ownership checks, and deployment contracts. Failed uploads pause after five attempts with their payload and error intact and are re-armed from Settings; queued work carries its owner, non-managed writes are verified by compare-and-set plus read-back, every record keeps its last observed server revision, pulls never overwrite queued rows, tombstoned rows are archived in `syncDeletions`, `resyncAll()` no longer clears the queue, and non-managed writes prefer the feature-detected transactional revision RPC with an idempotent operation receipt. Settings behavior is owned by [CSV import](csv-import.md). Revision receipts bind to full request content with frozen retry revisions and same-cycle revision chaining; colliding creates resolve explicitly without tombstone resurrection; resolved deletes safely use legacy soft-delete when the RPC is absent while resolved updates stay manual (including null numeric revision), and deleted-row updates never resurrect; legacy receipts without fingerprints are manual-reconciliation only with an explicit verified-owner discard path. |
@@ -53,4 +54,4 @@ Single source of truth for what's built, what's in progress, and what's next. Up
 | [`ui-accessibility-onboarding.md`](./ui-accessibility-onboarding.md) | ✅ Done | Mobile disclosure accessibility, empty-state setup guidance, contrast, Settings icons, and Payout headings. |
 | [`summary-accounts-mobile.md`](./summary-accounts-mobile.md) | ✅ Done | Mobile accounts summary; see the linked spec for implementation and acceptance criteria. |
 
-**Legend:** ✅ Done · 🟡 Ready to hand off · ⚪ Not yet scoped · 🔵 Deferred
+**Legend:** ✅ Done · 🟡 Ready to hand off · 🟣 Proposed · ⚪ Not yet scoped · 🔵 Deferred
