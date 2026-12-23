@@ -9,7 +9,12 @@ server {
     server_name expenses-api.example.test;
     server_tokens off;
     access_log off;
-    return 301 https://$host$request_uri;
+    location ^~ /.well-known/acme-challenge/ {
+        root /var/www/letsencrypt;
+    }
+    location / {
+        return 301 https://$host$request_uri;
+    }
 }
 
 server {
@@ -19,8 +24,8 @@ server {
     server_tokens off;
     access_log off;
 
-    ssl_certificate /etc/expense-writer/tls/fullchain.pem;
-    ssl_certificate_key /etc/expense-writer/tls/privkey.pem;
+    ssl_certificate /etc/letsencrypt/live/expenses-api.example.test/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/expenses-api.example.test/privkey.pem;
     ssl_protocols TLSv1.2 TLSv1.3;
     ssl_prefer_server_ciphers off;
 

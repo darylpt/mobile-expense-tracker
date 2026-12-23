@@ -1,9 +1,9 @@
 project: "mobile-expense-tracker"
-version: "0.23.0"
+version: "0.23.1"
 phase: "build"
 current_epic: "auth-and-security"
 current_story: "ui-accessibility-onboarding"
-last_action: "2026-12-23 — Prepared the HS-09 hosted HTTPS synthetic staging Expense Integration Writer deployment slice: promoted express/tsx to production runtime dependencies, added non-root systemd unit, loopback-upstream/restricted-path Nginx template, placeholder env template and deploy runbook, and documented HS-09 as prepared but not deployed. Existing Expense tests, production install smoke, version bump and deployment-template validation recorded in the commit."
+last_action: "2026-12-23 — Deployed and verified HS-09 hosted HTTPS synthetic staging Expense Integration Writer on Host 1: Node 22.22.1/npm 9.2.0, production install, non-root expense-writer systemd service on 127.0.0.1:43188, protected /etc/expense-writer env/CA, preflight passed, Certbot/Let's Encrypt Nginx TLS vhost for expenses-api.dptstack.com exposing only /api/integrations/v1/, and public HTTPS auth/isolation/create/replay/conflict/stale-generation/foreign-resource/concurrency/path checks passed; documented redacted evidence and follow-up live-bot/PWA checks."
 story_end: "2026-10-31T00:00:00Z"
 stories:
   - "stock-schema"
