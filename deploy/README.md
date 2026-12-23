@@ -24,6 +24,22 @@ These files define and document the synthetic-only `HS-09` hosted staging writer
 6. Prepare certificate issuance before enabling the TLS block: create `/var/www/letsencrypt` (root-owned `0755`), serve `/.well-known/acme-challenge/` from it in a temporary HTTP-only vhost for the approved staging hostname, reload Nginx, and issue the certificate with Certbot webroot (`certbot certonly --webroot -w /var/www/letsencrypt -d <staging-hostname>`). Then replace the placeholder hostname and Let's Encrypt certificate paths in the Nginx template and install it as a separate vhost without replacing existing vhosts; remove the temporary HTTP-only vhost so only the full template's HTTP server block remains for that hostname. Add a Certbot deploy hook such as `/etc/letsencrypt/renewal-hooks/deploy/reload-nginx` that runs `nginx -t && systemctl reload nginx`; run `nginx -t` and reload Nginx, then verify `certbot renew --dry-run`. Confirm HTTPS works, HTTP redirects with `301`, only `/api/integrations/v1/` is served, and all other paths return `404`.
 7. Verify unauthenticated requests return `401 invalid_credential` with `Cache-Control: no-store` and no CORS headers; then run the HS-09 authenticated identity, discovery, create, receipt, replay/conflict, stale-generation, foreign-resource, concurrent-replay and isolation checks from the staging bot network. Never expose the writer port or database credential to the bot/PWA.
 
+## Repeatable hosted verification
+
+From an operator workstation on the staging network, with a private environment file exposing the two staging tokens without printing them:
+
+```sh
+set -a
+. "$HOME/.config/supabase/staging-tokens.env"
+set +a
+HOSTED_WRITER_BASE_URL=https://expenses-api.dptstack.com \
+HOSTED_WRITER_TOKEN_A="$TOKEN_A" \
+HOSTED_WRITER_TOKEN_B="$TOKEN_B" \
+npm run verify:hosted-writer -- --write
+```
+
+Omit `--write` for read-only auth/discovery/path checks; `--write` adds synthetic create, replay, conflict, stale-generation, foreign-resource, receipt and concurrent same-key checks. Secrets are read only from environment variables and are never printed. On Host 1 also check `systemctl is-active expense-integration.service`, `nginx -t`, `ss -ltn | grep '127.0.0.1:43188'`, `certbot renew --dry-run`, certificate expiry and that the public writer port is closed.
+
 ## Rollback
 
 Stop and disable `expense-integration.service`, remove `/etc/systemd/system/expense-integration.service`, run `systemctl daemon-reload`, remove the staging Nginx vhost and reload Nginx, then remove `/etc/expense-writer` and `/opt/expense-writer`. Leave unrelated host services, Host 1 database, R2 backups, Cloudflare Pages origin and staging Supabase project untouched. Do not revoke staging credentials as part of a rollback; `HS-08` teardown is a separate operator decision.

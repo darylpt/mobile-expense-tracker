@@ -1,6 +1,6 @@
 {
   "name": "temp-expense-tracker",
-  "version": "0.23.1",
+  "version": "0.23.2",
   "private": true,
   "scripts": {
     "dev": "next dev",
@@ -13,6 +13,7 @@
     "test:expense-migration-roles": "python3 supabase/tests/010_migration_roles_test.py",
     "staging:db": "tsx scripts/staging-db.ts",
     "staging:restore-drill": "tsx scripts/staging-restore-drill.ts",
+    "verify:hosted-writer": "node scripts/verify-hosted-writer.mjs",
     "test:staging-db": "jest server/staging --runInBand",
     "lint": "eslint",
     "test": "jest",

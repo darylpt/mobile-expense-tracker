@@ -1,9 +1,9 @@
 project: "mobile-expense-tracker"
-version: "0.23.1"
+version: "0.23.2"
 phase: "build"
 current_epic: "auth-and-security"
 current_story: "ui-accessibility-onboarding"
-last_action: "2026-12-23 — Deployed and verified HS-09 hosted HTTPS synthetic staging Expense Integration Writer on Host 1: Node 22.22.1/npm 9.2.0, production install, non-root expense-writer systemd service on 127.0.0.1:43188, protected /etc/expense-writer env/CA, preflight passed, Certbot/Let's Encrypt Nginx TLS vhost for expenses-api.dptstack.com exposing only /api/integrations/v1/, and public HTTPS auth/isolation/create/replay/conflict/stale-generation/foreign-resource/concurrency/path checks passed; documented redacted evidence and follow-up live-bot/PWA checks."
+last_action: "2026-12-24 — Added repeatable hosted-writer verification script (`npm run verify:hosted-writer`, read-only or --write), documented Host 1 health/renewal checklist, and recorded passing hosted HTTPS automated checks plus simulated-Telegram bot-path confirm/duplicate/restart evidence; live Telegram delivery and PWA re-sync remain follow-up checks."
 story_end: "2026-10-31T00:00:00Z"
 stories:
   - "stock-schema"
