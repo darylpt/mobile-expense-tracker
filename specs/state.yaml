@@ -1,9 +1,9 @@
 project: "mobile-expense-tracker"
-version: "0.22.0"
+version: "0.23.0"
 phase: "build"
 current_epic: "auth-and-security"
 current_story: "ui-accessibility-onboarding"
-last_action: "2026-11-04 — Fixed PWA sync lifecycle: visible online authenticated resumes trigger sync, matching-user completion refreshes IDB-backed state, rejected auth lookups release the sync guard, and stale pulls cannot write after cache ownership changes. Verified 235/235 tests in 23 suites, TypeScript, zero lint errors with five existing warnings, and mobile/desktop Chromium viewport smoke with no console errors. Live Supabase and iOS-device verification unavailable. Mobile Summary accounts table; see specs/summary-accounts-mobile.md for the AccountBalanceRow contract and mobile inclusion."
+last_action: "2026-12-23 — Prepared the HS-09 hosted HTTPS synthetic staging Expense Integration Writer deployment slice: promoted express/tsx to production runtime dependencies, added non-root systemd unit, loopback-upstream/restricted-path Nginx template, placeholder env template and deploy runbook, and documented HS-09 as prepared but not deployed. Existing Expense tests, production install smoke, version bump and deployment-template validation recorded in the commit."
 story_end: "2026-10-31T00:00:00Z"
 stories:
   - "stock-schema"

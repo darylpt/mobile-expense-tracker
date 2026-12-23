@@ -23,7 +23,7 @@ When Supabase is configured, changes sync across devices automatically.
 
 Everything is `'use client'` — no server components, API routes, or server actions.
 
-The separate [Expense Integration pilot](specs/expense-integration.md) runs on loopback against disposable PostgreSQL. A hardened WSL local-only writer profile keeps that loopback listener and connects only outbound to the separate synthetic Supabase staging database with pinned verified TLS and a project-reference check; it is not a hosted writer or deployment. A scoped data-only restore drill into a new socket-only disposable local PostgreSQL cluster is shipped; hosted/off-machine recovery remains an explicit blocker. It does not change the PWA's static deployment or use the portfolio server.
+The separate [Expense Integration pilot](specs/expense-integration.md) runs on loopback against disposable PostgreSQL. A hardened WSL local-only writer profile keeps that loopback listener and connects only outbound to the separate synthetic Supabase staging database with pinned verified TLS and a project-reference check; `P3` synthetic staging passed `HS-01`–`HS-07`. Prepared hosted synthetic staging templates for `HS-09` are in [`deploy/`](deploy/README.md) (non-root systemd unit, loopback upstream, restricted-path Nginx, protected environment and production runtime packaging); they have not been deployed. A scoped data-only restore drill into a new socket-only disposable local PostgreSQL cluster is shipped, and the synthetic `P3` run verified encrypted R2 backup/restore plus operation-key replay (`HS-07`); production recovery and personal ledgers remain separate gates. It does not change the PWA's static deployment or use the portfolio server.
 
 ---
 
@@ -229,6 +229,8 @@ Data on mobile). Choose Import from Google Sheets for a CSV export.
 | `npm run test:e2e` | E2E tests (Playwright, `next dev`) |
 | `npm run test:e2e:prod` | Filter E2E suite against the built static export |
 | `npm run server` | Portfolio API Server (port 4000, requires Supabase service_role key) |
+| `npm run server:expenses` | Loopback Expense Integration writer (`127.0.0.1:43188`) |
+| `npm run start:expenses` | Production dependency entrypoint for the loopback Expense Integration writer |
 
 ---
 

@@ -1,0 +1,58 @@
+# Hosted Expense Integration Writer service template (HS-09, synthetic staging only).
+#
+# Install as /etc/systemd/system/expense-integration.service after copying
+# deploy/README.md and the verified source into /opt/expense-writer. The writer
+# binds only to 127.0.0.1:43188; TLS terminates at the same-host reverse proxy.
+# Never put EXPENSE_INTEGRATION_DATABASE_URL in ExecStart or a unit file.
+
+[Unit]
+Description=Expense Tracker integration writer (synthetic staging)
+Documentation=file:/opt/expense-writer/deploy/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=expense-writer
+Group=expense-writer
+WorkingDirectory=/opt/expense-writer
+Environment=NODE_ENV=production
+Environment=EXPENSE_INTEGRATION_PORT=43188
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+EnvironmentFile=/etc/expense-writer/writer.env
+ExecStart=/opt/expense-writer/node_modules/.bin/tsx /opt/expense-writer/server/expense-integration.ts
+Restart=on-failure
+RestartSec=5
+TimeoutStartSec=30
+TimeoutStopSec=20
+KillSignal=SIGTERM
+SyslogIdentifier=expense-integration
+StandardOutput=journal
+StandardError=journal
+
+# The private environment file is read by systemd before dropping privileges.
+# The pinned CA certificate must be owned by expense-writer (the writer checks
+# that its process uid owns the CA file) and must not be group/world-writable.
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectClock=true
+ProtectHostname=true
+ProtectKernelLogs=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+CapabilityBoundingSet=
+AmbientCapabilities=
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target
