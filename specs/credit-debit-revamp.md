@@ -1,35 +1,66 @@
-# Credit/Debit Passbook Revamp (Proposed)
+# Credit/Debit Passbook & Cashflow Revamp (Proposed)
 
-Status: **Proposed architecture and phased plan — not implemented, not authorized for hosted migrations.**
-Recorded: 2026-12-24. Owning repository: `mobile-expense-tracker`. Program coordination: Household Assistant
+Status: **Phase 0 decisions locked; proposed architecture & implementation blueprint — not yet implemented, not authorized for hosted migrations.**
+Recorded: 2026-12-24 (revised after 2026 workbook parity audit). Owning repository: `mobile-expense-tracker`. Program coordination: Household Assistant
 [`docs/implementation-plan.md`](../../../household-assistant/docs/implementation-plan.md) (workspace
 "Continue Expense Tracker bot development").
 
-This spec folds the product/accounting/design audit into the Expense Tracker bot development plan. It does not change
-the implemented app (`0.23.3`, IndexedDB v16), the isolated Expense Tracker pilot/writer, the frozen
+This spec folds the product/accounting/design audit and 2026 spreadsheet parity findings into the Expense Tracker plan.
+It does not change the implemented app (IndexedDB v16), the isolated Expense Tracker pilot/writer, the frozen
 `homelog-expense-staging` project (migrations `001–013` applied, `014–015` unapplied), or any `R4`–`R8` release gate.
 `P1`–`P3` and `HS-01`–`HS-09` evidence remains as recorded in Household Assistant.
 
 ## 1. Purpose
 
 The current app is a flat 7-column spreadsheet port: every account is untyped, every transaction is a positive scalar
-moving linearly between accounts, and the ledger has no running balance. That creates four product gaps:
+moving linearly between accounts, the ledger has no running balance, and key workflows from the operator's real 2026
+workbook are broken or missing:
 
-1. Credit cards, BNPL and loans look like negative cash accounts; a single `TOTAL` row hides spendable cash beside
-   payable debt, and internal transfers inflate total inflow/outflow.
-2. Moving money to savings through an expense category with `hasDestinationAccount` counts as both a savings transfer
-   and an expense, making high-saving months look like deficits.
-3. There is no account-perspective Debit/Credit or In/Out passbook view with running balance, and no first-class
-   refund, transfer fee or reconciliation adjustment.
-4. Mobile hides planned budgets (`hidden md:block`), budget saving omits the month, reconciliation colours invert
-   shortage/surplus and strips minus signs, navigation reloads the page, and the visual system uses alarm red for all
-   normal spending.
+1. **Untyped accounts & distorted totals:** Credit cards, BNPL, custodial/shared buckets and savings accounts all collapse
+   into one flat `TOTAL` row; internal transfers inflate total inflow/outflow; custom account rollups (e.g., main bank +
+   custodial sub-bucket, or total designated savings) do not exist.
+2. **Import blockers & Cash denomination bugs:** `csv-import.ts` hard-caps `MAX_ROWS = 2000` (truncating full-year
+   2,100+ row ledgers), drops opening `Carry over` balances for accounts created mid-year, rejects negative-amount
+   edge-case rows, and `/available-balance` hardcodes `CASH_ACCOUNT_ID = 'cash'` (broken on UUID-migrated Cash accounts).
+3. **Passbook, budget & reconciliation UX defects:** Mobile hides planned budgets (`hidden md:block`), budget saving
+   omits `monthStr` (overwriting global defaults), `CategoryBreakdown` uses `'transfer'` instead of `'transaction'`
+   (dropping transfers) and yields `NaN%` on empty months, reconciliation inverts shortage/surplus colors
+   (`expected - current`), `Math.abs` strips minus signs, navigation triggers full document reloads, and normal spending
+   uses alarm red.
+4. **Disconnected Payout & Bill-Tracking workflow:** The current `/payout` screen is a standalone percentage splitter
+   disconnected from accounts and bills, whereas the target workflow requires a rolling multi-payout paycheck allocation
+   and bill-sinking planner (income sources, account-grouped bills with fractional splits & due days, auto-split savings
+   targets across real accounts, transfer checklist with completion checkmarks) paired with a Credit Card / BNPL
+   installment tracker feeding weekly sinking allocations.
+5. **Incomplete ledger entry semantics (Phase 3):** No first-class contra-expense refund, atomic transfer fee, traced
+   reconciliation adjustment (replacing `Income/Expense adjustment` inflation), or stable `categoryId` UUID references.
 
-Goals: a typed asset/liability ledger with credit-card and savings semantics, a read-only passbook statement with
-running balance, complete entry semantics (refund, fee, adjustment), mobile-visible budgets, and a calm, intentional
-UI. Non-goals: multi-currency, bank feeds, double-entry journal tables, hosted deployment or new external services.
+Goals: full parity with the operator's 2026 cashflow/reconciliation workflow plus a typed asset/liability ledger,
+derived passbook statements with running balances, mobile-visible budgets, and a calm *"Precision Passbook"* UI.
+Non-goals: multi-currency, automated bank feeds, double-entry journal tables, hosted deployment or new external services.
 
-## 2. Architecture decisions
+## 2. Locked Decisions (Phase 0 Complete — 2026-12-24)
+
+1. **Phased sequence:** Ship **Phase 1** (UX/passbook/bugfixes/import fixes, zero DB/sync/bot change) → **Phase 2A**
+   (Typed asset/liability/custodial accounts, rollups, Pay Card, savings transfers; IDB v17 + Supabase `016`) →
+   **Phase 2B** (Rolling `PayoutPlan` + CC/BNPL Installment Tracker; IDB v18 + Supabase `017`, zero bot API impact) →
+   **Phase 3** (Refunds, atomic transfer `+ Fee`, reconciliation adjustments, `categoryId` + full bot `contract-change`;
+   IDB v19 + Supabase `018+`).
+2. **Navigation & static-export routing:** Bottom/top nav consolidates to **`Overview`** (`/`), **`Accounts`**
+   (`/accounts` and static-export-safe `/accounts/detail/?id=<uuid>` — never dynamic `/accounts/[id]` because
+   `next.config.ts` uses `output: 'export'` and `trailingSlash: true`), center **`[+]` Quick Add** bottom sheet,
+   **`Ledger`** (`/transactions`), and **`Plan`** (`/plan` with Budgets, PayoutPlan & CC/BNPL Bills), plus header gear
+   **`Settings`** (`/settings`). Reconcile/Cash Denominations and Stocks live inside `Accounts`; remove hidden
+   `localStorage.tab_prefs` tab gating while keeping direct `/available-balance`, `/payout`, and `/stocks` routes
+   working cleanly (redirecting or hosting their tabbed views).
+3. **Passbook column labels:** Default consumer headers **`OUT (-) | IN (+) | Balance`** (credit cards/BNPL:
+   `Charge | Payment | Owed`), with an optional **`Debit | Credit | Balance`** accounting-mode toggle + explicit legend.
+4. **Quick Add defaults:** Clear `description`/note after submit while keeping `type`, `category`, and `account` sticky.
+5. **Savings history migration (Phase 2A):** Reclassify legacy `type='expense'` + `toAccount != null` rows to
+   `type='transaction'` (preserving category label, matching the 2026 workbook's `Transfer: Savings` convention) and
+   display a one-time UI/release notice.
+
+## 3. Architecture Decisions
 
 ### D1. Keep one signed asset-perspective ledger
 
@@ -37,282 +68,165 @@ Existing `transactions` rows stay the single source of truth: positive `amount`,
 `income | expense | transaction`, `fromAccount`, `toAccount`, `category`, `date`, soft-delete/updated timestamps.
 `ending = starting + inflow - outflow` remains the canonical account calculation, with positive = value owned and
 negative = amount owed. UI renders liabilities as `Amount Owed = max(0, -endingBalance)` and shows a positive
-liability balance as a credit/overpayment balance. This avoids a double-entry rewrite and preserves the bot/writer
-contract and sync shape.
+liability balance as a credit/overpayment balance.
 
-Amounts remain numeric PHP in storage for compatibility; every new calculation quantizes through a shared centavo
-helper (`Math.round(value * 100)`) and never mixes unrounded floats. No stored running balances.
+Every new financial calculation quantizes through a shared centavo helper (`Math.round(value * 100)`) and avoids
+floating-point drift. Running balances and passbook labels are **derived**, never stored.
 
-### D2. Typed accounts, grouped presentation
+### D2. Typed accounts, custodial exclusion & custom rollup groups (Phase 2A)
 
-Add to `accounts` (Phase 2, IDB v17, Supabase migration `016`):
+Add to `accounts` (IDB v17, Supabase migration `016`):
 
-- `accountClass`: `'asset' | 'liability'` (required after migration; legacy rows default `'asset'`)
+- `accountClass`: `'asset' | 'liability'` (default `'asset'`)
 - `accountType`:
-  - asset: `cash | bank | ewallet | savings | investment | receivable | other`
+  - asset: `cash | bank | ewallet | savings | investment | receivable | custodial | other`
   - liability: `credit_card | bnpl | loan`
+- `includeInSpendableTotal`: `boolean` (default `true` for `cash | bank | ewallet | other`; default `false` for
+  `savings | investment | receivable | custodial | credit_card | bnpl | loan`; user-overridable on asset accounts so
+  custodial/shared buckets stay excluded from liquid spendable cash).
 - Optional liability metadata: `creditLimit`, `statementDay`, `paymentDueDay` (1–28, nullable).
-- Legacy accounts migrate to `{ accountClass: 'asset', accountType: 'other' }` and stay in spendable/liquid totals
-  until the user classifies them.
+- Optional **Account Rollup Groups** (`accountGroups` config or persisted user rollup definitions): allow combining
+  specific accounts into named summary rows (e.g., *Main Bank + Custodial Sub-Bucket*, *Total Designated Savings*)
+  without duplicating transactions or distorting Net Worth.
 
 Dashboard separates:
+- **Spendable Cash**: sum of `includeInSpendableTotal === true` asset balances.
+- **Savings & Goals**: `savings | investment | receivable` asset balances.
+- **Custodial / Shared**: `custodial` asset balances (shown explicitly, excluded from personal spendable total).
+- **Credit & Payables**: sum of negative liability balances as positive "Amount Owed"; utilization = `owed / creditLimit`.
+- **Net Worth**: sum of non-custodial asset balances minus liability amounts owed (with optional toggle to view gross
+  total including custodial holdings).
 
-- **Spendable cash**: `cash | bank | ewallet | other` asset balances (positive only).
-- **Savings & investments**: `savings | investment | receivable` asset balances.
-- **Credit & payables**: sum of negative liability balances as positive "owed"; card utilization = owed / limit.
-- **Net worth**: sum of all signed ending balances.
+Per-account inflow/outflow may include internal transfers; aggregate `TOTAL` inflow/outflow and monthly income/expense
+summaries exclude internal and savings transfers.
 
-A liability's `startingBalance` is stored signed asset-perspective (negative = owed). The editor asks for
-"Amount owed" for liabilities and signs it on write. Credit limit must be > 0 when present.
+### D3. Credit cards and card payments use existing transfer semantics (Phase 2A)
 
-The existing `TOTAL` row is not used as net worth or spendable cash. Per-account inflow/outflow may include internal
-transfers, but `TOTAL` inflow/outflow and monthly income/expense summaries exclude internal transfers and savings
-moves; show a memo/footnote for internal transfers.
+- Credit card purchase: `type='expense'`, `fromAccount=<credit_card>`, `category=<expense category>`.
+- Pay card: `type='transaction'`, `fromAccount=<bank/cash>`, `toAccount=<credit_card>`, `amount=<payment>`.
+- Account card screen provides 1-tap **Pay Card**, prefilled as that transfer.
+- No new transaction type is introduced, keeping `/expense` and the current writer compatible.
 
-### D3. Credit cards and card payments use existing transfer semantics
+### D4. Savings moves are transfers, not expenses (Phase 2A)
 
-- Credit card purchase: `type='expense'`, `fromAccount=<credit_card>`, `category=<expense category>`. Card balance
-  becomes `-850`, Dining budget spends `850`, net worth drops `850`, spendable cash is unchanged.
-- Pay card: `type='transaction'`, `fromAccount=<bank/cash>`, `toAccount=<credit_card>`, `amount=850`. Bank balance
-  drops `850`, card signed balance rises `+850` (owed decreases), no income/expense/budget entry. The account card
-  screen offers one-tap **Pay Card**, prefilled as this transfer.
-- Credit-card refunds and fees are Phase 3 entries; do not approximate them with income until then.
+Retire `category.hasDestinationAccount` writes. New savings moves use `type='transaction'` (`fromAccount → toAccount`)
+with a goal/savings category tag (matching the 2026 workbook's `Transfer: Savings`). Phase 2A migrates historical
+`type='expense'` + `toAccount != null` rows to `type='transaction'` with a one-time notice; keep tolerant reads for
+legacy backups/CSVs. Monthly summary shows `Inflow − True Spending − Saved = Unallocated`.
 
-No new transaction type is introduced, so `/expense` and the current writer remain valid for credit-card accounts.
+### D5. Rolling PayoutPlan & CC/BNPL Installment Tracker (Phase 2B)
 
-### D4. Savings/investment moves are transfers, not expenses
+Replace the standalone `/payout` splitter with two synced, account-linked stores (IDB v18, Supabase migration `017`,
+using the existing `apply_revision_write` CAS + receipt-fingerprint pattern; zero changes to the 6 CSV-managed tables
+or bot integration routes):
 
-Retire the `category.hasDestinationAccount` behavior.
+1. **`payoutPlans` store** (rolling multi-payout cashflow columns):
+   - Each payout plan entry holds `payoutDate` (`YYYY-MM-DD`), `incomeSources: { id, label, amount }[]`,
+     `allocations: { id, label, accountId, amount, fractionLabel?, dueDay?, checked, includeInTransferChecklist? }[]`,
+     `savingsSplits: { id, accountId, pct, checked }[]`, and `transferChecklistAccountId?`.
+   - Derived math (centavo-quantized): `totalIncome = Σ(incomeSources)`, `totalExpenses = Σ(allocations)`,
+     `netSavings = totalIncome - totalExpenses`, `allocatableSavings = max(0, netSavings)`, each savings bucket =
+     `roundCentavos(allocatableSavings * pct / 100)`, and `transferChecklistTotal = Σ(allocations where includeInTransferChecklist)`.
+   - Supports cloning a payout column to the next cycle (advancing fractional labels like `2/4 → 3/4`) and optional
+     1-tap "Create Transfer" shortcut that pre-fills Quick Add (never auto-posting silently).
+2. **`installmentBills` store** (CC & BNPL statement/installment tracker):
+   - Linked to a `liability` account (`accountId`, e.g., credit card or BNPL), with `billingDay` (e.g., 5th / 10th),
+     `purchaseDate`, `product`, `totalAmount?`, `paidTerms?`, `totalTerms?`, `monthlyBill`, `sharedSplitRatio?`
+     (default `1.0`, optional `0.5` for 50/50 household share), and `active` flag.
+   - Computes per-account monthly bill total, household-split share (`Half`), and exposes weekly sinking share
+     (`monthlyTotal / 4`) that a `payoutPlans` allocation line can link to dynamically.
+   - Existing legacy `payouts` store remains readable for backup compatibility during migration.
 
-- New entries use `type='transaction'` from the funding asset to the savings/investment asset; the optional category
-  is a label/goal tag only and is not an expense category.
-- Phase 2 migrates historical rows where `type='expense'` and `toAccount` is non-null to `type='transaction'`
-  (preserving the category label), so monthly spending and budget usage no longer include savings moves. This
-  intentionally changes historical monthly expense totals; show a one-time migration note in release notes/UI.
-- Keep tolerant reads for legacy CSV/import records carrying `hasDestinationAccount`; stop writing new flags.
-- Monthly summary reports `Inflow − True Spending − Saved` as unallocated cash; a savings goal can be tracked from
-  transfers into `savings | investment` accounts without counting them as spending.
+### D6. Refunds, atomic transfer fees, reconciliation adjustments & category identity (Phase 3)
 
-### D5. Refunds are contra-expenses (Phase 3)
+- **`entryKind`** on `transactions`: `standard | refund | reconciliation_adjustment` (default `standard`), keeping
+  `type` in `('income', 'expense', 'transaction')`.
+- **Refund:** `type='expense'`, `entryKind='refund'`, `toAccount=<asset or card>`, `fromAccount=null`; credits
+  account / lowers card owed and nets the expense category without inflating income.
+- **Transfer fee:** atomic `feeAmount` (>= 0, default `0`) and `feeCategory` on the same `transaction` row so one
+  sync-queue entry and one `apply_managed_write` commit source `-(amount + feeAmount)`, destination `+amount`, and
+  expense `feeAmount` under `feeCategory`.
+- **Reconciliation adjustment:** explicit "Post adjustment" action in Reconcile creating one row with
+  `entryKind='reconciliation_adjustment'`, updating account/passbook balances while excluded from monthly
+  income/expense/budgets.
+- **Category identity:** `categoryId` UUID references on transactions and budget targets (with legacy name fallback).
+- **Direct `.xlsx` import & round-trip CSV export** (optional Phase 3 enhancement).
 
-Add `entryKind` to `transactions` with values `standard | refund | reconciliation_adjustment` (default `standard`).
-Keep `type` in the existing three-value enum so old clients and RPC checks remain compatible.
+### D7. Passbook presentation, budgets, reconciliation & CSV import fixes (Phase 1)
 
-- Refund: `type='expense'`, `entryKind='refund'`, `category=<expense category>`, `toAccount=<asset or credit card>`,
-  `fromAccount=null`; amount credits the destination account (for a card, reduces owed) and subtracts from that
-  category's spending. It is excluded from income and never inflates monthly earnings. Net category spend may be
-  negative (show "net refund/credit"); do not clamp silently.
-- Validation and aggregation must branch on `entryKind` before `type`. Entry-kind-aware client, writer RPCs,
-  `/summary`, `/transactions`, CSV/backup and bot rendering ship together under a contract change; no partial rollout.
+- **Passbook selector (`src/lib/passbook.ts`):** Pure chronological `(date ASC, createdAt ASC, id ASC)` running-balance
+  calculator with opening-balance row (`startingBalance + prior deltas`), rendered newest-first; transfers appear once
+  in each affected account statement and once in global Ledger; supports `consumer` (`OUT (-) | IN (+) | Balance`,
+  credit-card `Charge | Payment | Owed`) and `accounting` (`Debit | Credit | Balance` + legend) label modes.
+- **Shared month-aware budgets (`src/lib/budgets.ts` + shared component):** Rendered on *every* viewport (mobile and
+  desktop), always loading `(category, monthStr)` with `(category, null)` fallback, always passing `monthStr` on save,
+  guarding `maxAmount === 0` (0% width, never `NaN%`), and fixing `CategoryBreakdown`'s `'transaction'` type filter.
+- **Reconciliation & Cash denominations:** `difference = current - expected` (positive = surplus emerald, negative =
+  shortage amber/crimson); remove all `Math.abs` sign stripping; match Cash account by normalized name/type helper
+  instead of hardcoded legacy `'cash'` slug; expose inline Cash denomination reconciliation under Accounts/Reconcile.
+- **CSV import (`src/lib/csv-import.ts`):** Raise `MAX_ROWS` from `2000` to `20000`; record each account's first
+  `Carry over` row regardless of which month the account first appeared (skipping subsequent monthly carry-overs for
+  that same account); preserve explicit validation warnings/errors for non-positive or malformed rows without silently
+  truncating full-year sheets.
+- **Date filtering (`src/lib/utils.ts`):** Compare `YYYY-MM` string prefix (`tx.date.startsWith(monthStr)`) rather than
+  `new Date(tx.date)` to eliminate UTC-to-local timezone boundary bugs.
 
-### D6. Transfer fees are atomic on the transfer row (Phase 3)
+### D8. Sync, writer & bot compatibility gates
 
-Add `feeAmount` (nonnegative, default 0) and `feeCategory` (expense category) on `transactions`. For a transfer with a
-fee:
+- **Single-row atomicity:** Every new field on managed tables stays on one row; update `FIELD_MAP`, outbox payloads,
+  revision fingerprints, `apply_managed_write`, `replace_user_dataset`, dataset replacement ID retention, CSV
+  import/export and backup/restore together.
+- **Migration numbering:** Phase 2A = IDB v17 + Supabase `016`; Phase 2B = IDB v18 + Supabase `017` (non-managed
+  revision-RPC tables); Phase 3 = IDB v19 + Supabase `018+`. None is applied to frozen `homelog-expense-staging`
+  (`001–013`; `014–015` unapplied) without separate operator approval.
+- **Bot compatibility:**
+  - **Phase 1 & Phase 2B:** Zero bot API changes (run existing Household Assistant test suite as regression only).
+  - **Phase 2A:** `POST /expenses` body unchanged; prove charging a typed `credit_card` account locally on disposable
+    PostgreSQL; optional additive `account_class` / `account_type` discovery metadata requires an additive contract
+    update.
+  - **Phase 3:** Requires full `contract-change` updating `docs/integrations.md`, `specs/expense-integration.md`,
+    writer `/summary` & `/transactions` SQL/HTTP, bot handlers/tests, and acceptance criteria together.
 
-- source account delta = `-(amount + feeAmount)`;
-- destination account delta = `+amount`;
-- monthly expenses/budget usage includes `feeAmount` under `feeCategory`.
+## 4. Phased Delivery Roadmap
 
-The fee lives on the same row as the transfer, so one sync-queue entry, one `apply_managed_write` call and one receipt
-still commit it atomically. UI offers a one-tap `+ Fee` field; a fee requires an existing expense category and never
-creates a category implicitly. Existing rows default `feeAmount=0`.
+| Phase | Scope | Schema / Bot Impact | Exit Gate |
+| --- | --- | --- | --- |
+| **Phase 0 — Plan lock** *(Complete)* | Lock operator decisions, static-export routing, 2026 workbook parity scope | Docs only | Decisions recorded in §2 |
+| **Phase 1 — Precision Passbook UX, Budgets, Reconcile & Import Fixes** | Consolidated IA & client-side nav, static-export `/accounts/detail/?id=`, shared mobile+desktop month-keyed budgets, derived passbook with running balance & label toggle, bottom-sheet Quick Add (numeric keypad, `+/-` math, auto-clear note), fixed reconcile sign/colors & Cash UUID denomination fix, `Math.abs` sign fix, `csv-import.ts` `20000` row cap & mid-year carry-over fix, calm semantic typography/colors | **None** (IDB v16, Supabase unchanged, zero bot API change) | Jest, `tsc --noEmit`, `eslint`, static `next build`, desktop (`1280x800`) + phone (`390x844`) Playwright journeys, existing bot regression |
+| **Phase 2A — Typed Accounts, Custodial Exclusion, Rollups & Pay Card** | IDB v17 + Supabase `016`, asset/liability/custodial types, `includeInSpendableTotal`, custom account rollup groups, Spendable Cash / Savings / Custodial / Credit Owed / Net Worth cards, 1-tap `Pay Card`, savings transfer migration retiring `hasDestinationAccount` | IDB v17 + migration `016`; `POST /expenses` body unchanged; optional additive discovery metadata; staging frozen | v16→v17 migration preserving every balance; Jest + disposable PG `test:expense-integration` + `test:expense-migration-roles` + `test:staging-db` + bot suite with credit card; desktop + phone Playwright |
+| **Phase 2B — Rolling PayoutPlan & CC/BNPL Installment Tracker** | IDB v18 + Supabase `017` (`payout_plans`, `installment_bills` via revision RPC), multi-payout rolling columns, account-grouped bills with fractional splits & due days, auto-split savings into real accounts, transfer checklist with `/` checkmarks, CC/BNPL installment tracker (`Remaining term`, `Monthly Bill`, `Half`, feeding weekly sinking splits) | IDB v18 + migration `017` (non-managed tables); **zero bot API impact**; staging frozen | v17→v18 migration + backup/restore roundtrip + sync revision CAS tests; Jest + static build + desktop/phone Playwright; bot regression |
+| **Phase 3 — Refunds, Transfer Fees, Adjustments & Category Identity** | IDB v19 + Supabase `018+` (`entryKind`, `feeAmount`, `feeCategory`, `categoryId`), Refund toggle, `+ Fee` chip, "Post adjustment" in Reconcile, category rename safety, optional `.xlsx` import & round-trip CSV, bot `/summary` & `/ledger` updates | Full **`contract-change`** across Expense Tracker + Household Assistant; staging frozen unless separately approved | Full migration/roundtrip/integration/bot contract tests + Playwright |
 
-### D7. Reconciliation adjustments are explicit entries (Phase 3)
-
-Add an explicit "Post adjustment" action in the Reconcile drawer that writes one standard transaction with
-`entryKind='reconciliation_adjustment'`, using existing direction fields (`expense`/`fromAccount` for a shortage,
-`income`/`toAccount` for a surplus), `category=null`/system adjustment label. It changes the account balance and
-passbook running balance but is excluded from monthly income/expense and budget usage, and appears tagged as an
-adjustment in the ledger. No direct balance overwrite; every balance change remains traceable and synced.
-
-Presentation sign rule: `difference = current − expected`; positive = surplus (emerald/inflow), negative = shortage
-(amber/crimson/outflow). Remove the inverted colour and fix `Math.abs` sign stripping in summary rows.
-
-### D8. Passbook presentation is derived, never stored
-
-A pure selector computes a per-account statement:
-
-- Order chronological `(date ASC, createdAt ASC, id ASC)`, include an opening-balance row from
-  `startingBalance + prior deltas`, then render newest-first with each row's running balance.
-- A transfer appears as an outflow row in the source account statement and an inflow row in the destination account
-  statement; the global ledger shows each transaction once.
-- Default consumer column labels are **`OUT (-) | IN (+) | Balance`** (or account-appropriate equivalents:
-  credit card `Charge (owes +) | Payment (owes -) | Owed`). Optional accounting mode may display
-  `Debit | Credit | Balance` with an explicit legend/definition per account class; mapping lives in one
-  presentation module and is covered by unit tests. The default label mode is an open decision (§7).
-
-This requires no schema change and ships in Phase 1 for existing accounts.
-
-### D9. Budgets are shared by every viewport and keyed to the selected month
-
-Phase 1 extracts one budget-progress selector/component used on mobile and desktop:
-
-- Always load month-specific budget targets, falling back to global defaults, and always pass the selected `month`
-  when saving (fixes the current overwrite/omission bug).
-- Guard zero/empty months (`maxAmount === 0` produces 0% width, never `NaN`).
-- Preserve signed differences and render all normal in-budget spending in primary ink, reserving crimson for true
-  exceptions (over budget, deficit, reconciliation shortage), amber for 80%+ pacing, jade for inflows/credits, and
-  plum for revolving debt.
-
-Category identity: transactions and budget targets currently reference category names. Phase 3 introduces
-`categoryId` references (with legacy name fallback for CSV/import and unmatched rows), because refunds and safe
-category renames require stable identity. This is the highest-risk migration item and may be its own checkpoint
-inside Phase 3.
-
-### D10. Sync, writer and bot compatibility gates
-
-- **Single-row atomicity**: every new field stays on an existing managed row; never split one user action across two
-  synced rows. Update `FIELD_MAP`, outbox payloads, revision fingerprints, `apply_managed_write`,
-  `replace_user_dataset`, dataset replacement ID retention, CSV import/export and backup/restore together.
-- **Additive migrations**: new columns are nullable/defaulted so old clients and the current hosted writer remain
-  compatible; update explicit column grants for `expense_integration_login` and RLS tests if required.
-- **Migration numbering**: Phase 2 is Supabase migration `016`; Phase 3 follows (`017+`). None is applied to
-  `homelog-expense-staging` (frozen at `001–013`); migrations `014–015` also remain unapplied.
-- **Bot contract**: Phase 1 changes no API. Phase 2 may add optional account-type metadata to discovery additively;
-  `/expense`, `/summary` and `/ledger` must keep working unchanged and be re-exercised against the disposable writer.
-  Phase 3 changes `/summary` and `/ledger` semantics for refunds/fees/adjustments and requires the
-  `contract-change` skill: update Household Assistant `docs/integrations.md`, the Expense Tracker integration spec,
-  writer RPCs, acceptance criteria, and bot rendering/tests together before any deployment.
-- Existing pilot/writer tests remain green; no personal ledger, production credential or deployment is authorized.
-
-## 3. Revised phased plan
-
-### Phase 0 — Plan lock (docs only)
-
-- Resolve §7 decisions with the operator.
-- Record the approved scope per phase; keep this spec as the single revamp plan and link it from the program
-  implementation plan.
-- Establish baseline bug evidence for mobile budgets, reconciliation sign/colour and missing month parameter.
-
-Exit: decisions recorded; no code or schema changes.
-
-### Phase 1 — Safe UX/design revamp, passbook view and bug fixes (no schema/sync/bot change)
-
-Scope:
-
-- Information architecture: `Overview` (`/`), `Accounts` (`/accounts`, `/accounts/[id]`), center `+` Quick Add
-  bottom sheet, `Ledger` (`/transactions`), `Plan` (budgets + `/payout`), Settings via header gear; make Balances
-  (Reconcile inside account detail) and Stocks reachable inside Accounts, remove hidden `localStorage` tab toggles;
-  unify header/main max width; client-side navigation without full reload; preserve selected month.
-- Mobile budgets: shared Planned/Actual/Difference views, month parameter fix, zero-amount guard.
-- Reconciliation display: correct sign/colour semantics; no adjustment write yet.
-- Passbook ledger and account statements with running balance and chosen label mode; fix `Math.abs` sign stripping;
-  fix "No description" headline emphasis in mobile rows.
-- Quick Add: full-height numeric keypad, inline `+`/`−` math, 1-tap account/category chips, reviewed sticky-default
-  behaviour (see §7).
-- Visual system: Plus Jakarta Sans UI + JetBrains Mono tabular amounts, calm semantic colours, clearer hierarchy.
-- Docs: update `DESIGN.md`, `specs/project-spec.md`, relevant feature specs and `specs/README.md`; version bump.
-
-Exit criteria: IDB remains v16 and Supabase schema unchanged; Jest unit tests, `npx tsc --noEmit`, `npm run lint`,
-build pass; targeted Playwright journeys on desktop and narrow phone cover budgets, passbook, navigation, Quick Add
-and reconciliation colours; no bot/writer API change.
-
-### Phase 2 — Typed accounts, asset/liability model and savings transfers
-
-Scope:
-
-- Schema: IDB v17 + Supabase migration `016` for account class/type/liability metadata; update types, CRUD,
-  sync transforms, managed-write/replace RPCs, dataset replacement, CSV import/export, backup/restore, grants and
-  migration/rollback tests.
-- UI/calculations: segmented Assets vs Liabilities, Spendable Cash, Credit Owed/limit/utilization, Net Worth,
-  account detail with card cycle metadata, 1-tap Pay Card transfer, savings/investment transfers and goal summary.
-- Migration: backfill legacy accounts to `asset.other`; convert `expense`+`toAccount` rows to `transaction` with
-  one-time notice; retire `hasDestinationAccount` writes.
-- Integration: additive discovery metadata if adopted (contract-change); prove old/new client/writer compatibility;
-  `/summary` and `/ledger` behavior unchanged; no hosted migration applied.
-
-Exit criteria: v16→v17 migration preserves every record and balance; credit-card purchase/payment and savings
-transfer acceptance cases pass in isolated tests; disposable PostgreSQL expense-integration, migration-role and
-staging-db tests pass; bot pilot suite passes with credits cards; staging remains frozen.
-
-### Phase 3 — Refund, transfer fee, reconciliation adjustment and category identity
-
-Split into independently reviewable checkpoints; all share one contract change:
-
-- 3A Schema/idempotency: IDB v18 + Supabase migration `017+` for `entryKind`, `feeAmount`, `feeCategory`,
-  `categoryId` (transactions and budget targets) and adjustment representation; update RPCs, fingerprint receipts,
-  grants, CSV/backup/replacement; migration tests.
-- 3B UI/domain: Refund/Reimbursement toggle, `+ Fee` on transfers, "Post adjustment" in Reconcile, category rename
-  safety, net-spend/budget/savings calculations.
-- 3C Integration/bot: update integration HTTP/SQL routes (`/summary`, `/transactions`, discovery/validation) and
-  Household Assistant `/summary`, `/ledger`, pickers and rendering; update `docs/integrations.md`, acceptance
-  criteria, pilot integration tests, and `contract-change` review.
-
-Exit criteria: refund nets category without inflating income; credit-card refund reduces owed; fee is atomic on one
-row; adjustment excluded from budgets and audit-visible; bot tests cover new entry kinds; no hosted migration or
-deployment without separate operator approval.
-
-## 4. File map (expected affected areas, not yet edited)
-
-- Phase 1: `src/app/**` (overview/accounts/ledger/plan/settings routes), `src/components/**` (layout, summary,
-  ledger/passbook, forms, accounts), `src/lib/aggregations.ts`, `src/lib/reconciliation.ts`, `src/app/globals.css`,
-  `src/lib/validation.ts` (if Quick Add changes), `e2e/**`, Jest tests, `DESIGN.md`, `specs/**`.
-- Phase 2: `src/types/index.d.ts`, `src/lib/idb.ts`, `src/lib/sync.ts`, `src/lib/dataset-replacement.ts`,
-  `src/lib/aggregations.ts`, `src/lib/reconciliation.ts`, `src/lib/csv-import.ts` / export, `src/lib/backup*`,
-  account/settings forms, `supabase/migrations/016_*.sql`, `server/**`, `scripts/staging-db.ts`, tests.
-- Phase 3: above plus `src/lib/ledger*`, transaction form/ledger/reconcile components,
-  `supabase/migrations/017+_*.sql`, `server/expense-integration.ts` and routes, `specs/expense-integration.md`,
-  Household Assistant `src/household_assistant/expense.py`/`pilot.py` and docs `integrations.md`, `acceptance.md`.
-
-## 5. Acceptance criteria (proposed)
+## 5. Acceptance Criteria (Proposed)
 
 | ID | Criterion |
 | --- | --- |
-| REV-01 | Mobile (`<768px`) shows planned, actual and difference for every budgeted category using the selected month; saving a budget writes that month's target; empty months never render `NaN` widths. |
-| REV-02 | Every `₱` amount, running balance and date uses tabular monospace; normal in-budget spending is primary ink, not error red; crimson only flags true exceptions. |
-| REV-03 | An account statement shows chronological running balance from opening balance through every transaction in `(date, createdAt, id)` order; transfers appear once per affected account; backdated edits recompute all later balances; no running balance is stored synced data. |
-| REV-04 | Reconcile shows surplus green/emerald and shortage amber/crimson with signed differences; `Math.abs` never strips a negative sign; Phase 3 adds an explicit traced adjustment row. |
-| REV-05 | Typed asset/liability accounts compute Spendable Cash, Credit Owed/limit/utilization and Net Worth; a card purchase hits the expense category and increases owed without changing spendable cash; Pay Card reduces cash and owed with zero income/expense/budget entry. |
-| REV-06 | Savings/investment transfers increase destination assets and count as Saved, not spending; legacy `expense`+`toAccount` rows are migrated and reported consistently with a migration notice. |
-| REV-07 | A refund reduces net category spending and credits the destination asset/card without counting as income; a transfer fee debits source by amount+fee, credits destination by amount, and expenses only the fee atomically; reconciliation adjustments affect balances only and stay out of budgets/income. |
-| REV-08 | IDB v16→v17/v18 migrations, Supabase `016`/`017+` migrations, CSV import/export, dataset replacement and managed-write/replace RPCs preserve IDs, grants, generation fences and existing bot writer routes; old and new clients/writer interoperate additively where claimed. |
-| REV-09 | Existing `/expense`, `/summary`, `/ledger`, receipt/duplicate/restart/replacement and cross-user test suites pass before and after each applicable phase; Phase 3 contract-change updates bot behavior and acceptance evidence together. |
+| REV-01 | Mobile (`<768px`) and desktop both render Planned, Actual, and Difference for every budgeted category using the selected month; saving writes `(category, monthStr)`; empty months render `0%` width (never `NaN%`); mobile breakdown includes `transaction` transfers. |
+| REV-02 | Every `₱` amount, running balance, and date uses tabular monospace (`JetBrains Mono`); normal in-budget spending renders in primary ink (not error red); crimson flags only true exceptions (over-budget, deficit, reconciliation shortage). |
+| REV-03 | Account detail (`/accounts/detail/?id=<uuid>`, static-export safe) renders a derived chronological passbook statement from opening balance through `(date, createdAt, id)` order; transfers appear once per affected account; backdated edits recompute all subsequent balances; supports `OUT(-)/IN(+)/Balance` default and optional `Debit/Credit/Balance` toggle with legend; no running balance is stored. |
+| REV-04 | Reconcile computes `difference = current - expected` with emerald for surplus and amber/crimson for shortage; `Math.abs` never strips negative signs; Cash denomination counter works on UUID-migrated Cash accounts (no hardcoded `'cash'` slug). |
+| REV-05 | CSV import parses `>2,000` rows (up to `20,000`) without truncating a full-year 2,186-row ledger, preserves opening `Carry over` balances for accounts that first appear mid-year, and reports non-positive/malformed rows explicitly; `filterTransactionsByMonth` uses TZ-safe `YYYY-MM` prefix matching. |
+| REV-06 | Navigation uses client-side Next.js routing without full document reloads, preserves selected month across views, unifies header/main container width (`max-w-6xl`), exposes `Overview`, `Accounts` (Reconcile + Stocks), `[+]` Quick Add, `Ledger`, `Plan`, and header `Settings` without hidden `localStorage.tab_prefs` toggles, and clears Quick Add note after submit while keeping type/category/account sticky. |
+| REV-07 | (Phase 2A) Typed accounts (`asset`, `liability`, `custodial`) separate Spendable Cash, Savings & Goals, Custodial/Shared, Credit Owed/Utilization, and Net Worth; custom account rollups compute accurately; credit-card purchase hits expense category and increases owed without reducing spendable cash; 1-tap `Pay Card` reduces cash and owed with zero income/expense/budget double-count. |
+| REV-08 | (Phase 2A) Savings transfers increase destination assets and report as Saved, not spending; legacy `expense`+`toAccount` rows migrate to `transaction` with a one-time UI notice; `hasDestinationAccount` writes are retired. |
+| REV-09 | (Phase 2B) Rolling `PayoutPlan` computes multi-source income, account-grouped fractional bill allocations, clamped `max(0, income - expenses)` savings splits across real accounts, transfer checklist totals, and per-item completion checkmarks; CC/BNPL `InstallmentBill` tracker computes per-card monthly totals, household half-share, and dynamically feeds weekly sinking allocations; both sync via revision CAS and round-trip in JSON backups. |
+| REV-10 | (Phase 3) Refunds net category spending and credit the asset/card without inflating income; transfer fees commit atomically on one row; reconciliation adjustments update balances only and stay excluded from monthly income/expense/budgets; category renames preserve `categoryId` links. |
+| REV-11 | IDB v16→v17→v18→v19 migrations, Supabase `016`/`017`/`018+` migrations, CSV import/export, dataset replacement, and managed/revision RPCs preserve IDs, grants, generation fences, and existing bot writer routes. |
+| REV-12 | Existing `/expense`, `/summary`, `/ledger`, receipt/duplicate/restart/replacement and cross-user test suites pass before and after each applicable phase; Phase 3 `contract-change` updates bot behavior and acceptance evidence together. |
 
-## 6. Risks and controls
+## 6. Bot Workstream Boundary (Household Assistant)
 
-- **Historical reporting change** from reclassifying savings rows: one-time UI/release note and migration test;
-  keep original fields recoverable via backup.
-- **Float rounding** in PHP amounts: shared centavo helper and exact-centavo integration tests.
-- **Cross-device migration** with old clients: additive default columns; keep legacy fields readable; run stale
-  generation/replacement/concurrent-write tests; do not deploy new schema to staging.
-- **Bot semantics drift** for refunds/fees/adjustments: Phase 3 is blocked on contract-change updates; until then
-  existing `/expense` creates standard expenses only.
-- **Scope creep**: category UUIDs and card statement-cycle extras are checkpointed inside Phase 2/3, not mixed into
-  Phase 1.
+The bot stays a narrow, sender-bound Telegram front end (`POST /expenses`, `GET /summary`, `GET /transactions`,
+`/status`, `/cancel`, `/recheck`). The revamp adds **no new bot write commands** (`/transfer`, `/paycard`, `/refund`,
+`/fee`, `/adjust`, payout planning, and installment tracking remain in the PWA).
 
-## 7. Bot workstream (Household Assistant)
+- **Phase 1 & Phase 2B:** No bot API changes; run Household Assistant's existing test suite (`104/104`) as regression.
+- **Phase 2A:** `POST /expenses` body stays identical; verify charging a typed `credit_card` account on disposable
+  PostgreSQL; optional additive `account_class`/`account_type` discovery fields require an additive contract update.
+- **Phase 3:** Full `contract-change` before implementation so `/summary` nets refunds, includes transfer fees, and
+  excludes adjustments/transfers, and `/ledger` renders `entry_kind` and fees clearly.
 
-The bot stays a narrow, sender-bound Telegram front end. The Expense Tracker app owns ledger, account,
-budget and balance calculations; the bot owns Telegram choice/confirmation/receipt UX and never reads the ledger
-database directly. The revamp adds **no new bot write commands**: `/transfer`, `/paycard`, `/refund`, `/fee` and
-`/adjust` are not proposed here. Complex corrections, reconciliation adjustments and account cycles stay in the PWA.
-Any later command needs its own contract-change, confirmation design, receipt/idempotency path and acceptance tests.
-
-| Phase | Bot/API work | Contract impact |
-| --- | --- | --- |
-| **Phase 1** | None. `/expense`, `/summary`, `/ledger`, `/status`, `/cancel`, `/recheck`, natural-language parsing and receipts keep their current behavior. Run the existing Household Assistant test suite as regression proof; no bot release is required for the UI revamp. | None |
-| **Phase 2** | Keep `POST /api/integrations/v1/expenses` body identical and prove it can charge a liability account (`from_account_id` = typed credit card; still no `to_account_id`). Optionally add additive discovery fields `account_class` and `account_type` to `GET /accounts` (same generation semantics) so the bot picker and confirmation can show `BPI Visa (Credit card)` and "increases amount owed" without changing choice ownership or duplicate-label handling. `/summary` needs no response-schema change: migrated savings rows become stored type `transaction` and are already excluded from expense totals; target-owned summary math must stay aligned with the new client budget calculations. `/ledger` already renders stored `transaction` as transfer. | Additive contract update in `docs/integrations.md` §5.1/§5.3 and `specs/expense-integration.md`, plus writer/HTTP tests; no new route or receipt semantics. |
-| **Phase 3** | **Contract-change required before implementation.** Update target `GET /summary` so net spending includes standard expenses and transfer fees and subtracts refunds, while excluding reconciliation adjustments, income and internal/savings transfers; keep existing `spent`/`planned`/`difference` fields and add only additive breakdown fields if needed. Update `GET /transactions` items to expose `entry_kind`, `fee_amount`/fee category and adjustment identity, keep keyset `(date, id)` paging, and define bot `/ledger` rendering: refund tagged as a credit to the account against its expense category (not income), fee tagged on the transfer row, adjustment tagged and excluded from spending. `POST /expenses` stays standard-expense-only and never creates refunds, fees or adjustments. Update bot `/summary` and `/ledger` formatting, filters and tests together. | Full `contract-change`: Household Assistant `docs/integrations.md` §5.1, §5.3, §5.6, §5.7, bot `/summary` and `/ledger` handlers/tests, Expense Tracker integration spec, `014`/`015` query parity (or successor migrations `017+`) and acceptance criteria. |
-
-Bot release gates are unchanged by this revamp: `HS-09` live 1-sender staging-bot HTTPS delivery and staging PWA
-cloud-to-device re-sync passed on 2026-12-24, while the second live Telegram sender, `HS-08` teardown decision,
-`R4` Pantry Plan standalone acceptance and `R5`–`R8` remain open as recorded in Household Assistant. Migrations
-`014–015` remain unapplied on `homelog-expense-staging`; new Expense Tracker migrations for Phases 2–3 must not be
-applied there or to any hosted database until separately approved. Phase 2–3 integration and bot proof runs locally
-against disposable PostgreSQL, the loopback writer and simulated Telegram transport only; live Telegram staging is
-not authorized by this plan.
-
-## 8. Open decisions for operator confirmation
-
-1. **Start gate**: approve Phase 1 implementation now (recommended, independent of bot/schema work), or authorize
-   Phase 1+2 together? Phase 3 remains separately gated on contract-change.
-2. **Navigation**: confirm Overview / Accounts / center Quick Add / Ledger / Plan plus header Settings, with
-   Balances and Stocks under Accounts and Payout under Plan.
-3. **Passbook labels**: default consumer `OUT (-) / IN (+) / Balance` (with credit-card `Charge/Payment/Owed`) with
-   optional accounting `Debit/Credit` toggle (recommended), or always show explicit `Debit/Credit` with a legend?
-4. **Quick Add sticky description**: current spec intentionally keeps description sticky; the audit proposes
-   clearing it. Keep sticky persistent fields (type/category/account) and clear note after submit, or keep all
-   sticky defaults as-is?
-5. **Savings migration**: accept that historical months will report lower expenses after savings moves are
-   reclassified to transfers (recommended), or preserve old totals behind a legacy view?
+Bot release gates remain unchanged: `HS-09` live 1-sender staging-bot HTTPS delivery and staging PWA cloud-to-device
+re-sync passed on 2026-12-24, while the second live Telegram sender, `HS-08` teardown decision, `OPS-04` automated host
+backups, `R4` Pantry Plan standalone acceptance, and `R5`–`R8` remain open. Frozen `homelog-expense-staging` (`001–013`)
+is not modified by any revamp phase without separate operator approval.
