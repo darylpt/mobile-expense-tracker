@@ -295,12 +295,13 @@ Any later command needs its own contract-change, confirmation design, receipt/id
 | **Phase 2** | Keep `POST /api/integrations/v1/expenses` body identical and prove it can charge a liability account (`from_account_id` = typed credit card; still no `to_account_id`). Optionally add additive discovery fields `account_class` and `account_type` to `GET /accounts` (same generation semantics) so the bot picker and confirmation can show `BPI Visa (Credit card)` and "increases amount owed" without changing choice ownership or duplicate-label handling. `/summary` needs no response-schema change: migrated savings rows become stored type `transaction` and are already excluded from expense totals; target-owned summary math must stay aligned with the new client budget calculations. `/ledger` already renders stored `transaction` as transfer. | Additive contract update in `docs/integrations.md` §5.1/§5.3 and `specs/expense-integration.md`, plus writer/HTTP tests; no new route or receipt semantics. |
 | **Phase 3** | **Contract-change required before implementation.** Update target `GET /summary` so net spending includes standard expenses and transfer fees and subtracts refunds, while excluding reconciliation adjustments, income and internal/savings transfers; keep existing `spent`/`planned`/`difference` fields and add only additive breakdown fields if needed. Update `GET /transactions` items to expose `entry_kind`, `fee_amount`/fee category and adjustment identity, keep keyset `(date, id)` paging, and define bot `/ledger` rendering: refund tagged as a credit to the account against its expense category (not income), fee tagged on the transfer row, adjustment tagged and excluded from spending. `POST /expenses` stays standard-expense-only and never creates refunds, fees or adjustments. Update bot `/summary` and `/ledger` formatting, filters and tests together. | Full `contract-change`: Household Assistant `docs/integrations.md` §5.1, §5.3, §5.6, §5.7, bot `/summary` and `/ledger` handlers/tests, Expense Tracker integration spec, `014`/`015` query parity (or successor migrations `017+`) and acceptance criteria. |
 
-Bot release gates are unchanged by this revamp: the live staged-bot HTTPS confirmation/duplicate/restart run, the
-second live Telegram sender, PWA cloud-to-device re-sync, `HS-08` teardown decision, `R4` Pantry Plan standalone
-acceptance and `R5`–`R8` remain open as recorded in Household Assistant. Migrations `014–015` remain unapplied on
-`homelog-expense-staging`; new Expense Tracker migrations for Phases 2–3 must not be applied there or to any hosted
-database until separately approved. Phase 2–3 integration and bot proof runs locally against disposable PostgreSQL,
-the loopback writer and simulated Telegram transport only; live Telegram staging is not authorized by this plan.
+Bot release gates are unchanged by this revamp: `HS-09` live 1-sender staging-bot HTTPS delivery and staging PWA
+cloud-to-device re-sync passed on 2026-12-24, while the second live Telegram sender, `HS-08` teardown decision,
+`R4` Pantry Plan standalone acceptance and `R5`–`R8` remain open as recorded in Household Assistant. Migrations
+`014–015` remain unapplied on `homelog-expense-staging`; new Expense Tracker migrations for Phases 2–3 must not be
+applied there or to any hosted database until separately approved. Phase 2–3 integration and bot proof runs locally
+against disposable PostgreSQL, the loopback writer and simulated Telegram transport only; live Telegram staging is
+not authorized by this plan.
 
 ## 8. Open decisions for operator confirmation
 
