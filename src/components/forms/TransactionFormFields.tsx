@@ -95,14 +95,13 @@ export function TransactionFormFields({
   const showFromAccount =
     form.type === 'expense' || form.type === 'transaction';
 
-  // ponytail: expense categories with hasDestinationAccount show a To Account field.
-  // Checks the actual category record so renaming (e.g. "Savings"→"Emergency Fund")
-  // doesn't silently break the field. Fallback to false for legacy data without the flag.
-  const selectedCategory = categories.find((c) => c.name === form.category && c.type === form.type);
+  // Savings moves are transfers now; expense entries no longer expose a
+  // destination account for new writes. Keep tolerant rendering when an edit
+  // modal opens a legacy expense row that already carries a toAccount value.
   const showToAccount =
     form.type === 'income' ||
     form.type === 'transaction' ||
-    (form.type === 'expense' && selectedCategory?.hasDestinationAccount === true);
+    (form.type === 'expense' && form.toAccount !== '');
 
   return (
     <>

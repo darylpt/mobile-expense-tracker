@@ -16,6 +16,16 @@ const mockAccounts: Account[] = [
   { id: 'acc-cash', name: 'Cash', startingBalance: 1000, createdAt: 1, updatedAt: 1 },
   { id: 'acc-bpi', name: 'BPI', startingBalance: 5000, createdAt: 1, updatedAt: 1 },
   { id: 'acc-gcash', name: 'GCash', startingBalance: 2000, createdAt: 1, updatedAt: 1 },
+  {
+    id: 'acc-card',
+    name: 'BPI Card',
+    startingBalance: -500,
+    accountClass: 'liability',
+    accountType: 'credit_card',
+    includeInSpendableTotal: false,
+    createdAt: 1,
+    updatedAt: 1,
+  },
 ];
 
 const mockCategories: Category[] = [
@@ -235,7 +245,7 @@ describe('QuickAddSheet', () => {
     });
   });
 
-  test('shows To Account chips for expense category with hasDestinationAccount and clears it on category switch', () => {
+  test('does not render To Account chips for expense categories even with legacy hasDestinationAccount', () => {
     render(
       <QuickAddProvider>
         <TestHarness />
@@ -244,17 +254,78 @@ describe('QuickAddSheet', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Open Empty' }));
 
-    // Initially no To Account group for regular expense
+    // No To Account group for regular expense
     expect(screen.queryByRole('group', { name: 'To Account' })).toBeNull();
 
-    // Selecting "Savings" (hasDestinationAccount: true) reveals To Account chips
+    // Selecting legacy "Savings" expense category must still not reveal To Account chips
     const categoryGroup = screen.getByRole('group', { name: 'Category' });
     fireEvent.click(within(categoryGroup).getByRole('button', { name: 'Savings' }));
-    expect(screen.getByRole('group', { name: 'To Account' })).toBeTruthy();
+    expect(screen.queryByRole('group', { name: 'To Account' })).toBeNull();
 
-    // Switching back to "Food" hides To Account chips
+    // Switching to "Food" also keeps it hidden
     fireEvent.click(within(categoryGroup).getByRole('button', { name: 'Food' }));
     expect(screen.queryByRole('group', { name: 'To Account' })).toBeNull();
+  });
+
+  test('Pay Card prefill clears a sticky From Account equal to the destination liability', () => {
+    function PayCardHarness() {
+      const { openQuickAdd, closeQuickAdd } = useQuickAdd();
+      return (
+        <div>
+          <button
+            type="button"
+            onClick={() =>
+              openQuickAdd({
+                type: 'transaction',
+                fromAccount: 'acc-card',
+                toAccount: 'acc-cash',
+              })
+            }
+          >
+            Seed Sticky Card From
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              openQuickAdd({
+                type: 'transaction',
+                toAccount: 'acc-card',
+                description: 'Pay BPI Card',
+              })
+            }
+          >
+            Pay BPI Card
+          </button>
+          <button type="button" onClick={() => closeQuickAdd()}>
+            Close Sheet
+          </button>
+          <QuickAddSheet />
+        </div>
+      );
+    }
+
+    render(
+      <QuickAddProvider>
+        <PayCardHarness />
+      </QuickAddProvider>
+    );
+
+    // Establish sticky From Account = acc-card
+    fireEvent.click(screen.getByRole('button', { name: 'Seed Sticky Card From' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Close Sheet' }));
+
+    // Tap Pay Card on the same account
+    fireEvent.click(screen.getByRole('button', { name: 'Pay BPI Card' }));
+
+    const fromGroup = screen.getByRole('group', { name: 'From Account' });
+    const toGroup = screen.getByRole('group', { name: 'To Account' });
+    expect(
+      within(fromGroup).getByRole('button', { name: 'BPI Card' }).getAttribute('aria-pressed')
+    ).toBe('false');
+    expect(
+      within(toGroup).getByRole('button', { name: 'BPI Card' }).getAttribute('aria-pressed')
+    ).toBe('true');
+    expect(screen.getByText('Pay Card / Debt')).toBeTruthy();
   });
 
   test('validates form via validateTransactionForm and guards against double-submit', async () => {

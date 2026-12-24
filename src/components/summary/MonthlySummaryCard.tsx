@@ -15,9 +15,16 @@ import { useTransactions } from '@/hooks/useTransactions';
 import { useCategories } from '@/hooks/useCategories';
 import { getAllBudgetTargets, setBudgetTarget } from '@/lib/idb';
 import { getAuthGeneration } from '@/lib/auth-scope';
-import { calculateIncomeBreakdown } from '@/lib/aggregations';
+import { calculateIncomeBreakdown, type BalanceSheetSummary } from '@/lib/aggregations';
 import { buildBudgetProgress } from '@/lib/budgets';
 import { formatSignedPhp, fromCentavos, toCentavos } from '@/lib/money';
+import { SAVINGS_MIGRATION_NOTICE_KEY } from '@/lib/constants';
+import {
+  ACCOUNT_TYPE_LABELS,
+  isLiabilityAccount,
+  normalizeAccountMetadata,
+} from '@/lib/account-types';
+import { toDisplayLiabilityBalance } from '@/lib/passbook';
 import {
   formatMonthYear,
   getPreviousMonthYear,
@@ -25,7 +32,26 @@ import {
 } from '@/lib/utils';
 import { Button } from '@/components/common/Button';
 import { BudgetWatchlist } from './BudgetWatchlist';
-import type { BudgetTarget } from '@/types';
+import type { Account, BudgetTarget } from '@/types';
+
+type BalanceSheetWithLimit = BalanceSheetSummary & {
+  creditOwedWithLimit?: number;
+};
+
+const EMPTY_BALANCE_SHEET: BalanceSheetWithLimit = {
+  spendableCash: 0,
+  savingsAndGoals: 0,
+  custodialTotal: 0,
+  creditOwed: 0,
+  creditOwedWithLimit: 0,
+  creditLimitTotal: 0,
+  creditOverpayment: 0,
+  netWorth: 0,
+  grossTotalWithCustodial: 0,
+  rollups: [],
+  monthlySaved: 0,
+  internalTransfersTotal: 0,
+};
 
 export function MonthlySummaryCard() {
   const {
@@ -35,9 +61,11 @@ export function MonthlySummaryCard() {
     isLoading,
     accountBalances,
     monthTransactions,
+    balanceSheet,
   } = useTransactions();
 
   const ctx = useTransactionContext();
+  const balanceSheetSummary = balanceSheet ?? EMPTY_BALANCE_SHEET;
   const { hideAmounts, isScopeVerified } = ctx;
   const { state: authState, user, authGeneration = 0 } = useAuth();
   const userId = user?.id ?? '';
@@ -52,6 +80,92 @@ export function MonthlySummaryCard() {
   const { categories, getCategoriesByType } = useCategories();
   const [editingBudgets, setEditingBudgets] = useState(false);
   const [budgetEdits, setBudgetEdits] = useState<Record<string, string>>({});
+  const [migrationState, setMigrationState] = useState<{
+    scopeKey: string;
+    notice: string | null;
+    bootstrapped: boolean;
+    hadVerifiedScope: boolean;
+  }>(() => ({
+    scopeKey,
+    notice: null,
+    bootstrapped: false,
+    hadVerifiedScope: canReadLocalData,
+  }));
+
+  // Never carry User A's migration notice into another auth scope. A locked
+  // first render may transition to the first verified scope and still needs
+  // its one-time localStorage read; leaving an already-verified scope clears
+  // the notice immediately and suppresses any re-read.
+  let activeMigrationState = migrationState;
+  if (migrationState.scopeKey !== scopeKey) {
+    activeMigrationState = {
+      scopeKey,
+      notice: null,
+      bootstrapped: migrationState.hadVerifiedScope,
+      hadVerifiedScope: migrationState.hadVerifiedScope || canReadLocalData,
+    };
+    setMigrationState(activeMigrationState);
+  }
+  const migrationNotice = activeMigrationState.notice;
+
+  // One-time client-only savings migration notice (IDB v17) for the first
+  // verified scope only; never re-read across a user switch.
+  /* eslint-disable react-hooks/set-state-in-effect -- localStorage is read after mount */
+  useEffect(() => {
+    if (!canReadLocalData) return;
+    let raw: string | null = null;
+    try {
+      raw = window.localStorage.getItem(SAVINGS_MIGRATION_NOTICE_KEY);
+    } catch {
+      raw = null;
+    }
+    setMigrationState((prev) => {
+      if (prev.scopeKey !== scopeKey || prev.bootstrapped) return prev;
+      return {
+        ...prev,
+        notice: raw,
+        bootstrapped: true,
+        hadVerifiedScope: true,
+      };
+    });
+  }, [scopeKey, canReadLocalData]);
+  /* eslint-enable react-hooks/set-state-in-effect */
+
+  const dismissMigrationNotice = () => {
+    try {
+      window.localStorage.removeItem(SAVINGS_MIGRATION_NOTICE_KEY);
+    } catch {
+      // localStorage unavailable — ignore
+    }
+    setMigrationState((prev) =>
+      prev.scopeKey === scopeKey
+        ? { ...prev, notice: null, bootstrapped: true, hadVerifiedScope: true }
+        : prev
+    );
+  };
+
+  const migrationBanner =
+    migrationNotice !== null ? (
+      <div
+        role="status"
+        data-testid="savings-migration-notice"
+        className="flex items-start justify-between gap-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)] px-4 py-3 text-sm ink-secondary"
+      >
+        <p>
+          <span className="font-semibold ink-primary">{migrationNotice}</span>{' '}
+          legacy savings-expense{' '}
+          {migrationNotice === '1' ? 'entry was' : 'entries were'} reclassified as
+          Transfers so monthly expenses reflect true spending only.
+        </p>
+        <button
+          type="button"
+          onClick={dismissMigrationNotice}
+          className="shrink-0 rounded-md px-2 py-1 text-xs font-semibold text-semantic-jade hover:bg-[var(--surface-card)] hover:underline"
+        >
+          Dismiss
+        </button>
+      </div>
+    ) : null;
 
   // ── Budget target persistence (scope-fenced) ────────────────
   const [budgetState, setBudgetState] = useState<{
@@ -188,21 +302,24 @@ export function MonthlySummaryCard() {
 
   if (ctx.transactions.length === 0) {
     return (
-      <div className="flex flex-col items-center justify-center px-4 py-16 text-center">
-        <p className="text-base font-medium ink-primary">
-          No data yet
-        </p>
-        <p className="mt-2 max-w-md text-sm ink-secondary">
-          Add accounts and categories in Settings, then record transactions with Quick Add. To
-          import a Google Sheets export, open Settings and choose Data Tools (Import / Export Data
-          on mobile), then Import from Google Sheets.
-        </p>
-        <Link
-          href="/settings"
-          className="mt-4 rounded-lg bg-[var(--semantic-jade)] px-5 py-2.5 text-sm font-medium text-white transition-opacity hover:opacity-90"
-        >
-          Open Settings
-        </Link>
+      <div className="space-y-4">
+        {migrationBanner}
+        <div className="flex flex-col items-center justify-center px-4 py-16 text-center">
+          <p className="text-base font-medium ink-primary">
+            No data yet
+          </p>
+          <p className="mt-2 max-w-md text-sm ink-secondary">
+            Add accounts and categories in Settings, then record transactions with Quick Add. To
+            import a Google Sheets export, open Settings and choose Data Tools (Import / Export Data
+            on mobile), then Import from Google Sheets.
+          </p>
+          <Link
+            href="/settings"
+            className="mt-4 rounded-lg bg-[var(--semantic-jade)] px-5 py-2.5 text-sm font-medium text-white transition-opacity hover:opacity-90"
+          >
+            Open Settings
+          </Link>
+        </div>
       </div>
     );
   }
@@ -213,6 +330,8 @@ export function MonthlySummaryCard() {
 
   return (
     <div className="space-y-6">
+      {migrationBanner}
+
       {/* ── Month navigation — full width, left-aligned ── */}
       <div className="flex items-center justify-start gap-4">
         <Button variant="ghost" size="sm" onClick={handlePrevMonth} aria-label="Previous month">
@@ -282,8 +401,21 @@ export function MonthlySummaryCard() {
         </div>
       </div>
 
+      {/* ── Balance Sheet Strip ── */}
+      <BalanceSheetStrip
+        balanceSheet={balanceSheetSummary}
+        totalIncome={summary.totalIncome}
+        totalExpenses={summary.totalExpenses}
+        hideAmounts={hideAmounts}
+      />
+
       {/* ── Accounts Summary Table ── */}
-      <AccountsTable rows={accountBalances} hideAmounts={hideAmounts} />
+      <AccountsTable
+        rows={accountBalances}
+        accounts={ctx.accounts}
+        balanceSheet={balanceSheetSummary}
+        hideAmounts={hideAmounts}
+      />
 
       {/* ── Budget Watchlist (always visible on mobile & desktop) + Income Breakdown (desktop) ── */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
@@ -411,6 +543,102 @@ function StatCard({ label, value, sub, color }: StatCardProps) {
 }
 
 // ============================================================
+// Balance Sheet Strip
+// ============================================================
+
+interface BalanceSheetStripProps {
+  balanceSheet: BalanceSheetSummary;
+  totalIncome: number;
+  totalExpenses: number;
+  hideAmounts: boolean;
+}
+
+function BalanceSheetStrip({
+  balanceSheet,
+  totalIncome,
+  totalExpenses,
+  hideAmounts,
+}: BalanceSheetStripProps) {
+  const creditOwedWithLimitProp = (balanceSheet as BalanceSheetWithLimit).creditOwedWithLimit;
+  const creditOwedWithLimit =
+    typeof creditOwedWithLimitProp === 'number'
+      ? creditOwedWithLimitProp
+      : balanceSheet.creditOwed;
+  const utilizationPct =
+    balanceSheet.creditLimitTotal > 0
+      ? (creditOwedWithLimit / balanceSheet.creditLimitTotal) * 100
+      : null;
+  const unallocated = fromCentavos(
+    toCentavos(totalIncome) - toCentavos(totalExpenses) - toCentavos(balanceSheet.monthlySaved)
+  );
+  const hasCustodial = balanceSheet.custodialTotal !== 0;
+
+  return (
+    <SectionCard title="Balance Sheet">
+      <div
+        className={`grid grid-cols-2 gap-3 lg:gap-4 ${
+          hasCustodial ? 'lg:grid-cols-5' : 'lg:grid-cols-4'
+        }`}
+      >
+        <StatCard
+          label="Spendable Cash"
+          value={formatSignedPhp(balanceSheet.spendableCash, { hideAmounts })}
+          sub="Cash, banks & e-wallets"
+          color="ink-primary"
+        />
+        <StatCard
+          label="Credit & Payables"
+          value={formatSignedPhp(balanceSheet.creditOwed, { hideAmounts })}
+          sub={
+            utilizationPct !== null
+              ? `${Math.round(utilizationPct)}% utilized`
+              : balanceSheet.creditOwed > 0
+                ? 'Amount owed'
+                : 'No credit owed'
+          }
+          color="text-semantic-plum"
+        />
+        <StatCard
+          label="Savings & Goals"
+          value={formatSignedPhp(balanceSheet.savingsAndGoals, { hideAmounts })}
+          sub="Savings, investments & receivables"
+          color="ink-primary"
+        />
+        {hasCustodial && (
+          <StatCard
+            label="Custodial / Shared"
+            value={formatSignedPhp(balanceSheet.custodialTotal, { hideAmounts })}
+            sub="Excluded from Net Worth"
+            color="ink-primary"
+          />
+        )}
+        <StatCard
+          label="Net Worth"
+          value={formatSignedPhp(balanceSheet.netWorth, {
+            showPlus: balanceSheet.netWorth > 0,
+            hideAmounts,
+          })}
+          sub="Assets minus liabilities"
+          color={balanceSheet.netWorth < 0 ? 'text-semantic-crimson' : 'ink-primary'}
+        />
+      </div>
+
+      {balanceSheet.monthlySaved > 0 && (
+        <div className="border-hairline mt-4 border-t pt-3 text-xs ink-secondary">
+          <span className="font-semibold ink-primary">Saved this month:</span>{' '}
+          <span className="tabular-money">
+            Inflow {formatSignedPhp(totalIncome, { hideAmounts })} − Spending{' '}
+            {formatSignedPhp(totalExpenses, { hideAmounts })} − Saved{' '}
+            {formatSignedPhp(balanceSheet.monthlySaved, { hideAmounts })} = Unallocated{' '}
+            {formatSignedPhp(unallocated, { hideAmounts })}
+          </span>
+        </div>
+      )}
+    </SectionCard>
+  );
+}
+
+// ============================================================
 // Accounts table
 // ============================================================
 
@@ -423,7 +651,14 @@ interface AccountRow {
   endingBalance: number;
 }
 
-function AccountsTable({ rows, hideAmounts }: { rows: AccountRow[]; hideAmounts: boolean }) {
+interface AccountsTableProps {
+  rows: AccountRow[];
+  accounts: Account[];
+  balanceSheet: BalanceSheetSummary;
+  hideAmounts: boolean;
+}
+
+function AccountsTable({ rows, accounts, balanceSheet, hideAmounts }: AccountsTableProps) {
   if (rows.length === 0) {
     return (
       <SectionCard title="Accounts">
@@ -432,6 +667,7 @@ function AccountsTable({ rows, hideAmounts }: { rows: AccountRow[]; hideAmounts:
     );
   }
 
+  const accountById = new Map(accounts.map((account) => [account.id, account]));
   // Separate data rows from the TOTAL row
   const dataRows = rows.filter((r) => r.accountId !== 'TOTAL');
   const totalRow = rows.find((r) => r.accountId === 'TOTAL');
@@ -450,48 +686,97 @@ function AccountsTable({ rows, hideAmounts }: { rows: AccountRow[]; hideAmounts:
             </tr>
           </thead>
           <tbody>
-            {dataRows.map((row) => (
+            {dataRows.map((row) => {
+              const account = accountById.get(row.accountId);
+              const meta = account ? normalizeAccountMetadata(account) : null;
+              const liability = meta ? isLiabilityAccount(meta) : false;
+              const liabilityDisplay =
+                liability && meta ? toDisplayLiabilityBalance(row.endingBalance) : null;
+
+              return (
+                <tr
+                  key={row.accountId}
+                  className="border-hairline border-b ink-primary last:border-0"
+                >
+                  <td className="py-2 pr-4 font-medium">
+                    {row.accountId === '_orphaned' ? (
+                      row.accountName
+                    ) : (
+                      <Link
+                        href={`/accounts/detail/?id=${encodeURIComponent(row.accountId)}`}
+                        className="inline-flex items-center gap-1 font-medium ink-primary transition-colors hover:text-[var(--semantic-jade)] hover:underline"
+                      >
+                        <span>{row.accountName}</span>
+                        <svg
+                          aria-hidden="true"
+                          className="h-3.5 w-3.5 shrink-0 ink-muted"
+                          fill="none"
+                          viewBox="0 0 24 24"
+                          stroke="currentColor"
+                          strokeWidth={2}
+                        >
+                          <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
+                        </svg>
+                      </Link>
+                    )}
+                    {liability && meta && liabilityDisplay && (
+                      <span className="ml-2 inline-flex items-center rounded-full bg-semantic-plum-soft px-1.5 py-0.5 text-[10px] font-medium text-semantic-plum">
+                        {ACCOUNT_TYPE_LABELS[meta.accountType]}
+                        {liabilityDisplay.amountOwed > 0
+                          ? ` · Owed ${formatSignedPhp(liabilityDisplay.amountOwed, { hideAmounts })}`
+                          : liabilityDisplay.isOverpayment
+                            ? ` · Credit ${formatSignedPhp(liabilityDisplay.overpaymentAmount, { hideAmounts })}`
+                            : ''}
+                      </span>
+                    )}
+                  </td>
+                  <td className="tabular-money py-2 px-2 text-right ink-secondary">
+                    {formatSignedPhp(row.startingBalance, { hideAmounts })}
+                  </td>
+                  <td className="tabular-money py-2 px-2 text-right text-semantic-jade">
+                    {formatSignedPhp(row.inflow, { hideAmounts })}
+                  </td>
+                  <td className="tabular-money py-2 px-2 text-right ink-primary">
+                    {formatSignedPhp(row.outflow, { hideAmounts })}
+                  </td>
+                  <td
+                    className={`tabular-money py-2 pl-2 text-right font-semibold ${
+                      row.endingBalance < 0 ? 'text-semantic-crimson' : 'ink-primary'
+                    }`}
+                  >
+                    {formatSignedPhp(row.endingBalance, { hideAmounts })}
+                  </td>
+                </tr>
+              );
+            })}
+            {balanceSheet.rollups.map((rollup) => (
               <tr
-                key={row.accountId}
-                className="border-hairline border-b ink-primary last:border-0"
+                key={`rollup-${rollup.groupName}`}
+                className="border-hairline surface-subtle border-b ink-secondary last:border-0"
               >
                 <td className="py-2 pr-4 font-medium">
-                  {row.accountId === '_orphaned' ? (
-                    row.accountName
-                  ) : (
-                    <Link
-                      href={`/accounts/detail/?id=${encodeURIComponent(row.accountId)}`}
-                      className="inline-flex items-center gap-1 font-medium ink-primary transition-colors hover:text-[var(--semantic-jade)] hover:underline"
-                    >
-                      <span>{row.accountName}</span>
-                      <svg
-                        aria-hidden="true"
-                        className="h-3.5 w-3.5 shrink-0 ink-muted"
-                        fill="none"
-                        viewBox="0 0 24 24"
-                        stroke="currentColor"
-                        strokeWidth={2}
-                      >
-                        <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
-                      </svg>
-                    </Link>
-                  )}
+                  <span className="inline-flex items-center gap-2">
+                    <span className="rounded-full bg-semantic-plum-soft px-1.5 py-0.5 text-[10px] font-semibold text-semantic-plum">
+                      Rollup
+                    </span>
+                    <span className="ink-primary">{rollup.groupName}</span>
+                  </span>
                 </td>
-                <td className="tabular-money py-2 px-2 text-right ink-secondary">
-                  {formatSignedPhp(row.startingBalance, { hideAmounts })}
+                <td className="tabular-money py-2 px-2 text-right">
+                  {formatSignedPhp(rollup.startingBalance, { hideAmounts })}
                 </td>
                 <td className="tabular-money py-2 px-2 text-right text-semantic-jade">
-                  {formatSignedPhp(row.inflow, { hideAmounts })}
+                  {formatSignedPhp(rollup.inflow, { hideAmounts })}
                 </td>
-                <td className="tabular-money py-2 px-2 text-right ink-primary">
-                  {formatSignedPhp(row.outflow, { hideAmounts })}
+                <td className="tabular-money py-2 px-2 text-right">
+                  {formatSignedPhp(rollup.outflow, { hideAmounts })}
                 </td>
                 <td
                   className={`tabular-money py-2 pl-2 text-right font-semibold ${
-                    row.endingBalance < 0 ? 'text-semantic-crimson' : 'ink-primary'
+                    rollup.endingBalance < 0 ? 'text-semantic-crimson' : 'ink-primary'
                   }`}
                 >
-                  {formatSignedPhp(row.endingBalance, { hideAmounts })}
+                  {formatSignedPhp(rollup.endingBalance, { hideAmounts })}
                 </td>
               </tr>
             ))}
@@ -519,6 +804,12 @@ function AccountsTable({ rows, hideAmounts }: { rows: AccountRow[]; hideAmounts:
           </tbody>
         </table>
       </div>
+      {balanceSheet.internalTransfersTotal > 0 && (
+        <p className="mt-3 text-xs ink-muted">
+          Internal transfers ({formatSignedPhp(balanceSheet.internalTransfersTotal, { hideAmounts })}) are
+          excluded from TOTAL inflow and outflow.
+        </p>
+      )}
       {dataRows.some((row) => row.accountId === '_orphaned') && (
         <p className="mt-3 text-sm">
           <Link

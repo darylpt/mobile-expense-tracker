@@ -4,6 +4,8 @@ import { MonthlySummaryCard } from './MonthlySummaryCard';
 import { BudgetWatchlist } from './BudgetWatchlist';
 import { CategoryBreakdown } from './CategoryBreakdown';
 import type { BudgetProgressRow } from '@/lib/budgets';
+import type { BalanceSheetSummary } from '@/lib/aggregations';
+import { SAVINGS_MIGRATION_NOTICE_KEY } from '@/lib/constants';
 import type {
   Account,
   AccountBalanceRow,
@@ -27,12 +29,14 @@ jest.mock('@/hooks/useTransactions', () => ({
   useTransactions: () => mockUseTransactions(),
 }));
 
+let mockAuthState: {
+  state: 'disabled' | 'authenticated';
+  user: { id: string } | null;
+  authGeneration: number;
+} = { state: 'disabled', user: null, authGeneration: 0 };
+
 jest.mock('@/context/AuthContext', () => ({
-  useAuth: () => ({
-    state: 'disabled',
-    user: null,
-    authGeneration: 0,
-  }),
+  useAuth: () => mockAuthState,
 }));
 
 jest.mock('@/context/TransactionContext', () => ({
@@ -79,7 +83,9 @@ function setupMocks(overrides?: {
   budgetTargets?: BudgetTarget[];
   categoryBreakdown?: CategoryBreakdownItem[];
   accountBreakdown?: AccountBreakdownItem[];
+  balanceSheet?: Partial<BalanceSheetSummary> & { creditOwedWithLimit?: number };
   hideAmounts?: boolean;
+  isScopeVerified?: boolean;
 }) {
   const monthYear = overrides?.monthYear ?? { year: 2026, month: 11 }; // December 2026 -> '2026-12'
   const categories = overrides?.categories ?? SAMPLE_CATEGORIES;
@@ -158,6 +164,22 @@ function setupMocks(overrides?: {
   );
   mockSetBudgetTarget.mockResolvedValue();
 
+  const balanceSheet: BalanceSheetSummary & { creditOwedWithLimit?: number } = {
+    spendableCash: 500,
+    savingsAndGoals: 0,
+    custodialTotal: 0,
+    creditOwed: 0,
+    creditOwedWithLimit: 0,
+    creditLimitTotal: 0,
+    creditOverpayment: 0,
+    netWorth: 500,
+    grossTotalWithCustodial: 500,
+    rollups: [],
+    monthlySaved: 0,
+    internalTransfersTotal: 0,
+    ...overrides?.balanceSheet,
+  };
+
   mockUseTransactions.mockReturnValue({
     transactions: allTransactions,
     categories,
@@ -169,6 +191,7 @@ function setupMocks(overrides?: {
     setMonthYear: jest.fn(),
     summary,
     accountBalances,
+    balanceSheet,
     categoryBreakdown: overrides?.categoryBreakdown ?? [],
     accountBreakdown: overrides?.accountBreakdown ?? [],
     addTransaction: jest.fn(),
@@ -182,7 +205,7 @@ function setupMocks(overrides?: {
     accounts: SAMPLE_ACCOUNTS,
     categories,
     isLoading: false,
-    isScopeVerified: true,
+    isScopeVerified: overrides?.isScopeVerified ?? true,
     error: null,
     monthYear,
     setMonthYear: jest.fn(),
@@ -211,6 +234,8 @@ function setupMocks(overrides?: {
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockAuthState = { state: 'disabled', user: null, authGeneration: 0 };
+  window.localStorage.removeItem(SAVINGS_MIGRATION_NOTICE_KEY);
 });
 
 describe('BudgetWatchlist', () => {
@@ -459,6 +484,145 @@ describe('MonthlySummaryCard', () => {
       expect(fill.style.width).toBe('0%');
       expect(fill.style.width).not.toContain('NaN');
     }
+  });
+
+  test('renders Balance Sheet KPIs, saved-this-month memo, rollup rows, and internal transfer footnote', async () => {
+    setupMocks({
+      summary: {
+        totalIncome: 5000,
+        totalExpenses: 2000,
+        netBalance: 3000,
+        incomeCount: 1,
+        expenseCount: 1,
+        transferCount: 1,
+      },
+      balanceSheet: {
+        spendableCash: 12000,
+        savingsAndGoals: 30000,
+        custodialTotal: 4500,
+        creditOwed: 8000,
+        creditOwedWithLimit: 4000,
+        creditLimitTotal: 40000,
+        creditOverpayment: 0,
+        netWorth: 34000,
+        grossTotalWithCustodial: 38500,
+        rollups: [
+          {
+            groupName: 'BPI Total',
+            accountIds: ['bank-a'],
+            startingBalance: 2000,
+            inflow: 1000,
+            outflow: 0,
+            endingBalance: 3000,
+          },
+        ],
+        monthlySaved: 1000,
+        internalTransfersTotal: 500,
+      },
+    });
+
+    const { container } = render(<MonthlySummaryCard />);
+
+    await waitFor(() => {
+      expect(mockGetAllBudgetTargets).toHaveBeenCalled();
+    });
+
+    expect(screen.getByText('Balance Sheet')).toBeTruthy();
+    expect(screen.getByText('Spendable Cash')).toBeTruthy();
+    expect(screen.getByText('₱12,000.00')).toBeTruthy();
+    expect(screen.getByText('Credit & Payables')).toBeTruthy();
+    expect(screen.getByText('₱8,000.00')).toBeTruthy();
+    expect(screen.getByText('10% utilized')).toBeTruthy();
+    expect(screen.getByText('Savings & Goals')).toBeTruthy();
+    expect(screen.getByText('₱30,000.00')).toBeTruthy();
+    expect(screen.getByText('Custodial / Shared')).toBeTruthy();
+    expect(screen.getByText('₱4,500.00')).toBeTruthy();
+    expect(screen.getByText('Excluded from Net Worth')).toBeTruthy();
+    expect(screen.getByText('Net Worth')).toBeTruthy();
+    expect(screen.getByText('+₱34,000.00')).toBeTruthy();
+    expect(screen.getByText('Saved this month:')).toBeTruthy();
+    expect(container.textContent).toContain('Inflow');
+    expect(container.textContent).toContain('Unallocated');
+
+    expect(screen.getByText('BPI Total')).toBeTruthy();
+    expect(
+      screen.getByText(/Internal transfers .* are excluded from TOTAL inflow and outflow/)
+    ).toBeTruthy();
+  });
+
+  test('shows the one-time savings migration notice and dismisses it permanently', async () => {
+    window.localStorage.setItem(SAVINGS_MIGRATION_NOTICE_KEY, '3');
+    setupMocks();
+
+    render(<MonthlySummaryCard />);
+
+    await waitFor(() => {
+      expect(mockGetAllBudgetTargets).toHaveBeenCalled();
+    });
+
+    const banner = await screen.findByTestId('savings-migration-notice');
+    expect(banner.textContent).toContain('3');
+    expect(banner.textContent).toContain('reclassified as Transfers');
+    expect(banner.textContent).toContain('true spending only');
+
+    expect(window.localStorage.getItem(SAVINGS_MIGRATION_NOTICE_KEY)).toBe('3');
+    fireEvent.click(screen.getByRole('button', { name: 'Dismiss' }));
+
+    expect(screen.queryByTestId('savings-migration-notice')).toBeNull();
+    expect(window.localStorage.getItem(SAVINGS_MIGRATION_NOTICE_KEY)).toBeNull();
+  });
+
+  test('clears the savings migration notice when the auth scope changes', async () => {
+    window.localStorage.setItem(SAVINGS_MIGRATION_NOTICE_KEY, '2');
+    setupMocks();
+
+    const { rerender } = render(<MonthlySummaryCard />);
+    await waitFor(() => {
+      expect(mockGetAllBudgetTargets).toHaveBeenCalled();
+    });
+    expect(await screen.findByTestId('savings-migration-notice')).toBeTruthy();
+
+    mockAuthState = {
+      state: 'authenticated',
+      user: { id: 'user-b' },
+      authGeneration: 1,
+    };
+    rerender(<MonthlySummaryCard />);
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('savings-migration-notice')).toBeNull();
+    });
+  });
+
+  test('reads the savings migration notice on the first locked -> verified transition, then clears it across users', async () => {
+    window.localStorage.setItem(SAVINGS_MIGRATION_NOTICE_KEY, '2');
+    setupMocks({ isScopeVerified: false });
+
+    const { rerender } = render(<MonthlySummaryCard />);
+    // Locked render must not show the banner
+    expect(screen.queryByTestId('savings-migration-notice')).toBeNull();
+
+    // First verified scope transition must read localStorage and show the banner once
+    setupMocks({ isScopeVerified: true });
+    rerender(<MonthlySummaryCard />);
+    expect(await screen.findByTestId('savings-migration-notice')).toBeTruthy();
+
+    // Switching to another verified user clears the banner and never re-reads
+    mockAuthState = {
+      state: 'authenticated',
+      user: { id: 'user-b' },
+      authGeneration: 2,
+    };
+    setupMocks({ isScopeVerified: true });
+    rerender(<MonthlySummaryCard />);
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('savings-migration-notice')).toBeNull();
+    });
+
+    rerender(<MonthlySummaryCard />);
+    expect(screen.queryByTestId('savings-migration-notice')).toBeNull();
+    expect(window.localStorage.getItem(SAVINGS_MIGRATION_NOTICE_KEY)).toBe('2');
   });
 });
 

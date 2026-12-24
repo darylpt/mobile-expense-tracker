@@ -33,7 +33,9 @@ Migration 015 adds a read-only `/transactions` action to the same dispatcher for
 
 The WSL local-only staging profile in [expense-integration.md](expense-integration.md#wsl-local-only-staging-profile) keeps the writer on the developer host's loopback listener and permits only an outbound verified-TLS session to the separate synthetic Supabase staging database. It pins the project CA fingerprint, verifies the project reference and DNS answer, refuses query-string connection overrides, builds the pool only from the parsed values, and runs a full writer-boundary check before listening. A scoped local restore drill is shipped for data-only validation into a new socket-only disposable cluster; synthetic `P3` staging recovery via encrypted R2 backup/restore and operation-key replay (`HS-07`) passed, while production hosted/off-machine recovery remains a separate gate. In the synthetic staging pilot, `P3` passed `HS-01`–`HS-07` under this WSL profile; the separate hosted HTTPS writer (`HS-09`) was deployed on Host 1 on 2026-12-23 as a non-root systemd service behind a loopback-upstream, restricted-path Nginx TLS proxy and passed the hosted HTTPS acceptance checks from the staging network (`HS-09`); `npm run verify:hosted-writer` provides repeatable read-only/synthetic-write checks, and on 2026-12-24 simulated-Telegram, live 1-sender staging-bot HTTPS delivery, and staging PWA cloud-to-device re-sync all passed over the hosted writer. Migrations `014`–`015` remain unapplied on frozen staging; production credentials and personal ledgers remain out of scope.
 
-**Precision Passbook Revamp — Phase 1 (`v0.24.0`, 2026-12-24):** Implemented on top of existing IndexedDB v16 (zero schema/sync/bot API change). Adds unified `max-w-6xl` client-side `<Link>` navigation (`Overview`, `Accounts`, `[+]` `QuickAddSheet`, `Ledger`, `Plan`, header gear `Settings`), static-export-safe `/accounts/detail/?id=<uuid>` derived passbook statements (`OUT (-)/IN (+)/Balance` default + `Debit/Credit/Balance` toggle), shared mobile+desktop month-keyed `BudgetWatchlist`, signed `current - expected` reconciliation with UUID-safe Cash denominations, TZ-safe month filtering, and raised `20,000`-row CSV import with earliest-date mid-year carry-over retention. See [credit-debit-revamp.md](credit-debit-revamp.md).
+**Precision Passbook Revamp — Phase 1 (`v0.24.0`) & Phase 2A (`v0.25.0`, 2026-12-24):**
+- **Phase 1 (`v0.24.0`):** Implemented on top of IndexedDB v16 (zero schema/sync/bot API change). Adds unified `max-w-6xl` client-side `<Link>` navigation (`Overview`, `Accounts`, `[+]` `QuickAddSheet`, `Ledger`, `Plan`, header gear `Settings`), static-export-safe `/accounts/detail/?id=<uuid>` derived passbook statements (`OUT (-)/IN (+)/Balance` default + `Debit/Credit/Balance` toggle), shared mobile+desktop month-keyed `BudgetWatchlist`, signed `current - expected` reconciliation with UUID-safe Cash denominations, TZ-safe month filtering, and raised `20,000`-row CSV import with earliest-date mid-year carry-over retention.
+- **Phase 2A (`v0.25.0`):** Upgrades IndexedDB to **v17** and adds reviewable local migration `016_typed_accounts_and_rollups.sql` (**not** applied to frozen `homelog-expense-staging`). Adds typed `Account` metadata (`accountClass`, `accountType`, `includeInSpendableTotal`, `creditLimit`, `statementDay`, `paymentDueDay`, `rollupGroup`), enforces custodial & liability spendable exclusion, separates Spendable Cash / Savings & Goals / Custodial / Credit Owed (`creditOwedWithLimit` utilization) / Net Worth, adds 1-tap `Pay Card` transfers and liability passbook headers (`Charge | Payment | Owed`), excludes internal transfers from aggregate `TOTAL` inflow/outflow, retires `hasDestinationAccount` writes, and migrates legacy `expense` + `toAccount` rows to `transaction` with sync-queue enqueue and a one-time `scopeKey`-safe notice. Phases 2B and 3 remain proposed; see [credit-debit-revamp.md](credit-debit-revamp.md).
 
 
 ---
@@ -59,7 +61,7 @@ The WSL local-only staging profile in [expense-integration.md](expense-integrati
 | `syncMeta` | `storeName:recordId` | Last observed server revision per record, used as the compare-and-set token |
 | `datasetMarkers` | userId | Durable CSV replacement snapshot/state (`local` when cloud is disabled) |
 
-**DB version:** 16 (current). Migrations v2→v16 handled in `idb.ts` upgrade callback.
+**DB version:** 17 (current). Migrations v2→v17 handled in `idb.ts` upgrade callback (v17 backfills typed `Account` defaults, reclassifies legacy `expense` + `toAccount` rows to `transaction`, and atomically enqueues sync updates).
 
 ### 3.2 Transaction Record
 
@@ -77,18 +79,25 @@ The WSL local-only staging profile in [expense-integration.md](expense-integrati
 
 **Validation rules:**
 - `type = income` → `toAccount` required, `fromAccount` null, `category` from income list
-- `type = expense` → `fromAccount` required, `toAccount` optional (set for Savings/Investment categories)
+- `type = expense` → `fromAccount` required, `toAccount` null for new entries (legacy savings-expense destination writes retired in v17; savings moves use `type = transaction`)
 - `type = transaction` → both `fromAccount` and `toAccount` required, must differ
 
 ### 3.3 Account Record
 
-| Field | Type |
-|---|---|
-| id | string |
-| name | string |
-| startingBalance | number |
-| sortOrder | integer |
-| createdAt, updatedAt | number |
+| Field | Type | Notes |
+|---|---|---|
+| id | string | |
+| name | string | |
+| startingBalance | number | Signed asset-perspective (`< 0` = amount owed for liabilities) |
+| sortOrder | integer | |
+| accountClass | `'asset' \| 'liability'` | Default `'asset'` (v17 / migration `016`) |
+| accountType | `'cash' \| 'bank' \| 'ewallet' \| 'savings' \| 'investment' \| 'receivable' \| 'custodial' \| 'other' \| 'credit_card' \| 'bnpl' \| 'loan'` | Default `'other'` for asset, `'credit_card'` for liability |
+| includeInSpendableTotal | boolean | Forced `false` for liabilities & `custodial` |
+| creditLimit | number \| null | Optional finite `> 0` limit (liabilities only) |
+| statementDay | integer \| null | Optional `1–28` billing day (liabilities only) |
+| paymentDueDay | integer \| null | Optional `1–28` due day (liabilities only) |
+| rollupGroup | string \| null | Optional custom rollup label (`<= 64` chars) |
+| createdAt, updatedAt | number | |
 
 ### 3.4 Category Record
 
@@ -173,6 +182,7 @@ $$;
 13. `013_revision_receipt_fingerprint.sql` — content fingerprint for revision receipts; exact replay only, legacy/changed requests become manual reconciliation
 14. `014_integration_summary.sql` — scoped summary read action with one-statement snapshot, exact centavo handling and private helpers
 15. `015_integration_ledger.sql` — scoped ledger history read action with keyset pagination, principal-bound cursors, generation checks and exact centavo validation
+16. `016_typed_accounts_and_rollups.sql` — typed asset/liability/custodial account columns, CHECK constraints (including custodial spendable exclusion, finite positive credit limit, 64-char rollup group), backward-compatible `apply_managed_write` (preserving omitted columns on update) and `replace_user_dataset` updates, and re-enforced `REVOKE ALL FROM PUBLIC` / `GRANT EXECUTE TO authenticated` (reviewable local migration; **not** applied to frozen staging)
 ---
 
 ## 5. Sync Architecture (Outbox Pattern)

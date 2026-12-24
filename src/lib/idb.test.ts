@@ -10,11 +10,18 @@ if (typeof globalThis.structuredClone !== 'function') {
   globalThis.structuredClone = (val: unknown) => JSON.parse(JSON.stringify(val));
 }
 import {
+  addAccount,
+  addCategory,
+  getAllAccounts,
+  getAllCategories,
   getBudgetTarget,
   setBudgetTarget,
   getAllBudgetTargets,
   getDB,
+  updateAccount,
+  updateCategory,
 } from './idb';
+import { STORES } from './constants';
 // ponytail: BudgetTarget type import ready for future test assertions
 
 // ---------------------------------------------------------------------------
@@ -140,5 +147,133 @@ describe('idb — budgetTargets', () => {
         updatedAt: expect.any(Number),
       });
     });
+  });
+});
+
+describe('idb — typed accounts & retired category hasDestinationAccount', () => {
+  beforeEach(async () => {
+    const db = await getDB();
+    for (const store of [STORES.ACCOUNTS, STORES.CATEGORIES, STORES.SYNC_QUEUE]) {
+      const tx = db.transaction(store, 'readwrite');
+      await tx.store.clear();
+      await tx.done;
+    }
+  });
+
+  it('populates default typed metadata on addAccount and preserves explicit liability fields', async () => {
+    const basicId = await addAccount({ name: 'Wallet', startingBalance: 500 });
+    const cardId = await addAccount({
+      name: 'BPI Visa',
+      startingBalance: 0,
+      accountClass: 'liability',
+      accountType: 'credit_card',
+      includeInSpendableTotal: true, // normalized to false for liabilities
+      creditLimit: 80000,
+      statementDay: 15,
+      paymentDueDay: 5,
+      rollupGroup: '  BPI Cards  ',
+    });
+
+    const accounts = await getAllAccounts();
+    const basic = accounts.find((a) => a.id === basicId);
+    const card = accounts.find((a) => a.id === cardId);
+
+    expect(basic).toMatchObject({
+      name: 'Wallet',
+      accountClass: 'asset',
+      accountType: 'other',
+      includeInSpendableTotal: true,
+      creditLimit: null,
+      statementDay: null,
+      paymentDueDay: null,
+      rollupGroup: null,
+    });
+    expect(card).toMatchObject({
+      name: 'BPI Visa',
+      accountClass: 'liability',
+      accountType: 'credit_card',
+      includeInSpendableTotal: false,
+      creditLimit: 80000,
+      statementDay: 15,
+      paymentDueDay: 5,
+      rollupGroup: 'BPI Cards',
+    });
+  });
+
+  it('rejects invalid account metadata on addAccount and updateAccount', async () => {
+    await expect(
+      addAccount({ name: 'Bad Limit', startingBalance: 0, creditLimit: 0 })
+    ).rejects.toThrow(/credit limit/i);
+
+    await expect(
+      addAccount({ name: 'Bad Statement Day', startingBalance: 0, statementDay: 29 })
+    ).rejects.toThrow(/statement day/i);
+
+    await expect(
+      addAccount({
+        name: 'Mismatch',
+        startingBalance: 0,
+        accountClass: 'asset',
+        accountType: 'credit_card',
+      })
+    ).rejects.toThrow(/account class/i);
+
+    const id = await addAccount({ name: 'Good Bank', startingBalance: 1000, accountType: 'bank' });
+    await expect(updateAccount({ id, paymentDueDay: 30 })).rejects.toThrow(/payment due day/i);
+    await expect(
+      updateAccount({ id, accountClass: 'liability', accountType: 'bank' })
+    ).rejects.toThrow(/account class/i);
+  });
+
+  it('updates accountType cleanly and adjusts class & spendable default', async () => {
+    const id = await addAccount({ name: 'Main Account', startingBalance: 1000, accountType: 'bank' });
+    await updateAccount({ id, accountType: 'custodial', rollupGroup: 'Family Pool' });
+
+    let saved = (await getAllAccounts()).find((a) => a.id === id);
+    expect(saved).toMatchObject({
+      accountClass: 'asset',
+      accountType: 'custodial',
+      includeInSpendableTotal: false,
+      rollupGroup: 'Family Pool',
+    });
+
+    await updateAccount({ id, accountType: 'credit_card', creditLimit: 25000, statementDay: 12, paymentDueDay: 28 });
+    saved = (await getAllAccounts()).find((a) => a.id === id);
+    expect(saved).toMatchObject({
+      accountClass: 'liability',
+      accountType: 'credit_card',
+      includeInSpendableTotal: false,
+      creditLimit: 25000,
+      statementDay: 12,
+      paymentDueDay: 28,
+    });
+  });
+
+  it('omits hasDestinationAccount on addCategory and clears it on updateCategory', async () => {
+    const catId = await addCategory({
+      name: 'Savings',
+      type: 'expense',
+      hasDestinationAccount: true,
+    });
+    const added = (await getAllCategories()).find((c) => c.id === catId);
+    expect(added).toBeDefined();
+    expect('hasDestinationAccount' in added!).toBe(false);
+
+    // Seed a legacy category with hasDestinationAccount directly, then update it
+    const db = await getDB();
+    await db.put(STORES.CATEGORIES, {
+      id: 'legacy-cat',
+      name: 'Legacy Savings',
+      type: 'expense',
+      sortOrder: 0,
+      hasDestinationAccount: true,
+      createdAt: 1,
+      updatedAt: 1,
+    });
+
+    await updateCategory({ id: 'legacy-cat', name: 'Renamed Savings' });
+    const updated = (await getAllCategories()).find((c) => c.id === 'legacy-cat');
+    expect(updated?.name).toBe('Renamed Savings');
+    expect('hasDestinationAccount' in updated!).toBe(false);
   });
 });

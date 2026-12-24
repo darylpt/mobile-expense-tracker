@@ -863,6 +863,323 @@ def verify_transactions(ledger):
     print('Transactions HTTP verification passed: pagination, filters, bounds, isolation, precision and replacement race.')
 
 
+def verify_typed_accounts(ledger):
+    ask = ledger.request
+    u_typed = fixture_id(2000)
+    a_managed_typed = fixture_id(2010)
+    a_managed_legacy = fixture_id(2011)
+    a_bank = fixture_id(2012)
+    a_cc = fixture_id(2013)
+    a_savings = fixture_id(2014)
+    a_replace_legacy = fixture_id(2015)
+    c_dining = fixture_id(2020)
+    c_transfer = fixture_id(2021)
+    tx_savings_xfer = fixture_id(2030)
+    tx_cc_payment = fixture_id(2031)
+
+    tok_typed = secrets.token_urlsafe(32)
+    ledger.tokens.append(tok_typed)
+    p_typed = len(ledger.tokens) - 1
+
+    def digest(token):
+        return hashlib.sha256(token.encode()).hexdigest()
+
+    def q(value):
+        return "'" + value.replace("'", "''") + "'"
+
+    def sql_json(value):
+        return q(json.dumps(value)) + '::jsonb'
+
+    def run_sql_expect_error(statement, expected_substr):
+        result = subprocess.run(
+            [str(ledger.bin / 'psql'), *ledger.psql_args()],
+            input=statement, text=True, env=ledger.env,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+        assert result.returncode != 0, f'Expected SQL error ({expected_substr}) but succeeded:\n{statement}'
+        assert expected_substr in result.stderr, (expected_substr, result.stderr)
+
+    # 1. Verify strict EXECUTE privileges after migration 016.
+    for signature in (
+        'public.apply_managed_write(bigint,text,text,uuid,jsonb)',
+        'public.replace_user_dataset(uuid,bigint,jsonb,jsonb,jsonb,jsonb,jsonb,jsonb)',
+    ):
+        assert ledger.sql(f"select has_function_privilege('public', '{signature}', 'EXECUTE');") == 'f', signature
+        assert ledger.sql(
+            "select count(*) from pg_proc p, "
+            "lateral aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a "
+            f"where p.oid = '{signature}'::regprocedure "
+            "and a.grantee = 0 and a.privilege_type = 'EXECUTE';"
+        ) == '0', signature
+        assert ledger.sql(f"select has_function_privilege('anon', '{signature}', 'EXECUTE');") == 'f', signature
+        assert ledger.sql(f"select has_function_privilege('expense_pilot_writer', '{signature}', 'EXECUTE');") == 'f', signature
+        assert ledger.sql(f"select has_function_privilege('authenticated', '{signature}', 'EXECUTE');") == 't', signature
+
+    ledger.sql(f'''
+        insert into auth.users (id) values ('{u_typed}');
+        insert into expense_integration.credentials (token_hash, user_id)
+            values ('{digest(tok_typed)}', '{u_typed}');
+    ''')
+
+    # 2. apply_managed_write persists all 7 new account columns AND accepts legacy payloads omitting them.
+    managed_typed_payload = {
+        'id': a_managed_typed,
+        'name': 'Managed Visa',
+        'starting_balance': -1250.5,
+        'sort_order': 1,
+        'account_class': 'liability',
+        'account_type': 'credit_card',
+        'include_in_spendable_total': False,
+        'credit_limit': 45000,
+        'statement_day': 5,
+        'payment_due_day': 25,
+        'rollup_group': '  Cards Group  ',
+    }
+    managed_legacy_payload = {
+        'id': a_managed_legacy,
+        'name': 'Legacy Managed Cash',
+        'starting_balance': 750,
+        'sort_order': 2,
+    }
+    managed_res = ledger.sql(
+        f"select set_config('request.jwt.claim.sub', {q(u_typed)}, false);\n"
+        f"select public.apply_managed_write(0, 'accounts', 'create', '{a_managed_typed}'::uuid, {sql_json(managed_typed_payload)});\n"
+        f"select public.apply_managed_write(0, 'accounts', 'create', '{a_managed_legacy}'::uuid, {sql_json(managed_legacy_payload)});"
+    ).splitlines()
+    assert json.loads(managed_res[-2]) == {'status': 'applied', 'generation': 0}, managed_res
+    assert json.loads(managed_res[-1]) == {'status': 'applied', 'generation': 0}, managed_res
+
+    typed_row = ledger.sql(
+        "select account_class, account_type, include_in_spendable_total, "
+        "credit_limit, statement_day, payment_due_day, rollup_group "
+        f"from public.accounts where id = '{a_managed_typed}';"
+    )
+    assert typed_row == 'liability|credit_card|f|45000|5|25|Cards Group', typed_row
+
+    legacy_row = ledger.sql(
+        "select account_class, account_type, include_in_spendable_total, "
+        "coalesce(credit_limit::text, 'NULL'), coalesce(statement_day::text, 'NULL'), "
+        "coalesce(payment_due_day::text, 'NULL'), coalesce(rollup_group, 'NULL') "
+        f"from public.accounts where id = '{a_managed_legacy}';"
+    )
+    assert legacy_row == 'asset|other|t|NULL|NULL|NULL|NULL', legacy_row
+
+    # 2b. Old-client update omitting all 7 typed keys preserves existing typed metadata.
+    old_client_update_payload = {
+        'id': a_managed_typed,
+        'name': 'Managed Visa Renamed',
+        'starting_balance': -1250.5,
+        'sort_order': 1,
+    }
+    old_client_res = ledger.sql(
+        f"select set_config('request.jwt.claim.sub', {q(u_typed)}, false);\n"
+        f"select public.apply_managed_write(0, 'accounts', 'update', '{a_managed_typed}'::uuid, "
+        f"{sql_json(old_client_update_payload)});"
+    ).splitlines()
+    assert json.loads(old_client_res[-1]) == {'status': 'applied', 'generation': 0}, old_client_res
+    preserved_typed_row = ledger.sql(
+        "select name, account_class, account_type, include_in_spendable_total, "
+        "credit_limit, statement_day, payment_due_day, rollup_group "
+        f"from public.accounts where id = '{a_managed_typed}';"
+    )
+    assert (
+        preserved_typed_row
+        == 'Managed Visa Renamed|liability|credit_card|f|45000|5|25|Cards Group'
+    ), preserved_typed_row
+
+    # 3. Cross-column and domain CHECK constraints reject invalid combinations.
+    run_sql_expect_error(
+        "insert into public.accounts "
+        "(id, user_id, name, starting_balance, account_class, account_type, include_in_spendable_total) "
+        f"values ('{uuid4()}', '{u_typed}', 'Bad Spendable Liability', 0, 'liability', 'credit_card', true);",
+        'accounts_class_type_consistency_check',
+    )
+    run_sql_expect_error(
+        "insert into public.accounts "
+        "(id, user_id, name, starting_balance, account_class, account_type, include_in_spendable_total) "
+        f"values ('{uuid4()}', '{u_typed}', 'Bad Asset CC', 0, 'asset', 'credit_card', false);",
+        'accounts_class_type_consistency_check',
+    )
+    run_sql_expect_error(
+        "insert into public.accounts "
+        "(id, user_id, name, starting_balance, account_class, account_type, include_in_spendable_total) "
+        f"values ('{uuid4()}', '{u_typed}', 'Bad Custodial Spendable', 0, 'asset', 'custodial', true);",
+        'accounts_class_type_consistency_check',
+    )
+    run_sql_expect_error(
+        "insert into public.accounts "
+        "(id, user_id, name, starting_balance, account_class, account_type, include_in_spendable_total, credit_limit) "
+        f"values ('{uuid4()}', '{u_typed}', 'Bad Limit', 0, 'liability', 'credit_card', false, 0);",
+        'accounts_credit_limit_check',
+    )
+    run_sql_expect_error(
+        "insert into public.accounts "
+        "(id, user_id, name, starting_balance, account_class, account_type, include_in_spendable_total, credit_limit) "
+        f"values ('{uuid4()}', '{u_typed}', 'Bad Negative Limit', 0, 'liability', 'credit_card', false, -100);",
+        'accounts_credit_limit_check',
+    )
+    run_sql_expect_error(
+        "insert into public.accounts "
+        "(id, user_id, name, starting_balance, account_class, account_type, include_in_spendable_total, credit_limit) "
+        f"values ('{uuid4()}', '{u_typed}', 'Infinite Limit', 0, 'liability', 'credit_card', false, 'Infinity'::double precision);",
+        'accounts_credit_limit_check',
+    )
+    run_sql_expect_error(
+        "insert into public.accounts "
+        "(id, user_id, name, starting_balance, account_class, account_type, include_in_spendable_total, statement_day) "
+        f"values ('{uuid4()}', '{u_typed}', 'Bad Statement Day', 0, 'liability', 'credit_card', false, 29);",
+        'accounts_statement_day_check',
+    )
+    run_sql_expect_error(
+        "insert into public.accounts "
+        "(id, user_id, name, starting_balance, account_class, account_type, include_in_spendable_total, payment_due_day) "
+        f"values ('{uuid4()}', '{u_typed}', 'Bad Due Day', 0, 'liability', 'credit_card', false, 29);",
+        'accounts_payment_due_day_check',
+    )
+    run_sql_expect_error(
+        "insert into public.accounts "
+        "(id, user_id, name, starting_balance, account_class, account_type, include_in_spendable_total, rollup_group) "
+        f"values ('{uuid4()}', '{u_typed}', 'Long Rollup Group', 0, 'asset', 'bank', true, repeat('A', 65));",
+        'accounts_rollup_group_check',
+    )
+
+    # 4. replace_user_dataset persists all 7 new columns AND accepts older-client p_accounts omitting them.
+    snapshot_id = uuid4()
+    replacement_accounts = [
+        {
+            'id': a_bank,
+            'name': 'BPI Checking',
+            'starting_balance': 20000,
+            'sort_order': 1,
+            'account_class': 'asset',
+            'account_type': 'bank',
+            'include_in_spendable_total': True,
+            'credit_limit': None,
+            'statement_day': None,
+            'payment_due_day': None,
+            'rollup_group': 'Combined Bank',
+        },
+        {
+            'id': a_cc,
+            'name': 'BPI Visa',
+            'starting_balance': -2000,
+            'sort_order': 2,
+            'account_class': 'liability',
+            'account_type': 'credit_card',
+            'include_in_spendable_total': False,
+            'credit_limit': 50000,
+            'statement_day': 5,
+            'payment_due_day': 25,
+            'rollup_group': None,
+        },
+        {
+            'id': a_savings,
+            'name': 'Maya Savings',
+            'starting_balance': 15000,
+            'sort_order': 3,
+            'account_class': 'asset',
+            'account_type': 'savings',
+            'include_in_spendable_total': False,
+            'credit_limit': None,
+            'statement_day': None,
+            'payment_due_day': None,
+            'rollup_group': '  Total Savings  ',
+        },
+        {
+            'id': a_replace_legacy,
+            'name': 'Legacy Wallet',
+            'starting_balance': 500,
+            'sort_order': 4,
+        },
+    ]
+    replacement_categories = [
+        {'id': c_dining, 'name': 'Dining', 'type': 'expense', 'sort_order': 1},
+        {'id': c_transfer, 'name': 'Savings Transfer', 'type': 'transaction', 'sort_order': 2},
+    ]
+    replace_res = ledger.sql(
+        f"select set_config('request.jwt.claim.sub', {q(u_typed)}, false);\n"
+        f"select public.replace_user_dataset('{snapshot_id}'::uuid, 1, "
+        f"{sql_json(replacement_accounts)}, {sql_json(replacement_categories)}, "
+        "'[]'::jsonb, '[]'::jsonb, '[]'::jsonb, '[]'::jsonb);"
+    ).splitlines()
+    assert json.loads(replace_res[-1]) == {'status': 'applied', 'generation': 1}, replace_res
+
+    cc_row = ledger.sql(
+        "select account_class, account_type, include_in_spendable_total, "
+        "credit_limit, statement_day, payment_due_day, coalesce(rollup_group, 'NULL') "
+        f"from public.accounts where id = '{a_cc}' and deleted_at is null;"
+    )
+    assert cc_row == 'liability|credit_card|f|50000|5|25|NULL', cc_row
+
+    sav_row = ledger.sql(
+        "select account_class, account_type, include_in_spendable_total, coalesce(rollup_group, 'NULL') "
+        f"from public.accounts where id = '{a_savings}' and deleted_at is null;"
+    )
+    assert sav_row == 'asset|savings|f|Total Savings', sav_row
+
+    replace_legacy_row = ledger.sql(
+        "select account_class, account_type, include_in_spendable_total, "
+        "coalesce(credit_limit::text, 'NULL'), coalesce(statement_day::text, 'NULL'), "
+        "coalesce(payment_due_day::text, 'NULL'), coalesce(rollup_group, 'NULL') "
+        f"from public.accounts where id = '{a_replace_legacy}' and deleted_at is null;"
+    )
+    assert replace_legacy_row == 'asset|other|t|NULL|NULL|NULL|NULL', replace_legacy_row
+
+    # 5. Bot writer: unchanged POST /api/integrations/v1/expenses charges credit_card cleanly.
+    cc_op_key = uuid4()
+    cc_expense_body = {
+        'amount': '850.00',
+        'currency': 'PHP',
+        'date': '2026-12-12',
+        'category_id': c_dining,
+        'from_account_id': a_cc,
+        'expected_dataset_generation': 1,
+    }
+    cc_status, cc_receipt = ask('expenses', principal=p_typed, body=cc_expense_body, operation=cc_op_key)
+    assert cc_status == 201, (cc_status, cc_receipt)
+    assert cc_receipt['operation_id'] == str(cc_op_key) and cc_receipt['outcome'] == 'created', cc_receipt
+    assert ask(f'operations/{cc_op_key}', principal=p_typed) == (200, cc_receipt)
+
+    cc_tx_id = cc_receipt['resource']['id']
+    cc_tx_row = ledger.sql(
+        "select amount, type, category, from_account, coalesce(to_account::text, 'NULL') "
+        f"from public.transactions where id = '{cc_tx_id}';"
+    )
+    assert cc_tx_row == f'850|expense|Dining|{a_cc}|NULL', cc_tx_row
+
+    # Verify summary reflects credit card spending total.
+    sum_status, sum_body = ask('summary?month=2026-12', principal=p_typed)
+    assert sum_status == 200, sum_body
+    assert sum_body['expense_count'] == 1 and sum_body['spent'] == '850.00', sum_body
+
+    # 6. Seed a savings transfer + CC payment transfer: summary must exclude both from expenses,
+    #    while GET /api/integrations/v1/transactions?type=transaction returns them cleanly.
+    xfer_res = ledger.sql(
+        f"select set_config('request.jwt.claim.sub', {q(u_typed)}, false);\n"
+        f"select public.apply_managed_write(1, 'transactions', 'create', '{tx_savings_xfer}'::uuid, "
+        f"{sql_json({'id': tx_savings_xfer, 'amount': 5000.00, 'date': '2026-12-13', 'type': 'transaction', 'category': 'Savings Transfer', 'from_account': a_bank, 'to_account': a_savings, 'description': 'Monthly savings transfer'})});\n"
+        f"select public.apply_managed_write(1, 'transactions', 'create', '{tx_cc_payment}'::uuid, "
+        f"{sql_json({'id': tx_cc_payment, 'amount': 2850.00, 'date': '2026-12-14', 'type': 'transaction', 'category': 'Savings Transfer', 'from_account': a_bank, 'to_account': a_cc, 'description': 'Pay BPI Visa'})});"
+    ).splitlines()
+    assert json.loads(xfer_res[-2]) == {'status': 'applied', 'generation': 1}, xfer_res
+    assert json.loads(xfer_res[-1]) == {'status': 'applied', 'generation': 1}, xfer_res
+
+    sum_after_status, sum_after = ask('summary?month=2026-12', principal=p_typed)
+    assert sum_after_status == 200, sum_after
+    assert sum_after['expense_count'] == 1 and sum_after['spent'] == '850.00', sum_after
+
+    tx_status, tx_body = ask('transactions?month=2026-12&type=transaction&limit=20', principal=p_typed)
+    assert tx_status == 200 and tx_body['type'] == 'transaction', (tx_status, tx_body)
+    assert [item['id'] for item in tx_body['items']] == [tx_cc_payment, tx_savings_xfer], tx_body['items']
+    assert tx_body['items'][0]['amount'] == '2850.00'
+    assert tx_body['items'][0]['from_account'] == {'id': a_bank, 'name': 'BPI Checking'}
+    assert tx_body['items'][0]['to_account'] == {'id': a_cc, 'name': 'BPI Visa'}
+    assert tx_body['items'][1]['amount'] == '5000.00'
+    assert tx_body['items'][1]['from_account'] == {'id': a_bank, 'name': 'BPI Checking'}
+    assert tx_body['items'][1]['to_account'] == {'id': a_savings, 'name': 'Maya Savings'}
+    print('Migration 016 & typed accounts HTTP verification passed: RPC compat, CHECK constraints, privileges, CC charge, and transfer exclusion.')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--port', type=int, default=43188)
@@ -877,6 +1194,7 @@ def main():
                 verify(ledger)
                 verify_summary(ledger)
                 verify_transactions(ledger)
+                verify_typed_accounts(ledger)
                 for sql_file in ('010_expense_integration_test.sql', '015_integration_ledger_test.sql'):
                     sql_evidence = ledger.sql(file=ROOT / 'supabase/tests' / sql_file)
                     if sql_evidence:

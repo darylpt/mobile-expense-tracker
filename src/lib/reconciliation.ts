@@ -38,12 +38,15 @@ export function calculateReconciliationDiff(
 }
 
 /**
- * Identify the Cash account regardless of whether its ID is the legacy `'cash'`
- * slug or a migrated UUID.
+ * Identify a Cash account via explicit `accountType === 'cash'`, legacy `'cash'`
+ * id slug, or migrated UUID account named "Cash".
  */
-export function isCashAccount(account: Pick<Account, 'id' | 'name'>): boolean {
+export function isCashAccount(
+  account: Pick<Account, 'id' | 'name' | 'accountType'>
+): boolean {
   return (
-    account.id.toLowerCase() === 'cash' ||
+    account.accountType === 'cash' ||
+    account.id.trim().toLowerCase() === 'cash' ||
     account.name.trim().toLowerCase() === 'cash'
   );
 }

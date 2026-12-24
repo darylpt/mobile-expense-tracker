@@ -13,6 +13,14 @@ import type {
   IncomeBreakdownRow,
   ExpenseBreakdownRow,
 } from '@/types';
+import {
+  normalizeAccountMetadata,
+  isLiabilityAccount,
+  isSavingsOrGoalAccount,
+  isCustodialAccount,
+  type NormalizedAccountMetadata,
+} from './account-types';
+import { fromCentavos, toCentavos } from './money';
 
 // ============================================================
 // Helpers
@@ -42,7 +50,7 @@ function accountNameMap(accounts: Account[]): Map<string, string> {
 
 /**
  * Compute per-account Starting Balance, Inflow, Outflow, and Ending Balance
- * for the given month.
+ * for the given month using centavo-quantized integer math.
  *
  * - **Starting Balance** = account's `startingBalance` + net flow from ALL
  *   transactions *before* the selected month.
@@ -54,7 +62,9 @@ function accountNameMap(accounts: Account[]): Map<string, string> {
  *
  * All configured accounts are included, even zero-balance dormant accounts.
  *
- * A **TOTAL** row is appended at the end.
+ * A **TOTAL** row is appended at the end. On the TOTAL row, internal transfers
+ * (`type === 'transaction'`) are excluded from `inflow` and `outflow` so
+ * transfers between own accounts do not inflate aggregate inflow/outflow.
  */
 export function calculateAccountBalances(
   transactions: Transaction[],       // current-month transactions
@@ -68,67 +78,71 @@ export function calculateAccountBalances(
   // ---- Prior-period transactions (date < first day of month) ----
   const priorTxs = allTransactions.filter((tx) => tx.date < firstDay);
 
-  // Compute the net prior flow per account
-  // (what the account gained/lost before this month)
-  const priorNet = new Map<string, number>();
-  function addPrior(acc: string | null, amount: number) {
+  // Compute the net prior flow per account in centavos
+  const priorNetC = new Map<string, number>();
+  function addPriorC(acc: string | null, amountC: number) {
     if (!acc) return;
-    priorNet.set(acc, (priorNet.get(acc) ?? 0) + amount);
+    priorNetC.set(acc, (priorNetC.get(acc) ?? 0) + amountC);
   }
   for (const tx of priorTxs) {
+    const amountC = toCentavos(tx.amount);
     switch (tx.type) {
       case 'income':
-        addPrior(tx.toAccount, tx.amount);
+        addPriorC(tx.toAccount, amountC);
         break;
       case 'expense':
-        addPrior(tx.fromAccount, -tx.amount);
-        addPrior(tx.toAccount, tx.amount);
+        addPriorC(tx.fromAccount, -amountC);
+        addPriorC(tx.toAccount, amountC);
         break;
       case 'transaction':
-        addPrior(tx.fromAccount, -tx.amount);
-        addPrior(tx.toAccount, tx.amount);
+        addPriorC(tx.fromAccount, -amountC);
+        addPriorC(tx.toAccount, amountC);
         break;
     }
   }
 
   // Starting balance = account.startingBalance + prior net flow
-  const startBalance = new Map<string, number>();
-  const accountStartingBalance = new Map<string, number>();
+  const startBalanceC = new Map<string, number>();
   for (const acct of accounts) {
-    const prior = priorNet.get(acct.id) ?? 0;
-    const sb = acct.startingBalance + prior;
-    startBalance.set(acct.id, sb);
-    accountStartingBalance.set(acct.id, acct.startingBalance);
+    const priorC = priorNetC.get(acct.id) ?? 0;
+    startBalanceC.set(acct.id, toCentavos(acct.startingBalance) + priorC);
   }
 
   // ---- Current-month transactions ----
-  const inflow = new Map<string, number>();
-  const outflow = new Map<string, number>();
+  const inflowC = new Map<string, number>();
+  const outflowC = new Map<string, number>();
+  // Aggregate inflow/outflow excluding internal transfers (`type === 'transaction'`)
+  let totalExternalInflowC = 0;
+  let totalExternalOutflowC = 0;
 
-  function addInflow(acc: string | null, amount: number) {
+  function addInflowC(acc: string | null, amountC: number) {
     if (!acc) return;
-    inflow.set(acc, (inflow.get(acc) ?? 0) + amount);
+    inflowC.set(acc, (inflowC.get(acc) ?? 0) + amountC);
   }
-  function addOutflow(acc: string | null, amount: number) {
+  function addOutflowC(acc: string | null, amountC: number) {
     if (!acc) return;
-    outflow.set(acc, (outflow.get(acc) ?? 0) + amount);
+    outflowC.set(acc, (outflowC.get(acc) ?? 0) + amountC);
   }
 
   for (const tx of transactions) {
+    const amountC = toCentavos(tx.amount);
     switch (tx.type) {
       case 'income':
         // Income: money goes to toAccount
-        addInflow(tx.toAccount, tx.amount);
+        addInflowC(tx.toAccount, amountC);
+        if (tx.toAccount) totalExternalInflowC += amountC;
         break;
       case 'expense':
         // Expense: money leaves fromAccount; if toAccount exists (Savings/Investment), it also receives
-        addOutflow(tx.fromAccount, tx.amount);
-        addInflow(tx.toAccount, tx.amount);
+        addOutflowC(tx.fromAccount, amountC);
+        addInflowC(tx.toAccount, amountC);
+        if (tx.fromAccount) totalExternalOutflowC += amountC;
+        if (tx.toAccount) totalExternalInflowC += amountC;
         break;
       case 'transaction':
-        // Transfer: leaves fromAccount, arrives toAccount
-        addOutflow(tx.fromAccount, tx.amount);
-        addInflow(tx.toAccount, tx.amount);
+        // Transfer: leaves fromAccount, arrives toAccount (excluded from TOTAL inflow/outflow)
+        addOutflowC(tx.fromAccount, amountC);
+        addInflowC(tx.toAccount, amountC);
         break;
     }
   }
@@ -137,27 +151,25 @@ export function calculateAccountBalances(
   const rows: AccountBalanceRow[] = [];
 
   // Use the accounts array order (already sorted by sortOrder from IndexedDB)
-  let totalStarting = 0;
-  let totalInflow = 0;
-  let totalOutflow = 0;
+  let totalStartingC = 0;
+  let totalEndingC = 0;
 
   for (const acct of accounts) {
-    const sb = startBalance.get(acct.id) ?? 0;
-    const i = inflow.get(acct.id) ?? 0;
-    const o = outflow.get(acct.id) ?? 0;
-    const eb = sb + i - o;
+    const sbC = startBalanceC.get(acct.id) ?? 0;
+    const inC = inflowC.get(acct.id) ?? 0;
+    const outC = outflowC.get(acct.id) ?? 0;
+    const ebC = sbC + inC - outC;
 
-    totalStarting += sb;
-    totalInflow += i;
-    totalOutflow += o;
+    totalStartingC += sbC;
+    totalEndingC += ebC;
 
     rows.push({
       accountId: acct.id,
       accountName: names.get(acct.id) ?? acct.id,
-      startingBalance: sb,
-      inflow: i,
-      outflow: o,
-      endingBalance: eb,
+      startingBalance: fromCentavos(sbC),
+      inflow: fromCentavos(inC),
+      outflow: fromCentavos(outC),
+      endingBalance: fromCentavos(ebC),
     });
   }
 
@@ -166,45 +178,240 @@ export function calculateAccountBalances(
   // (e.g., deleted on another device). Collect their inflow/outflow into a single row
   // so the totals stay correct.
   const knownIds = new Set(accounts.map((a) => a.id));
-  let orphanInflow = 0;
-  let orphanOutflow = 0;
-  let orphanStarting = 0;
-  for (const [id, amount] of inflow) {
-    if (!knownIds.has(id)) orphanInflow += amount;
+  let orphanInflowC = 0;
+  let orphanOutflowC = 0;
+  let orphanStartingC = 0;
+  for (const [id, amountC] of inflowC) {
+    if (!knownIds.has(id)) orphanInflowC += amountC;
   }
-  for (const [id, amount] of outflow) {
-    if (!knownIds.has(id)) orphanOutflow += amount;
+  for (const [id, amountC] of outflowC) {
+    if (!knownIds.has(id)) orphanOutflowC += amountC;
   }
-  for (const [id, amount] of priorNet) {
-    if (!knownIds.has(id)) orphanStarting += amount;
+  for (const [id, amountC] of priorNetC) {
+    if (!knownIds.has(id)) orphanStartingC += amountC;
   }
-  if (orphanInflow > 0 || orphanOutflow > 0 || orphanStarting !== 0) {
-    const orphanEnding = orphanStarting + orphanInflow - orphanOutflow;
-    totalStarting += orphanStarting;
-    totalInflow += orphanInflow;
-    totalOutflow += orphanOutflow;
+  if (orphanInflowC !== 0 || orphanOutflowC !== 0 || orphanStartingC !== 0) {
+    const orphanEndingC = orphanStartingC + orphanInflowC - orphanOutflowC;
+    totalStartingC += orphanStartingC;
+    totalEndingC += orphanEndingC;
     rows.push({
       accountId: '_orphaned',
       accountName: 'Deleted accounts',
-      startingBalance: orphanStarting,
-      inflow: orphanInflow,
-      outflow: orphanOutflow,
-      endingBalance: orphanEnding,
+      startingBalance: fromCentavos(orphanStartingC),
+      inflow: fromCentavos(orphanInflowC),
+      outflow: fromCentavos(orphanOutflowC),
+      endingBalance: fromCentavos(orphanEndingC),
     });
   }
 
-  // TOTAL row
-  const totalEnding = totalStarting + totalInflow - totalOutflow;
+  // TOTAL row (inflow/outflow exclude internal transfers)
   rows.push({
     accountId: 'TOTAL',
     accountName: 'TOTAL',
-    startingBalance: totalStarting,
-    inflow: totalInflow,
-    outflow: totalOutflow,
-    endingBalance: totalEnding,
+    startingBalance: fromCentavos(totalStartingC),
+    inflow: fromCentavos(totalExternalInflowC),
+    outflow: fromCentavos(totalExternalOutflowC),
+    endingBalance: fromCentavos(totalEndingC),
   });
 
   return rows;
+}
+
+// ============================================================
+// Balance sheet summary & custom rollups
+// ============================================================
+
+export interface AccountRollupSummary {
+  groupName: string;
+  accountIds: string[];
+  startingBalance: number;
+  inflow: number;
+  outflow: number;
+  endingBalance: number;
+}
+
+export interface BalanceSheetSummary {
+  spendableCash: number;
+  savingsAndGoals: number;
+  custodialTotal: number;
+  creditOwed: number;
+  creditOwedWithLimit: number;
+  creditLimitTotal: number;
+  creditOverpayment: number;
+  netWorth: number;
+  grossTotalWithCustodial: number;
+  rollups: AccountRollupSummary[];
+  monthlySaved: number;
+  internalTransfersTotal: number;
+}
+
+function isSavingsOrInvestmentAsset(
+  meta: NormalizedAccountMetadata | undefined
+): boolean {
+  if (!meta || meta.accountClass !== 'asset') return false;
+  return meta.accountType === 'savings' || meta.accountType === 'investment';
+}
+
+/**
+ * Compute balance sheet totals, custodial exclusion, credit/liability metrics,
+ * custom account rollups, monthly savings transfers, and internal transfer volume
+ * using centavo-quantized integer math.
+ */
+export function calculateBalanceSheet(
+  accountBalances: AccountBalanceRow[],
+  accounts: Account[],
+  monthTransactions: Transaction[]
+): BalanceSheetSummary {
+  const accountById = new Map<string, Account>();
+  const metaById = new Map<string, NormalizedAccountMetadata>();
+
+  for (const acct of accounts) {
+    accountById.set(acct.id, acct);
+    metaById.set(acct.id, normalizeAccountMetadata(acct));
+  }
+
+  let spendableCashC = 0;
+  let savingsAndGoalsC = 0;
+  let custodialTotalC = 0;
+  let creditOwedC = 0;
+  let creditOwedWithLimitC = 0;
+  let creditLimitTotalC = 0;
+  let creditOverpaymentC = 0;
+  let netWorthC = 0;
+
+  interface MatchedAccountRow {
+    acct: Account;
+    meta: NormalizedAccountMetadata;
+    sbC: number;
+    inC: number;
+    outC: number;
+    ebC: number;
+  }
+
+  const matchedRows: MatchedAccountRow[] = [];
+
+  for (const row of accountBalances) {
+    if (row.accountId === 'TOTAL' || row.accountId === '_orphaned') continue;
+    const acct = accountById.get(row.accountId);
+    if (!acct) continue;
+
+    const meta = metaById.get(acct.id)!;
+    const sbC = toCentavos(row.startingBalance);
+    const inC = toCentavos(row.inflow);
+    const outC = toCentavos(row.outflow);
+    const ebC = toCentavos(row.endingBalance);
+
+    matchedRows.push({ acct, meta, sbC, inC, outC, ebC });
+
+    if (isLiabilityAccount(meta)) {
+      if (ebC < 0) {
+        creditOwedC += -ebC;
+      } else if (ebC > 0) {
+        creditOverpaymentC += ebC;
+      }
+      if (meta.creditLimit !== null && meta.creditLimit > 0) {
+        creditLimitTotalC += toCentavos(meta.creditLimit);
+        if (ebC < 0) {
+          creditOwedWithLimitC += -ebC;
+        }
+      }
+      netWorthC += ebC;
+    } else {
+      if (meta.includeInSpendableTotal) {
+        spendableCashC += ebC;
+      }
+      if (isSavingsOrGoalAccount(meta)) {
+        savingsAndGoalsC += ebC;
+      }
+      if (isCustodialAccount(meta)) {
+        custodialTotalC += ebC;
+      } else {
+        netWorthC += ebC;
+      }
+    }
+  }
+
+  // Group accounts with non-empty trimmed rollupGroup, preserving first-seen order by sortOrder
+  const sortedForRollups = [...matchedRows].sort(
+    (a, b) => (a.acct.sortOrder ?? 0) - (b.acct.sortOrder ?? 0)
+  );
+
+  interface RollupAccumulator {
+    groupName: string;
+    accountIds: string[];
+    startingBalanceC: number;
+    inflowC: number;
+    outflowC: number;
+    endingBalanceC: number;
+  }
+
+  const rollupMap = new Map<string, RollupAccumulator>();
+  for (const entry of sortedForRollups) {
+    const groupName = entry.meta.rollupGroup;
+    if (!groupName) continue;
+    let acc = rollupMap.get(groupName);
+    if (!acc) {
+      acc = {
+        groupName,
+        accountIds: [],
+        startingBalanceC: 0,
+        inflowC: 0,
+        outflowC: 0,
+        endingBalanceC: 0,
+      };
+      rollupMap.set(groupName, acc);
+    }
+    acc.accountIds.push(entry.acct.id);
+    acc.startingBalanceC += entry.sbC;
+    acc.inflowC += entry.inC;
+    acc.outflowC += entry.outC;
+    acc.endingBalanceC += entry.ebC;
+  }
+
+  const rollups: AccountRollupSummary[] = [];
+  for (const acc of rollupMap.values()) {
+    rollups.push({
+      groupName: acc.groupName,
+      accountIds: acc.accountIds,
+      startingBalance: fromCentavos(acc.startingBalanceC),
+      inflow: fromCentavos(acc.inflowC),
+      outflow: fromCentavos(acc.outflowC),
+      endingBalance: fromCentavos(acc.endingBalanceC),
+    });
+  }
+
+  // Monthly saved & internal transfer totals
+  let monthlySavedC = 0;
+  let internalTransfersTotalC = 0;
+
+  for (const tx of monthTransactions) {
+    if (tx.type !== 'transaction') continue;
+    const amountC = toCentavos(tx.amount);
+    internalTransfersTotalC += amountC;
+
+    const toMeta = tx.toAccount ? metaById.get(tx.toAccount) : undefined;
+    const fromMeta = tx.fromAccount ? metaById.get(tx.fromAccount) : undefined;
+    if (isSavingsOrInvestmentAsset(toMeta) && !isSavingsOrInvestmentAsset(fromMeta)) {
+      monthlySavedC += amountC;
+    }
+  }
+
+  const grossTotalWithCustodialC = netWorthC + custodialTotalC;
+
+  return {
+    spendableCash: fromCentavos(spendableCashC),
+    savingsAndGoals: fromCentavos(savingsAndGoalsC),
+    custodialTotal: fromCentavos(custodialTotalC),
+    creditOwed: fromCentavos(creditOwedC),
+    creditOwedWithLimit: fromCentavos(creditOwedWithLimitC),
+    creditLimitTotal: fromCentavos(creditLimitTotalC),
+    creditOverpayment: fromCentavos(creditOverpaymentC),
+    netWorth: fromCentavos(netWorthC),
+    grossTotalWithCustodial: fromCentavos(grossTotalWithCustodialC),
+    rollups,
+    monthlySaved: fromCentavos(monthlySavedC),
+    internalTransfersTotal: fromCentavos(internalTransfersTotalC),
+  };
 }
 
 // ============================================================

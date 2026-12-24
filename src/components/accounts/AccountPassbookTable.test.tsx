@@ -65,6 +65,22 @@ const GCASH_ACCOUNT: Account = {
   updatedAt: 1_700_000_000_000,
 };
 
+const CREDIT_CARD_ACCOUNT: Account = {
+  id: 'acct-card',
+  name: 'BPI Credit Card',
+  startingBalance: -1000,
+  sortOrder: 2,
+  accountClass: 'liability',
+  accountType: 'credit_card',
+  includeInSpendableTotal: false,
+  creditLimit: 10000,
+  statementDay: 14,
+  paymentDueDay: 4,
+  rollupGroup: null,
+  createdAt: 1_700_000_000_000,
+  updatedAt: 1_700_000_000_000,
+};
+
 const SAMPLE_TRANSACTIONS: Transaction[] = [
   // Out of chronological order intentionally to prove chronological running balance sort
   {
@@ -212,6 +228,79 @@ describe('AccountPassbookTable', () => {
     expect(screen.getByRole('note').textContent).toContain(
       'Liability account: Credit increases amount owed, Debit decreases amount owed.'
     );
+  });
+
+  it('renders Charge | Payment | Owed headers and positive Amount Owed for liability accounts', () => {
+    mockContextAccounts = [BPI_ACCOUNT, GCASH_ACCOUNT, CREDIT_CARD_ACCOUNT];
+    mockContextTransactions = [
+      {
+        id: 'tx-charge',
+        amount: 500,
+        date: '2026-12-05',
+        type: 'expense',
+        category: 'Dining',
+        fromAccount: CREDIT_CARD_ACCOUNT.id,
+        toAccount: null,
+        description: 'Dinner',
+        createdAt: 100,
+        updatedAt: 100,
+      },
+      {
+        id: 'tx-pay',
+        amount: 200,
+        date: '2026-12-10',
+        type: 'transaction',
+        category: 'Transfer',
+        fromAccount: BPI_ACCOUNT.id,
+        toAccount: CREDIT_CARD_ACCOUNT.id,
+        description: 'Pay card',
+        createdAt: 200,
+        updatedAt: 200,
+      },
+    ];
+
+    render(<AccountPassbookTable account={CREDIT_CARD_ACCOUNT} />);
+
+    const table = screen.getByRole('table');
+    expect(within(table).getByRole('columnheader', { name: 'Charge' })).toBeTruthy();
+    expect(within(table).getByRole('columnheader', { name: 'Payment' })).toBeTruthy();
+    expect(within(table).getByRole('columnheader', { name: 'Owed' })).toBeTruthy();
+    expect(within(table).queryByRole('columnheader', { name: 'OUT (-)' })).toBeNull();
+
+    // Starting owed 1000 -> +500 charge = 1500 owed -> -200 payment = 1300 owed
+    expect(screen.getAllByText('₱1,500.00').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('₱1,300.00').length).toBeGreaterThan(0);
+    expect(screen.queryByText('-₱1,300.00')).toBeNull();
+
+    // Accounting mode uses the liability-specific combined headers + legend
+    fireEvent.click(screen.getByRole('button', { name: 'Debit / Credit' }));
+    expect(within(table).getByRole('columnheader', { name: 'Credit (Charge)' })).toBeTruthy();
+    expect(within(table).getByRole('columnheader', { name: 'Debit (Pay)' })).toBeTruthy();
+    expect(screen.getByRole('note').textContent).toContain('Liability account');
+  });
+
+  it('shows a Credit pill when a liability account is overpaid', () => {
+    mockContextAccounts = [BPI_ACCOUNT, GCASH_ACCOUNT, CREDIT_CARD_ACCOUNT];
+    mockContextTransactions = [
+      {
+        id: 'tx-overpay',
+        amount: 1500,
+        date: '2026-12-10',
+        type: 'transaction',
+        category: 'Transfer',
+        fromAccount: BPI_ACCOUNT.id,
+        toAccount: CREDIT_CARD_ACCOUNT.id,
+        description: 'Overpay card',
+        createdAt: 200,
+        updatedAt: 200,
+      },
+    ];
+
+    render(<AccountPassbookTable account={CREDIT_CARD_ACCOUNT} />);
+
+    // Starting owed 1000, paid 1500 -> overpaid 500 -> owed 0 with inline Credit badge
+    expect(screen.getAllByText('Credit ₱500.00').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('₱0.00').length).toBeGreaterThan(0);
   });
 
   it('renders Category name for empty, whitespace, or undefined descriptions and never "No description"', () => {

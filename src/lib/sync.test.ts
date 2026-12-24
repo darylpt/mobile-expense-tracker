@@ -1362,3 +1362,128 @@ describe('same-generation managed write conflicts', () => {
     }
   });
 });
+
+describe('typed account metadata sync round-trip', () => {
+  it('pushes all 7 typed account fields as snake_case via apply_managed_write and replace_user_dataset', async () => {
+    const typedAccount: Account = {
+      id: 'a2222222-2222-4222-8222-222222222222',
+      name: 'BPI Visa',
+      startingBalance: 0,
+      sortOrder: 0,
+      accountClass: 'liability',
+      accountType: 'credit_card',
+      includeInSpendableTotal: false,
+      creditLimit: 90000,
+      statementDay: 15,
+      paymentDueDay: 5,
+      rollupGroup: 'BPI 1145 total',
+      createdAt: 1000,
+      updatedAt: 2000,
+    };
+
+    // 1. Outbound via apply_managed_write
+    await putDatasetReplacementMarker(marker({ status: 'applied', generation: 1, snapshot: null }));
+    state.remoteGeneration = 1;
+    setActiveDatasetGeneration(1);
+    const db = await getDB();
+    await db.put(STORES.ACCOUNTS, typedAccount);
+    await enqueueSyncEntry(STORES.ACCOUNTS, typedAccount.id, 'create', typedAccount);
+
+    await processSyncQueue(1);
+
+    const managedCall = state.rpcCalls.find((c) => c.name === 'apply_managed_write');
+    expect(managedCall?.params.p_record).toMatchObject({
+      account_class: 'liability',
+      account_type: 'credit_card',
+      include_in_spendable_total: false,
+      credit_limit: 90000,
+      statement_day: 15,
+      payment_due_day: 5,
+      rollup_group: 'BPI 1145 total',
+    });
+
+    // 2. Outbound via replace_user_dataset
+    state.rpcCalls.length = 0;
+    state.rpc = (params) => ({ data: { status: 'applied', generation: params.p_generation }, error: null });
+    await putDatasetReplacementMarker(
+      marker({
+        status: 'pending',
+        generation: 2,
+        snapshot: snapshot({ accounts: [typedAccount] }),
+      })
+    );
+    await applyDatasetReplacement(USER);
+    const replaceCall = state.rpcCalls.find((c) => c.name === 'replace_user_dataset');
+    expect((replaceCall?.params.p_accounts as Record<string, unknown>[])[0]).toMatchObject({
+      account_class: 'liability',
+      account_type: 'credit_card',
+      include_in_spendable_total: false,
+      credit_limit: 90000,
+      statement_day: 15,
+      payment_due_day: 5,
+      rollup_group: 'BPI 1145 total',
+    });
+  });
+
+  it('pulls snake_case typed account fields into camelCase and defaults missing fields on legacy remote rows', async () => {
+    await putDatasetReplacementMarker(marker({ status: 'applied', generation: 1, snapshot: null }));
+    state.remoteGeneration = 1;
+    state.pulls[STORES.ACCOUNTS] = [
+      {
+        id: 'remote-typed',
+        name: 'Emergency Savings',
+        starting_balance: 50000,
+        sort_order: 0,
+        account_class: 'asset',
+        account_type: 'savings',
+        include_in_spendable_total: false,
+        credit_limit: null,
+        statement_day: null,
+        payment_due_day: null,
+        rollup_group: 'Total savings',
+        dataset_generation: 1,
+        created_at: iso(1000),
+        updated_at: iso(5000),
+        deleted_at: null,
+        user_id: USER,
+      },
+      {
+        id: 'remote-legacy',
+        name: 'Legacy Remote Wallet',
+        starting_balance: 1000,
+        sort_order: 1000,
+        dataset_generation: 1,
+        created_at: iso(1000),
+        updated_at: iso(5000),
+        deleted_at: null,
+        user_id: USER,
+      },
+    ];
+
+    await pullStore(STORES.ACCOUNTS, USER, 1);
+
+    const db = await getDB();
+    expect(await db.get(STORES.ACCOUNTS, 'remote-typed')).toMatchObject({
+      id: 'remote-typed',
+      name: 'Emergency Savings',
+      accountClass: 'asset',
+      accountType: 'savings',
+      includeInSpendableTotal: false,
+      creditLimit: null,
+      statementDay: null,
+      paymentDueDay: null,
+      rollupGroup: 'Total savings',
+    });
+    expect(await db.get(STORES.ACCOUNTS, 'remote-legacy')).toMatchObject({
+      id: 'remote-legacy',
+      name: 'Legacy Remote Wallet',
+      accountClass: 'asset',
+      accountType: 'other',
+      includeInSpendableTotal: true,
+      creditLimit: null,
+      statementDay: null,
+      paymentDueDay: null,
+      rollupGroup: null,
+    });
+  });
+});

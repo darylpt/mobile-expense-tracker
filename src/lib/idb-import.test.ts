@@ -172,6 +172,44 @@ describe('importFromCsv replacement marker', () => {
     expect(await getSyncQueueCount()).toBe(0);
   });
 
+  it('retains existing account typed metadata across CSV re-import', async () => {
+    const db = await getDB();
+    await db.put(
+      STORES.ACCOUNTS,
+      account({
+        id: 'acct-card',
+        name: 'BPI Visa',
+        accountClass: 'liability',
+        accountType: 'credit_card',
+        includeInSpendableTotal: false,
+        creditLimit: 75000,
+        statementDay: 18,
+        paymentDueDay: 7,
+        rollupGroup: 'BPI 1145 total',
+      })
+    );
+
+    const csv = [
+      HEADER,
+      '1/5/2026,₱500.00,Dinner,Expense,Food,BPI Visa,',
+    ].join('\n');
+
+    await importFromCsv(csv);
+
+    const saved = await db.get(STORES.ACCOUNTS, 'acct-card');
+    expect(saved).toMatchObject({
+      id: 'acct-card',
+      name: 'BPI Visa',
+      accountClass: 'liability',
+      accountType: 'credit_card',
+      includeInSpendableTotal: false,
+      creditLimit: 75000,
+      statementDay: 18,
+      paymentDueDay: 7,
+      rollupGroup: 'BPI 1145 total',
+    });
+  });
+
   it('leaves previous data and marker intact when the replacement write fails', async () => {
     const db = await getDB();
     const existingAccount = account({ id: 'existing-1', name: 'Existing' });

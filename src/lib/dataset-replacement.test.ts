@@ -158,9 +158,69 @@ describe('retainExistingAccountIds', () => {
     expect(result.transactions[0].toAccount).toBe('parsed-cash-upper');
   });
 
-  it('leaves unmatched accounts with their parser-generated ids', () => {
+  it('leaves unmatched accounts with their parser-generated ids and canonical metadata defaults', () => {
     const result = retainExistingAccountIds(parsed(), []);
     expect(result.accounts.map((a) => a.id)).toEqual(['parsed-cash', 'parsed-bank']);
+    expect(result.accounts[0]).toMatchObject({
+      accountClass: 'asset',
+      accountType: 'other',
+      includeInSpendableTotal: true,
+      creditLimit: null,
+      statementDay: null,
+      paymentDueDay: null,
+      rollupGroup: null,
+    });
+  });
+
+  it('retains all 7 typed metadata fields from matched existing accounts during CSV replacement', () => {
+    const result = retainExistingAccountIds(parsed(), [
+      account({
+        id: 'existing-cash',
+        name: '  cash ',
+        accountClass: 'asset',
+        accountType: 'custodial',
+        includeInSpendableTotal: false,
+        creditLimit: null,
+        statementDay: null,
+        paymentDueDay: null,
+        rollupGroup: 'Shared Pool',
+      }),
+      account({
+        id: 'existing-bank',
+        name: 'BANK',
+        accountClass: 'liability',
+        accountType: 'credit_card',
+        includeInSpendableTotal: false,
+        creditLimit: 100000,
+        statementDay: 14,
+        paymentDueDay: 4,
+        rollupGroup: 'BPI 1145 total',
+      }),
+    ]);
+
+    const cash = result.accounts.find((a) => a.name === 'Cash');
+    const bank = result.accounts.find((a) => a.name === 'Bank');
+
+    expect(cash).toMatchObject({
+      id: 'existing-cash',
+      accountClass: 'asset',
+      accountType: 'custodial',
+      includeInSpendableTotal: false,
+      creditLimit: null,
+      statementDay: null,
+      paymentDueDay: null,
+      rollupGroup: 'Shared Pool',
+    });
+    expect(bank).toMatchObject({
+      id: 'existing-bank',
+      accountClass: 'liability',
+      accountType: 'credit_card',
+      includeInSpendableTotal: false,
+      creditLimit: 100000,
+      statementDay: 14,
+      paymentDueDay: 4,
+      rollupGroup: 'BPI 1145 total',
+    });
   });
 });
 

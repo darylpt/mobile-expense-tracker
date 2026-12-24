@@ -19,6 +19,26 @@ export interface Transaction {
   updatedAt: number;      // Timestamp for last update
 }
 
+/** Broad classification of an account: asset (owned/held) vs liability (owed). */
+export type AccountClass = 'asset' | 'liability';
+
+/** Specific account subtypes under the asset class. */
+export type AssetAccountType =
+  | 'cash'
+  | 'bank'
+  | 'ewallet'
+  | 'savings'
+  | 'investment'
+  | 'receivable'
+  | 'custodial'
+  | 'other';
+
+/** Specific account subtypes under the liability class. */
+export type LiabilityAccountType = 'credit_card' | 'bnpl' | 'loan';
+
+/** Union of all supported account types. */
+export type AccountType = AssetAccountType | LiabilityAccountType;
+
 /** Represents a user-defined account */
 export interface Account {
   id: string;
@@ -26,6 +46,18 @@ export interface Account {
   startingBalance: number;
   /** Controls display order (lower = first). Assigned during DB migration v6. */
   sortOrder?: number;
+  accountClass?: AccountClass;
+  accountType?: AccountType;
+  /** Whether this account counts toward Spendable Cash (default true for cash/bank/ewallet/other assets; false for savings/investment/receivable/custodial/liabilities). */
+  includeInSpendableTotal?: boolean;
+  /** Optional positive credit limit for credit_card / bnpl / loan accounts. */
+  creditLimit?: number | null;
+  /** Optional statement closing day of month (1-28). */
+  statementDay?: number | null;
+  /** Optional payment due day of month (1-28). */
+  paymentDueDay?: number | null;
+  /** Optional user-defined rollup group name (e.g. "BPI 1145 total", "Total savings"). */
+  rollupGroup?: string | null;
   createdAt: number;      // Timestamp for creation (e.g., Date.now())
   updatedAt: number;      // Timestamp for last update
 }
@@ -37,7 +69,7 @@ export interface Category {
   type: TransactionType;  // Associates category with a transaction type
   /** Controls display order (lower = first). Assigned during DB migration v6. */
   sortOrder?: number;
-  /** When true, expense transactions of this category show a "To Account" field. */
+  /** @deprecated Retired for new writes; kept readable for legacy imports/backups. */
   hasDestinationAccount?: boolean;
   createdAt: number;      // Timestamp for creation (e.g., Date.now())
   updatedAt: number;      // Timestamp for last update

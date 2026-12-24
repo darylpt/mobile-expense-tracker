@@ -21,7 +21,21 @@ import {
 } from './idb';
 
 const RECORDS: Record<string, Record<string, unknown>> = {
-  [STORES.ACCOUNTS]: { id: 'acct-1', name: 'Cash', startingBalance: 0, sortOrder: 0, createdAt: 1, updatedAt: 1 },
+  [STORES.ACCOUNTS]: {
+    id: 'acct-1',
+    name: 'BPI Visa',
+    startingBalance: 0,
+    sortOrder: 0,
+    accountClass: 'liability',
+    accountType: 'credit_card',
+    includeInSpendableTotal: false,
+    creditLimit: 50000,
+    statementDay: 15,
+    paymentDueDay: 5,
+    rollupGroup: 'BPI Cards',
+    createdAt: 1,
+    updatedAt: 1,
+  },
   [STORES.CATEGORIES]: { id: 'cat-1', name: 'Food', type: 'expense', color: '#f00', sortOrder: 0, createdAt: 1, updatedAt: 1 },
   [STORES.TRANSACTIONS]: { id: 'tx-1', date: '2026-01-01', type: 'expense', category: 'Food', fromAccount: 'Cash', amount: 10, createdAt: 1, updatedAt: 1 },
   [STORES.CASH_DENOMINATIONS]: { id: 'cash-1', date: '2026-01-01', denomination: 100, count: 1, createdAt: 1 },
@@ -87,11 +101,20 @@ test('a legacy six-store file replaces only the stores it carries', async () => 
   await db.put(STORES.SYNC_QUEUE, RECORDS[STORES.SYNC_QUEUE]);
   await db.put(STORES.SYNC_DELETIONS, RECORDS[STORES.SYNC_DELETIONS]);
 
+  const legacyAccount = {
+    id: 'acct-legacy',
+    name: 'Legacy Cash',
+    startingBalance: 250,
+    sortOrder: 0,
+    createdAt: 1,
+    updatedAt: 1,
+  };
+
   const legacy: LegacyBackupV1 = {
     version: 1,
     exportedAt: '2026-01-01T00:00:00.000Z',
     data: {
-      accounts: [RECORDS[STORES.ACCOUNTS] as unknown as never],
+      accounts: [legacyAccount as unknown as never],
       categories: [RECORDS[STORES.CATEGORIES] as unknown as never],
       transactions: [],
       cashDenominations: [],
@@ -102,7 +125,16 @@ test('a legacy six-store file replaces only the stores it carries', async () => 
 
   await importAllData(legacy as unknown as BackupData | LegacyBackupV1);
 
-  expect(await db.get(STORES.ACCOUNTS, 'acct-1')).toEqual(RECORDS[STORES.ACCOUNTS]);
+  expect(await db.get(STORES.ACCOUNTS, 'acct-legacy')).toEqual({
+    ...legacyAccount,
+    accountClass: 'asset',
+    accountType: 'other',
+    includeInSpendableTotal: true,
+    creditLimit: null,
+    statementDay: null,
+    paymentDueDay: null,
+    rollupGroup: null,
+  });
   expect(await db.get(STORES.SYNC_QUEUE, 'q-1')).toEqual(RECORDS[STORES.SYNC_QUEUE]);
   expect(await db.get(STORES.SYNC_DELETIONS, 'del-1')).toEqual(RECORDS[STORES.SYNC_DELETIONS]);
 });

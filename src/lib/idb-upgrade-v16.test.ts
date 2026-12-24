@@ -68,12 +68,21 @@ test('v15 -> v16 keeps existing records and adds the baseline store', async () =
   await older.put(STORES.SYNC_QUEUE, QUEUE_ENTRY);
   older.close();
 
-  // ── Open through the app's real connection at v16 ──
+  // ── Open through the app's real connection (now at v17) ──
   const { getDB } = await import('./idb');
   const db = await getDB();
 
-  expect(db.version).toBe(16);
-  expect(await db.get(STORES.ACCOUNTS, ACCOUNT.id)).toEqual(ACCOUNT);
+  expect(db.version).toBe(17);
+  expect(await db.get(STORES.ACCOUNTS, ACCOUNT.id)).toEqual({
+    ...ACCOUNT,
+    accountClass: 'asset',
+    accountType: 'other',
+    includeInSpendableTotal: true,
+    creditLimit: null,
+    statementDay: null,
+    paymentDueDay: null,
+    rollupGroup: null,
+  });
   expect(await db.get(STORES.SYNC_QUEUE, QUEUE_ENTRY.id)).toEqual(QUEUE_ENTRY);
   // The new store exists and starts empty rather than replacing anything.
   expect(await db.getAll(STORES.SYNC_META)).toEqual([]);

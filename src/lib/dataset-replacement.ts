@@ -1,4 +1,5 @@
 import type { Account, BudgetTarget, CashDenomination, Category, Payout, Transaction } from '@/types';
+import { normalizeAccountMetadata } from './account-types';
 import type { ParsedCsv } from './csv-import';
 
 /** The six stores a CSV import replaces. */
@@ -83,7 +84,19 @@ export function retainExistingAccountIds(parsed: ParsedCsv, existingAccounts: Ac
     const retained = parsedKeyCounts.get(key) === 1 && matches.length === 1 ? matches[0] : null;
     const id = retained?.id ?? account.id;
     oldToNewId.set(account.id, id);
-    return retained ? { ...account, id, createdAt: retained.createdAt } : account;
+    if (retained) {
+      const retainedMeta = normalizeAccountMetadata(retained);
+      return {
+        ...account,
+        ...retainedMeta,
+        id,
+        createdAt: retained.createdAt,
+      };
+    }
+    return {
+      ...account,
+      ...normalizeAccountMetadata(account),
+    };
   });
 
   const remap = (id: string | null): string | null => {

@@ -19,7 +19,10 @@ import {
   type ReactNode,
 } from 'react';
 import { supabase } from '@/lib/supabase';
-import { LAST_USER_STORAGE_KEY } from '@/lib/constants';
+import {
+  LAST_USER_STORAGE_KEY,
+  SAVINGS_MIGRATION_NOTICE_KEY,
+} from '@/lib/constants';
 import { FILTERS_STORAGE_KEY } from '@/lib/transaction-filters';
 import {
   publishAuthIdentity,
@@ -193,6 +196,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           localStorage.getItem(LAST_USER_STORAGE_KEY);
         if (!nextUser || (previousUser && previousUser !== nextUser.id)) {
           localStorage.removeItem(FILTERS_STORAGE_KEY);
+          localStorage.removeItem(SAVINGS_MIGRATION_NOTICE_KEY);
         }
       } catch {}
       setUser(nextUser);
@@ -313,6 +317,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     try {
       localStorage.removeItem(FILTERS_STORAGE_KEY);
+      localStorage.removeItem(SAVINGS_MIGRATION_NOTICE_KEY);
     } catch {}
 
     let signOutError: unknown = null;

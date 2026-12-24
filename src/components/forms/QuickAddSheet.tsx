@@ -16,6 +16,7 @@ import { useCategories } from '@/hooks/useCategories';
 import { NumericKeypad, evaluateAmountExpression } from './NumericKeypad';
 import { validateTransactionForm, type FormState } from './TransactionFormFields';
 import { formatCurrency, getToday } from '@/lib/utils';
+import { isLiabilityAccount } from '@/lib/account-types';
 import type { Category, TransactionType } from '@/types';
 
 const TYPE_OPTIONS: {
@@ -103,6 +104,12 @@ function applyPrefill(
   }
   if (prefill?.toAccount !== undefined) {
     nextToAccount = prefill.toAccount;
+    if (
+      prefill?.fromAccount === undefined &&
+      nextFromAccount === prefill.toAccount
+    ) {
+      nextFromAccount = '';
+    }
   }
   if (nextType === 'income') {
     nextFromAccount = '';
@@ -201,20 +208,13 @@ export function QuickAddSheet(): React.JSX.Element | null {
   const handleCategorySelect = useCallback(
     (categoryName: string) => {
       setError(null);
-      setForm((prev) => {
-        const nextCat = categories.find(
-          (c) => c.name === categoryName && c.type === prev.type
-        );
-        const keepToAccount =
-          prev.type !== 'expense' || nextCat?.hasDestinationAccount === true;
-        return {
-          ...prev,
-          category: categoryName,
-          toAccount: keepToAccount ? prev.toAccount : '',
-        };
-      });
+      setForm((prev) => ({
+        ...prev,
+        category: categoryName,
+        toAccount: prev.type === 'expense' ? '' : prev.toAccount,
+      }));
     },
-    [categories]
+    []
   );
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -225,14 +225,8 @@ export function QuickAddSheet(): React.JSX.Element | null {
     const evaluated = evaluateAmountExpression(form.amount);
     const resolvedAmountStr = evaluated.value !== null ? String(evaluated.value) : '';
 
-    const selectedCat = categories.find(
-      (c) => c.name === form.category && c.type === form.type
-    );
     const hasFrom = form.type === 'expense' || form.type === 'transaction';
-    const hasTo =
-      form.type === 'income' ||
-      form.type === 'transaction' ||
-      (form.type === 'expense' && Boolean(selectedCat?.hasDestinationAccount));
+    const hasTo = form.type === 'income' || form.type === 'transaction';
 
     const sanitizedForm: FormState = {
       ...form,
@@ -289,16 +283,17 @@ export function QuickAddSheet(): React.JSX.Element | null {
 
   const evaluated = evaluateAmountExpression(form.amount);
   const filteredCategories = categories.filter((c) => c.type === form.type);
-  const selectedCategory = categories.find(
-    (c) => c.name === form.category && c.type === form.type
-  );
 
   const showFromAccount =
     form.type === 'expense' || form.type === 'transaction';
-  const showToAccount =
-    form.type === 'income' ||
-    form.type === 'transaction' ||
-    (form.type === 'expense' && selectedCategory?.hasDestinationAccount === true);
+  // New savings moves must use Transfer; never render a destination account for expenses.
+  const showToAccount = form.type === 'income' || form.type === 'transaction';
+
+  const selectedToAccount = accounts.find((acc) => acc.id === form.toAccount);
+  const isLiabilityPayment =
+    form.type === 'transaction' &&
+    selectedToAccount !== undefined &&
+    isLiabilityAccount(selectedToAccount);
 
   const chipBase =
     'shrink-0 rounded-full px-3.5 py-2 text-sm font-medium transition focus:outline-none focus:ring-2 focus:ring-zinc-400';
@@ -463,8 +458,13 @@ export function QuickAddSheet(): React.JSX.Element | null {
 
           {showToAccount && (
             <div>
-              <div className="mb-1.5 text-xs font-medium text-zinc-500 dark:text-zinc-400">
-                To Account
+              <div className="mb-1.5 flex items-center gap-2 text-xs font-medium text-zinc-500 dark:text-zinc-400">
+                <span>To Account</span>
+                {isLiabilityPayment && (
+                  <span className="rounded-full bg-semantic-plum-soft px-2 py-0.5 text-[10px] font-semibold text-semantic-plum">
+                    Pay Card / Debt
+                  </span>
+                )}
               </div>
               <div
                 role="group"

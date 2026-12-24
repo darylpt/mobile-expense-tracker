@@ -30,7 +30,17 @@ import {
   relinkOrphanedAccountRefs,
 } from '@/lib/idb';
 import { formatCurrency, formatImportError } from '@/lib/utils';
-import type { Account, Category, TransactionType } from '@/types';
+import {
+  ACCOUNT_TYPE_LABELS,
+  ASSET_ACCOUNT_TYPES,
+  LIABILITY_ACCOUNT_TYPES,
+  getAccountClassForType,
+  getDefaultIncludeInSpendable,
+  normalizeAccountMetadata,
+  isLiabilityAccount,
+} from '@/lib/account-types';
+import { toDisplayLiabilityBalance } from '@/lib/passbook';
+import type { Account, AccountType, Category, TransactionType } from '@/types';
 import { parseCsv, type ParsedCsv } from '@/lib/csv-import';
 import { getSyncQueueCount, resyncAll } from '@/lib/idb';
 import {
@@ -382,6 +392,224 @@ function HubLink({ onClick, icon: Icon, children }: { onClick: () => void; icon:
 // Accounts Section
 // ============================================================
 
+function createAccountFormValues(): Record<string, string> {
+  return {
+    name: '',
+    startingBalance: '0',
+    accountType: 'cash',
+    includeInSpendable: String(getDefaultIncludeInSpendable('asset', 'cash')),
+    creditLimit: '',
+    statementDay: '',
+    paymentDueDay: '',
+    rollupGroup: '',
+  };
+}
+
+function accountToFormValues(account: Account): Record<string, string> {
+  const meta = normalizeAccountMetadata(account);
+  const liability = isLiabilityAccount(meta);
+  const startingDisplay = liability
+    ? account.startingBalance === 0
+      ? 0
+      : -account.startingBalance
+    : account.startingBalance;
+  return {
+    name: account.name,
+    startingBalance: String(startingDisplay),
+    accountType: meta.accountType,
+    includeInSpendable: String(meta.includeInSpendableTotal),
+    creditLimit: meta.creditLimit !== null ? String(meta.creditLimit) : '',
+    statementDay: meta.statementDay !== null ? String(meta.statementDay) : '',
+    paymentDueDay: meta.paymentDueDay !== null ? String(meta.paymentDueDay) : '',
+    rollupGroup: meta.rollupGroup ?? '',
+  };
+}
+
+function parseOptionalNumber(raw: string | undefined): number | null {
+  const trimmed = raw?.trim() ?? '';
+  if (!trimmed) return null;
+  const value = Number(trimmed);
+  return Number.isFinite(value) ? value : null;
+}
+
+function buildAccountPayload(values: Record<string, string>) {
+  const accountType = (values.accountType as AccountType) || 'cash';
+  const accountClass = getAccountClassForType(accountType);
+  const liability = accountClass === 'liability';
+  const custodial = !liability && accountType === 'custodial';
+  const rawStarting = parseFloat(values.startingBalance ?? '') || 0;
+  const startingBalance = liability
+    ? rawStarting === 0
+      ? 0
+      : -rawStarting
+    : rawStarting;
+  const includeInSpendableTotal =
+    liability || custodial
+      ? false
+      : values.includeInSpendable === undefined
+        ? getDefaultIncludeInSpendable(accountClass, accountType)
+        : values.includeInSpendable === 'true';
+  // Pass any numeric creditLimit through to validateAccountMetadata so <= 0
+  // surfaces a clear validation error instead of being silently coerced to null.
+  const creditLimit = liability ? parseOptionalNumber(values.creditLimit) : null;
+  const statementDay = liability ? parseOptionalNumber(values.statementDay) : null;
+  const paymentDueDay = liability ? parseOptionalNumber(values.paymentDueDay) : null;
+  const rollupRaw = values.rollupGroup?.trim() ?? '';
+  return {
+    name: values.name?.trim() ?? '',
+    startingBalance,
+    accountClass,
+    accountType,
+    includeInSpendableTotal,
+    creditLimit,
+    statementDay,
+    paymentDueDay,
+    rollupGroup: rollupRaw.length > 0 ? rollupRaw : null,
+  };
+}
+
+function AccountTypeSelect({
+  value,
+  onChange,
+}: {
+  value: string;
+  onChange: (nextType: AccountType) => void;
+}) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <span className="text-xs font-medium text-zinc-600 dark:text-zinc-400">Account Type</span>
+      <select
+        aria-label="Account Type"
+        value={value}
+        onChange={(e) => onChange(e.target.value as AccountType)}
+        className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 dark:border-zinc-600 dark:bg-zinc-800 dark:text-zinc-100"
+      >
+        <optgroup label="Assets">
+          {ASSET_ACCOUNT_TYPES.map((type) => (
+            <option key={type} value={type}>
+              {ACCOUNT_TYPE_LABELS[type]}
+            </option>
+          ))}
+        </optgroup>
+        <optgroup label="Liabilities">
+          {LIABILITY_ACCOUNT_TYPES.map((type) => (
+            <option key={type} value={type}>
+              {ACCOUNT_TYPE_LABELS[type]}
+            </option>
+          ))}
+        </optgroup>
+      </select>
+    </div>
+  );
+}
+
+function AccountFormFields({
+  values,
+  onPatch,
+}: {
+  values: Record<string, string>;
+  onPatch: (patch: Record<string, string>) => void;
+}) {
+  const accountType = (values.accountType as AccountType) || 'cash';
+  const accountClass = getAccountClassForType(accountType);
+  const liability = accountClass === 'liability';
+  const custodial = !liability && accountType === 'custodial';
+
+  return (
+    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+      <Input
+        value={values.name ?? ''}
+        onChange={(e) => onPatch({ name: e.target.value })}
+        placeholder="Account name"
+        aria-label="Account name"
+      />
+      <AccountTypeSelect
+        value={accountType}
+        onChange={(nextType) => {
+          const nextClass = getAccountClassForType(nextType);
+          onPatch({
+            accountType: nextType,
+            includeInSpendable: String(getDefaultIncludeInSpendable(nextClass, nextType)),
+          });
+        }}
+      />
+      <Input
+        type="number"
+        step="any"
+        value={values.startingBalance ?? '0'}
+        onChange={(e) => onPatch({ startingBalance: e.target.value })}
+        placeholder={liability ? '0.00' : undefined}
+        aria-label={liability ? 'Starting Amount Owed (₱)' : 'Starting balance'}
+        leading={<span>₱</span>}
+      />
+      {!liability && !custodial && (
+        <label className="flex items-center gap-2 self-end pb-2 text-sm text-zinc-700 dark:text-zinc-300">
+          <input
+            type="checkbox"
+            checked={(values.includeInSpendable ?? 'true') === 'true'}
+            onChange={(e) =>
+              onPatch({ includeInSpendable: e.target.checked ? 'true' : 'false' })
+            }
+            className="rounded border-zinc-300 text-blue-600 focus:ring-blue-500/20 dark:border-zinc-600 dark:bg-zinc-800"
+          />
+          Include in Spendable Cash
+        </label>
+      )}
+      {custodial && (
+        <div className="self-end pb-2 text-xs text-zinc-500 dark:text-zinc-400">
+          <span className="font-medium text-zinc-700 dark:text-zinc-300">
+            Include in Spendable Cash
+          </span>
+          <p className="mt-0.5">
+            Custodial / shared accounts are always excluded from Spendable Cash and Net Worth
+          </p>
+        </div>
+      )}
+      {liability && (
+        <>
+          <Input
+            type="number"
+            step="any"
+            min="0"
+            value={values.creditLimit ?? ''}
+            onChange={(e) => onPatch({ creditLimit: e.target.value })}
+            placeholder="Optional"
+            aria-label="Credit Limit (₱)"
+            leading={<span>₱</span>}
+          />
+          <Input
+            type="number"
+            min="1"
+            max="28"
+            step="1"
+            value={values.statementDay ?? ''}
+            onChange={(e) => onPatch({ statementDay: e.target.value })}
+            placeholder="1–28"
+            aria-label="Statement Day (1–28)"
+          />
+          <Input
+            type="number"
+            min="1"
+            max="28"
+            step="1"
+            value={values.paymentDueDay ?? ''}
+            onChange={(e) => onPatch({ paymentDueDay: e.target.value })}
+            placeholder="1–28"
+            aria-label="Payment Due Day (1–28)"
+          />
+        </>
+      )}
+      <Input
+        type="text"
+        value={values.rollupGroup ?? ''}
+        onChange={(e) => onPatch({ rollupGroup: e.target.value })}
+        placeholder="e.g. BPI 1145 total"
+        aria-label="Rollup Group"
+      />
+    </div>
+  );
+}
+
 interface AccountsSectionProps {
   accounts: Account[];
   onAdd: (account: Omit<Account, 'id' | 'createdAt' | 'updatedAt'>) => Promise<string>;
@@ -397,9 +625,13 @@ function AccountsSection({ accounts, onAdd, onUpdate, onDelete, onMoveTo }: Acco
   const [deleteWarning, setDeleteWarning] = useState<string | null>(null);
   const [dragOverId, setDragOverId] = useState<string | null>(null);
 
+  const patchEditValues = (patch: Record<string, string>) => {
+    setEditValues((prev) => ({ ...prev, ...patch }));
+  };
+
   const startEdit = (account: Account) => {
     setEditingId(account.id);
-    setEditValues({ name: account.name, startingBalance: String(account.startingBalance) });
+    setEditValues(accountToFormValues(account));
     setAddMode(false);
     setDeleteWarning(null);
   };
@@ -407,7 +639,7 @@ function AccountsSection({ accounts, onAdd, onUpdate, onDelete, onMoveTo }: Acco
   const startAdd = () => {
     setAddMode(true);
     setEditingId(null);
-    setEditValues({ name: '', startingBalance: '0' });
+    setEditValues(createAccountFormValues());
     setDeleteWarning(null);
   };
 
@@ -423,42 +655,40 @@ function AccountsSection({ accounts, onAdd, onUpdate, onDelete, onMoveTo }: Acco
 
   const handleSaveEdit = async () => {
     if (!editingId) return;
-    const name = editValues.name?.trim();
-    if (!name) return;
+    const payload = buildAccountPayload(editValues);
+    if (!payload.name) return;
     const duplicate = accounts.find(
-      (a) => a.id !== editingId && a.name.toLowerCase() === name.toLowerCase()
+      (a) => a.id !== editingId && a.name.toLowerCase() === payload.name.toLowerCase()
     );
     if (duplicate) {
-      setDeleteWarning(`Account name "${name}" already exists.`);
+      setDeleteWarning(`Account name "${payload.name}" already exists.`);
       return;
     }
-    const startingBalance = parseFloat(editValues.startingBalance) || 0;
     try {
-      await onUpdate({ id: editingId, name, startingBalance });
+      await onUpdate({ id: editingId, ...payload });
       setEditingId(null);
       setEditValues({});
       setDeleteWarning(null);
-    } catch {
-      setDeleteWarning('Failed to save account.');
+    } catch (err) {
+      setDeleteWarning(err instanceof Error ? err.message : 'Failed to save account.');
     }
   };
 
   const handleSaveAdd = async () => {
-    const name = editValues.name?.trim();
-    if (!name) return;
-    const duplicate = accounts.find((a) => a.name.toLowerCase() === name.toLowerCase());
+    const payload = buildAccountPayload(editValues);
+    if (!payload.name) return;
+    const duplicate = accounts.find((a) => a.name.toLowerCase() === payload.name.toLowerCase());
     if (duplicate) {
-      setDeleteWarning(`Account name "${name}" already exists.`);
+      setDeleteWarning(`Account name "${payload.name}" already exists.`);
       return;
     }
-    const startingBalance = parseFloat(editValues.startingBalance) || 0;
     try {
-      await onAdd({ name, startingBalance });
+      await onAdd(payload);
       setAddMode(false);
       setEditValues({});
       setDeleteWarning(null);
-    } catch {
-      setDeleteWarning('Failed to add account.');
+    } catch (err) {
+      setDeleteWarning(err instanceof Error ? err.message : 'Failed to add account.');
     }
   };
 
@@ -523,32 +753,25 @@ function AccountsSection({ accounts, onAdd, onUpdate, onDelete, onMoveTo }: Acco
             </tr>
           </thead>
           <tbody>
-            {accounts.map((account) =>
-              editingId === account.id ? (
+            {accounts.map((account) => {
+              const meta = normalizeAccountMetadata(account);
+              const liability = isLiabilityAccount(meta);
+              const typeLabel = ACCOUNT_TYPE_LABELS[meta.accountType];
+              const startingDisplay = liability
+                ? toDisplayLiabilityBalance(account.startingBalance ?? 0)
+                : null;
+              const startingBalanceDisplay =
+                startingDisplay !== null
+                  ? startingDisplay.isOverpayment
+                    ? `Credit: ${formatCurrency(startingDisplay.overpaymentAmount)}`
+                    : `Owed: ${formatCurrency(startingDisplay.amountOwed)}`
+                  : formatCurrency(account.startingBalance ?? 0);
+
+              return editingId === account.id ? (
                 <tr key={account.id} className="border-b border-zinc-100 dark:border-zinc-800">
-                  <td className="w-6 pr-1" />
-                  <td className="py-2 pr-4">
-                    <Input
-                      value={editValues.name ?? account.name}
-                      onChange={(e) => setEditValues({ ...editValues, name: e.target.value })}
-                      placeholder="Account name"
-                      aria-label="Account name"
-                    />
-                  </td>
-                  <td className="py-2 px-2 text-right">
-                    <Input
-                      type="number"
-                      step="any"
-                      value={editValues.startingBalance ?? String(account.startingBalance)}
-                      onChange={(e) =>
-                        setEditValues({ ...editValues, startingBalance: e.target.value })
-                      }
-                      aria-label="Starting balance"
-                      leading={<span>₱</span>}
-                    />
-                  </td>
-                  <td className="py-2 pl-2 text-right">
-                    <div className="flex justify-end gap-1">
+                  <td colSpan={4} className="py-3">
+                    <AccountFormFields values={editValues} onPatch={patchEditValues} />
+                    <div className="mt-3 flex justify-end gap-1">
                       <Button variant="ghost" size="sm" onClick={handleSaveEdit}>Save</Button>
                       <Button variant="ghost" size="sm" onClick={cancelEdit}>Cancel</Button>
                     </div>
@@ -571,9 +794,30 @@ function AccountsSection({ accounts, onAdd, onUpdate, onDelete, onMoveTo }: Acco
                       <path d="M8 6a2 2 0 1 1 0-4 2 2 0 0 1 0 4zm8 0a2 2 0 1 1 0-4 2 2 0 0 1 0 4zM8 14a2 2 0 1 1 0-4 2 2 0 0 1 0 4zm8 0a2 2 0 1 1 0-4 2 2 0 0 1 0 4zM8 22a2 2 0 1 1 0-4 2 2 0 0 1 0 4zm8 0a2 2 0 1 1 0-4 2 2 0 0 1 0 4z" />
                     </svg>
                   </td>
-                  <td className="py-2 pr-4 font-medium">{account.name}</td>
+                  <td className="py-2 pr-4 font-medium">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span>{account.name}</span>
+                      <span className="rounded-full bg-zinc-100 px-1.5 py-0.5 text-[10px] font-medium text-zinc-600 dark:bg-zinc-700 dark:text-zinc-300">
+                        {typeLabel}
+                      </span>
+                      {meta.rollupGroup && (
+                        <span
+                          title={`Rollup Group: ${meta.rollupGroup}`}
+                          className="rounded-full bg-blue-50 px-1.5 py-0.5 text-[10px] font-medium text-blue-700 dark:bg-blue-900/30 dark:text-blue-400"
+                        >
+                          {meta.rollupGroup}
+                        </span>
+                      )}
+                    </div>
+                  </td>
                   <td className="py-2 px-2 text-right tabular-nums">
-                    {formatCurrency(account.startingBalance ?? 0)}
+                    {startingDisplay?.isOverpayment ? (
+                      <span className="inline-flex rounded-full bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400">
+                        {startingBalanceDisplay}
+                      </span>
+                    ) : (
+                      startingBalanceDisplay
+                    )}
                   </td>
                   <td className="py-2 pl-2 text-right">
                     <div className="flex justify-end gap-0.5">
@@ -582,33 +826,13 @@ function AccountsSection({ accounts, onAdd, onUpdate, onDelete, onMoveTo }: Acco
                     </div>
                   </td>
                 </tr>
-              )
-            )}
+              );
+            })}
             {addMode && (
               <tr className="border-b border-zinc-100 dark:border-zinc-800">
-                <td className="w-6 pr-1" />
-                <td className="py-2 pr-4">
-                  <Input
-                    value={editValues.name ?? ''}
-                    onChange={(e) => setEditValues({ ...editValues, name: e.target.value })}
-                    placeholder="Account name"
-                    aria-label="Account name"
-                  />
-                </td>
-                <td className="py-2 px-2 text-right">
-                  <Input
-                    type="number"
-                    step="any"
-                    value={editValues.startingBalance ?? '0'}
-                    onChange={(e) =>
-                      setEditValues({ ...editValues, startingBalance: e.target.value })
-                    }
-                    aria-label="Starting balance"
-                    leading={<span>₱</span>}
-                  />
-                </td>
-                <td className="py-2 pl-2 text-right">
-                  <div className="flex justify-end gap-1">
+                <td colSpan={4} className="py-3">
+                  <AccountFormFields values={editValues} onPatch={patchEditValues} />
+                  <div className="mt-3 flex justify-end gap-1">
                     <Button variant="ghost" size="sm" onClick={handleSaveAdd}>Save</Button>
                     <Button variant="ghost" size="sm" onClick={cancelAdd}>Cancel</Button>
                   </div>
@@ -627,27 +851,23 @@ function AccountsSection({ accounts, onAdd, onUpdate, onDelete, onMoveTo }: Acco
         {accounts.length === 0 && !addMode && (
           <p className="py-4 text-center text-sm text-zinc-500 dark:text-zinc-400">No accounts configured.</p>
         )}
-        {accounts.map((account) =>
-          editingId === account.id ? (
+        {accounts.map((account) => {
+          const meta = normalizeAccountMetadata(account);
+          const liability = isLiabilityAccount(meta);
+          const typeLabel = ACCOUNT_TYPE_LABELS[meta.accountType];
+          const startingDisplay = liability
+            ? toDisplayLiabilityBalance(account.startingBalance ?? 0)
+            : null;
+          const startingBalanceDisplay =
+            startingDisplay !== null
+              ? startingDisplay.isOverpayment
+                ? `Credit: ${formatCurrency(startingDisplay.overpaymentAmount)}`
+                : `Owed: ${formatCurrency(startingDisplay.amountOwed)}`
+              : formatCurrency(account.startingBalance ?? 0);
+
+          return editingId === account.id ? (
             <div key={account.id} className="rounded-lg border border-zinc-100 bg-zinc-50 p-3 dark:border-zinc-700 dark:bg-zinc-800/30">
-              <Input
-                value={editValues.name ?? account.name}
-                onChange={(e) => setEditValues({ ...editValues, name: e.target.value })}
-                placeholder="Account name"
-                aria-label="Account name"
-              />
-              <div className="mt-2">
-                <Input
-                  type="number"
-                  step="any"
-                  value={editValues.startingBalance ?? String(account.startingBalance)}
-                  onChange={(e) =>
-                    setEditValues({ ...editValues, startingBalance: e.target.value })
-                  }
-                  aria-label="Starting balance"
-                  leading={<span>₱</span>}
-                />
-              </div>
+              <AccountFormFields values={editValues} onPatch={patchEditValues} />
               <div className="mt-2 flex justify-end gap-2">
                 <Button variant="primary" size="sm" onClick={handleSaveEdit}>Save</Button>
                 <Button variant="ghost" size="sm" onClick={cancelEdit}>Cancel</Button>
@@ -660,9 +880,31 @@ function AccountsSection({ accounts, onAdd, onUpdate, onDelete, onMoveTo }: Acco
                   <path d="M8 6a2 2 0 1 1 0-4 2 2 0 0 1 0 4zm8 0a2 2 0 1 1 0-4 2 2 0 0 1 0 4zM8 14a2 2 0 1 1 0-4 2 2 0 0 1 0 4zm8 0a2 2 0 1 1 0-4 2 2 0 0 1 0 4zM8 22a2 2 0 1 1 0-4 2 2 0 0 1 0 4zm8 0a2 2 0 1 1 0-4 2 2 0 0 1 0 4z" />
                 </svg>
                 <div className="min-w-0">
-                  <div className="truncate font-medium text-zinc-800 dark:text-zinc-200">{account.name}</div>
+                  <div className="flex flex-wrap items-center gap-1">
+                    <span className="truncate font-medium text-zinc-800 dark:text-zinc-200">{account.name}</span>
+                    <span className="rounded-full bg-zinc-100 px-1.5 py-0.5 text-[10px] font-medium text-zinc-600 dark:bg-zinc-700 dark:text-zinc-300">
+                      {typeLabel}
+                    </span>
+                    {meta.rollupGroup && (
+                      <span
+                        title={`Rollup Group: ${meta.rollupGroup}`}
+                        className="rounded-full bg-blue-50 px-1.5 py-0.5 text-[10px] font-medium text-blue-700 dark:bg-blue-900/30 dark:text-blue-400"
+                      >
+                        {meta.rollupGroup}
+                      </span>
+                    )}
+                  </div>
                   <div className="text-xs text-zinc-500 dark:text-zinc-400">
-                    Starting: {formatCurrency(account.startingBalance ?? 0)}
+                    {startingDisplay?.isOverpayment ? (
+                      <span className="inline-flex rounded-full bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400">
+                        {startingBalanceDisplay}
+                      </span>
+                    ) : (
+                      <>
+                        {liability ? '' : 'Starting: '}
+                        {startingBalanceDisplay}
+                      </>
+                    )}
                   </div>
                 </div>
               </div>
@@ -689,26 +931,11 @@ function AccountsSection({ accounts, onAdd, onUpdate, onDelete, onMoveTo }: Acco
                 </button>
               </div>
             </div>
-          )
-        )}
+          );
+        })}
         {addMode && (
           <div className="rounded-lg border border-zinc-100 bg-zinc-50 p-3 dark:border-zinc-700 dark:bg-zinc-800/30">
-            <Input
-              value={editValues.name ?? ''}
-              onChange={(e) => setEditValues({ ...editValues, name: e.target.value })}
-              placeholder="Account name"
-              aria-label="Account name"
-            />
-            <div className="mt-2">
-              <Input
-                type="number"
-                step="any"
-                value={editValues.startingBalance ?? '0'}
-                onChange={(e) => setEditValues({ ...editValues, startingBalance: e.target.value })}
-                aria-label="Starting balance"
-                leading={<span>₱</span>}
-              />
-            </div>
+            <AccountFormFields values={editValues} onPatch={patchEditValues} />
             <div className="mt-2 flex justify-end gap-2">
               <Button variant="primary" size="sm" onClick={handleSaveAdd}>Save</Button>
               <Button variant="ghost" size="sm" onClick={cancelAdd}>Cancel</Button>
@@ -755,7 +982,7 @@ function CategoriesSection({ categories, onAdd, onUpdate, onDelete, onMoveTo }: 
 
   const startEdit = (cat: Category) => {
     setEditingId(cat.id);
-    setEditValues({ name: cat.name, hasDestinationAccount: cat.hasDestinationAccount ? 'true' : 'false' });
+    setEditValues({ name: cat.name });
     setAddType(null);
     setDeleteWarning(null);
   };
@@ -763,7 +990,7 @@ function CategoriesSection({ categories, onAdd, onUpdate, onDelete, onMoveTo }: 
   const startAdd = (type: TransactionType) => {
     setAddType(type);
     setEditingId(null);
-    setEditValues(type === 'expense' ? { name: '', hasDestinationAccount: 'false' } : { name: '' });
+    setEditValues({ name: '' });
     setDeleteWarning(null);
   };
 
@@ -788,9 +1015,6 @@ function CategoriesSection({ categories, onAdd, onUpdate, onDelete, onMoveTo }: 
     }
     try {
       const updates: Partial<Category> & Pick<Category, 'id'> = { id: editingId, name, type: cat.type };
-      if (cat.type === 'expense') {
-        updates.hasDestinationAccount = editValues.hasDestinationAccount === 'true';
-      }
       await onUpdate(updates);
       setEditingId(null);
       setEditValues({});
@@ -811,11 +1035,7 @@ function CategoriesSection({ categories, onAdd, onUpdate, onDelete, onMoveTo }: 
       return;
     }
     try {
-      await onAdd({
-        name,
-        type,
-        hasDestinationAccount: type === 'expense' ? editValues.hasDestinationAccount === 'true' : undefined,
-      });
+      await onAdd({ name, type });
       setAddType(null);
       setEditValues({});
       setDeleteWarning(null);
@@ -912,19 +1132,6 @@ function CategoriesSection({ categories, onAdd, onUpdate, onDelete, onMoveTo }: 
                             placeholder="Category name"
                             aria-label="Category name"
                           />
-                          {cat.type === 'expense' && (
-                            <label className="mt-1.5 flex items-center gap-1.5 text-xs text-zinc-500 dark:text-zinc-400">
-                              <input
-                                type="checkbox"
-                                checked={editValues.hasDestinationAccount === 'true'}
-                                onChange={(e) =>
-                                  setEditValues({ ...editValues, hasDestinationAccount: e.target.checked ? 'true' : 'false' })
-                                }
-                                className="rounded border-zinc-300 text-blue-600 focus:ring-blue-500/20 dark:border-zinc-600 dark:bg-zinc-800"
-                              />
-                              Requires To Account
-                            </label>
-                          )}
                         </td>
                         <td className="py-2 pl-2 text-right">
                           <div className="flex justify-end gap-1">
@@ -979,19 +1186,6 @@ function CategoriesSection({ categories, onAdd, onUpdate, onDelete, onMoveTo }: 
                           placeholder="Category name"
                           aria-label="Category name"
                         />
-                        {type === 'expense' && (
-                          <label className="mt-1.5 flex items-center gap-1.5 text-xs text-zinc-500 dark:text-zinc-400">
-                            <input
-                              type="checkbox"
-                              checked={editValues.hasDestinationAccount === 'true'}
-                              onChange={(e) =>
-                                setEditValues({ ...editValues, hasDestinationAccount: e.target.checked ? 'true' : 'false' })
-                              }
-                              className="rounded border-zinc-300 text-blue-600 focus:ring-blue-500/20 dark:border-zinc-600 dark:bg-zinc-800"
-                            />
-                            Requires To Account
-                          </label>
-                        )}
                       </td>
                       <td className="py-2 pl-2 text-right">
                         <div className="flex justify-end gap-1">
@@ -1026,19 +1220,6 @@ function CategoriesSection({ categories, onAdd, onUpdate, onDelete, onMoveTo }: 
                       placeholder="Category name"
                       aria-label="Category name"
                     />
-                    {cat.type === 'expense' && (
-                      <label className="mt-2 flex items-center gap-1.5 text-xs text-zinc-500 dark:text-zinc-400">
-                        <input
-                          type="checkbox"
-                          checked={editValues.hasDestinationAccount === 'true'}
-                          onChange={(e) =>
-                            setEditValues({ ...editValues, hasDestinationAccount: e.target.checked ? 'true' : 'false' })
-                          }
-                          className="rounded border-zinc-300 text-blue-600 focus:ring-blue-500/20 dark:border-zinc-600 dark:bg-zinc-800"
-                        />
-                        Requires To Account
-                      </label>
-                    )}
                     <div className="mt-2 flex justify-end gap-2">
                       <Button variant="primary" size="sm" onClick={handleSaveEdit}>Save</Button>
                       <Button variant="ghost" size="sm" onClick={cancel}>Cancel</Button>
@@ -1090,19 +1271,6 @@ function CategoriesSection({ categories, onAdd, onUpdate, onDelete, onMoveTo }: 
                     placeholder="Category name"
                     aria-label="Category name"
                   />
-                  {type === 'expense' && (
-                    <label className="mt-2 flex items-center gap-1.5 text-xs text-zinc-500 dark:text-zinc-400">
-                      <input
-                        type="checkbox"
-                        checked={editValues.hasDestinationAccount === 'true'}
-                        onChange={(e) =>
-                          setEditValues({ ...editValues, hasDestinationAccount: e.target.checked ? 'true' : 'false' })
-                        }
-                        className="rounded border-zinc-300 text-blue-600 focus:ring-blue-500/20 dark:border-zinc-600 dark:bg-zinc-800"
-                      />
-                      Requires To Account
-                    </label>
-                  )}
                   <div className="mt-2 flex justify-end gap-2">
                     <Button variant="primary" size="sm" onClick={() => handleSaveAdd(type)}>Save</Button>
                     <Button variant="ghost" size="sm" onClick={cancel}>Cancel</Button>

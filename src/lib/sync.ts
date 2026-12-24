@@ -31,6 +31,8 @@ import {
   putSyncBaseline,
 } from './idb';
 import { STORES, LAST_USER_STORAGE_KEY } from './constants';
+import type { Account } from '@/types';
+import { normalizeAccountMetadata } from './account-types';
 import { normalizeDividendRecord } from './dividends';
 import {
   LOCAL_DATASET_OWNER,
@@ -49,6 +51,13 @@ const FIELD_MAP: Record<string, string> = {
   fromAccount: 'from_account',
   toAccount: 'to_account',
   startingBalance: 'starting_balance',
+  accountClass: 'account_class',
+  accountType: 'account_type',
+  includeInSpendableTotal: 'include_in_spendable_total',
+  creditLimit: 'credit_limit',
+  statementDay: 'statement_day',
+  paymentDueDay: 'payment_due_day',
+  rollupGroup: 'rollup_group',
   totalAmount: 'total_amount',
   splitMode: 'split_mode',
   savingsSubSplit: 'savings_sub_split',
@@ -1580,7 +1589,15 @@ function storeNameToTable(storeName: string): string {
 }
 
 function remoteToLocalRecord(storeName: string, record: Record<string, unknown>): Record<string, unknown> {
-  return storeName === STORES.DIVIDENDS ? normalizeDividendRecord(record) : snakeToCamel(record);
+  if (storeName === STORES.DIVIDENDS) return normalizeDividendRecord(record);
+  const camel = snakeToCamel(record);
+  if (storeName === STORES.ACCOUNTS) {
+    return {
+      ...camel,
+      ...normalizeAccountMetadata(camel as unknown as Account),
+    };
+  }
+  return camel;
 }
 
 

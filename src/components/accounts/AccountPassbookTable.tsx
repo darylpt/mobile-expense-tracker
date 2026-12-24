@@ -14,6 +14,7 @@ import type { Account, MonthYear, Transaction } from '@/types';
 import {
   buildAccountPassbook,
   getPassbookHeaders,
+  toDisplayLiabilityBalance,
   type PassbookRow,
   type PassbookStatement,
 } from '@/lib/passbook';
@@ -102,6 +103,29 @@ function getTypeLabel(type: PassbookRow['type']): string {
   }
 }
 
+/** Render a signed liability balance as positive Amount Owed plus a Credit pill when overpaid. */
+function LiabilityBalanceValue({
+  signedBalance,
+  hideAmounts,
+}: {
+  signedBalance: number;
+  hideAmounts: boolean;
+}) {
+  const display = toDisplayLiabilityBalance(signedBalance);
+  return (
+    <span className="inline-flex items-center justify-end gap-1.5">
+      <span className="tabular-money">
+        {formatSignedPhp(display.amountOwed, { hideAmounts })}
+      </span>
+      {display.isOverpayment && (
+        <span className="rounded-full bg-semantic-jade-soft px-1.5 py-0.5 text-[10px] font-semibold text-semantic-jade">
+          Credit {formatSignedPhp(display.overpaymentAmount, { hideAmounts })}
+        </span>
+      )}
+    </span>
+  );
+}
+
 export function AccountPassbookTable({
   account,
   allTransactions: allTransactionsProp,
@@ -133,9 +157,11 @@ export function AccountPassbookTable({
     [allTransactions, account, allAccounts, monthStr]
   );
 
+  const effectiveIsLiability = statement.isLiability || isLiability;
+
   const headers = useMemo(
-    () => getPassbookHeaders(mode, isLiability),
-    [mode, isLiability]
+    () => getPassbookHeaders(mode, effectiveIsLiability),
+    [mode, effectiveIsLiability]
   );
 
   const handleRowSelect = (row: PassbookRow) => {
@@ -290,22 +316,31 @@ export function AccountPassbookTable({
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <div className="passbook-card p-3.5">
           <p className="text-[11px] font-medium uppercase tracking-wider text-[var(--ink-muted)]">
-            Opening Balance
+            {effectiveIsLiability ? 'Opening Owed' : 'Opening Balance'}
           </p>
           <p
             className={`mt-1 text-base font-bold tabular-money ${
-              statement.openingBalance < 0
-                ? 'text-semantic-crimson'
-                : 'text-[var(--ink-primary)]'
+              effectiveIsLiability
+                ? 'text-semantic-plum'
+                : statement.openingBalance < 0
+                  ? 'text-semantic-crimson'
+                  : 'text-[var(--ink-primary)]'
             }`}
           >
-            {formatSignedPhp(statement.openingBalance, { hideAmounts })}
+            {effectiveIsLiability ? (
+              <LiabilityBalanceValue
+                signedBalance={statement.openingBalance}
+                hideAmounts={hideAmounts}
+              />
+            ) : (
+              formatSignedPhp(statement.openingBalance, { hideAmounts })
+            )}
           </p>
         </div>
 
         <div className="passbook-card p-3.5">
           <p className="text-[11px] font-medium uppercase tracking-wider text-[var(--ink-muted)]">
-            Inflow
+            {effectiveIsLiability ? 'Payments' : 'Inflow'}
           </p>
           <p className="mt-1 text-base font-bold tabular-money text-semantic-jade">
             {formatSignedPhp(statement.totalInflow, {
@@ -317,7 +352,7 @@ export function AccountPassbookTable({
 
         <div className="passbook-card p-3.5">
           <p className="text-[11px] font-medium uppercase tracking-wider text-[var(--ink-muted)]">
-            Outflow
+            {effectiveIsLiability ? 'Charges' : 'Outflow'}
           </p>
           <p className="mt-1 text-base font-bold tabular-money text-[var(--ink-primary)]">
             {formatSignedPhp(statement.totalOutflow, { hideAmounts })}
@@ -326,16 +361,25 @@ export function AccountPassbookTable({
 
         <div className="passbook-card p-3.5">
           <p className="text-[11px] font-medium uppercase tracking-wider text-[var(--ink-muted)]">
-            Closing Balance
+            {effectiveIsLiability ? 'Closing Owed' : 'Closing Balance'}
           </p>
           <p
             className={`mt-1 text-base font-bold tabular-money ${
-              statement.closingBalance < 0
-                ? 'text-semantic-crimson'
-                : 'text-[var(--ink-primary)]'
+              effectiveIsLiability
+                ? 'text-semantic-plum'
+                : statement.closingBalance < 0
+                  ? 'text-semantic-crimson'
+                  : 'text-[var(--ink-primary)]'
             }`}
           >
-            {formatSignedPhp(statement.closingBalance, { hideAmounts })}
+            {effectiveIsLiability ? (
+              <LiabilityBalanceValue
+                signedBalance={statement.closingBalance}
+                hideAmounts={hideAmounts}
+              />
+            ) : (
+              formatSignedPhp(statement.closingBalance, { hideAmounts })
+            )}
           </p>
         </div>
       </div>
@@ -421,12 +465,21 @@ export function AccountPassbookTable({
                         </td>
                         <td
                           className={`whitespace-nowrap py-3 pl-3 pr-4 text-right font-semibold tabular-money ${
-                            row.runningBalance < 0
-                              ? 'text-semantic-crimson'
-                              : 'text-[var(--ink-primary)]'
+                            effectiveIsLiability
+                              ? 'text-semantic-plum'
+                              : row.runningBalance < 0
+                                ? 'text-semantic-crimson'
+                                : 'text-[var(--ink-primary)]'
                           }`}
                         >
-                          {formatSignedPhp(row.runningBalance, { hideAmounts })}
+                          {effectiveIsLiability ? (
+                            <LiabilityBalanceValue
+                              signedBalance={row.runningBalance}
+                              hideAmounts={hideAmounts}
+                            />
+                          ) : (
+                            formatSignedPhp(row.runningBalance, { hideAmounts })
+                          )}
                         </td>
                       </tr>
 
@@ -477,11 +530,11 @@ export function AccountPassbookTable({
             <tfoot>
               <tr className="border-t-2 border-[var(--border-hairline)] bg-[var(--surface-subtle)]/60">
                 <td className="py-3 pl-4 pr-3 text-xs font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
-                  Opening
+                  {effectiveIsLiability ? 'Opening Owed' : 'Opening'}
                 </td>
                 <td colSpan={4} className="py-3 px-3 text-xs text-[var(--ink-secondary)]">
                   <span className="font-semibold text-[var(--ink-primary)]">
-                    Opening Balance
+                    {effectiveIsLiability ? 'Opening Owed' : 'Opening Balance'}
                   </span>
                   <span className="ml-2 text-[var(--ink-muted)]">
                     ({openingCaption})
@@ -489,12 +542,21 @@ export function AccountPassbookTable({
                 </td>
                 <td
                   className={`whitespace-nowrap py-3 pl-3 pr-4 text-right text-sm font-bold tabular-money ${
-                    statement.openingBalance < 0
-                      ? 'text-semantic-crimson'
-                      : 'text-[var(--ink-primary)]'
+                    effectiveIsLiability
+                      ? 'text-semantic-plum'
+                      : statement.openingBalance < 0
+                        ? 'text-semantic-crimson'
+                        : 'text-[var(--ink-primary)]'
                   }`}
                 >
-                  {formatSignedPhp(statement.openingBalance, { hideAmounts })}
+                  {effectiveIsLiability ? (
+                    <LiabilityBalanceValue
+                      signedBalance={statement.openingBalance}
+                      hideAmounts={hideAmounts}
+                    />
+                  ) : (
+                    formatSignedPhp(statement.openingBalance, { hideAmounts })
+                  )}
                 </td>
               </tr>
             </tfoot>
@@ -582,12 +644,24 @@ export function AccountPassbookTable({
                     </div>
                     <div
                       className={`mt-0.5 text-xs tabular-money ${
-                        row.runningBalance < 0
-                          ? 'text-semantic-crimson'
-                          : 'text-[var(--ink-muted)]'
+                        effectiveIsLiability
+                          ? 'text-semantic-plum'
+                          : row.runningBalance < 0
+                            ? 'text-semantic-crimson'
+                            : 'text-[var(--ink-muted)]'
                       }`}
                     >
-                      Bal: {formatSignedPhp(row.runningBalance, { hideAmounts })}
+                      {effectiveIsLiability ? (
+                        <>
+                          Bal:{' '}
+                          <LiabilityBalanceValue
+                            signedBalance={row.runningBalance}
+                            hideAmounts={hideAmounts}
+                          />
+                        </>
+                      ) : (
+                        `Bal: ${formatSignedPhp(row.runningBalance, { hideAmounts })}`
+                      )}
                     </div>
                   </div>
                 </div>
@@ -615,7 +689,7 @@ export function AccountPassbookTable({
         <div className="flex items-center justify-between rounded-xl border border-dashed border-[var(--border-hairline)] bg-[var(--surface-subtle)]/60 px-3.5 py-3">
           <div>
             <div className="text-xs font-semibold text-[var(--ink-primary)]">
-              Opening Balance
+              {effectiveIsLiability ? 'Opening Owed' : 'Opening Balance'}
             </div>
             <div className="text-[11px] text-[var(--ink-muted)]">
               {openingCaption}
@@ -623,12 +697,21 @@ export function AccountPassbookTable({
           </div>
           <div
             className={`text-sm font-bold tabular-money ${
-              statement.openingBalance < 0
-                ? 'text-semantic-crimson'
-                : 'text-[var(--ink-primary)]'
+              effectiveIsLiability
+                ? 'text-semantic-plum'
+                : statement.openingBalance < 0
+                  ? 'text-semantic-crimson'
+                  : 'text-[var(--ink-primary)]'
             }`}
           >
-            {formatSignedPhp(statement.openingBalance, { hideAmounts })}
+            {effectiveIsLiability ? (
+              <LiabilityBalanceValue
+                signedBalance={statement.openingBalance}
+                hideAmounts={hideAmounts}
+              />
+            ) : (
+              formatSignedPhp(statement.openingBalance, { hideAmounts })
+            )}
           </div>
         </div>
       </div>

@@ -4,10 +4,33 @@ import SettingsPage from './page';
 import { CsvImportPreview } from '@/components/forms/CsvImportPreview';
 import type { DatasetReplacementMarker } from '@/lib/dataset-replacement';
 import type { ParsedCsv } from '@/lib/csv-import';
+import type { Account, Category } from '@/types';
 
 let mockMarker: DatasetReplacementMarker | null;
 const mockRefresh = jest.fn(async () => {});
 const mockRecords: never[] = [];
+let mockAccounts: Account[] = [];
+let mockCategories: Category[] = [];
+const mockAddAccount = jest.fn(async (account: Omit<Account, 'id' | 'createdAt' | 'updatedAt'>) => {
+  const id = `acct-${mockAccounts.length + 1}`;
+  mockAccounts = [...mockAccounts, { ...account, id, createdAt: 1, updatedAt: 1 }];
+  return id;
+});
+const mockUpdateAccount = jest.fn(async (account: Partial<Account> & Pick<Account, 'id'>) => {
+  mockAccounts = mockAccounts.map((a) => (a.id === account.id ? { ...a, ...account } : a));
+});
+const mockDeleteAccount = jest.fn(async () => {});
+const mockMoveAccountTo = jest.fn(async () => {});
+const mockAddCategory = jest.fn(
+  async (category: Omit<Category, 'id' | 'createdAt' | 'updatedAt'>) => {
+    const id = `cat-${mockCategories.length + 1}`;
+    mockCategories = [...mockCategories, { ...category, id, createdAt: 1, updatedAt: 1 }];
+    return id;
+  }
+);
+const mockUpdateCategory = jest.fn(async () => {});
+const mockDeleteCategory = jest.fn(async () => {});
+const mockMoveCategoryTo = jest.fn(async () => {});
 
 jest.mock('@/context/AuthContext', () => ({
   useAuth: () => ({ state: 'authenticated', user: { id: 'user-1' } }),
@@ -16,10 +39,26 @@ jest.mock('@/context/TransactionContext', () => ({
   useTransactionContext: () => ({ transactions: mockRecords, refreshTransactions: mockRefresh }),
 }));
 jest.mock('@/hooks/useAccounts', () => ({
-  useAccounts: () => ({ accounts: mockRecords, isLoading: false, refreshAccounts: mockRefresh }),
+  useAccounts: () => ({
+    accounts: mockAccounts,
+    isLoading: false,
+    refreshAccounts: mockRefresh,
+    addAccount: mockAddAccount,
+    updateAccount: mockUpdateAccount,
+    deleteAccount: mockDeleteAccount,
+    moveAccountTo: mockMoveAccountTo,
+  }),
 }));
 jest.mock('@/hooks/useCategories', () => ({
-  useCategories: () => ({ categories: mockRecords, isLoading: false, refreshCategories: mockRefresh }),
+  useCategories: () => ({
+    categories: mockCategories,
+    isLoading: false,
+    refreshCategories: mockRefresh,
+    addCategory: mockAddCategory,
+    updateCategory: mockUpdateCategory,
+    deleteCategory: mockDeleteCategory,
+    moveCategoryTo: mockMoveCategoryTo,
+  }),
 }));
 jest.mock('@/hooks/useStocks', () => ({
   useStocks: () => ({ stocks: mockRecords, isLoading: false }),
@@ -48,6 +87,16 @@ beforeEach(() => {
   window.history.replaceState(null, '', '/settings');
   localStorage.removeItem('passbook_label_mode');
   localStorage.removeItem('last_sync_time');
+  mockAccounts = [];
+  mockCategories = [];
+  mockAddAccount.mockClear();
+  mockUpdateAccount.mockClear();
+  mockDeleteAccount.mockClear();
+  mockMoveAccountTo.mockClear();
+  mockAddCategory.mockClear();
+  mockUpdateCategory.mockClear();
+  mockDeleteCategory.mockClear();
+  mockMoveCategoryTo.mockClear();
   mockMarker = {
     userId: 'user-1', generation: 2, snapshotId: 'snapshot', status: 'applied', snapshot: null,
     remoteGeneration: null, attempts: 0, lastError: null, updatedAt: 1,
@@ -221,4 +270,228 @@ it('shows the 20,000-row cap and detected opening Carry over balances in CsvImpo
   expect(screen.getByText(/including mid-year accounts/i)).toBeTruthy();
   expect(screen.getByText(/GoTyme:/)).toBeTruthy();
   expect(screen.getByText(/Maya:/)).toBeTruthy();
+});
+
+it('creates a Credit Card with liability metadata and negated starting owed, then a Custodial account with rollup', async () => {
+  const { rerender } = render(<SettingsPage />);
+
+  fireEvent.click(screen.getByRole('button', { name: '+ Add Account' }));
+  const table = screen.getByRole('table');
+  let addRow = within(table).getByRole('button', { name: 'Save' }).closest('tr')!;
+
+  fireEvent.change(within(addRow).getByLabelText('Account name'), {
+    target: { value: 'BPI Visa' },
+  });
+  fireEvent.change(within(addRow).getByLabelText('Account Type'), {
+    target: { value: 'credit_card' },
+  });
+  expect(within(addRow).queryByLabelText('Include in Spendable Cash')).toBeNull();
+  expect(within(addRow).getByLabelText('Starting Amount Owed (₱)')).toBeTruthy();
+
+  fireEvent.change(within(addRow).getByLabelText('Starting Amount Owed (₱)'), {
+    target: { value: '5000' },
+  });
+  fireEvent.change(within(addRow).getByLabelText('Credit Limit (₱)'), {
+    target: { value: '50000' },
+  });
+  fireEvent.change(within(addRow).getByLabelText('Statement Day (1–28)'), {
+    target: { value: '14' },
+  });
+  fireEvent.change(within(addRow).getByLabelText('Payment Due Day (1–28)'), {
+    target: { value: '4' },
+  });
+  fireEvent.change(within(addRow).getByLabelText('Rollup Group'), {
+    target: { value: 'BPI Cards' },
+  });
+  fireEvent.click(within(addRow).getByRole('button', { name: 'Save' }));
+
+  await waitFor(() => {
+    expect(mockAddAccount).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: 'BPI Visa',
+        startingBalance: -5000,
+        accountClass: 'liability',
+        accountType: 'credit_card',
+        includeInSpendableTotal: false,
+        creditLimit: 50000,
+        statementDay: 14,
+        paymentDueDay: 4,
+        rollupGroup: 'BPI Cards',
+      })
+    );
+  });
+
+  fireEvent.click(screen.getByRole('button', { name: '+ Add Account' }));
+  addRow = within(screen.getByRole('table')).getByRole('button', { name: 'Save' }).closest('tr')!;
+  fireEvent.change(within(addRow).getByLabelText('Account name'), {
+    target: { value: 'Shared Pool' },
+  });
+  fireEvent.change(within(addRow).getByLabelText('Account Type'), {
+    target: { value: 'custodial' },
+  });
+  fireEvent.change(within(addRow).getByLabelText('Starting balance'), {
+    target: { value: '1200' },
+  });
+  expect(within(addRow).queryByLabelText('Include in Spendable Cash')).toBeNull();
+  expect(
+    within(addRow).getByText(
+      'Custodial / shared accounts are always excluded from Spendable Cash and Net Worth'
+    )
+  ).toBeTruthy();
+  fireEvent.change(within(addRow).getByLabelText('Rollup Group'), {
+    target: { value: 'Family Pool' },
+  });
+  fireEvent.click(within(addRow).getByRole('button', { name: 'Save' }));
+
+  await waitFor(() => {
+    expect(mockAddAccount).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: 'Shared Pool',
+        startingBalance: 1200,
+        accountClass: 'asset',
+        accountType: 'custodial',
+        includeInSpendableTotal: false,
+        creditLimit: null,
+        statementDay: null,
+        paymentDueDay: null,
+        rollupGroup: 'Family Pool',
+      })
+    );
+  });
+
+  rerender(<SettingsPage />);
+  await waitFor(() => {
+    expect(screen.getAllByText('BPI Visa').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Credit Card').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('BPI Cards').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Custodial / Shared').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Family Pool').length).toBeGreaterThan(0);
+  });
+});
+
+it('round-trips an overpaid liability starting balance without flipping its sign', async () => {
+  mockAccounts = [
+    {
+      id: 'card-1',
+      name: 'BPI Card',
+      startingBalance: 500,
+      sortOrder: 0,
+      accountClass: 'liability',
+      accountType: 'credit_card',
+      includeInSpendableTotal: false,
+      creditLimit: 10000,
+      statementDay: null,
+      paymentDueDay: null,
+      rollupGroup: null,
+      createdAt: 1,
+      updatedAt: 1,
+    },
+  ];
+
+  render(<SettingsPage />);
+  const table = screen.getByRole('table');
+  expect(within(table).getByText('Credit: ₱500.00')).toBeTruthy();
+
+  fireEvent.click(within(table).getByRole('button', { name: 'Edit' }));
+  const editRow = within(table).getByRole('button', { name: 'Save' }).closest('tr')!;
+  const startingInput = within(editRow).getByLabelText(
+    'Starting Amount Owed (₱)'
+  ) as HTMLInputElement;
+  expect(startingInput.value).toBe('-500');
+
+  fireEvent.click(within(editRow).getByRole('button', { name: 'Save' }));
+
+  await waitFor(() => {
+    expect(mockUpdateAccount).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 'card-1',
+        startingBalance: 500,
+        accountClass: 'liability',
+        accountType: 'credit_card',
+      })
+    );
+  });
+});
+
+it('passes creditLimit <= 0 through validation and surfaces the error', async () => {
+  mockAddAccount.mockRejectedValueOnce(new Error('Credit limit must be a positive number.'));
+  render(<SettingsPage />);
+
+  fireEvent.click(screen.getByRole('button', { name: '+ Add Account' }));
+  const addRow = within(screen.getByRole('table')).getByRole('button', { name: 'Save' }).closest('tr')!;
+  fireEvent.change(within(addRow).getByLabelText('Account name'), {
+    target: { value: 'Zero Limit Card' },
+  });
+  fireEvent.change(within(addRow).getByLabelText('Account Type'), {
+    target: { value: 'credit_card' },
+  });
+  fireEvent.change(within(addRow).getByLabelText('Starting Amount Owed (₱)'), {
+    target: { value: '100' },
+  });
+  fireEvent.change(within(addRow).getByLabelText('Credit Limit (₱)'), {
+    target: { value: '0' },
+  });
+  fireEvent.click(within(addRow).getByRole('button', { name: 'Save' }));
+
+  await waitFor(() => {
+    expect(mockAddAccount).toHaveBeenCalledWith(
+      expect.objectContaining({ creditLimit: 0 })
+    );
+  });
+  await screen.findByText('Credit limit must be a positive number.');
+});
+
+it('forces custodial accounts out of Spendable Cash when editing', async () => {
+  mockAccounts = [
+    {
+      id: 'cust-1',
+      name: 'Family Pool',
+      startingBalance: 1000,
+      sortOrder: 0,
+      accountClass: 'asset',
+      accountType: 'custodial',
+      includeInSpendableTotal: true,
+      createdAt: 1,
+      updatedAt: 1,
+    },
+  ];
+  render(<SettingsPage />);
+  const table = screen.getByRole('table');
+
+  fireEvent.click(within(table).getByRole('button', { name: 'Edit' }));
+  const editRow = within(table).getByRole('button', { name: 'Save' }).closest('tr')!;
+  expect(within(editRow).queryByLabelText('Include in Spendable Cash')).toBeNull();
+  expect(
+    within(editRow).getByText(
+      'Custodial / shared accounts are always excluded from Spendable Cash and Net Worth'
+    )
+  ).toBeTruthy();
+
+  fireEvent.click(within(editRow).getByRole('button', { name: 'Save' }));
+  await waitFor(() => {
+    expect(mockUpdateAccount).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'cust-1', includeInSpendableTotal: false })
+    );
+  });
+});
+
+it('retires the legacy Requires To Account control when adding an expense category', async () => {
+  render(<SettingsPage />);
+  fireEvent.click(screen.getByRole('button', { name: 'Categories' }));
+  fireEvent.click(screen.getByRole('button', { name: '+ Add Expense Category' }));
+
+  expect(screen.queryByText('Requires To Account')).toBeNull();
+
+  const expenseGroup = screen.getByRole('heading', { name: 'Expense' }).parentElement!;
+  const table = within(expenseGroup).getByRole('table');
+  const addRow = within(table).getByRole('button', { name: 'Save' }).closest('tr')!;
+  fireEvent.change(within(addRow).getByLabelText('Category name'), {
+    target: { value: 'Coffee' },
+  });
+  fireEvent.click(within(addRow).getByRole('button', { name: 'Save' }));
+
+  await waitFor(() => {
+    expect(mockAddCategory).toHaveBeenCalledWith({ name: 'Coffee', type: 'expense' });
+  });
+  expect(mockAddCategory.mock.calls[0][0]).not.toHaveProperty('hasDestinationAccount');
 });

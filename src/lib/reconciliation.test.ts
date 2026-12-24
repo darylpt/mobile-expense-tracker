@@ -225,4 +225,32 @@ describe('isCashAccount', () => {
     expect(isCashAccount({ id: 'uuid-1', name: 'Petty Cash' })).toBe(false);
     expect(isCashAccount({ id: 'gotyme', name: 'GoTyme' })).toBe(false);
   });
+
+  it('matches explicit accountType cash regardless of id or name', () => {
+    expect(
+      isCashAccount({ id: '550e8400-e29b-41d4-a716-446655440000', name: 'Wallet', accountType: 'cash' })
+    ).toBe(true);
+    expect(
+      isCashAccount({ id: 'uuid-2', name: 'Pocket Fund', accountType: 'cash' })
+    ).toBe(true);
+  });
+
+  it('does not match other explicit account types when id/name are not cash', () => {
+    expect(
+      isCashAccount({ id: 'uuid-3', name: 'Petty Cash', accountType: 'bank' })
+    ).toBe(false);
+    expect(
+      isCashAccount({ id: 'uuid-4', name: 'Main Wallet', accountType: 'ewallet' })
+    ).toBe(false);
+  });
+
+  it('still matches a normalized cash name even when another account type is set', () => {
+    expect(
+      isCashAccount({ id: 'uuid-5', name: '  cash ', accountType: 'ewallet' })
+    ).toBe(true);
+  });
+
+  it('trims and normalizes the legacy cash id slug', () => {
+    expect(isCashAccount({ id: '  CASH  ', name: 'Wallet' })).toBe(true);
+  });
 });

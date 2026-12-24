@@ -164,6 +164,15 @@ describe('parseCsv', () => {
     const gotyme = result.accounts.find((a) => a.name === 'GoTyme');
     expect(cash?.startingBalance).toBe(500);
     expect(gotyme?.startingBalance).toBe(12500.5);
+    expect(cash).toMatchObject({
+      accountClass: 'asset',
+      accountType: 'other',
+      includeInSpendableTotal: true,
+      creditLimit: null,
+      statementDay: null,
+      paymentDueDay: null,
+      rollupGroup: null,
+    });
   });
 });
 

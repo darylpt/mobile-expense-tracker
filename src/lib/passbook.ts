@@ -6,6 +6,7 @@
 // ============================================================
 
 import type { Account, Transaction, TransactionType } from '@/types';
+import { isLiabilityAccount } from './account-types';
 import { fromCentavos, toCentavos } from './money';
 
 export type PassbookLabelMode = 'consumer' | 'accounting';
@@ -35,12 +36,49 @@ export interface PassbookRow {
 export interface PassbookStatement {
   accountId: string;
   accountName: string;
+  isLiability: boolean;
   monthStr: string | null;
   openingBalance: number;
   closingBalance: number;
   totalInflow: number;
   totalOutflow: number;
   rows: PassbookRow[];
+}
+
+export interface DisplayLiabilityBalance {
+  amountOwed: number;
+  isOverpayment: boolean;
+  overpaymentAmount: number;
+}
+
+/**
+ * Convert a canonical signed liability balance (where negative means owed
+ * and positive means overpayment/credit) into display-ready values using
+ * centavo-quantized math.
+ */
+export function toDisplayLiabilityBalance(
+  signedBalance: number
+): DisplayLiabilityBalance {
+  const centavos = toCentavos(signedBalance);
+  if (centavos < 0) {
+    return {
+      amountOwed: fromCentavos(-centavos),
+      isOverpayment: false,
+      overpaymentAmount: 0,
+    };
+  }
+  if (centavos > 0) {
+    return {
+      amountOwed: 0,
+      isOverpayment: true,
+      overpaymentAmount: fromCentavos(centavos),
+    };
+  }
+  return {
+    amountOwed: 0,
+    isOverpayment: false,
+    overpaymentAmount: 0,
+  };
 }
 
 /**
@@ -194,6 +232,7 @@ export function buildAccountPassbook(
   return {
     accountId: account.id,
     accountName: account.name,
+    isLiability: isLiabilityAccount(account),
     monthStr: normalizedMonth,
     openingBalance: fromCentavos(openingCentavos),
     closingBalance: fromCentavos(runningCentavos),

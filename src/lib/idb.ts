@@ -6,7 +6,13 @@
 
 import { openDB, type IDBPDatabase, type IDBPObjectStore } from 'idb';
 import type { Transaction, Account, Category, CashDenomination, Payout, BudgetTarget, Stock, StockTransaction, Dividend, BalanceSnapshot } from '@/types';
-import { DB_NAME, DB_VERSION, STORES, LAST_USER_STORAGE_KEY } from './constants';
+import { DB_NAME, DB_VERSION, STORES, LAST_USER_STORAGE_KEY, SAVINGS_MIGRATION_NOTICE_KEY } from './constants';
+import {
+  getAccountClassForType,
+  getDefaultIncludeInSpendable,
+  normalizeAccountMetadata,
+  validateAccountMetadata,
+} from './account-types';
 import { generateId } from './utils';
 import { parseCsv, type ParsedCsv } from './csv-import';
 import {
@@ -492,6 +498,94 @@ async function openHydratedDB(): Promise<IDBPDatabase<ExpenseTrackerDB>> {
         }
       }
 
+      // ── Migration: v16 → v17 (typed accounts metadata backfill + savings transfer migration) ──
+      if (oldVersion < 17) {
+        if (db.objectStoreNames.contains(STORES.ACCOUNTS)) {
+          const acctStore = transaction.objectStore(STORES.ACCOUNTS);
+          let cursor = await acctStore.openCursor();
+          while (cursor) {
+            const existing = cursor.value;
+            const meta = normalizeAccountMetadata(existing);
+            await cursor.update({
+              ...existing,
+              ...meta,
+            });
+            cursor = await cursor.continue();
+          }
+        }
+
+        if (db.objectStoreNames.contains(STORES.TRANSACTIONS)) {
+          const txStore = transaction.objectStore(STORES.TRANSACTIONS);
+          const queueStore = db.objectStoreNames.contains(STORES.SYNC_QUEUE)
+            ? transaction.objectStore(STORES.SYNC_QUEUE)
+            : null;
+          const ownerId = readOwnerMarker();
+          let datasetGeneration = 0;
+          if (ownerId && db.objectStoreNames.contains(STORES.DATASET_MARKERS)) {
+            const markerStore = transaction.objectStore(STORES.DATASET_MARKERS);
+            const marker = await markerStore.get(ownerId);
+            if (
+              marker &&
+              typeof marker.generation === 'number' &&
+              Number.isFinite(marker.generation)
+            ) {
+              datasetGeneration = marker.generation;
+            }
+          }
+          let migrationTimestamp = Date.now();
+          if (queueStore) {
+            const existingEntries = await queueStore.getAll();
+            for (const entry of existingEntries) {
+              if (
+                typeof entry.timestamp === 'number' &&
+                entry.timestamp > migrationTimestamp
+              ) {
+                migrationTimestamp = entry.timestamp;
+              }
+            }
+          }
+
+          let cursor = await txStore.openCursor();
+          let migratedCount = 0;
+          const migratedAt = Date.now();
+          while (cursor) {
+            const tx = cursor.value;
+            if (tx.type === 'expense' && tx.toAccount !== null && tx.toAccount !== undefined && tx.toAccount !== '') {
+              const migratedTx: Transaction = {
+                ...tx,
+                type: 'transaction',
+                updatedAt: Math.max(migratedAt, (tx.updatedAt ?? 0) + 1),
+              };
+              await cursor.update(migratedTx);
+              if (queueStore) {
+                const entry: SyncQueueEntry = {
+                  id: generateId(),
+                  storeName: STORES.TRANSACTIONS,
+                  recordId: migratedTx.id,
+                  operation: 'update',
+                  payload: migratedTx,
+                  timestamp: ++migrationTimestamp,
+                  retryCount: 0,
+                  datasetGeneration,
+                  ownerId,
+                  state: 'pending',
+                };
+                await queueStore.add(entry);
+              }
+              migratedCount += 1;
+            }
+            cursor = await cursor.continue();
+          }
+          if (migratedCount > 0 && typeof localStorage !== 'undefined') {
+            try {
+              localStorage.setItem(SAVINGS_MIGRATION_NOTICE_KEY, String(migratedCount));
+            } catch {
+              // localStorage unavailable — ignore
+            }
+          }
+        }
+      }
+
     },
   });
 
@@ -522,6 +616,13 @@ export async function clearAllLocalData(): Promise<void> {
     await tx.done;
   }
   setActiveDatasetGeneration(0);
+  if (typeof localStorage !== 'undefined') {
+    try {
+      localStorage.removeItem(SAVINGS_MIGRATION_NOTICE_KEY);
+    } catch {
+      // localStorage unavailable — ignore
+    }
+  }
 }
 
 // ============================================================
@@ -811,12 +912,18 @@ export async function getAllAccounts(): Promise<Account[]> {
 export async function addAccount(
   account: Omit<Account, 'id' | 'createdAt' | 'updatedAt'>
 ): Promise<string> {
+  const validationError = validateAccountMetadata(account);
+  if (validationError) {
+    throw new Error(validationError);
+  }
+  const meta = normalizeAccountMetadata(account);
   const db = await getDB();
   const now = Date.now();
   const all = await db.getAll(STORES.ACCOUNTS);
   const maxOrder = all.reduce((max, a) => Math.max(max, a.sortOrder ?? 0), 0);
   const record: Account = {
     ...account,
+    ...meta,
     id: generateId(),
     createdAt: now,
     updatedAt: now,
@@ -836,12 +943,44 @@ export async function addAccount(
 export async function updateAccount(
   account: Partial<Account> & Pick<Account, 'id'>
 ): Promise<void> {
+  const validationError = validateAccountMetadata(account);
+  if (validationError) {
+    throw new Error(validationError);
+  }
   const db = await getDB();
   const existing = await db.get(STORES.ACCOUNTS, account.id);
   if (!existing) {
     throw new Error(`Account with id "${account.id}" not found`);
   }
-  const updated = { ...existing, ...account, updatedAt: Date.now() };
+  const existingMeta = normalizeAccountMetadata(existing);
+  const mergedInput: Partial<Account> = {
+    ...existing,
+    ...existingMeta,
+    ...account,
+  };
+  if (account.accountType !== undefined && account.accountClass === undefined) {
+    mergedInput.accountClass = getAccountClassForType(account.accountType);
+  }
+  if (account.accountClass !== undefined && account.accountType === undefined) {
+    if (getAccountClassForType(existingMeta.accountType) !== account.accountClass) {
+      mergedInput.accountType = account.accountClass === 'liability' ? 'credit_card' : 'other';
+    }
+  }
+  if (
+    account.accountType !== undefined &&
+    account.accountType !== existingMeta.accountType &&
+    account.includeInSpendableTotal === undefined
+  ) {
+    const nextClass = mergedInput.accountClass ?? getAccountClassForType(account.accountType);
+    mergedInput.includeInSpendableTotal = getDefaultIncludeInSpendable(nextClass, account.accountType);
+  }
+  const meta = normalizeAccountMetadata(mergedInput);
+  const updated: Account = {
+    ...existing,
+    ...account,
+    ...meta,
+    updatedAt: Date.now(),
+  };
   const idbTx = db.transaction([STORES.ACCOUNTS, STORES.SYNC_QUEUE], 'readwrite');
   await idbTx.objectStore(STORES.ACCOUNTS).put(updated);
   enqueueSyncEntryInTx(idbTx.objectStore(STORES.SYNC_QUEUE), STORES.ACCOUNTS, account.id, 'update', updated);
@@ -929,8 +1068,10 @@ export async function addCategory(
   const maxOrder = all
     .filter((c) => c.type === category.type)
     .reduce((max, c) => Math.max(max, c.sortOrder ?? 0), 0);
+  const { hasDestinationAccount: _retired, ...categoryRest } = category;
+  void _retired;
   const record: Category = {
-    ...category,
+    ...categoryRest,
     id: generateId(),
     createdAt: now,
     updatedAt: now,
@@ -955,7 +1096,11 @@ export async function updateCategory(
   if (!existing) {
     throw new Error(`Category with id "${category.id}" not found`);
   }
-  const updated = { ...existing, ...category, updatedAt: Date.now() };
+  const { hasDestinationAccount: _existingRetired, ...existingRest } = existing;
+  const { hasDestinationAccount: _incomingRetired, ...incomingRest } = category;
+  void _existingRetired;
+  void _incomingRetired;
+  const updated: Category = { ...existingRest, ...incomingRest, updatedAt: Date.now() };
   const idbTx = db.transaction([STORES.CATEGORIES, STORES.SYNC_QUEUE], 'readwrite');
   await idbTx.objectStore(STORES.CATEGORIES).put(updated);
   enqueueSyncEntryInTx(idbTx.objectStore(STORES.SYNC_QUEUE), STORES.CATEGORIES, category.id, 'update', updated);
@@ -1570,19 +1715,34 @@ export async function exportAllData(): Promise<BackupData> {
 export async function importAllData(backup: BackupData | LegacyBackupV1): Promise<void> {
   const data = normalizeBackup(backup);
   const provided = BACKUP_STORES.filter((store) => Array.isArray(data[store]));
+  const preparedData: Record<string, unknown[]> = {};
+  for (const store of provided) {
+    if (store === STORES.ACCOUNTS) {
+      preparedData[store] = data[store].map((record) => {
+        const account = record as Account;
+        return {
+          ...account,
+          ...normalizeAccountMetadata(account),
+        };
+      });
+    } else {
+      preparedData[store] = data[store];
+    }
+  }
+
   const db = await getDB();
   const tx = db.transaction(provided, 'readwrite');
   for (const store of provided) {
     const objectStore = tx.objectStore(store);
     await objectStore.clear();
-    for (const record of data[store]) await objectStore.add(record as never);
+    for (const record of preparedData[store]) await objectStore.add(record as never);
   }
   await tx.done;
 
   // Re-enqueue restored financial records so they reach Supabase.
   for (const store of REENQUEUE_ORDER) {
     if (!provided.includes(store)) continue;
-    for (const record of data[store]) {
+    for (const record of preparedData[store]) {
       const id = (record as { id?: unknown }).id;
       if (typeof id !== 'string') continue;
       await enqueueSyncEntry(store, id, 'create', record);

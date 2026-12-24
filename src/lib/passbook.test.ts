@@ -2,7 +2,11 @@
 // passbook.test.ts — Tests for passbook statement & headers
 // ============================================================
 
-import { getPassbookHeaders, buildAccountPassbook } from './passbook';
+import {
+  getPassbookHeaders,
+  buildAccountPassbook,
+  toDisplayLiabilityBalance,
+} from './passbook';
 import { tx } from './test-utils';
 import type { Account, Transaction } from '@/types';
 
@@ -292,5 +296,104 @@ describe('buildAccountPassbook', () => {
     expect(stmt.totalOutflow).toBe(0.3);
     expect(stmt.closingBalance).toBe(1000);
     expect(stmt.rows[1].runningBalance).toBe(1000.3);
+  });
+
+  it('marks asset statements as non-liability', () => {
+    const stmt = buildAccountPassbook([], GOTYME, ACCOUNTS, '2026-12');
+    expect(stmt.isLiability).toBe(false);
+  });
+
+  it('marks liability statements and keeps signed running balances (negative = owed)', () => {
+    const card: Account = {
+      id: 'card-1',
+      name: 'Credit Card',
+      startingBalance: 0,
+      accountClass: 'liability',
+      accountType: 'credit_card',
+      createdAt: 0,
+      updatedAt: 0,
+    };
+    const bank: Account = {
+      id: 'bank-1',
+      name: 'Bank',
+      startingBalance: 10000,
+      accountClass: 'asset',
+      accountType: 'bank',
+      createdAt: 0,
+      updatedAt: 0,
+    };
+    const txs: Transaction[] = [
+      tx({
+        id: 'charge',
+        date: '2026-12-03',
+        type: 'expense',
+        amount: 250.25,
+        category: 'Food',
+        fromAccount: 'card-1',
+        createdAt: 1,
+      }),
+      tx({
+        id: 'payment',
+        date: '2026-12-10',
+        type: 'transaction',
+        amount: 100,
+        category: 'Card payment',
+        fromAccount: 'bank-1',
+        toAccount: 'card-1',
+        createdAt: 2,
+      }),
+    ];
+
+    const stmt = buildAccountPassbook(txs, card, [card, bank], '2026-12');
+    expect(stmt.isLiability).toBe(true);
+    expect(stmt.totalInflow).toBe(100);
+    expect(stmt.totalOutflow).toBe(250.25);
+    expect(stmt.closingBalance).toBe(-150.25);
+    expect(stmt.rows.map((r) => r.id)).toEqual(['payment', 'charge']);
+    expect(stmt.rows[0].runningBalance).toBe(-150.25);
+    expect(stmt.rows[0].inflow).toBe(100);
+    expect(stmt.rows[1].runningBalance).toBe(-250.25);
+    expect(stmt.rows[1].outflow).toBe(250.25);
+  });
+});
+
+describe('toDisplayLiabilityBalance', () => {
+  it('converts a negative signed balance into a positive amount owed', () => {
+    expect(toDisplayLiabilityBalance(-150.25)).toEqual({
+      amountOwed: 150.25,
+      isOverpayment: false,
+      overpaymentAmount: 0,
+    });
+  });
+
+  it('reports a positive signed liability balance as an overpayment', () => {
+    expect(toDisplayLiabilityBalance(75.5)).toEqual({
+      amountOwed: 0,
+      isOverpayment: true,
+      overpaymentAmount: 75.5,
+    });
+  });
+
+  it('returns all-zero values for zero and negative zero balances', () => {
+    const expected = {
+      amountOwed: 0,
+      isOverpayment: false,
+      overpaymentAmount: 0,
+    };
+    expect(toDisplayLiabilityBalance(0)).toEqual(expected);
+    expect(toDisplayLiabilityBalance(-0)).toEqual(expected);
+  });
+
+  it('quantizes fractional values to centavos without drift', () => {
+    expect(toDisplayLiabilityBalance(-(0.1 + 0.2))).toEqual({
+      amountOwed: 0.3,
+      isOverpayment: false,
+      overpaymentAmount: 0,
+    });
+    expect(toDisplayLiabilityBalance(0.1 + 0.2)).toEqual({
+      amountOwed: 0,
+      isOverpayment: true,
+      overpaymentAmount: 0.3,
+    });
   });
 });

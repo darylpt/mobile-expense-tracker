@@ -331,6 +331,13 @@ export function parseCsv(text: string): ParsedCsv {
       name,
       startingBalance,
       sortOrder: acctSortOrder,
+      accountClass: 'asset',
+      accountType: 'other',
+      includeInSpendableTotal: true,
+      creditLimit: null,
+      statementDay: null,
+      paymentDueDay: null,
+      rollupGroup: null,
       createdAt: now,
       updatedAt: now,
     });

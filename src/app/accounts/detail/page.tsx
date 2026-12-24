@@ -17,9 +17,14 @@ import { ReconcileDrawer } from '@/components/accounts/ReconcileDrawer';
 import { useTransactionContext } from '@/context/TransactionContext';
 import { useAuth } from '@/context/AuthContext';
 import { useQuickAdd } from '@/context/QuickAddContext';
-import { buildAccountPassbook } from '@/lib/passbook';
+import { buildAccountPassbook, toDisplayLiabilityBalance } from '@/lib/passbook';
 import { isCashAccount } from '@/lib/reconciliation';
 import { formatSignedPhp } from '@/lib/money';
+import {
+  ACCOUNT_TYPE_LABELS,
+  isLiabilityAccount,
+  normalizeAccountMetadata,
+} from '@/lib/account-types';
 
 function DetailLoadingFallback() {
   return (
@@ -49,6 +54,7 @@ function AccountDetailContent() {
   const {
     accounts,
     transactions,
+    categories,
     isLoading,
     isScopeVerified,
     hideAmounts = false,
@@ -73,6 +79,11 @@ function AccountDetailContent() {
     if (!account || !canReadLocalData) return 0;
     return buildAccountPassbook(transactions, account, accounts, null).closingBalance;
   }, [account, canReadLocalData, transactions, accounts]);
+
+  const transferCategory = useMemo(
+    () => (categories ?? []).find((c) => c.type === 'transaction')?.name ?? 'Transfer',
+    [categories]
+  );
 
   if (isLoading || !canReadLocalData) {
     return <DetailLoadingFallback />;
@@ -101,6 +112,15 @@ function AccountDetailContent() {
   }
 
   const cashBadge = isCashAccount(account);
+  const meta = normalizeAccountMetadata(account);
+  const liability = isLiabilityAccount(account);
+  const liabilityDisplay = toDisplayLiabilityBalance(currentEndingBalance);
+  const typeLabel = account.accountType ? ACCOUNT_TYPE_LABELS[account.accountType] : null;
+  const creditLimit = meta.creditLimit;
+  const utilizationPct =
+    liability && creditLimit !== null && creditLimit > 0
+      ? (liabilityDisplay.amountOwed / creditLimit) * 100
+      : null;
 
   return (
     <div className="space-y-6">
@@ -121,31 +141,97 @@ function AccountDetailContent() {
       <div className="passbook-card p-5">
         <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
           <div>
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-xl font-bold tracking-tight text-[var(--ink-primary)] sm:text-2xl">
                 {account.name}
               </h2>
-              {cashBadge && (
-                <span className="rounded-full bg-[var(--semantic-jade-soft)] px-2 py-0.5 text-[11px] font-semibold text-semantic-jade">
-                  Cash
+              {(typeLabel || cashBadge) && (
+                <span
+                  className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
+                    liability
+                      ? 'bg-semantic-plum-soft text-semantic-plum'
+                      : 'bg-[var(--semantic-jade-soft)] text-semantic-jade'
+                  }`}
+                >
+                  {typeLabel ?? 'Cash'}
+                </span>
+              )}
+              {liability && meta.statementDay !== null && (
+                <span className="rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--ink-secondary)]">
+                  Statement day {meta.statementDay}
+                </span>
+              )}
+              {liability && meta.paymentDueDay !== null && (
+                <span className="rounded-full bg-semantic-plum-soft px-2 py-0.5 text-[11px] font-semibold text-semantic-plum">
+                  Due day {meta.paymentDueDay}
                 </span>
               )}
             </div>
             <p className="mt-1 text-xs font-medium uppercase tracking-wider text-[var(--ink-muted)]">
-              Current Ending Balance
+              {liability ? 'Amount Owed' : 'Current Ending Balance'}
             </p>
             <p
               className={`mt-0.5 text-2xl font-bold tabular-money ${
-                currentEndingBalance < 0
-                  ? 'text-semantic-crimson'
-                  : 'text-[var(--ink-primary)]'
+                liability
+                  ? 'text-semantic-plum'
+                  : currentEndingBalance < 0
+                    ? 'text-semantic-crimson'
+                    : 'text-[var(--ink-primary)]'
               }`}
             >
-              {formatSignedPhp(currentEndingBalance, { hideAmounts })}
+              {liability
+                ? formatSignedPhp(liabilityDisplay.amountOwed, { hideAmounts })
+                : formatSignedPhp(currentEndingBalance, { hideAmounts })}
             </p>
+            {liability && liabilityDisplay.isOverpayment && (
+              <span className="mt-1.5 inline-flex rounded-full bg-semantic-jade-soft px-2 py-0.5 text-[11px] font-semibold text-semantic-jade">
+                Credit balance {formatSignedPhp(liabilityDisplay.overpaymentAmount, { hideAmounts })}
+              </span>
+            )}
+            {utilizationPct !== null && creditLimit !== null && (
+              <div className="mt-3 max-w-xs">
+                <div className="mb-1 flex items-center justify-between text-[11px] text-[var(--ink-muted)]">
+                  <span>Credit utilization</span>
+                  <span className="tabular-money">
+                    {Math.round(utilizationPct)}% of{' '}
+                    {formatSignedPhp(creditLimit, { hideAmounts })}
+                  </span>
+                </div>
+                <div
+                  role="progressbar"
+                  aria-label={`${account.name} credit utilization`}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={Math.min(100, Math.max(0, Math.round(utilizationPct)))}
+                  className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface-subtle)]"
+                >
+                  <div
+                    className="h-full rounded-full bg-[var(--semantic-plum)]"
+                    style={{ width: `${Math.min(100, Math.max(0, utilizationPct))}%` }}
+                  />
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {liability && (
+              <button
+                type="button"
+                onClick={() =>
+                  openQuickAdd({
+                    type: 'transaction',
+                    toAccount: account.id,
+                    category: transferCategory,
+                    description: `Pay ${account.name}`,
+                  })
+                }
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--semantic-plum)] px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition-opacity hover:opacity-95"
+              >
+                <span>Pay Card</span>
+              </button>
+            )}
+
             <button
               type="button"
               onClick={() => openQuickAdd({ fromAccount: account.id })}

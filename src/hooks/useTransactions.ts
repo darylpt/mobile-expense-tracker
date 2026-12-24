@@ -14,7 +14,11 @@ import {
   calculateCategoryBreakdown,
   calculateAccountBreakdown,
 } from '@/lib/utils';
-import { calculateAccountBalances } from '@/lib/aggregations';
+import {
+  calculateAccountBalances,
+  calculateBalanceSheet,
+  type BalanceSheetSummary,
+} from '@/lib/aggregations';
 import type {
   MonthlySummary,
   CategoryBreakdownItem,
@@ -63,6 +67,12 @@ export function useTransactions() {
     [monthTransactions, ctx.transactions, ctx.accounts, ctx.monthYear]
   );
 
+  // Balance sheet summary (spendable cash, savings, custodial, credit, net worth, rollups)
+  const balanceSheet = useMemo<BalanceSheetSummary>(
+    () => calculateBalanceSheet(accountBalances, ctx.accounts, monthTransactions),
+    [accountBalances, ctx.accounts, monthTransactions]
+  );
+
   return {
     // Raw data from context
     transactions: ctx.transactions,
@@ -80,6 +90,7 @@ export function useTransactions() {
 
     // Summary/Dashboard aggregations (Task 3)
     accountBalances,
+    balanceSheet,
 
     // Actions
     addTransaction: ctx.addTransaction,

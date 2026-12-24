@@ -47,11 +47,20 @@ import {
 } from '@/lib/reconciliation';
 import { formatSignedPhp } from '@/lib/money';
 import {
+  ACCOUNT_TYPE_LABELS,
+  isCustodialAccount,
+  isLiabilityAccount,
+  isSavingsOrGoalAccount,
+  normalizeAccountMetadata,
+} from '@/lib/account-types';
+import { toDisplayLiabilityBalance } from '@/lib/passbook';
+import {
   formatMonthYear,
   getNextMonthYear,
   getPreviousMonthYear,
   getToday,
 } from '@/lib/utils';
+import type { Account } from '@/types';
 
 type AccountsTab = 'accounts' | 'reconcile' | 'stocks';
 
@@ -95,6 +104,284 @@ function AccountsLoadingFallback() {
   );
 }
 
+interface AccountCardRow {
+  accountId: string;
+  accountName: string;
+  startingBalance: number;
+  inflow: number;
+  outflow: number;
+  endingBalance: number;
+}
+
+function AccountCard({
+  account,
+  row,
+  hideAmounts,
+  onQuickAdd,
+  onPayCard,
+}: {
+  account: Account;
+  row: AccountCardRow;
+  hideAmounts: boolean;
+  onQuickAdd: (account: Account) => void;
+  onPayCard: (account: Account) => void;
+}) {
+  const meta = normalizeAccountMetadata(account);
+  const liability = isLiabilityAccount(meta);
+  const custodial = isCustodialAccount(meta);
+  const display = toDisplayLiabilityBalance(row.endingBalance);
+  const isCash = isCashAccount(account);
+  const typeLabel = account.accountType ? ACCOUNT_TYPE_LABELS[account.accountType] : null;
+  const detailHref = `/accounts/detail/?id=${encodeURIComponent(account.id)}`;
+  const reconcileHref = `/accounts/detail/?id=${encodeURIComponent(account.id)}&reconcile=1`;
+
+  const creditLimit = meta.creditLimit;
+  const utilizationPct =
+    liability && creditLimit !== null && creditLimit > 0
+      ? (display.amountOwed / creditLimit) * 100
+      : null;
+
+  return (
+    <article className="passbook-card flex flex-col justify-between transition-colors hover:border-[var(--semantic-jade)]/50">
+      {/* Clickable Card Body -> Account Passbook Detail */}
+      <Link href={detailHref} className="block p-4 pb-3 focus:outline-none">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <h3 className="truncate text-sm font-bold text-[var(--ink-primary)]">
+                {account.name}
+              </h3>
+              {(typeLabel || isCash) && (
+                <span className="rounded-full bg-[var(--semantic-jade-soft)] px-2 py-0.5 text-[10px] font-semibold text-semantic-jade">
+                  {typeLabel ?? 'Cash'}
+                </span>
+              )}
+              {custodial && (
+                <span className="rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-[10px] font-semibold text-[var(--ink-secondary)]">
+                  Excluded from Spendable
+                </span>
+              )}
+              {liability && meta.paymentDueDay !== null && (
+                <span className="rounded-full bg-semantic-plum-soft px-2 py-0.5 text-[10px] font-semibold text-semantic-plum">
+                  Due day {meta.paymentDueDay}
+                </span>
+              )}
+              {liability && meta.statementDay !== null && (
+                <span className="rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-[10px] font-medium text-[var(--ink-secondary)]">
+                  Statement day {meta.statementDay}
+                </span>
+              )}
+            </div>
+            <p className="mt-0.5 text-[11px] text-[var(--ink-muted)]">
+              {liability ? 'Amount Owed' : 'Ending balance'}
+            </p>
+          </div>
+          <span
+            className={`shrink-0 text-lg font-bold tabular-money ${
+              liability
+                ? 'text-semantic-plum'
+                : row.endingBalance < 0
+                  ? 'text-semantic-crimson'
+                  : 'text-[var(--ink-primary)]'
+            }`}
+          >
+            {liability
+              ? formatSignedPhp(display.amountOwed, { hideAmounts })
+              : formatSignedPhp(row.endingBalance, { hideAmounts })}
+          </span>
+        </div>
+
+        {liability && display.isOverpayment && (
+          <div className="mt-2">
+            <span className="inline-flex rounded-full bg-semantic-jade-soft px-2 py-0.5 text-[10px] font-semibold text-semantic-jade">
+              Credit balance {formatSignedPhp(display.overpaymentAmount, { hideAmounts })}
+            </span>
+          </div>
+        )}
+
+        {utilizationPct !== null && creditLimit !== null && (
+          <div className="mt-3">
+            <div className="mb-1 flex items-center justify-between text-[10px] text-[var(--ink-muted)]">
+              <span>Utilization</span>
+              <span className="tabular-money">
+                {Math.round(utilizationPct)}% of {formatSignedPhp(creditLimit, { hideAmounts })}
+              </span>
+            </div>
+            <div
+              role="progressbar"
+              aria-label={`${account.name} credit utilization`}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.min(100, Math.max(0, Math.round(utilizationPct)))}
+              className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface-subtle)]"
+            >
+              <div
+                className="h-full rounded-full bg-[var(--semantic-plum)]"
+                style={{ width: `${Math.min(100, Math.max(0, utilizationPct))}%` }}
+              />
+            </div>
+          </div>
+        )}
+
+        {/* Starting / Inflow / Outflow grid */}
+        <dl className="mt-4 grid grid-cols-3 gap-2 border-t border-[var(--border-hairline)] pt-3 text-xs">
+          {liability ? (
+            <>
+              <div>
+                <dt className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">
+                  Starting Owed
+                </dt>
+                <dd className="mt-0.5 font-semibold tabular-money text-semantic-plum">
+                  {formatSignedPhp(
+                    toDisplayLiabilityBalance(row.startingBalance).amountOwed,
+                    { hideAmounts }
+                  )}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">
+                  Payments
+                </dt>
+                <dd className="mt-0.5 font-semibold tabular-money text-semantic-jade">
+                  {formatSignedPhp(row.inflow, {
+                    showPlus: row.inflow > 0,
+                    hideAmounts,
+                  })}
+                </dd>
+              </div>
+              <div className="text-right">
+                <dt className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">
+                  Charges
+                </dt>
+                <dd className="mt-0.5 font-semibold tabular-money text-[var(--ink-primary)]">
+                  {formatSignedPhp(row.outflow, { hideAmounts })}
+                </dd>
+              </div>
+            </>
+          ) : (
+            <>
+              <div>
+                <dt className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">
+                  Starting
+                </dt>
+                <dd
+                  className={`mt-0.5 font-semibold tabular-money ${
+                    row.startingBalance < 0
+                      ? 'text-semantic-crimson'
+                      : 'text-[var(--ink-secondary)]'
+                  }`}
+                >
+                  {formatSignedPhp(row.startingBalance, { hideAmounts })}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">
+                  Inflow
+                </dt>
+                <dd className="mt-0.5 font-semibold tabular-money text-semantic-jade">
+                  {formatSignedPhp(row.inflow, {
+                    showPlus: row.inflow > 0,
+                    hideAmounts,
+                  })}
+                </dd>
+              </div>
+              <div className="text-right">
+                <dt className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">
+                  Outflow
+                </dt>
+                <dd className="mt-0.5 font-semibold tabular-money text-[var(--ink-primary)]">
+                  {formatSignedPhp(row.outflow, { hideAmounts })}
+                </dd>
+              </div>
+            </>
+          )}
+        </dl>
+      </Link>
+
+      {/* Quick Action Footer */}
+      <div className="flex items-center justify-between gap-2 border-t border-[var(--border-hairline)] bg-[var(--surface-subtle)]/40 px-4 py-2.5 text-xs">
+        <div className="flex items-center gap-3">
+          <Link
+            href={detailHref}
+            className="font-semibold text-[var(--semantic-jade)] hover:underline"
+          >
+            Statement
+          </Link>
+          <Link
+            href={reconcileHref}
+            className="font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:underline"
+          >
+            Reconcile
+          </Link>
+        </div>
+        <div className="flex items-center gap-1.5">
+          {liability && (
+            <button
+              type="button"
+              onClick={() => onPayCard(account)}
+              className="inline-flex items-center gap-1 rounded-md bg-[var(--semantic-plum)] px-2.5 py-1 text-xs font-semibold text-white transition-opacity hover:opacity-90"
+            >
+              Pay Card
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => onQuickAdd(account)}
+            className="inline-flex items-center gap-1 rounded-md bg-[var(--surface-card)] px-2.5 py-1 text-xs font-semibold text-[var(--ink-primary)] ring-1 ring-[var(--border-hairline)] transition-colors hover:bg-[var(--surface-subtle)]"
+          >
+            + Add
+          </button>
+        </div>
+      </div>
+    </article>
+  );
+}
+
+function AccountGroupSection({
+  title,
+  accounts,
+  balanceByAccountId,
+  hideAmounts,
+  onQuickAdd,
+  onPayCard,
+}: {
+  title: string;
+  accounts: Account[];
+  balanceByAccountId: Map<string, AccountCardRow>;
+  hideAmounts: boolean;
+  onQuickAdd: (account: Account) => void;
+  onPayCard: (account: Account) => void;
+}) {
+  if (accounts.length === 0) return null;
+  return (
+    <section aria-label={title} className="space-y-3">
+      <h2 className="text-sm font-semibold text-[var(--ink-primary)]">{title}</h2>
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+        {accounts.map((account) => {
+          const row = balanceByAccountId.get(account.id) ?? {
+            accountId: account.id,
+            accountName: account.name,
+            startingBalance: account.startingBalance,
+            inflow: 0,
+            outflow: 0,
+            endingBalance: account.startingBalance,
+          };
+          return (
+            <AccountCard
+              key={account.id}
+              account={account}
+              row={row}
+              hideAmounts={hideAmounts}
+              onQuickAdd={onQuickAdd}
+              onPayCard={onPayCard}
+            />
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
 function AccountsHubContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -122,10 +409,12 @@ function AccountsHubContent() {
     monthYear,
     setMonthYear,
     isLoading,
+    balanceSheet,
   } = useTransactions();
   const {
     accounts,
     transactions,
+    categories,
     isScopeVerified,
     hideAmounts = false,
   } = useTransactionContext();
@@ -245,7 +534,54 @@ function AccountsHubContent() {
     return map;
   }, [accountBalances]);
 
-  const totalRow = balanceByAccountId.get('TOTAL') ?? null;
+  const transferCategory = useMemo(
+    () => (categories ?? []).find((c) => c.type === 'transaction')?.name ?? 'Transfer',
+    [categories]
+  );
+
+  const accountGroups = useMemo(() => {
+    const groups = {
+      spendable: [] as Account[],
+      liabilities: [] as Account[],
+      savings: [] as Account[],
+      custodial: [] as Account[],
+      otherAssets: [] as Account[],
+    };
+    for (const account of accounts) {
+      const meta = normalizeAccountMetadata(account);
+      if (isLiabilityAccount(meta)) {
+        groups.liabilities.push(account);
+      } else if (isCustodialAccount(meta)) {
+        groups.custodial.push(account);
+      } else if (isSavingsOrGoalAccount(meta)) {
+        groups.savings.push(account);
+      } else if (meta.includeInSpendableTotal) {
+        groups.spendable.push(account);
+      } else {
+        groups.otherAssets.push(account);
+      }
+    }
+    return groups;
+  }, [accounts]);
+
+  const handleQuickAddAccount = useCallback(
+    (account: Account) => {
+      openQuickAdd({ fromAccount: account.id });
+    },
+    [openQuickAdd]
+  );
+
+  const handlePayCard = useCallback(
+    (account: Account) => {
+      openQuickAdd({
+        type: 'transaction',
+        toAccount: account.id,
+        category: transferCategory,
+        description: `Pay ${account.name}`,
+      });
+    },
+    [openQuickAdd, transferCategory]
+  );
 
   const activeReconcileAccount = useMemo(() => {
     if (accounts.length === 0) return null;
@@ -255,6 +591,14 @@ function AccountsHubContent() {
     }
     return accounts[0];
   }, [accounts, selectedReconcileId]);
+
+  const creditOwedWithLimitProp = (
+    balanceSheet as typeof balanceSheet & { creditOwedWithLimit?: number }
+  ).creditOwedWithLimit;
+  const creditOwedForUtilization =
+    typeof creditOwedWithLimitProp === 'number'
+      ? creditOwedWithLimitProp
+      : balanceSheet.creditOwed;
 
   if (isLoading || !canReadLocalData) {
     return <AccountsLoadingFallback />;
@@ -387,128 +731,87 @@ function AccountsHubContent() {
             </div>
           ) : (
             <>
-              {/* Combined Totals Bar */}
-              {totalRow && (
-                <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                  <div className="passbook-card p-3.5">
-                    <p className="text-[11px] font-medium uppercase tracking-wider text-[var(--ink-muted)]">
-                      Starting ({formatMonthYear(monthYear)})
-                    </p>
-                    <p
-                      className={`mt-1 text-base font-bold tabular-money ${
-                        totalRow.startingBalance < 0
-                          ? 'text-semantic-crimson'
-                          : 'text-[var(--ink-primary)]'
-                      }`}
-                    >
-                      {formatSignedPhp(totalRow.startingBalance, { hideAmounts })}
-                    </p>
-                  </div>
-
-                  <div className="passbook-card p-3.5">
-                    <p className="text-[11px] font-medium uppercase tracking-wider text-[var(--ink-muted)]">
-                      Total Inflow
-                    </p>
-                    <p className="mt-1 text-base font-bold tabular-money text-semantic-jade">
-                      {formatSignedPhp(totalRow.inflow, {
-                        showPlus: totalRow.inflow > 0,
-                        hideAmounts,
-                      })}
-                    </p>
-                  </div>
-
-                  <div className="passbook-card p-3.5">
-                    <p className="text-[11px] font-medium uppercase tracking-wider text-[var(--ink-muted)]">
-                      Total Outflow
-                    </p>
-                    <p className="mt-1 text-base font-bold tabular-money text-[var(--ink-primary)]">
-                      {formatSignedPhp(totalRow.outflow, { hideAmounts })}
-                    </p>
-                  </div>
-
-                  <div className="passbook-card p-3.5">
-                    <p className="text-[11px] font-medium uppercase tracking-wider text-[var(--ink-muted)]">
-                      Ending Balance
-                    </p>
-                    <p
-                      className={`mt-1 text-base font-bold tabular-money ${
-                        totalRow.endingBalance < 0
-                          ? 'text-semantic-crimson'
-                          : 'text-[var(--ink-primary)]'
-                      }`}
-                    >
-                      {formatSignedPhp(totalRow.endingBalance, { hideAmounts })}
-                    </p>
-                  </div>
+              {/* Balance Sheet Summary Bar */}
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                <div className="passbook-card p-3.5">
+                  <p className="text-[11px] font-medium uppercase tracking-wider text-[var(--ink-muted)]">
+                    Spendable Cash
+                  </p>
+                  <p className="mt-1 text-base font-bold tabular-money text-[var(--ink-primary)]">
+                    {formatSignedPhp(balanceSheet.spendableCash, { hideAmounts })}
+                  </p>
                 </div>
-              )}
 
-              {/* Account Cards Grid */}
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-                {accounts.map((acct) => {
-                  const row = balanceByAccountId.get(acct.id) ?? {
-                    accountId: acct.id,
-                    accountName: acct.name,
-                    startingBalance: acct.startingBalance,
-                    inflow: 0,
-                    outflow: 0,
-                    endingBalance: acct.startingBalance,
-                  };
-                  const detailHref = `/accounts/detail/?id=${encodeURIComponent(acct.id)}`;
-                  const reconcileHref = `/accounts/detail/?id=${encodeURIComponent(acct.id)}&reconcile=1`;
-                  const isCash = isCashAccount(acct);
+                <div className="passbook-card p-3.5">
+                  <p className="text-[11px] font-medium uppercase tracking-wider text-[var(--ink-muted)]">
+                    Credit Owed
+                  </p>
+                  <p className="mt-1 text-base font-bold tabular-money text-semantic-plum">
+                    {formatSignedPhp(balanceSheet.creditOwed, { hideAmounts })}
+                  </p>
+                  {balanceSheet.creditLimitTotal > 0 && (
+                    <p className="mt-0.5 text-[11px] text-[var(--ink-muted)]">
+                      {Math.round((creditOwedForUtilization / balanceSheet.creditLimitTotal) * 100)}%
+                      {' '}utilized
+                    </p>
+                  )}
+                </div>
 
-                  return (
-                    <article
-                      key={acct.id}
-                      className="passbook-card flex flex-col justify-between transition-colors hover:border-[var(--semantic-jade)]/50"
-                    >
-                      {/* Clickable Card Body -> Account Passbook Detail */}
-                      <Link
-                        href={detailHref}
-                        className="block p-4 pb-3 focus:outline-none"
+                <div className="passbook-card p-3.5">
+                  <p className="text-[11px] font-medium uppercase tracking-wider text-[var(--ink-muted)]">
+                    Savings &amp; Goals
+                  </p>
+                  <p className="mt-1 text-base font-bold tabular-money text-[var(--ink-primary)]">
+                    {formatSignedPhp(balanceSheet.savingsAndGoals, { hideAmounts })}
+                  </p>
+                </div>
+
+                <div className="passbook-card p-3.5">
+                  <p className="text-[11px] font-medium uppercase tracking-wider text-[var(--ink-muted)]">
+                    Net Worth
+                  </p>
+                  <p
+                    className={`mt-1 text-base font-bold tabular-money ${
+                      balanceSheet.netWorth < 0
+                        ? 'text-semantic-crimson'
+                        : 'text-[var(--ink-primary)]'
+                    }`}
+                  >
+                    {formatSignedPhp(balanceSheet.netWorth, {
+                      showPlus: balanceSheet.netWorth > 0,
+                      hideAmounts,
+                    })}
+                  </p>
+                </div>
+              </div>
+
+              {/* Custom Rollup Groups */}
+              {balanceSheet.rollups.length > 0 && (
+                <section aria-label="Custom Rollup Groups" className="passbook-card p-4">
+                  <h2 className="text-sm font-semibold text-[var(--ink-primary)]">
+                    Custom Rollup Groups
+                  </h2>
+                  <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
+                    {balanceSheet.rollups.map((rollup) => (
+                      <div
+                        key={rollup.groupName}
+                        className="rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-subtle)]/50 p-3"
                       >
                         <div className="flex items-start justify-between gap-2">
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-2">
-                              <h2 className="truncate text-sm font-bold text-[var(--ink-primary)]">
-                                {acct.name}
-                              </h2>
-                              {isCash && (
-                                <span className="rounded-full bg-[var(--semantic-jade-soft)] px-2 py-0.5 text-[10px] font-semibold text-semantic-jade">
-                                  Cash
-                                </span>
-                              )}
-                            </div>
-                            <p className="mt-0.5 text-[11px] text-[var(--ink-muted)]">
-                              Ending balance
-                            </p>
-                          </div>
-                          <span
-                            className={`shrink-0 text-lg font-bold tabular-money ${
-                              row.endingBalance < 0
-                                ? 'text-semantic-crimson'
-                                : 'text-[var(--ink-primary)]'
-                            }`}
-                          >
-                            {formatSignedPhp(row.endingBalance, { hideAmounts })}
+                          <p className="text-sm font-semibold text-[var(--ink-primary)]">
+                            {rollup.groupName}
+                          </p>
+                          <span className="shrink-0 text-base font-bold tabular-money text-[var(--ink-primary)]">
+                            {formatSignedPhp(rollup.endingBalance, { hideAmounts })}
                           </span>
                         </div>
-
-                        {/* Starting / Inflow / Outflow grid */}
-                        <dl className="mt-4 grid grid-cols-3 gap-2 border-t border-[var(--border-hairline)] pt-3 text-xs">
+                        <dl className="mt-2 grid grid-cols-3 gap-2 text-xs">
                           <div>
                             <dt className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">
                               Starting
                             </dt>
-                            <dd
-                              className={`mt-0.5 font-semibold tabular-money ${
-                                row.startingBalance < 0
-                                  ? 'text-semantic-crimson'
-                                  : 'text-[var(--ink-secondary)]'
-                              }`}
-                            >
-                              {formatSignedPhp(row.startingBalance, { hideAmounts })}
+                            <dd className="mt-0.5 font-semibold tabular-money text-[var(--ink-secondary)]">
+                              {formatSignedPhp(rollup.startingBalance, { hideAmounts })}
                             </dd>
                           </div>
                           <div>
@@ -516,8 +819,8 @@ function AccountsHubContent() {
                               Inflow
                             </dt>
                             <dd className="mt-0.5 font-semibold tabular-money text-semantic-jade">
-                              {formatSignedPhp(row.inflow, {
-                                showPlus: row.inflow > 0,
+                              {formatSignedPhp(rollup.inflow, {
+                                showPlus: rollup.inflow > 0,
                                 hideAmounts,
                               })}
                             </dd>
@@ -527,40 +830,61 @@ function AccountsHubContent() {
                               Outflow
                             </dt>
                             <dd className="mt-0.5 font-semibold tabular-money text-[var(--ink-primary)]">
-                              {formatSignedPhp(row.outflow, { hideAmounts })}
+                              {formatSignedPhp(rollup.outflow, { hideAmounts })}
                             </dd>
                           </div>
                         </dl>
-                      </Link>
-
-                      {/* Quick Action Footer */}
-                      <div className="flex items-center justify-between gap-2 border-t border-[var(--border-hairline)] bg-[var(--surface-subtle)]/40 px-4 py-2.5 text-xs">
-                        <div className="flex items-center gap-3">
-                          <Link
-                            href={detailHref}
-                            className="font-semibold text-[var(--semantic-jade)] hover:underline"
-                          >
-                            Statement
-                          </Link>
-                          <Link
-                            href={reconcileHref}
-                            className="font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:underline"
-                          >
-                            Reconcile
-                          </Link>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => openQuickAdd({ fromAccount: acct.id })}
-                          className="inline-flex items-center gap-1 rounded-md bg-[var(--surface-card)] px-2.5 py-1 text-xs font-semibold text-[var(--ink-primary)] ring-1 ring-[var(--border-hairline)] transition-colors hover:bg-[var(--surface-subtle)]"
-                        >
-                          + Add
-                        </button>
+                        <p className="mt-2 text-[10px] text-[var(--ink-muted)]">
+                          {rollup.accountIds.length}{' '}
+                          {rollup.accountIds.length === 1 ? 'account' : 'accounts'}
+                        </p>
                       </div>
-                    </article>
-                  );
-                })}
-              </div>
+                    ))}
+                  </div>
+                </section>
+              )}
+
+              {/* Grouped Account Cards */}
+              <AccountGroupSection
+                title="Spendable Cash, Banks & E-Wallets"
+                accounts={accountGroups.spendable}
+                balanceByAccountId={balanceByAccountId}
+                hideAmounts={hideAmounts}
+                onQuickAdd={handleQuickAddAccount}
+                onPayCard={handlePayCard}
+              />
+              <AccountGroupSection
+                title="Credit Cards & Payables"
+                accounts={accountGroups.liabilities}
+                balanceByAccountId={balanceByAccountId}
+                hideAmounts={hideAmounts}
+                onQuickAdd={handleQuickAddAccount}
+                onPayCard={handlePayCard}
+              />
+              <AccountGroupSection
+                title="Savings & Goals"
+                accounts={accountGroups.savings}
+                balanceByAccountId={balanceByAccountId}
+                hideAmounts={hideAmounts}
+                onQuickAdd={handleQuickAddAccount}
+                onPayCard={handlePayCard}
+              />
+              <AccountGroupSection
+                title="Custodial / Shared"
+                accounts={accountGroups.custodial}
+                balanceByAccountId={balanceByAccountId}
+                hideAmounts={hideAmounts}
+                onQuickAdd={handleQuickAddAccount}
+                onPayCard={handlePayCard}
+              />
+              <AccountGroupSection
+                title="Other Assets"
+                accounts={accountGroups.otherAssets}
+                balanceByAccountId={balanceByAccountId}
+                hideAmounts={hideAmounts}
+                onQuickAdd={handleQuickAddAccount}
+                onPayCard={handlePayCard}
+              />
             </>
           )}
         </div>
