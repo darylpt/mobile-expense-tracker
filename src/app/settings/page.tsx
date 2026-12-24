@@ -16,6 +16,7 @@ import { useTransactionContext } from '@/context/TransactionContext';
 import { useAccounts } from '@/hooks/useAccounts';
 import { useCategories } from '@/hooks/useCategories';
 import { useStocks } from '@/hooks/useStocks';
+import { usePassbookMode } from '@/hooks/usePassbookMode';
 import { useRouter } from 'next/navigation';
 import {
   getAllTransactions,
@@ -174,7 +175,7 @@ export default function SettingsPage() {
           Back to Settings
         </button>
 
-        <main className="mx-auto w-full max-w-7xl flex-1 px-4 pb-20 pt-6 sm:px-6 sm:pb-0 sm:pt-8">
+        <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6">
           {accountsLoading || categoriesLoading || stocksLoading ? (
             <LoadingSkeleton />
           ) : (
@@ -208,7 +209,7 @@ export default function SettingsPage() {
               )}
               {mobilePage === 'preferences' && (
                 <div className="space-y-6">
-                  <TabVisibilitySection />
+                  <PassbookPreferencesSection />
                   <SyncSection />
                 </div>
               )}
@@ -289,7 +290,7 @@ export default function SettingsPage() {
           )}
           {activeTab === 'preferences' && (
             <div className="space-y-6">
-              <TabVisibilitySection />
+              <PassbookPreferencesSection />
               <SyncSection />
             </div>
           )}
@@ -335,7 +336,7 @@ export default function SettingsPage() {
   return (
     <div className="flex min-h-screen flex-col bg-zinc-50 dark:bg-zinc-950">
       <Header title="Settings" />
-      <main className="mx-auto w-full max-w-7xl flex-1 px-4 pb-20 pt-6 sm:px-6 sm:pb-0 sm:pt-8">
+      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6">
         {content}
       </main>
     </div>
@@ -1125,82 +1126,75 @@ function CategoriesSection({ categories, onAdd, onUpdate, onDelete, onMoveTo }: 
 }
 
 // ============================================================
-// Tab visibility preferences
+// Passbook Statement Header Preferences
 // ============================================================
 
-function TabVisibilitySection() {
-  const [prefs, setPrefs] = useState(() => {
-    try {
-      const stored = localStorage.getItem('tab_prefs');
-      if (stored) return { showBalances: false, showPayout: false, showStocks: false, ...JSON.parse(stored) };
-    } catch { /* ignore */ }
-    return { showBalances: false, showPayout: false, showStocks: false };
-  });
-
-  const toggle = (key: string) => {
-    const next = { ...prefs, [key]: !(prefs as Record<string, boolean>)[key] };
-    setPrefs(next);
-    localStorage.setItem('tab_prefs', JSON.stringify(next));
-    window.dispatchEvent(new Event('storage'));
-  };
+function PassbookPreferencesSection() {
+  const [mode, setMode] = usePassbookMode();
 
   return (
     <section className="rounded-xl border border-zinc-200 bg-white p-4 shadow-sm dark:border-zinc-700 dark:bg-zinc-800/50 sm:p-6">
-      <h2 className="mb-3 text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-        Tab Visibility
+      <h2 className="mb-1 text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+        Passbook Statement Headers
       </h2>
       <p className="mb-4 text-sm text-zinc-500 dark:text-zinc-400">
-        Show or hide optional tabs in the navigation bar.
+        Choose how inflow and outflow columns are labeled in account passbook statements.
       </p>
-      <div className="flex flex-col gap-3">
-        <ToggleRow
-          label="Balances"
-          checked={prefs.showBalances}
-          onChange={() => toggle('showBalances')}
-        />
-        <ToggleRow
-          label="Payout"
-          checked={prefs.showPayout}
-          onChange={() => toggle('showPayout')}
-        />
-        <ToggleRow
-          label="Stocks"
-          checked={prefs.showStocks}
-          onChange={() => toggle('showStocks')}
-        />
-      </div>
-    </section>
-  );
-}
+      <fieldset>
+        <legend className="sr-only">Passbook Statement Headers</legend>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <label
+            className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3.5 transition-colors ${
+              mode === 'consumer'
+                ? 'border-teal-600 bg-teal-50/60 dark:border-emerald-500 dark:bg-emerald-950/25'
+                : 'border-zinc-200 bg-white hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-800/40 dark:hover:bg-zinc-800'
+            }`}
+          >
+            <input
+              type="radio"
+              name="passbook-label-mode"
+              value="consumer"
+              checked={mode === 'consumer'}
+              onChange={() => setMode('consumer')}
+              className="mt-1 h-4 w-4 accent-teal-700 dark:accent-emerald-500"
+            />
+            <span className="min-w-0">
+              <span className="block text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                Consumer: OUT (-) / IN (+) / Balance
+              </span>
+              <span className="mt-0.5 block text-xs text-zinc-500 dark:text-zinc-400">
+                Everyday labels showing money leaving and entering each account.
+              </span>
+            </span>
+          </label>
 
-function ToggleRow({
-  label,
-  checked,
-  onChange,
-}: {
-  label: string;
-  checked: boolean;
-  onChange: () => void;
-}) {
-  return (
-    <label className="flex cursor-pointer items-center justify-between">
-      <span className="text-sm text-zinc-700 dark:text-zinc-300">{label}</span>
-      <button
-        role="switch"
-        aria-checked={checked}
-        aria-label={label}
-        onClick={onChange}
-        className={`relative inline-flex h-5 w-9 shrink-0 rounded-full border-2 border-transparent transition-colors ${
-          checked ? 'bg-blue-600' : 'bg-zinc-300 dark:bg-zinc-600'
-        }`}
-      >
-        <span
-          className={`inline-block h-4 w-4 rounded-full bg-white shadow-sm transition-transform ${
-            checked ? 'translate-x-4' : 'translate-x-0'
-          }`}
-        />
-      </button>
-    </label>
+          <label
+            className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3.5 transition-colors ${
+              mode === 'accounting'
+                ? 'border-teal-600 bg-teal-50/60 dark:border-emerald-500 dark:bg-emerald-950/25'
+                : 'border-zinc-200 bg-white hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-800/40 dark:hover:bg-zinc-800'
+            }`}
+          >
+            <input
+              type="radio"
+              name="passbook-label-mode"
+              value="accounting"
+              checked={mode === 'accounting'}
+              onChange={() => setMode('accounting')}
+              className="mt-1 h-4 w-4 accent-teal-700 dark:accent-emerald-500"
+            />
+            <span className="min-w-0">
+              <span className="block text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                Accounting: Debit / Credit / Balance
+              </span>
+              <span className="mt-0.5 block text-xs text-zinc-500 dark:text-zinc-400">
+                Bookkeeping headers with asset and liability direction legend.
+              </span>
+            </span>
+          </label>
+        </div>
+      </fieldset>
+    </section>
   );
 }
 

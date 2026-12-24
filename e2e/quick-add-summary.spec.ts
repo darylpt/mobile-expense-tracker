@@ -70,7 +70,9 @@ async function accountCell(page: Page, accountName: string, colIndex: number): P
   const row = page
     .locator('table')
     .first()
-    .locator('tbody tr:has(td:first-child:text-is("' + accountName + '"))');
+    .locator('tbody tr')
+    .filter({ has: page.locator('td:first-child').getByText(accountName, { exact: true }) })
+    .first();
   return (await row.locator('td').nth(colIndex).textContent()) ?? '';
 }
 

@@ -88,13 +88,11 @@ export function formatImportError(error: unknown): string {
 }
 
 /**
- * Filter transactions by month/year.
+ * Filter transactions by month/year using a timezone-safe YYYY-MM prefix match.
  */
 export function filterTransactionsByMonth(txs: Transaction[], m: MonthYear): Transaction[] {
-  return txs.filter((tx) => {
-    const d = new Date(tx.date);
-    return d.getMonth() === m.month && d.getFullYear() === m.year;
-  });
+  const prefix = `${m.year}-${String(m.month + 1).padStart(2, '0')}`;
+  return txs.filter((tx) => tx.date.startsWith(prefix));
 }
 
 /**
@@ -148,15 +146,24 @@ export function calculateMonthlySummary(txs: Transaction[]): MonthlySummary {
  * Calculate category breakdown from a list of transactions.
  */
 export function calculateCategoryBreakdown(txs: Transaction[]): CategoryBreakdownItem[] {
-  const grouped = new Map<string, { totalAmount: number; count: number; type: Transaction['type'] }>();
+  const grouped = new Map<
+    string,
+    { category: string; totalAmount: number; count: number; type: Transaction['type'] }
+  >();
 
   for (const tx of txs) {
-    const existing = grouped.get(tx.category);
+    const key = `${tx.type}:${tx.category}`;
+    const existing = grouped.get(key);
     if (existing) {
       existing.totalAmount += tx.amount;
       existing.count++;
     } else {
-      grouped.set(tx.category, { totalAmount: tx.amount, count: 1, type: tx.type });
+      grouped.set(key, {
+        category: tx.category,
+        totalAmount: tx.amount,
+        count: 1,
+        type: tx.type,
+      });
     }
   }
 
@@ -166,14 +173,20 @@ export function calculateCategoryBreakdown(txs: Transaction[]): CategoryBreakdow
     typeTotals.set(tx.type, (typeTotals.get(tx.type) ?? 0) + tx.amount);
   }
 
-  return Array.from(grouped.entries())
-    .map(([category, data]) => ({
-      category,
-      type: data.type,
-      totalAmount: data.totalAmount,
-      count: data.count,
-      percentage: data.totalAmount > 0 ? (data.totalAmount / (typeTotals.get(data.type) ?? 1)) * 100 : 0,
-    }))
+  return Array.from(grouped.values())
+    .map((data) => {
+      const typeTotal = typeTotals.get(data.type) ?? 0;
+      return {
+        category: data.category,
+        type: data.type,
+        totalAmount: data.totalAmount,
+        count: data.count,
+        percentage:
+          data.totalAmount > 0 && typeTotal > 0
+            ? (data.totalAmount / typeTotal) * 100
+            : 0,
+      };
+    })
     .sort((a, b) => b.totalAmount - a.totalAmount);
 }
 

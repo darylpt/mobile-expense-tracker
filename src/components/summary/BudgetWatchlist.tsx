@@ -1,0 +1,238 @@
+// ============================================================
+// BudgetWatchlist — Shared Mobile + Desktop Monthly Budget Tracker
+//
+// Displays Planned / Actual / Difference totals and per-category
+// progress bars with calm Precision Passbook semantic inks.
+// Visible on all viewports (mobile and desktop).
+// ============================================================
+
+'use client';
+
+import React, { useMemo, useState } from 'react';
+import type { BudgetProgressRow } from '@/lib/budgets';
+import { formatSignedPhp } from '@/lib/money';
+import { Button } from '@/components/common/Button';
+
+export interface BudgetWatchlistProps {
+  rows: BudgetProgressRow[];
+  totalPlanned: number;
+  totalSpent: number;
+  totalDifference: number;
+  hideAmounts?: boolean;
+  monthLabel?: string;
+  onEditBudgets?: () => void;
+  showAllByDefault?: boolean;
+}
+
+function getSafeBarWidth(percentUsed: number): number {
+  if (!Number.isFinite(percentUsed) || percentUsed <= 0) return 0;
+  return Math.min(100, percentUsed);
+}
+
+function getBarColorClass(status: BudgetProgressRow['status']): string {
+  switch (status) {
+    case 'over':
+      return 'bg-[var(--semantic-crimson)]';
+    case 'warn':
+      return 'bg-[var(--semantic-amber)]';
+    case 'ok':
+      return 'bg-[var(--ink-primary)]';
+    case 'unbudgeted':
+    default:
+      return 'bg-[var(--ink-muted)]';
+  }
+}
+
+function getDifferenceColorClass(row: BudgetProgressRow): string {
+  if (row.status === 'over') return 'text-semantic-crimson';
+  if (row.status === 'warn') return 'text-semantic-amber';
+  if (row.status === 'ok' && row.difference > 0) return 'text-semantic-jade';
+  return 'ink-secondary';
+}
+
+export function BudgetWatchlist({
+  rows,
+  totalPlanned,
+  totalSpent,
+  totalDifference,
+  hideAmounts = false,
+  monthLabel,
+  onEditBudgets,
+  showAllByDefault = false,
+}: BudgetWatchlistProps): React.JSX.Element {
+  const [showInactive, setShowInactive] = useState(showAllByDefault);
+
+  const { activeRows, inactiveRows } = useMemo(() => {
+    const active: BudgetProgressRow[] = [];
+    const inactive: BudgetProgressRow[] = [];
+    for (const row of rows) {
+      if (row.hasActivity) {
+        active.push(row);
+      } else {
+        inactive.push(row);
+      }
+    }
+    return { activeRows: active, inactiveRows: inactive };
+  }, [rows]);
+
+  const visibleRows = showInactive ? rows : activeRows;
+
+  const totalDiffColor =
+    totalDifference < 0
+      ? 'text-semantic-crimson'
+      : totalDifference > 0
+        ? 'text-semantic-jade'
+        : 'ink-secondary';
+
+  return (
+    <section
+      aria-label="Budget Watchlist"
+      className="surface-card border-hairline rounded-xl border p-4 shadow-xs sm:p-6"
+    >
+      {/* Header */}
+      <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="text-base font-semibold ink-primary">Budget Watchlist</h2>
+          {monthLabel && (
+            <p className="mt-0.5 text-xs ink-muted">{monthLabel}</p>
+          )}
+        </div>
+        {onEditBudgets && (
+          <Button variant="ghost" size="sm" onClick={onEditBudgets}>
+            Edit Budgets
+          </Button>
+        )}
+      </div>
+
+      {/* Planned / Actual / Difference summary strip */}
+      <div className="surface-subtle border-hairline mb-5 grid grid-cols-3 gap-2 rounded-lg border p-3">
+        <div className="min-w-0">
+          <p className="text-[11px] font-medium uppercase tracking-wide ink-muted">Planned</p>
+          <p className="tabular-money mt-0.5 truncate text-sm font-semibold ink-primary">
+            {formatSignedPhp(totalPlanned, { hideAmounts })}
+          </p>
+        </div>
+        <div className="min-w-0">
+          <p className="text-[11px] font-medium uppercase tracking-wide ink-muted">Actual</p>
+          <p className="tabular-money mt-0.5 truncate text-sm font-semibold ink-primary">
+            {formatSignedPhp(totalSpent, { hideAmounts })}
+          </p>
+        </div>
+        <div className="min-w-0 text-right">
+          <p className="text-[11px] font-medium uppercase tracking-wide ink-muted">Difference</p>
+          <p className={`tabular-money mt-0.5 truncate text-sm font-semibold ${totalDiffColor}`}>
+            {formatSignedPhp(totalDifference, {
+              showPlus: totalDifference > 0,
+              hideAmounts,
+            })}
+          </p>
+        </div>
+      </div>
+
+      {/* Category rows */}
+      {rows.length === 0 ? (
+        <p className="py-4 text-center text-sm ink-muted">
+          No expense categories configured.
+        </p>
+      ) : visibleRows.length === 0 ? (
+        <p className="py-3 text-center text-sm ink-muted">
+          No spending or budget targets set for this month yet.
+        </p>
+      ) : (
+        <div className="space-y-4">
+          {visibleRows.map((row) => {
+            const barWidth = getSafeBarWidth(row.percentUsed);
+            const barColor = getBarColorClass(row.status);
+            const diffColor = getDifferenceColorClass(row);
+            const isInactive = !row.hasActivity;
+
+            return (
+              <div
+                key={row.category}
+                className={isInactive ? 'opacity-55' : undefined}
+              >
+                {/* Row top line: Category + status badge | Spent / Planned */}
+                <div className="mb-1.5 flex items-baseline justify-between gap-2 text-sm">
+                  <div className="flex min-w-0 items-center gap-2">
+                    <span className="truncate font-medium ink-primary">
+                      {row.category}
+                    </span>
+                    {row.status === 'over' && (
+                      <span className="bg-semantic-crimson-soft text-semantic-crimson shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold">
+                        Over
+                      </span>
+                    )}
+                    {row.status === 'warn' && (
+                      <span className="bg-semantic-amber-soft text-semantic-amber shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold">
+                        {Math.round(row.percentUsed)}%
+                      </span>
+                    )}
+                    {row.status === 'unbudgeted' && row.spent > 0 && (
+                      <span className="surface-subtle ink-muted shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium">
+                        Unbudgeted
+                      </span>
+                    )}
+                  </div>
+                  <div className="tabular-money shrink-0 text-right text-xs sm:text-sm">
+                    <span className="font-semibold ink-primary">
+                      {formatSignedPhp(row.spent, { hideAmounts })}
+                    </span>
+                    <span className="ink-muted">
+                      {' / '}
+                      {formatSignedPhp(row.planned, { hideAmounts })}
+                    </span>
+                  </div>
+                </div>
+
+                {/* Progress bar */}
+                <div
+                  role="progressbar"
+                  aria-label={`${row.category} budget usage`}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={Math.round(barWidth)}
+                  className="surface-subtle h-2 w-full overflow-hidden rounded-full"
+                >
+                  <div
+                    className={`h-full rounded-full transition-all duration-300 ${barColor}`}
+                    style={{ width: `${barWidth}%` }}
+                  />
+                </div>
+
+                {/* Row bottom metadata: % used | signed difference */}
+                <div className="mt-1 flex items-center justify-between gap-2 text-xs">
+                  <span className="ink-muted">
+                    {row.planned > 0
+                      ? `${Number.isFinite(row.percentUsed) ? row.percentUsed.toFixed(0) : '0'}% used`
+                      : 'No target set'}
+                  </span>
+                  <span className={`tabular-money font-medium ${diffColor}`}>
+                    {formatSignedPhp(row.difference, {
+                      showPlus: row.difference > 0,
+                      hideAmounts,
+                    })}
+                  </span>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Collapse/expand toggle for inactive (₱0 unbudgeted) categories */}
+      {inactiveRows.length > 0 && (
+        <div className="border-hairline mt-4 border-t pt-3">
+          <button
+            type="button"
+            onClick={() => setShowInactive((prev) => !prev)}
+            className="text-xs font-medium ink-secondary transition-colors hover:text-[var(--ink-primary)]"
+          >
+            {showInactive
+              ? `Hide ${inactiveRows.length} inactive ${inactiveRows.length === 1 ? 'category' : 'categories'}`
+              : `Show ${inactiveRows.length} inactive ${inactiveRows.length === 1 ? 'category' : 'categories'}`}
+          </button>
+        </div>
+      )}
+    </section>
+  );
+}

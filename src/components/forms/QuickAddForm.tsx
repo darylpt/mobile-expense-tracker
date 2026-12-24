@@ -110,14 +110,15 @@ export function QuickAddForm() {
         description: form.description.trim() || undefined,
       });
 
-      // Reset form on success — keep type/category/account/description sticky
+      // Reset form on success — keep type/category/account sticky, clear amount & description
       setForm((prev) => ({
         ...initialFormState,
+        date: getToday(),
         type: prev.type,
         category: prev.category,
         fromAccount: prev.fromAccount,
         toAccount: prev.toAccount,
-        description: prev.description,
+        description: '',
       }));
       setCollapsed(true);
       if (isMobile) toggleRef.current?.focus();

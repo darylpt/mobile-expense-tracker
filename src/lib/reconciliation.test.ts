@@ -2,7 +2,11 @@
 // reconciliation.test.ts — Tests for calculateExpectedBalances
 // ============================================================
 
-import { calculateExpectedBalances } from './reconciliation';
+import {
+  calculateExpectedBalances,
+  calculateReconciliationDiff,
+  isCashAccount,
+} from './reconciliation';
 import { tx } from './test-utils';
 import type { Account, Transaction } from '@/types';
 
@@ -160,5 +164,65 @@ describe('calculateExpectedBalances', () => {
     const ids = result.map((r) => r.accountId).sort();
     const expectedIds = ACCOUNTS.map((a) => a.id).sort();
     expect(ids).toEqual(expectedIds);
+  });
+
+  it('uses centavo rounding so fractional sums do not drift', () => {
+    const accts: Account[] = [
+      { id: 'gotyme', name: 'GoTyme', startingBalance: 0.1, createdAt: 0, updatedAt: 0 },
+    ];
+    const txs: Transaction[] = [
+      tx({ date: '2026-06-01', type: 'income', amount: 0.2, toAccount: 'gotyme' }),
+    ];
+    const result = calculateExpectedBalances(txs, accts, '2026-06-28');
+    expect(result[0].expected).toBe(0.3);
+  });
+});
+
+describe('calculateReconciliationDiff', () => {
+  it('returns balanced when current equals expected (even across float boundaries)', () => {
+    expect(calculateReconciliationDiff(0.3, 0.1 + 0.2)).toEqual({
+      difference: 0,
+      status: 'balanced',
+    });
+    expect(calculateReconciliationDiff(0, 0)).toEqual({
+      difference: 0,
+      status: 'balanced',
+    });
+  });
+
+  it('returns surplus with positive difference when current > expected', () => {
+    expect(calculateReconciliationDiff(1500.5, 1000.25)).toEqual({
+      difference: 500.25,
+      status: 'surplus',
+    });
+  });
+
+  it('returns shortage with negative difference when current < expected', () => {
+    expect(calculateReconciliationDiff(950.1, 1000.3)).toEqual({
+      difference: -50.2,
+      status: 'shortage',
+    });
+  });
+});
+
+describe('isCashAccount', () => {
+  it('matches legacy cash id slug regardless of case or display name', () => {
+    expect(isCashAccount({ id: 'cash', name: 'Wallet' })).toBe(true);
+    expect(isCashAccount({ id: 'CASH', name: 'Pocket' })).toBe(true);
+  });
+
+  it('matches UUID-migrated accounts named Cash (case- and whitespace-insensitive)', () => {
+    expect(
+      isCashAccount({ id: '550e8400-e29b-41d4-a716-446655440000', name: 'Cash' })
+    ).toBe(true);
+    expect(
+      isCashAccount({ id: '550e8400-e29b-41d4-a716-446655440000', name: '  cash  ' })
+    ).toBe(true);
+  });
+
+  it('returns false for non-cash accounts', () => {
+    expect(isCashAccount({ id: 'gcash', name: 'Gcash' })).toBe(false);
+    expect(isCashAccount({ id: 'uuid-1', name: 'Petty Cash' })).toBe(false);
+    expect(isCashAccount({ id: 'gotyme', name: 'GoTyme' })).toBe(false);
   });
 });

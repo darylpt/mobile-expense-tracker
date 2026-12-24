@@ -1,7 +1,9 @@
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import SettingsPage from './page';
+import { CsvImportPreview } from '@/components/forms/CsvImportPreview';
 import type { DatasetReplacementMarker } from '@/lib/dataset-replacement';
+import type { ParsedCsv } from '@/lib/csv-import';
 
 let mockMarker: DatasetReplacementMarker | null;
 const mockRefresh = jest.fn(async () => {});
@@ -44,6 +46,8 @@ jest.mock('@/lib/sync', () => ({
 
 beforeEach(() => {
   window.history.replaceState(null, '', '/settings');
+  localStorage.removeItem('passbook_label_mode');
+  localStorage.removeItem('last_sync_time');
   mockMarker = {
     userId: 'user-1', generation: 2, snapshotId: 'snapshot', status: 'applied', snapshot: null,
     remoteGeneration: null, attempts: 0, lastError: null, updatedAt: 1,
@@ -131,4 +135,90 @@ it('does not claim a completed sync while a replacement conflict is unresolved',
   await screen.findByText('Cloud replacement conflict — review it below.');
   expect(screen.queryByText('Synced!')).toBeNull();
   expect(localStorage.getItem('last_sync_time')).toBeNull();
+});
+
+it('updates localStorage passbook_label_mode cleanly from Passbook Statement Headers', async () => {
+  render(<SettingsPage />);
+  fireEvent.click(screen.getAllByRole('button', { name: /Preferences/ })[0]);
+
+  expect(screen.queryByRole('heading', { name: 'Tab Visibility' })).toBeNull();
+
+  const heading = await screen.findByRole('heading', { name: 'Passbook Statement Headers' });
+  const section = within(heading.closest('section')!);
+
+  const consumerRadio = section.getByRole('radio', {
+    name: /Consumer: OUT \(-\) \/ IN \(\+\) \/ Balance/i,
+  }) as HTMLInputElement;
+  const accountingRadio = section.getByRole('radio', {
+    name: /Accounting: Debit \/ Credit \/ Balance/i,
+  }) as HTMLInputElement;
+
+  expect(consumerRadio.checked).toBe(true);
+  expect(accountingRadio.checked).toBe(false);
+
+  fireEvent.click(accountingRadio);
+  expect(localStorage.getItem('passbook_label_mode')).toBe('accounting');
+  expect(accountingRadio.checked).toBe(true);
+  expect(consumerRadio.checked).toBe(false);
+
+  fireEvent.click(consumerRadio);
+  expect(localStorage.getItem('passbook_label_mode')).toBe('consumer');
+  expect(consumerRadio.checked).toBe(true);
+  expect(accountingRadio.checked).toBe(false);
+});
+
+it('shows the 20,000-row cap and detected opening Carry over balances in CsvImportPreview', () => {
+  const parsed: ParsedCsv = {
+    accounts: [
+      { id: 'a1', name: 'GoTyme', startingBalance: 5000, createdAt: 1, updatedAt: 1 },
+      { id: 'a2', name: 'Maya', startingBalance: 1200, createdAt: 1, updatedAt: 1 },
+      { id: 'a3', name: 'Cash', startingBalance: 0, createdAt: 1, updatedAt: 1 },
+    ],
+    categories: [
+      { id: 'c1', name: 'Food', type: 'expense', createdAt: 1, updatedAt: 1 },
+    ],
+    transactions: [
+      {
+        id: 't1',
+        date: '2026-04-02',
+        amount: 250,
+        type: 'expense',
+        category: 'Food',
+        fromAccount: 'a2',
+        toAccount: null,
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ],
+    errors: [],
+    summary: {
+      totalRows: 20000,
+      validRows: 19995,
+      errorRows: 0,
+      accountCount: 3,
+      categoryCount: 1,
+      incomeCount: 0,
+      expenseCount: 19995,
+      transferCount: 0,
+      carryOverCount: 5,
+      totalAmount: 100000,
+      truncated: true,
+    },
+  };
+
+  render(
+    <CsvImportPreview
+      parsed={parsed}
+      onImport={jest.fn()}
+      onCancel={jest.fn()}
+      isImporting={false}
+    />
+  );
+
+  expect(screen.getByText(/max 20,000/)).toBeTruthy();
+  expect(screen.queryByText(/max 2,000/)).toBeNull();
+  expect(screen.getByText(/Opening Carry Overs/)).toBeTruthy();
+  expect(screen.getByText(/including mid-year accounts/i)).toBeTruthy();
+  expect(screen.getByText(/GoTyme:/)).toBeTruthy();
+  expect(screen.getByText(/Maya:/)).toBeTruthy();
 });

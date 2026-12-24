@@ -36,6 +36,8 @@ export function CsvImportPreview({
 
   const { accounts, categories, transactions, errors, summary } = parsed;
   const hasErrors = errors.length > 0;
+  const openingBalanceAccounts = accounts.filter((a) => a.startingBalance !== 0);
+  const openingBalanceCount = openingBalanceAccounts.length;
 
   return (
     <section className="rounded-xl border border-zinc-200 bg-white p-4 shadow-sm dark:border-zinc-700 dark:bg-zinc-800/50 sm:p-6">
@@ -56,8 +58,35 @@ export function CsvImportPreview({
         <SummaryStat label="Income" value={String(summary.incomeCount)} />
         <SummaryStat label="Expenses" value={String(summary.expenseCount)} />
         <SummaryStat label="Transfers" value={String(summary.transferCount)} />
-        <SummaryStat label="Total" value={formatCurrency(summary.totalAmount)} />
+        <SummaryStat label="Opening Carry Overs" value={String(openingBalanceCount)} />
+        <SummaryStat
+          label="Total"
+          value={formatCurrency(summary.totalAmount)}
+          className="tabular-money"
+        />
       </div>
+
+      {/* ── Detected opening Carry over balances (including mid-year accounts) ── */}
+      {(summary.carryOverCount > 0 || openingBalanceCount > 0) && (
+        <div className="mb-4 rounded-lg border border-teal-200 bg-teal-50/70 px-3 py-2 text-sm text-teal-900 dark:border-teal-900/50 dark:bg-teal-950/30 dark:text-teal-200">
+          <p>
+            Detected{' '}
+            <span className="font-semibold tabular-money">{openingBalanceCount}</span>{' '}
+            opening <code>Carry over</code>{' '}
+            {openingBalanceCount === 1 ? 'balance' : 'balances'} (from{' '}
+            <span className="font-semibold tabular-money">{summary.carryOverCount}</span>{' '}
+            <code>Carry over</code> {summary.carryOverCount === 1 ? 'row' : 'rows'}, including
+            mid-year accounts).
+          </p>
+          {openingBalanceCount > 0 && (
+            <p className="mt-1 text-xs text-teal-800 dark:text-teal-300">
+              {openingBalanceAccounts
+                .map((a) => `${a.name}: ${formatCurrency(a.startingBalance)}`)
+                .join(' · ')}
+            </p>
+          )}
+        </div>
+      )}
 
       {/* ── Account names ── */}
       {accounts.length > 0 && (
@@ -86,7 +115,7 @@ export function CsvImportPreview({
       {/* ── Truncation warning ── */}
       {summary.truncated && (
         <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-300">
-          ⚠ CSV was capped at {summary.validRows} rows (max 2,000). Split your data into smaller files to import everything.
+          ⚠ CSV was capped at {summary.totalRows.toLocaleString()} rows (max 20,000). Split your data into smaller files to import everything.
         </div>
       )}
 
@@ -151,7 +180,7 @@ export function CsvImportPreview({
                 >
                   <td className="py-1 pr-2">{tx.date}</td>
                   <td className="py-1 pr-2">{tx.category}</td>
-                  <td className="py-1 pr-2 tabular-nums">{formatCurrency(tx.amount)}</td>
+                  <td className="py-1 pr-2 tabular-money tabular-nums">{formatCurrency(tx.amount)}</td>
                   <td className="py-1 pr-2">{tx.type}</td>
                   <td className="py-1">
                     {tx.fromAccount || ''}

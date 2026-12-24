@@ -160,13 +160,11 @@ test.describe('stocks price refresh', () => {
     await requestStarted.promise;
 
     // Actual client-side navigation unmounts the Stocks page while the
-    // Phisix request is still pending. Desktop navigation is link-based;
-    // the mobile bottom bar exposes the same destinations as buttons.
-    const summaryNav = (page.viewportSize()?.width ?? 0) >= 768
-      ? page.getByRole('link', { name: 'Summary', exact: true })
-      : page.getByRole('button', { name: 'Summary', exact: true });
-    await expect(summaryNav).toBeVisible();
-    await summaryNav.click();
+    // Phisix request is still pending. Both desktop header and mobile bottom
+    // bar use Next.js Link elements for client navigation.
+    const overviewNav = page.getByRole('link', { name: 'Overview', exact: true }).filter({ visible: true });
+    await expect(overviewNav).toBeVisible();
+    await overviewNav.click();
     await expect(page).toHaveURL(/\/$/);
     await expect(page.getByRole('button', { name: 'Manage Tickers' })).toHaveCount(0);
 

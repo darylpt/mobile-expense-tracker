@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useCallback, useLayoutEffect, useRef } from 'react';
+import Link from 'next/link';
 import { Header } from '@/components/layout/Header';
 import { Button } from '@/components/common/Button';
 import { HoldingsTable } from '@/components/stocks/HoldingsTable';
@@ -332,10 +333,22 @@ export default function StocksPage() {
 
 
   return (
-    <div className="flex min-h-screen flex-col bg-zinc-50 dark:bg-zinc-950">
+    <div className="flex min-h-screen flex-col surface-canvas">
       <Header title="Stocks" />
 
-      <main className="mx-auto w-full max-w-7xl flex-1 px-4 pb-20 pt-6 sm:px-6 sm:pb-0 sm:pt-8">
+      <main className="mx-auto w-full max-w-6xl flex-1 px-4 pb-24 pt-6 sm:px-6 sm:pb-10 sm:pt-8">
+        <div className="mb-5 flex items-center gap-2 text-xs font-medium text-[var(--ink-secondary)]">
+          <Link
+            href="/accounts"
+            className="inline-flex items-center gap-1 rounded-md px-2 py-1 transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
+          >
+            <span aria-hidden="true">←</span>
+            <span>Accounts</span>
+          </Link>
+          <span className="text-[var(--ink-muted)]">/</span>
+          <span className="text-[var(--ink-primary)]">Stocks</span>
+        </div>
+
         {isLoading || !canReadLocalData ? (
           <div className="py-12 text-center text-sm text-zinc-600 dark:text-zinc-400">Loading…</div>
         ) : !hasStocks ? (

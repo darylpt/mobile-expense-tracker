@@ -1,10 +1,10 @@
 project: "mobile-expense-tracker"
-version: "0.23.6"
+version: "0.24.0"
 phase: "build"
-current_epic: "auth-and-security"
-current_story: "ui-accessibility-onboarding"
-last_action: "2026-12-24 — Proposed the credit/debit passbook revamp architecture in specs/credit-debit-revamp.md (Phase 1 UX/budget/passbook correctness, Phase 2 typed asset/liability accounts, Phase 3 refunds/fees/adjustments/category identity); folded into Household Assistant implementation plan, no code/schema/staging change authorized."
-story_end: "2026-10-31T00:00:00Z"
+current_epic: "credit-debit-revamp"
+current_story: "phase-1-precision-passbook"
+last_action: "2026-12-24 — Implemented and verified Phase 1 (Precision Passbook UX, mobile+desktop month-keyed budgets, derived passbook statements at /accounts/detail/?id=, QuickAddSheet with inline math & note-clear, fixed reconciliation sign/colors & UUID Cash denominations, 20000-row CSV import & mid-year carry-over fix; IDB v16 & Supabase unchanged). Independent diff review APPROVE. Phases 2A, 2B, and 3 remain proposed."
+story_end: "2026-12-24T08:15:00Z"
 stories:
   - "stock-schema"
   - "stock-crud"
@@ -17,11 +17,12 @@ stories:
   - "oauth-and-app-lock"
   - "transaction-filter-persistence"
   - "ui-accessibility-onboarding"
+  - "phase-1-precision-passbook"
 metrics:
   total_skills_simulated: 94
   lifecycle_strictness: "maximum"
-  tests_passing: "235/235 unit tests in 23 suites; existing dev E2E 96 passed with 4 expected Quick Add mobile skips across Chromium, Firefox, mobile, tablet, and desktop; existing production static-export E2E 6/6"
+  tests_passing: "591/591 Jest tests in 45 suites; 6/6 production static-export E2E; 24/24 Chromium E2E (2 skipped); expense-integration HTTP/SQL passed"
   eslint_errors: 0
-  eslint_warnings: 5 # pre-existing warnings
+  eslint_warnings: 2 # pre-existing warnings in sync.test.ts
   ts_errors: 0
   build_clean: true

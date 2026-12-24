@@ -1,0 +1,204 @@
+// ============================================================
+// passbook.ts — Pure passbook statement builder & column labels
+//
+// Builds a running-balance statement for a single account using
+// centavo-quantized integer math. No side effects.
+// ============================================================
+
+import type { Account, Transaction, TransactionType } from '@/types';
+import { fromCentavos, toCentavos } from './money';
+
+export type PassbookLabelMode = 'consumer' | 'accounting';
+
+export interface PassbookColumnHeaders {
+  outLabel: string;
+  inLabel: string;
+  balanceLabel: string;
+  legend?: string;
+}
+
+export interface PassbookRow {
+  id: string;
+  date: string;
+  description: string;
+  category: string;
+  type: TransactionType;
+  counterpartyAccountId: string | null;
+  counterpartyAccountName: string | null;
+  outflow: number | null;
+  inflow: number | null;
+  runningBalance: number;
+  createdAt: number;
+  transaction: Transaction;
+}
+
+export interface PassbookStatement {
+  accountId: string;
+  accountName: string;
+  monthStr: string | null;
+  openingBalance: number;
+  closingBalance: number;
+  totalInflow: number;
+  totalOutflow: number;
+  rows: PassbookRow[];
+}
+
+/**
+ * Return passbook column labels and optional accounting legend
+ * for consumer vs accounting mode and asset vs liability account.
+ */
+export function getPassbookHeaders(
+  mode: PassbookLabelMode,
+  isLiability = false
+): PassbookColumnHeaders {
+  if (mode === 'accounting') {
+    if (isLiability) {
+      return {
+        outLabel: 'Credit (Charge)',
+        inLabel: 'Debit (Pay)',
+        balanceLabel: 'Owed',
+        legend:
+          'Liability account: Credit increases amount owed, Debit decreases amount owed.',
+      };
+    }
+    return {
+      outLabel: 'Credit (Out)',
+      inLabel: 'Debit (In)',
+      balanceLabel: 'Balance',
+      legend:
+        'Asset account: Debit increases balance, Credit decreases balance.',
+    };
+  }
+
+  if (isLiability) {
+    return {
+      outLabel: 'Charge',
+      inLabel: 'Payment',
+      balanceLabel: 'Owed',
+    };
+  }
+  return {
+    outLabel: 'OUT (-)',
+    inLabel: 'IN (+)',
+    balanceLabel: 'Balance',
+  };
+}
+
+/**
+ * Compare two transactions chronologically: (date ASC, createdAt ASC, id ASC).
+ */
+function compareChronological(a: Transaction, b: Transaction): number {
+  if (a.date < b.date) return -1;
+  if (a.date > b.date) return 1;
+  if (a.createdAt !== b.createdAt) return a.createdAt - b.createdAt;
+  if (a.id < b.id) return -1;
+  if (a.id > b.id) return 1;
+  return 0;
+}
+
+/**
+ * Build a running-balance passbook statement for a single account.
+ *
+ * - Filters transactions affecting `account.id` (fromAccount or toAccount).
+ * - Sorts chronologically by (date ASC, createdAt ASC, id ASC) before computing
+ *   exact centavo-quantized running balances.
+ * - If `monthStr` (e.g. "2026-12") is provided, prior transactions fold into
+ *   `openingBalance`, transactions in `monthStr` become statement rows, and
+ *   future transactions are excluded.
+ * - Returns `rows` in newest-first order.
+ */
+export function buildAccountPassbook(
+  allTransactions: Transaction[],
+  account: Account,
+  accounts: Account[],
+  monthStr?: string | null
+): PassbookStatement {
+  const normalizedMonth =
+    typeof monthStr === 'string' && monthStr.trim().length > 0
+      ? monthStr.trim()
+      : null;
+  const monthStart = normalizedMonth ? `${normalizedMonth}-01` : null;
+
+  const accountNameById = new Map<string, string>();
+  for (const acct of accounts) {
+    accountNameById.set(acct.id, acct.name);
+  }
+  accountNameById.set(account.id, account.name);
+
+  const affecting = allTransactions
+    .filter((tx) => tx.fromAccount === account.id || tx.toAccount === account.id)
+    .sort(compareChronological);
+
+  let openingCentavos = toCentavos(account.startingBalance);
+  const statementTxs: Transaction[] = [];
+
+  for (const tx of affecting) {
+    if (monthStart !== null && normalizedMonth !== null) {
+      if (tx.date < monthStart) {
+        const inflowC = tx.toAccount === account.id ? toCentavos(tx.amount) : 0;
+        const outflowC =
+          tx.fromAccount === account.id ? toCentavos(tx.amount) : 0;
+        openingCentavos += inflowC - outflowC;
+      } else if (tx.date.startsWith(normalizedMonth)) {
+        statementTxs.push(tx);
+      }
+      // Transactions after `normalizedMonth` are excluded
+    } else {
+      statementTxs.push(tx);
+    }
+  }
+
+  let runningCentavos = openingCentavos;
+  let totalInflowCentavos = 0;
+  let totalOutflowCentavos = 0;
+  const chronologicalRows: PassbookRow[] = [];
+
+  for (const tx of statementTxs) {
+    const isInflow = tx.toAccount === account.id;
+    const isOutflow = tx.fromAccount === account.id;
+
+    const inflowCentavos = isInflow ? toCentavos(tx.amount) : 0;
+    const outflowCentavos = isOutflow ? toCentavos(tx.amount) : 0;
+
+    totalInflowCentavos += inflowCentavos;
+    totalOutflowCentavos += outflowCentavos;
+    runningCentavos += inflowCentavos - outflowCentavos;
+
+    let counterpartyAccountId: string | null = null;
+    if (isOutflow && tx.toAccount && tx.toAccount !== account.id) {
+      counterpartyAccountId = tx.toAccount;
+    } else if (isInflow && tx.fromAccount && tx.fromAccount !== account.id) {
+      counterpartyAccountId = tx.fromAccount;
+    }
+
+    const counterpartyAccountName = counterpartyAccountId
+      ? (accountNameById.get(counterpartyAccountId) ?? null)
+      : null;
+
+    chronologicalRows.push({
+      id: tx.id,
+      date: tx.date,
+      description: tx.description ?? '',
+      category: tx.category,
+      type: tx.type,
+      counterpartyAccountId,
+      counterpartyAccountName,
+      outflow: isOutflow ? fromCentavos(outflowCentavos) : null,
+      inflow: isInflow ? fromCentavos(inflowCentavos) : null,
+      runningBalance: fromCentavos(runningCentavos),
+      createdAt: tx.createdAt,
+      transaction: tx,
+    });
+  }
+
+  return {
+    accountId: account.id,
+    accountName: account.name,
+    monthStr: normalizedMonth,
+    openingBalance: fromCentavos(openingCentavos),
+    closingBalance: fromCentavos(runningCentavos),
+    totalInflow: fromCentavos(totalInflowCentavos),
+    totalOutflow: fromCentavos(totalOutflowCentavos),
+    rows: chronologicalRows.reverse(),
+  };
+}

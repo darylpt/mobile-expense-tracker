@@ -100,7 +100,7 @@ export function EditTransactionModal({ transaction, onClose, mode = 'edit' }: Ed
 
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [transaction, onClose]);
+  }, [transaction, mode, onClose]);
 
   // Update a single form field (same side effects as QuickAddForm)
   const updateField = useCallback(
@@ -232,7 +232,7 @@ export function EditTransactionModal({ transaction, onClose, mode = 'edit' }: Ed
         role="dialog"
         aria-modal="true"
         aria-labelledby="edit-transaction-heading"
-        className="relative mx-4 w-full max-w-lg rounded-xl bg-white p-6 shadow-xl dark:bg-zinc-800"
+        className="relative mx-4 w-full max-w-lg rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] p-6 shadow-xl"
       >
         {/* Close button (X) */}
         <button

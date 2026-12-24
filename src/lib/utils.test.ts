@@ -2,7 +2,11 @@
 // utils.test.ts — Pure-function tests
 // ============================================================
 
-import { calculateCategoryBreakdown, formatImportError } from './utils';
+import {
+  calculateCategoryBreakdown,
+  filterTransactionsByMonth,
+  formatImportError,
+} from './utils';
 import { tx } from './test-utils';
 
 describe('calculateCategoryBreakdown', () => {
@@ -102,6 +106,55 @@ describe('calculateCategoryBreakdown', () => {
     const result = calculateCategoryBreakdown(txs);
     const sum = result.reduce((s, r) => s + r.percentage, 0);
     expect(sum).toBeCloseTo(100, 5);
+  });
+
+  it('keeps identically named categories separate across different transaction types', () => {
+    const txs = [
+      tx({ date: '2026-06-01', type: 'income', amount: 500, category: 'Adjustments' }),
+      tx({ date: '2026-06-02', type: 'expense', amount: 200, category: 'Adjustments' }),
+      tx({ date: '2026-06-03', type: 'transaction', amount: 100, category: 'Adjustments' }),
+      tx({ date: '2026-06-04', type: 'expense', amount: 300, category: 'Utilities: Water' }),
+    ];
+    const result = calculateCategoryBreakdown(txs);
+    expect(result).toHaveLength(4);
+
+    const incAdj = result.find((r) => r.type === 'income' && r.category === 'Adjustments')!;
+    const expAdj = result.find((r) => r.type === 'expense' && r.category === 'Adjustments')!;
+    const txAdj = result.find((r) => r.type === 'transaction' && r.category === 'Adjustments')!;
+    const water = result.find((r) => r.category === 'Utilities: Water')!;
+
+    expect(incAdj.totalAmount).toBe(500);
+    expect(incAdj.percentage).toBeCloseTo(100, 5);
+    expect(expAdj.totalAmount).toBe(200);
+    expect(expAdj.percentage).toBeCloseTo(40, 5); // 200 / 500 total expenses
+    expect(txAdj.totalAmount).toBe(100);
+    expect(txAdj.percentage).toBeCloseTo(100, 5);
+    expect(water.totalAmount).toBe(300);
+    expect(water.percentage).toBeCloseTo(60, 5);
+  });
+});
+
+describe('filterTransactionsByMonth', () => {
+  it('filters strictly by YYYY-MM prefix without Date timezone shifting', () => {
+    const txs = [
+      tx({ id: 'dec-31', date: '2025-12-31', type: 'expense', amount: 10 }),
+      tx({ id: 'jan-01', date: '2026-01-01', type: 'expense', amount: 20 }),
+      tx({ id: 'jan-31', date: '2026-01-31', type: 'income', amount: 30 }),
+      tx({ id: 'feb-01', date: '2026-02-01', type: 'expense', amount: 40 }),
+      tx({ id: 'dec-01', date: '2026-12-01', type: 'expense', amount: 50 }),
+    ];
+
+    const jan = filterTransactionsByMonth(txs, { year: 2026, month: 0 });
+    expect(jan.map((t) => t.id)).toEqual(['jan-01', 'jan-31']);
+
+    const feb = filterTransactionsByMonth(txs, { year: 2026, month: 1 });
+    expect(feb.map((t) => t.id)).toEqual(['feb-01']);
+
+    const dec2025 = filterTransactionsByMonth(txs, { year: 2025, month: 11 });
+    expect(dec2025.map((t) => t.id)).toEqual(['dec-31']);
+
+    const dec2026 = filterTransactionsByMonth(txs, { year: 2026, month: 11 });
+    expect(dec2026.map((t) => t.id)).toEqual(['dec-01']);
   });
 });
 

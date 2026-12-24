@@ -2,26 +2,94 @@
 
 /* ============================================================
    Global styles for the Expense Tracker PWA
+   "Precision Passbook" — calm ledger surfaces & semantic inks
    ============================================================ */
 
 /* Tailwind v4 custom theme variables */
 @theme {
-  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
-  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+  --font-sans: var(--font-jakarta), 'Plus Jakarta Sans', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains), 'JetBrains Mono', ui-monospace, monospace;
 
-  --color-background: #ffffff;
-  --color-foreground: #171717;
+  --color-background: var(--surface-canvas);
+  --color-foreground: var(--ink-primary);
 
   /* Custom spacing for the app layout */
   --spacing-app: 1.5rem;
 }
 
-/* Dark mode (uses Tailwind v4 media-based dark mode) */
+/* Precision Passbook semantic tokens — Light mode */
+:root {
+  --surface-canvas: #f8f9fb;
+  --surface-card: #ffffff;
+  --surface-subtle: #f1f3f6;
+  --border-hairline: #e5e7eb;
+
+  --ink-primary: #111827;
+  --ink-secondary: #4b5563;
+  --ink-muted: #6b7280;
+
+  /* Calm semantic accents */
+  --semantic-jade: #0f766e;
+  --semantic-jade-soft: #f0fdfa;
+  --semantic-plum: #6d28d9;
+  --semantic-plum-soft: #f5f3ff;
+  --semantic-amber: #b45309;
+  --semantic-amber-soft: #fffbeb;
+  --semantic-crimson: #be123c;
+  --semantic-crimson-soft: #fff1f2;
+
+  --color-background: var(--surface-canvas);
+  --color-foreground: var(--ink-primary);
+}
+
+/* Precision Passbook semantic tokens — Dark mode (media query) */
 @media (prefers-color-scheme: dark) {
   :root {
-    --color-background: #0a0a0a;
-    --color-foreground: #ededed;
+    --surface-canvas: #0b0d10;
+    --surface-card: #13161b;
+    --surface-subtle: #1a1f27;
+    --border-hairline: #262b33;
+
+    --ink-primary: #f3f4f6;
+    --ink-secondary: #9ca3af;
+    --ink-muted: #71717a;
+
+    --semantic-jade: #10b981;
+    --semantic-jade-soft: rgba(16, 185, 129, 0.14);
+    --semantic-plum: #a78bfa;
+    --semantic-plum-soft: rgba(167, 139, 250, 0.14);
+    --semantic-amber: #f59e0b;
+    --semantic-amber-soft: rgba(245, 158, 11, 0.14);
+    --semantic-crimson: #fb7185;
+    --semantic-crimson-soft: rgba(251, 113, 133, 0.14);
+
+    --color-background: var(--surface-canvas);
+    --color-foreground: var(--ink-primary);
   }
+}
+
+/* Explicit .dark class fallback */
+.dark {
+  --surface-canvas: #0b0d10;
+  --surface-card: #13161b;
+  --surface-subtle: #1a1f27;
+  --border-hairline: #262b33;
+
+  --ink-primary: #f3f4f6;
+  --ink-secondary: #9ca3af;
+  --ink-muted: #71717a;
+
+  --semantic-jade: #10b981;
+  --semantic-jade-soft: rgba(16, 185, 129, 0.14);
+  --semantic-plum: #a78bfa;
+  --semantic-plum-soft: rgba(167, 139, 250, 0.14);
+  --semantic-amber: #f59e0b;
+  --semantic-amber-soft: rgba(245, 158, 11, 0.14);
+  --semantic-crimson: #fb7185;
+  --semantic-crimson-soft: rgba(251, 113, 133, 0.14);
+
+  --color-background: var(--surface-canvas);
+  --color-foreground: var(--ink-primary);
 }
 
 /* Base styles */
@@ -32,8 +100,8 @@ html {
 
 body {
   font-family: var(--font-sans);
-  color: var(--color-foreground);
-  background: var(--color-background);
+  color: var(--ink-primary);
+  background: var(--surface-canvas);
 }
 
 /* Ensure full-height layout on mobile */
@@ -56,6 +124,78 @@ button {
   transition-timing-function: ease-out;
 }
 
+/* Precision Passbook utility classes */
+.tabular-money {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.surface-canvas {
+  background-color: var(--surface-canvas);
+}
+
+.surface-card {
+  background-color: var(--surface-card);
+}
+
+.surface-subtle {
+  background-color: var(--surface-subtle);
+}
+
+.border-hairline {
+  border-color: var(--border-hairline);
+}
+
+.passbook-card {
+  background-color: var(--surface-card);
+  border: 1px solid var(--border-hairline);
+  border-radius: 0.75rem;
+}
+
+.ink-primary {
+  color: var(--ink-primary);
+}
+
+.ink-secondary {
+  color: var(--ink-secondary);
+}
+
+.ink-muted {
+  color: var(--ink-muted);
+}
+
+.text-semantic-jade {
+  color: var(--semantic-jade);
+}
+
+.bg-semantic-jade-soft {
+  background-color: var(--semantic-jade-soft);
+}
+
+.text-semantic-plum {
+  color: var(--semantic-plum);
+}
+
+.bg-semantic-plum-soft {
+  background-color: var(--semantic-plum-soft);
+}
+
+.text-semantic-amber {
+  color: var(--semantic-amber);
+}
+
+.bg-semantic-amber-soft {
+  background-color: var(--semantic-amber-soft);
+}
+
+.text-semantic-crimson {
+  color: var(--semantic-crimson);
+}
+
+.bg-semantic-crimson-soft {
+  background-color: var(--semantic-crimson-soft);
+}
+
 /* Scrollbar styling */
 ::-webkit-scrollbar {
   width: 6px;
@@ -71,8 +211,14 @@ button {
   border-radius: 999px;
 }
 
+@media (prefers-color-scheme: dark) {
+  ::-webkit-scrollbar-thumb {
+    background: #374151;
+  }
+}
+
 .dark ::-webkit-scrollbar-thumb {
-  background: #525252;
+  background: #374151;
 }
 
 /* Remove spinner from number inputs */

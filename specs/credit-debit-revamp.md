@@ -1,14 +1,14 @@
 # Credit/Debit Passbook & Cashflow Revamp (Proposed)
 
-Status: **Phase 0 decisions locked; proposed architecture & implementation blueprint — not yet implemented, not authorized for hosted migrations.**
-Recorded: 2026-12-24 (revised after 2026 workbook parity audit). Owning repository: `mobile-expense-tracker`. Program coordination: Household Assistant
+Status: **Phase 0 locked; Phase 1 implemented & locally verified (`v0.24.0`, IDB v16 unchanged, zero schema/sync/bot changes); Phases 2A, 2B, and 3 remain proposed — not yet implemented, not authorized for hosted migrations.**
+Recorded: 2026-12-24 (Phase 1 completed 2026-12-24). Owning repository: `mobile-expense-tracker`. Program coordination: Household Assistant
 [`docs/implementation-plan.md`](../../../household-assistant/docs/implementation-plan.md) (workspace
 "Continue Expense Tracker bot development").
 
 This spec folds the product/accounting/design audit and 2026 spreadsheet parity findings into the Expense Tracker plan.
-It does not change the implemented app (IndexedDB v16), the isolated Expense Tracker pilot/writer, the frozen
-`homelog-expense-staging` project (migrations `001–013` applied, `014–015` unapplied), or any `R4`–`R8` release gate.
-`P1`–`P3` and `HS-01`–`HS-09` evidence remains as recorded in Household Assistant.
+Phase 1 ships on top of existing IndexedDB v16 with zero database, sync, or bot-writer changes; the isolated Expense
+Tracker pilot/writer, the frozen `homelog-expense-staging` project (migrations `001–013` applied, `014–015` unapplied),
+and `R4`–`R8` release gates remain unchanged. `P1`–`P3` and `HS-01`–`HS-09` evidence remains as recorded in Household Assistant.
 
 ## 1. Purpose
 
@@ -192,7 +192,7 @@ or bot integration routes):
 | Phase | Scope | Schema / Bot Impact | Exit Gate |
 | --- | --- | --- | --- |
 | **Phase 0 — Plan lock** *(Complete)* | Lock operator decisions, static-export routing, 2026 workbook parity scope | Docs only | Decisions recorded in §2 |
-| **Phase 1 — Precision Passbook UX, Budgets, Reconcile & Import Fixes** | Consolidated IA & client-side nav, static-export `/accounts/detail/?id=`, shared mobile+desktop month-keyed budgets, derived passbook with running balance & label toggle, bottom-sheet Quick Add (numeric keypad, `+/-` math, auto-clear note), fixed reconcile sign/colors & Cash UUID denomination fix, `Math.abs` sign fix, `csv-import.ts` `20000` row cap & mid-year carry-over fix, calm semantic typography/colors | **None** (IDB v16, Supabase unchanged, zero bot API change) | Jest, `tsc --noEmit`, `eslint`, static `next build`, desktop (`1280x800`) + phone (`390x844`) Playwright journeys, existing bot regression |
+| **Phase 1 — Precision Passbook UX, Budgets, Reconcile & Import Fixes** *(Implemented & Verified 2026-12-24, v0.24.0)* | Consolidated IA & client-side nav, static-export `/accounts/detail/?id=`, shared mobile+desktop month-keyed budgets, derived passbook with running balance & label toggle, bottom-sheet Quick Add (numeric keypad, `+/-` math, auto-clear note), fixed reconcile sign/colors & Cash UUID denomination fix, `Math.abs` sign fix, `csv-import.ts` `20000` row cap & earliest-date mid-year carry-over fix, calm semantic typography/colors | **None** (IDB v16, Supabase unchanged, zero bot API change) | Passed: `tsc --noEmit` (0), `eslint` (0 errors), Jest (`45/45` suites, `591/591` tests), static `next build` (13/13 routes), prod static E2E (`6/6`), Chromium E2E (`24/24` passed, 2 skipped incl. desktop/phone Phase 1 suite), `test:expense-integration` passed, independent diff review `APPROVE` |
 | **Phase 2A — Typed Accounts, Custodial Exclusion, Rollups & Pay Card** | IDB v17 + Supabase `016`, asset/liability/custodial types, `includeInSpendableTotal`, custom account rollup groups, Spendable Cash / Savings / Custodial / Credit Owed / Net Worth cards, 1-tap `Pay Card`, savings transfer migration retiring `hasDestinationAccount` | IDB v17 + migration `016`; `POST /expenses` body unchanged; optional additive discovery metadata; staging frozen | v16→v17 migration preserving every balance; Jest + disposable PG `test:expense-integration` + `test:expense-migration-roles` + `test:staging-db` + bot suite with credit card; desktop + phone Playwright |
 | **Phase 2B — Rolling PayoutPlan & CC/BNPL Installment Tracker** | IDB v18 + Supabase `017` (`payout_plans`, `installment_bills` via revision RPC), multi-payout rolling columns, account-grouped bills with fractional splits & due days, auto-split savings into real accounts, transfer checklist with `/` checkmarks, CC/BNPL installment tracker (`Remaining term`, `Monthly Bill`, `Half`, feeding weekly sinking splits) | IDB v18 + migration `017` (non-managed tables); **zero bot API impact**; staging frozen | v17→v18 migration + backup/restore roundtrip + sync revision CAS tests; Jest + static build + desktop/phone Playwright; bot regression |
 | **Phase 3 — Refunds, Transfer Fees, Adjustments & Category Identity** | IDB v19 + Supabase `018+` (`entryKind`, `feeAmount`, `feeCategory`, `categoryId`), Refund toggle, `+ Fee` chip, "Post adjustment" in Reconcile, category rename safety, optional `.xlsx` import & round-trip CSV, bot `/summary` & `/ledger` updates | Full **`contract-change`** across Expense Tracker + Household Assistant; staging frozen unless separately approved | Full migration/roundtrip/integration/bot contract tests + Playwright |

@@ -5,7 +5,6 @@ import { test, expect } from '@playwright/test';
 // (`npm run test:e2e:prod`).
 
 test('selecting a type filter mirrors to storage and restores after tab navigation', async ({ page }) => {
-  const mobile = (page.viewportSize()?.width ?? 1280) < 768;
   await page.goto('/transactions/');
   const expenseChip = page.getByRole('button', { name: 'Expense', exact: true }).filter({ visible: true });
   await expect(expenseChip).toHaveAttribute('aria-pressed', 'true');
@@ -15,10 +14,10 @@ test('selecting a type filter mirrors to storage and restores after tab navigati
   await expect.poll(() => new URL(page.url()).searchParams.get('type')).toBe('income,transaction');
   await expect.poll(() => page.evaluate(() => localStorage.getItem('transactions_filters'))).toBe('type=income%2Ctransaction');
 
-  await page.getByRole(mobile ? 'button' : 'link', { name: 'Settings', exact: true }).filter({ visible: true }).click();
+  await page.getByRole('link', { name: 'Settings', exact: true }).filter({ visible: true }).click();
   await expect.poll(() => new URL(page.url()).pathname.replace(/\/+$/, '')).toBe('/settings');
 
-  await page.getByRole(mobile ? 'button' : 'link', { name: 'Transactions', exact: true }).filter({ visible: true }).click();
+  await page.getByRole('link', { name: 'Ledger', exact: true }).filter({ visible: true }).click();
   await expect.poll(() => new URL(page.url()).pathname.replace(/\/+$/, '')).toBe('/transactions');
   await expect.poll(() => new URL(page.url()).searchParams.get('type')).toBe('income,transaction');
   await expect.poll(() => page.evaluate(() => localStorage.getItem('transactions_filters'))).toBe('type=income%2Ctransaction');
@@ -72,9 +71,9 @@ for (const mobile of [false, true]) {
     await expect(page.getByRole('textbox', { name: 'Search transactions' }).filter({ visible: true })).toHaveValue('direct');
     await expect.poll(() => new URL(page.url()).search).toBe('?month=2026-06&q=direct&group=date&unrelated=extra');
     await expect.poll(() => page.evaluate(() => localStorage.getItem('transactions_filters'))).toBe('month=2026-06&q=direct');
-    await page.getByRole(mobile ? 'button' : 'link', { name: 'Settings', exact: true }).filter({ visible: true }).click();
+    await page.getByRole('link', { name: 'Settings', exact: true }).filter({ visible: true }).click();
     await expect.poll(() => new URL(page.url()).pathname.replace(/\/+$/, '')).toBe('/settings');
-    await page.getByRole(mobile ? 'button' : 'link', { name: 'Transactions', exact: true }).filter({ visible: true }).click();
+    await page.getByRole('link', { name: 'Ledger', exact: true }).filter({ visible: true }).click();
     await expect.poll(() => new URL(page.url()).pathname.replace(/\/+$/, '')).toBe('/transactions');
     await expect.poll(() => new URL(page.url()).search).toBe('?month=2026-06&q=direct');
   });

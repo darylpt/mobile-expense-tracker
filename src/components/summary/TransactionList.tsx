@@ -3,20 +3,67 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import Link from 'next/link';
 import { useAuth } from '@/context/AuthContext';
-import { useTransactionContext, formatAmount } from '@/context/TransactionContext';
+import { useTransactionContext } from '@/context/TransactionContext';
 import { formatMonthYear, getPreviousMonthYear, getNextMonthYear, getCurrentMonthYear } from '@/lib/utils';
+import { formatSignedPhp, fromCentavos, toCentavos } from '@/lib/money';
+import { getPassbookHeaders } from '@/lib/passbook';
+import { usePassbookMode } from '@/hooks/usePassbookMode';
 import { Button } from '@/components/common/Button';
 import { EditTransactionModal } from '@/components/forms/EditTransactionModal';
 import { AddTransactionButton } from '@/components/summary/AddTransactionButton';
 import { useTransactionFilterState } from '@/components/summary/useTransactionFilterState';
-import type { Transaction, TransactionType } from '@/types';
+import type { MonthYear, Transaction, TransactionType } from '@/types';
 import { DELETED_ACCOUNT_LABEL } from '@/lib/orphans';
+
+function formatMonthParam(m: MonthYear): string {
+  return `${m.year}-${String(m.month + 1).padStart(2, '0')}`;
+}
+
+function parseMonthParam(monthParam: string): MonthYear | null {
+  const match = /^(\d{4})-(\d{2})$/.exec(monthParam);
+  if (!match) return null;
+  const year = parseInt(match[1], 10);
+  const month = parseInt(match[2], 10) - 1;
+  if (Number.isNaN(year) || Number.isNaN(month) || month < 0 || month > 11) return null;
+  return { year, month };
+}
+
+function parseLocalDate(dateStr: string): Date {
+  return /^\d{4}-\d{2}-\d{2}$/.test(dateStr) ? new Date(`${dateStr}T00:00:00`) : new Date(dateStr);
+}
+
+function matchesMonth(txDate: string, target: MonthYear): boolean {
+  const prefix = formatMonthParam(target);
+  if (/^\d{4}-\d{2}/.test(txDate)) {
+    return txDate.startsWith(prefix);
+  }
+  const d = parseLocalDate(txDate);
+  return d.getFullYear() === target.year && d.getMonth() === target.month;
+}
+
+function formatShortMonthYear(m: MonthYear): string {
+  return new Date(m.year, m.month, 1).toLocaleDateString('en-US', {
+    month: 'short',
+    year: 'numeric',
+  });
+}
+
+function typeDotClass(type: TransactionType): string {
+  if (type === 'income') return 'bg-[var(--semantic-jade)]';
+  if (type === 'transaction') return 'bg-[var(--semantic-plum)]';
+  return 'bg-zinc-500 dark:bg-zinc-400';
+}
 
 export function TransactionList() {
   const { state: authState, user } = useAuth();
   const userId = user?.id ?? null;
   const ctx = useTransactionContext();
-  const { hideAmounts } = ctx;
+  const hideAmounts = Boolean(ctx.hideAmounts);
+  const [passbookMode, setPassbookMode] = usePassbookMode();
+  const passbookHeaders = useMemo(
+    () => getPassbookHeaders(passbookMode, false),
+    [passbookMode]
+  );
 
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [editingTx, setEditingTx] = useState<Transaction | null>(null);
@@ -67,21 +114,27 @@ export function TransactionList() {
   // Account name lookups
   const accountMap = useMemo(() => new Map(ctx.accounts.map(a => [a.id, a.name])), [ctx.accounts]);
 
-  /** Resolve an account id to a display name, falling back gracefully if the account was deleted. */
-  const accountLabel = (id: string | null): string => {
-    if (!id) return '';
-    return accountMap.get(id) ?? DELETED_ACCOUNT_LABEL;
-  };
+  // Shared app-wide month from TransactionContext (defensive fallback if omitted in mocks)
+  const sharedMonthYear = useMemo<MonthYear>(
+    () => ctx.monthYear ?? getCurrentMonthYear(),
+    [ctx.monthYear]
+  );
+  const sharedMonthParam = formatMonthParam(sharedMonthYear);
 
   // Current month displayed in the month selector
-  const displayMonthYear = useMemo(() => {
+  const displayMonthYear = useMemo<MonthYear>(() => {
     const monthParam = filterParams.get('month');
     if (monthParam && monthParam !== 'all') {
-      const [yearStr, monthStr] = monthParam.split('-');
-      return { year: parseInt(yearStr, 10), month: parseInt(monthStr, 10) - 1 };
+      return parseMonthParam(monthParam) ?? sharedMonthYear;
     }
-    return getCurrentMonthYear();
-  }, [filterParams]);
+    return sharedMonthYear;
+  }, [filterParams, sharedMonthYear]);
+
+  const monthParamValue = filterParams.get('month');
+  const isSyncedToSharedMonth = monthParamValue === null;
+  const isDifferentFromSharedMonth =
+    monthParamValue !== null &&
+    (monthParamValue === 'all' || monthParamValue !== sharedMonthParam);
 
   // Unique categories derived from transactions (for desktop category filter)
   const uniqueCategories = useMemo(
@@ -109,14 +162,16 @@ export function TransactionList() {
     }
   };
 
-  // Month navigation
+  // Month navigation (keeps shared TransactionContext monthYear in sync too)
   const goToPrevMonth = () => {
     const prev = getPreviousMonthYear(displayMonthYear);
-    setParam('month', `${prev.year}-${String(prev.month + 1).padStart(2, '0')}`);
+    setParam('month', formatMonthParam(prev));
+    ctx.setMonthYear?.(prev);
   };
   const goToNextMonth = () => {
     const next = getNextMonthYear(displayMonthYear);
-    setParam('month', `${next.year}-${String(next.month + 1).padStart(2, '0')}`);
+    setParam('month', formatMonthParam(next));
+    ctx.setMonthYear?.(next);
   };
 
   // ==================================================================
@@ -131,20 +186,11 @@ export function TransactionList() {
     if (monthParam === 'all') {
       // no month filter — show all
     } else if (monthParam) {
-      const [yearStr, monthStr] = monthParam.split('-');
-      const year = parseInt(yearStr, 10);
-      const month = parseInt(monthStr, 10) - 1;
-      result = result.filter(tx => {
-        const d = new Date(tx.date);
-        return d.getFullYear() === year && d.getMonth() === month;
-      });
+      const targetMonth = parseMonthParam(monthParam) ?? sharedMonthYear;
+      result = result.filter(tx => matchesMonth(tx.date, targetMonth));
     } else {
-      // No month param → default to current month
-      const cur = getCurrentMonthYear();
-      result = result.filter(tx => {
-        const d = new Date(tx.date);
-        return d.getFullYear() === cur.year && d.getMonth() === cur.month;
-      });
+      // No explicit month param → sync with shared app month (defaults to current month)
+      result = result.filter(tx => matchesMonth(tx.date, sharedMonthYear));
     }
 
     // Type filter
@@ -180,9 +226,13 @@ export function TransactionList() {
       );
     }
 
-    // Sort by date descending (newest first)
-    return [...result].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
-  }, [ctx.transactions, filterParams]);
+    // Sort by date descending (newest first), tie-breaking by createdAt descending
+    return [...result].sort((a, b) => {
+      const dateCmp = b.date.localeCompare(a.date);
+      if (dateCmp !== 0) return dateCmp;
+      return b.createdAt - a.createdAt;
+    });
+  }, [ctx.transactions, filterParams, sharedMonthYear]);
 
   // ==================================================================
   // Pagination & grouping state
@@ -210,10 +260,17 @@ export function TransactionList() {
     const groups: { date: string; displayDate: string; txs: Transaction[] }[] = [];
     let currentDate = '';
     let currentGroup: Transaction[] = [];
+    const formatGroupDate = (d: string) =>
+      parseLocalDate(d).toLocaleDateString('en-US', {
+        weekday: 'long',
+        month: 'long',
+        day: 'numeric',
+        year: 'numeric',
+      });
     for (const tx of pageTransactions) {
       if (tx.date !== currentDate) {
         if (currentGroup.length > 0) {
-          groups.push({ date: currentDate, displayDate: new Date(currentDate + 'T00:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }), txs: currentGroup });
+          groups.push({ date: currentDate, displayDate: formatGroupDate(currentDate), txs: currentGroup });
         }
         currentDate = tx.date;
         currentGroup = [tx];
@@ -222,7 +279,7 @@ export function TransactionList() {
       }
     }
     if (currentGroup.length > 0) {
-      groups.push({ date: currentDate, displayDate: new Date(currentDate + 'T00:00:00').toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }), txs: currentGroup });
+      groups.push({ date: currentDate, displayDate: formatGroupDate(currentDate), txs: currentGroup });
     }
     return groups;
   }, [pageTransactions, filterParams]);
@@ -231,15 +288,23 @@ export function TransactionList() {
     normalizePage(hasActiveFilters);
   }, [hasActiveFilters, normalizePage]);
 
-  // Summary stats for desktop metric cards (must be after filteredTransactions)
+  // Exact centavo-quantized summary stats for desktop KPI cards
   const summaryStats = useMemo(() => {
-    let income = 0, expenses = 0, transfers = 0;
+    let incomeC = 0;
+    let expensesC = 0;
+    let transfersC = 0;
     for (const tx of filteredTransactions) {
-      if (tx.type === 'income') income += tx.amount;
-      else if (tx.type === 'expense') expenses += tx.amount;
-      else transfers += tx.amount;
+      const amountC = toCentavos(tx.amount);
+      if (tx.type === 'income') incomeC += amountC;
+      else if (tx.type === 'expense') expensesC += amountC;
+      else transfersC += amountC;
     }
-    return { income, expenses, net: income - expenses, transfers };
+    return {
+      income: fromCentavos(incomeC),
+      expenses: fromCentavos(expensesC),
+      net: fromCentavos(incomeC - expensesC),
+      transfers: fromCentavos(transfersC),
+    };
   }, [filteredTransactions]);
 
   // ==================================================================
@@ -263,30 +328,30 @@ export function TransactionList() {
   };
 
   // ==================================================================
-  // Type chip config
+  // Type chip config (Precision Passbook calm semantics)
   // ==================================================================
 
   const typeChips: { type: TransactionType; label: string; dotColor: string; activeClass: string; inactiveClass: string }[] = [
     {
       type: 'income',
       label: 'Income',
-      dotColor: 'bg-emerald-500',
-      activeClass: 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400',
-      inactiveClass: 'bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400',
+      dotColor: 'bg-[var(--semantic-jade)]',
+      activeClass: 'bg-semantic-jade-soft text-semantic-jade ring-1 ring-inset ring-[var(--semantic-jade)]/25',
+      inactiveClass: 'bg-[var(--surface-subtle)] ink-secondary',
     },
     {
       type: 'expense',
       label: 'Expense',
-      dotColor: 'bg-red-500',
-      activeClass: 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400',
-      inactiveClass: 'bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400',
+      dotColor: 'bg-zinc-600 dark:bg-zinc-300',
+      activeClass: 'bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900',
+      inactiveClass: 'bg-[var(--surface-subtle)] ink-secondary',
     },
     {
       type: 'transaction',
       label: 'Transfer',
-      dotColor: 'bg-blue-500',
-      activeClass: 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400',
-      inactiveClass: 'bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400',
+      dotColor: 'bg-[var(--semantic-plum)]',
+      activeClass: 'bg-semantic-plum-soft text-semantic-plum ring-1 ring-inset ring-[var(--semantic-plum)]/25',
+      inactiveClass: 'bg-[var(--surface-subtle)] ink-secondary',
     },
   ];
 
@@ -296,7 +361,7 @@ export function TransactionList() {
 
   if (ctx.isLoading) {
     return (
-      <div className="rounded-xl border border-zinc-200 bg-white p-4 shadow-sm dark:border-zinc-700 dark:bg-zinc-800/50 sm:p-6">
+      <div className="passbook-card p-4 shadow-xs sm:p-6">
         <div className="h-6 w-36 animate-pulse rounded bg-zinc-200 dark:bg-zinc-700" />
         <div className="mt-4 space-y-3">
           {[...Array(5)].map((_, i) => (
@@ -308,16 +373,26 @@ export function TransactionList() {
   }
 
   return (
-    <div className="rounded-xl border border-zinc-200 bg-white p-4 shadow-sm dark:border-zinc-700 dark:bg-zinc-800/50 sm:p-6">
+    <div className="passbook-card p-4 shadow-xs sm:p-6">
       <div className="mb-4 flex items-center justify-between lg:hidden">
-        <h2 className="text-base font-semibold text-zinc-900 dark:text-zinc-100">
-          Transactions
-        </h2>
+        <div className="flex items-center gap-2">
+          <h2 className="text-base font-semibold ink-primary">
+            Transactions
+          </h2>
+          {isSyncedToSharedMonth && (
+            <span
+              className="inline-flex items-center rounded-full bg-semantic-jade-soft px-2 py-0.5 text-[11px] font-medium text-semantic-jade"
+              title={`Synced with ${formatMonthYear(sharedMonthYear)}`}
+            >
+              {formatShortMonthYear(sharedMonthYear)}
+            </span>
+          )}
+        </div>
         <AddTransactionButton />
       </div>
 
       {ctx.error && (
-        <div className="mb-3 rounded-lg bg-red-50 p-3 text-sm text-red-700 dark:bg-red-900/30 dark:text-red-400">
+        <div className="mb-3 rounded-lg bg-semantic-crimson-soft p-3 text-sm text-semantic-crimson">
           {ctx.error}
         </div>
       )}
@@ -330,47 +405,110 @@ export function TransactionList() {
       </div>
 
       {/* ================================================================ */}
-      {/* Desktop header row — title + count + month nav                   */}
+      {/* Desktop header row — title + count + month nav + passbook mode   */}
       {/* ================================================================ */}
-      <div className="hidden lg:flex lg:items-center lg:justify-between lg:mb-4">
-        <h2 className="text-lg font-semibold text-zinc-900 dark:text-zinc-100">
+      <div className="hidden lg:flex lg:items-center lg:justify-between lg:gap-4 lg:mb-4">
+        <h2 className="text-lg font-semibold ink-primary">
           Transactions
-          <span className="ml-2 rounded-full bg-zinc-100 px-2 py-0.5 text-sm font-medium text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400">
+          <span className="ml-2 rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-sm font-medium ink-secondary tabular-money">
             {filteredTransactions.length}
           </span>
         </h2>
         <div className="flex items-center gap-2">
           <AddTransactionButton className="whitespace-nowrap" />
-          <button onClick={goToPrevMonth} className="rounded p-1 text-zinc-500 hover:bg-zinc-100 hover:text-zinc-700 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-200" aria-label="Previous month">
+
+          <div
+            role="group"
+            aria-label="Passbook column labels"
+            className="inline-flex items-center rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-subtle)] p-0.5 text-xs"
+          >
+            <button
+              type="button"
+              onClick={() => setPassbookMode('consumer')}
+              aria-pressed={passbookMode === 'consumer'}
+              className={`rounded-md px-2 py-1 font-medium transition-colors ${
+                passbookMode === 'consumer'
+                  ? 'bg-[var(--surface-card)] ink-primary shadow-xs'
+                  : 'ink-muted hover:text-[var(--ink-primary)]'
+              }`}
+            >
+              OUT / IN
+            </button>
+            <button
+              type="button"
+              onClick={() => setPassbookMode('accounting')}
+              aria-pressed={passbookMode === 'accounting'}
+              className={`rounded-md px-2 py-1 font-medium transition-colors ${
+                passbookMode === 'accounting'
+                  ? 'bg-[var(--surface-card)] ink-primary shadow-xs'
+                  : 'ink-muted hover:text-[var(--ink-primary)]'
+              }`}
+            >
+              Accounting
+            </button>
+          </div>
+
+          <span className="h-5 w-px bg-[var(--border-hairline)]" />
+
+          <button onClick={goToPrevMonth} className="rounded p-1 ink-muted hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]" aria-label="Previous month">
             <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" /></svg>
           </button>
-          <span className="min-w-[140px] text-center text-sm font-medium text-zinc-700 dark:text-zinc-300">
+          <span className="min-w-[140px] text-center text-sm font-medium ink-primary">
             {isAllMode ? 'All time' : formatMonthYear(displayMonthYear)}
           </span>
-          <button onClick={goToNextMonth} className="rounded p-1 text-zinc-500 hover:bg-zinc-100 hover:text-zinc-700 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-200" aria-label="Next month">
+          <button onClick={goToNextMonth} className="rounded p-1 ink-muted hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]" aria-label="Next month">
             <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" /></svg>
           </button>
           <button
             onClick={() => isAllMode ? removeParam('month') : setParam('month', 'all')}
-            className={`text-xs font-medium rounded px-2 py-1 transition-colors ${isAllMode ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400' : 'text-zinc-600 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200 hover:bg-zinc-100 dark:hover:bg-zinc-800'}`}
+            className={`text-xs font-medium rounded px-2 py-1 transition-colors ${isAllMode ? 'bg-semantic-jade-soft text-semantic-jade' : 'ink-secondary hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]'}`}
           >
             All time
           </button>
+          {isSyncedToSharedMonth ? (
+            <span
+              className="inline-flex items-center rounded-full bg-semantic-jade-soft px-2 py-0.5 text-[11px] font-medium text-semantic-jade"
+              title={`Synced with shared month (${formatMonthYear(sharedMonthYear)})`}
+            >
+              Synced
+            </span>
+          ) : isDifferentFromSharedMonth ? (
+            <button
+              type="button"
+              onClick={() => removeParam('month')}
+              aria-label={`Sync to ${formatMonthYear(sharedMonthYear)}`}
+              className="inline-flex items-center rounded-full border border-[var(--border-hairline)] bg-[var(--surface-subtle)] px-2.5 py-0.5 text-[11px] font-medium ink-secondary transition-colors hover:text-[var(--ink-primary)]"
+            >
+              Sync {formatShortMonthYear(sharedMonthYear)}
+            </button>
+          ) : null}
         </div>
       </div>
 
       {/* ================================================================ */}
-      {/* Desktop summary stats — 4 metric cards                           */}
+      {/* Desktop summary stats — 4 metric cards (signed Net, calm ink)    */}
       {/* ================================================================ */}
       <div className="hidden lg:grid lg:grid-cols-4 lg:gap-4 lg:mb-4">
-        <StatCard label="Income" value={formatAmount(summaryStats.income, hideAmounts)} color="text-emerald-700 dark:text-emerald-400" />
-        <StatCard label="Expenses" value={formatAmount(summaryStats.expenses, hideAmounts)} color="text-red-700 dark:text-red-400" />
+        <StatCard
+          label="Income"
+          value={formatSignedPhp(summaryStats.income, { hideAmounts })}
+          color="text-semantic-jade"
+        />
+        <StatCard
+          label="Expenses"
+          value={formatSignedPhp(summaryStats.expenses, { hideAmounts })}
+          color="ink-primary"
+        />
         <StatCard
           label="Net"
-          value={formatAmount(Math.abs(summaryStats.net), hideAmounts)}
-          color={summaryStats.net >= 0 ? 'text-emerald-700 dark:text-emerald-400' : 'text-red-700 dark:text-red-400'}
+          value={formatSignedPhp(summaryStats.net, { showPlus: true, hideAmounts })}
+          color={summaryStats.net >= 0 ? 'text-semantic-jade' : 'text-semantic-crimson'}
         />
-        <StatCard label="Transfers" value={formatAmount(summaryStats.transfers, hideAmounts)} color="text-zinc-700 dark:text-zinc-300" />
+        <StatCard
+          label="Transfers"
+          value={formatSignedPhp(summaryStats.transfers, { hideAmounts })}
+          color="ink-secondary"
+        />
       </div>
 
       {/* ================================================================ */}
@@ -403,8 +541,8 @@ export function TransactionList() {
             onClick={() => setParam('group', getGroupParam() ? null : 'date')}
             className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-colors ring-1 ring-inset ${
               getGroupParam()
-                ? 'bg-violet-100 text-violet-700 dark:bg-violet-900/30 dark:text-violet-400 ring-violet-300 dark:ring-violet-700'
-                : 'bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400 ring-zinc-300 dark:ring-zinc-600'
+                ? 'bg-semantic-plum-soft text-semantic-plum ring-[var(--semantic-plum)]/30'
+                : 'bg-[var(--surface-subtle)] ink-secondary ring-[var(--border-hairline)]'
             }`}
           >
             {getGroupParam() ? 'Grouped' : 'Group by date'}
@@ -424,7 +562,7 @@ export function TransactionList() {
             </svg>
             Filters
             {activeFilterCount > 0 && (
-              <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-blue-600 px-1.5 text-xs font-medium text-white">
+              <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-[var(--semantic-jade)] px-1.5 text-xs font-medium text-white">
                 {activeFilterCount}
               </span>
             )}
@@ -450,18 +588,18 @@ export function TransactionList() {
         )}
 
         {totalActiveFilters >= 2 && (
-          <button onClick={clearFilters} className="text-xs font-medium text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300">
+          <button onClick={clearFilters} className="text-xs font-medium text-semantic-jade hover:opacity-80">
             Clear all
           </button>
         )}
 
         <div className={`grid transition-all duration-200 ${showFilters ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'} lg:grid-rows-[1fr]`}>
           <div className="overflow-hidden min-h-0 space-y-3">
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Button variant="ghost" size="sm" onClick={goToPrevMonth} aria-label="Previous month">
                 <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" /></svg>
               </Button>
-              <span className="min-w-[140px] text-center text-sm font-medium text-zinc-700 dark:text-zinc-300">
+              <span className="min-w-[140px] text-center text-sm font-medium ink-primary">
                 {isAllMode ? 'All time' : formatMonthYear(displayMonthYear)}
               </span>
               <Button variant="ghost" size="sm" onClick={goToNextMonth} aria-label="Next month">
@@ -469,19 +607,29 @@ export function TransactionList() {
               </Button>
               <button
                 onClick={() => isAllMode ? removeParam('month') : setParam('month', 'all')}
-                className={`text-xs font-medium ${isAllMode ? 'text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300' : 'text-zinc-600 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200'}`}
+                className={`text-xs font-medium ${isAllMode ? 'text-semantic-jade' : 'ink-secondary hover:text-[var(--ink-primary)]'}`}
               >
                 All time
               </button>
+              {isDifferentFromSharedMonth && (
+                <button
+                  type="button"
+                  onClick={() => removeParam('month')}
+                  aria-label={`Sync to ${formatMonthYear(sharedMonthYear)}`}
+                  className="rounded-full border border-[var(--border-hairline)] bg-[var(--surface-subtle)] px-2 py-0.5 text-[11px] font-medium ink-secondary"
+                >
+                  Sync {formatShortMonthYear(sharedMonthYear)}
+                </button>
+              )}
             </div>
             <div className="flex flex-col gap-3 sm:flex-row">
-              <select value={getAccountParam() ?? ''} onChange={(e) => setParam('account', e.target.value || null)} aria-label="Filter by account" className="block w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500 dark:border-zinc-600 dark:bg-zinc-800 dark:text-zinc-100 dark:focus:border-blue-400 sm:w-48">
+              <select value={getAccountParam() ?? ''} onChange={(e) => setParam('account', e.target.value || null)} aria-label="Filter by account" className="block w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-2 text-sm ink-primary focus:border-[var(--semantic-jade)] focus:outline-none focus:ring-1 focus:ring-[var(--semantic-jade)] sm:w-48">
                 <option value="">All accounts</option>
                 {ctx.accounts.map(acct => (<option key={acct.id} value={acct.id}>{acct.name}</option>))}
               </select>
               <div className="relative flex-1">
-                <svg className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-zinc-400" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" /></svg>
-                <input type="text" value={searchValue} onChange={(e) => setSearchValue(e.target.value)} onBlur={(e) => commitSearch(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') commitSearch(searchValue); }} aria-label="Search transactions" placeholder="Search description or category..." className="block w-full rounded-lg border border-zinc-300 bg-white py-2 pl-10 pr-3 text-sm text-zinc-900 placeholder-zinc-400 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500 dark:border-zinc-600 dark:bg-zinc-800 dark:text-zinc-100 dark:placeholder-zinc-500 dark:focus:border-blue-400" />
+                <svg className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 ink-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" /></svg>
+                <input type="text" value={searchValue} onChange={(e) => setSearchValue(e.target.value)} onBlur={(e) => commitSearch(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') commitSearch(searchValue); }} aria-label="Search transactions" placeholder="Search description or category..." className="block w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] py-2 pl-10 pr-3 text-sm ink-primary placeholder:text-[var(--ink-muted)] focus:border-[var(--semantic-jade)] focus:outline-none focus:ring-1 focus:ring-[var(--semantic-jade)]" />
               </div>
             </div>
           </div>
@@ -510,78 +658,78 @@ export function TransactionList() {
           })}
         </div>
 
-        <span className="h-6 w-px bg-zinc-200 dark:bg-zinc-700" />
+        <span className="h-6 w-px bg-[var(--border-hairline)]" />
 
         {/* ponytail: view toggle separated from type filters by a divider */}
         <button
           onClick={() => setParam('group', getGroupParam() ? null : 'date')}
           className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-colors ring-1 ring-inset ${
             getGroupParam()
-              ? 'bg-violet-100 text-violet-700 dark:bg-violet-900/30 dark:text-violet-400 ring-violet-300 dark:ring-violet-700'
-              : 'bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-400 ring-zinc-300 dark:ring-zinc-600'
+              ? 'bg-semantic-plum-soft text-semantic-plum ring-[var(--semantic-plum)]/30'
+              : 'bg-[var(--surface-subtle)] ink-secondary ring-[var(--border-hairline)]'
           }`}
         >
           {getGroupParam() ? 'Grouped' : 'Group by date'}
         </button>
 
-        <span className="h-6 w-px bg-zinc-200 dark:bg-zinc-700" />
+        <span className="h-6 w-px bg-[var(--border-hairline)]" />
 
         {/* Search input */}
         <div className="relative flex-1 max-w-[260px]">
-          <svg className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-zinc-400" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" /></svg>
-          <input type="text" value={searchValue} onChange={(e) => setSearchValue(e.target.value)} onBlur={(e) => commitSearch(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') commitSearch(searchValue); }} placeholder="Search description…" aria-label="Search transactions" className="block w-full rounded-lg border border-zinc-300 bg-white py-1.5 pl-8 pr-3 text-sm text-zinc-900 placeholder-zinc-400 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500 dark:border-zinc-600 dark:bg-zinc-800 dark:text-zinc-100 dark:placeholder-zinc-500 dark:focus:border-blue-400" />
+          <svg className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 ink-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" /></svg>
+          <input type="text" value={searchValue} onChange={(e) => setSearchValue(e.target.value)} onBlur={(e) => commitSearch(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') commitSearch(searchValue); }} placeholder="Search description…" aria-label="Search transactions" className="block w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] py-1.5 pl-8 pr-3 text-sm ink-primary placeholder:text-[var(--ink-muted)] focus:border-[var(--semantic-jade)] focus:outline-none focus:ring-1 focus:ring-[var(--semantic-jade)]" />
         </div>
 
         {/* Account dropdown */}
-        <select value={getAccountParam() ?? ''} onChange={(e) => setParam('account', e.target.value || null)} aria-label="Filter by account" className="block w-44 rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-sm text-zinc-900 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500 dark:border-zinc-600 dark:bg-zinc-800 dark:text-zinc-100 dark:focus:border-blue-400">
+        <select value={getAccountParam() ?? ''} onChange={(e) => setParam('account', e.target.value || null)} aria-label="Filter by account" className="block w-44 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-1.5 text-sm ink-primary focus:border-[var(--semantic-jade)] focus:outline-none focus:ring-1 focus:ring-[var(--semantic-jade)]">
           <option value="">All accounts</option>
           {ctx.accounts.map(acct => (<option key={acct.id} value={acct.id}>{acct.name}</option>))}
         </select>
 
         {/* Category dropdown */}
-        <select value={getCatParam() ?? ''} onChange={(e) => setParam('cat', e.target.value || null)} aria-label="Filter by category" className="block w-44 rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-sm text-zinc-900 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500 dark:border-zinc-600 dark:bg-zinc-800 dark:text-zinc-100 dark:focus:border-blue-400">
+        <select value={getCatParam() ?? ''} onChange={(e) => setParam('cat', e.target.value || null)} aria-label="Filter by category" className="block w-44 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-1.5 text-sm ink-primary focus:border-[var(--semantic-jade)] focus:outline-none focus:ring-1 focus:ring-[var(--semantic-jade)]">
           <option value="">All categories</option>
           {uniqueCategories.map(cat => (<option key={cat} value={cat}>{cat}</option>))}
         </select>
       </div>
 
       {/* ---- Desktop active filter pills row ---- */}
-      <div className="hidden lg:flex lg:items-center lg:gap-2 lg:mb-4 lg:min-h-[28px]">
+      <div className="hidden lg:flex lg:items-center lg:gap-2 lg:mb-3 lg:min-h-[28px]">
         {totalActiveFilters > 0 && (
           <>
-            <span className="text-xs font-medium text-zinc-500 dark:text-zinc-400">Filters:</span>
+            <span className="text-xs font-medium ink-muted">Filters:</span>
             {getTypeParam().length < 3 && getTypeParam().map(t => (
-              <span key={t} className="inline-flex items-center gap-1 rounded-full bg-blue-100 px-2.5 py-0.5 text-xs font-medium text-blue-700 dark:bg-blue-900/30 dark:text-blue-400">
+              <span key={t} className="inline-flex items-center gap-1 rounded-full bg-semantic-jade-soft px-2.5 py-0.5 text-xs font-medium text-semantic-jade">
                 {t.charAt(0).toUpperCase() + t.slice(1)}
-                <button onClick={() => toggleType(t)} aria-label={`Remove ${t} filter`} className="ml-0.5 leading-none hover:text-blue-900 dark:hover:text-blue-200">×</button>
+                <button onClick={() => toggleType(t)} aria-label={`Remove ${t} filter`} className="ml-0.5 leading-none hover:opacity-75">×</button>
               </span>
             ))}
             {getMonthParam() && getMonthParam() !== 'all' && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-blue-100 px-2.5 py-0.5 text-xs font-medium text-blue-700 dark:bg-blue-900/30 dark:text-blue-400">
+              <span className="inline-flex items-center gap-1 rounded-full bg-semantic-jade-soft px-2.5 py-0.5 text-xs font-medium text-semantic-jade">
                 {formatMonthYear(displayMonthYear)}
-                <button onClick={() => removeParam('month')} aria-label="Remove month filter" className="ml-0.5 leading-none hover:text-blue-900 dark:hover:text-blue-200">×</button>
+                <button onClick={() => removeParam('month')} aria-label="Remove month filter" className="ml-0.5 leading-none hover:opacity-75">×</button>
               </span>
             )}
             {getAccountParam() && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-blue-100 px-2.5 py-0.5 text-xs font-medium text-blue-700 dark:bg-blue-900/30 dark:text-blue-400">
+              <span className="inline-flex items-center gap-1 rounded-full bg-semantic-jade-soft px-2.5 py-0.5 text-xs font-medium text-semantic-jade">
                 {getAccountParam()!.split(',').map(id => accountMap.get(id)).filter(Boolean).join(', ')}
-                <button onClick={() => removeParam('account')} aria-label="Remove account filter" className="ml-0.5 leading-none hover:text-blue-900 dark:hover:text-blue-200">×</button>
+                <button onClick={() => removeParam('account')} aria-label="Remove account filter" className="ml-0.5 leading-none hover:opacity-75">×</button>
               </span>
             )}
             {getCatParam() && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-blue-100 px-2.5 py-0.5 text-xs font-medium text-blue-700 dark:bg-blue-900/30 dark:text-blue-400">
+              <span className="inline-flex items-center gap-1 rounded-full bg-semantic-jade-soft px-2.5 py-0.5 text-xs font-medium text-semantic-jade">
                 {getCatParam()}
-                <button onClick={() => removeParam('cat')} aria-label="Remove category filter" className="ml-0.5 leading-none hover:text-blue-900 dark:hover:text-blue-200">×</button>
+                <button onClick={() => removeParam('cat')} aria-label="Remove category filter" className="ml-0.5 leading-none hover:opacity-75">×</button>
               </span>
             )}
             {getQParam() && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-blue-100 px-2.5 py-0.5 text-xs font-medium text-blue-700 dark:bg-blue-900/30 dark:text-blue-400">
+              <span className="inline-flex items-center gap-1 rounded-full bg-semantic-jade-soft px-2.5 py-0.5 text-xs font-medium text-semantic-jade">
                 &ldquo;{getQParam()}&rdquo;
-                <button onClick={() => removeParam('q')} aria-label="Remove search filter" className="ml-0.5 leading-none hover:text-blue-900 dark:hover:text-blue-200">×</button>
+                <button onClick={() => removeParam('q')} aria-label="Remove search filter" className="ml-0.5 leading-none hover:opacity-75">×</button>
               </span>
             )}
             {totalActiveFilters >= 2 && (
-              <button onClick={clearFilters} className="text-xs font-medium text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300">
+              <button onClick={clearFilters} className="text-xs font-medium text-semantic-jade hover:opacity-80">
                 Clear all
               </button>
             )}
@@ -589,35 +737,46 @@ export function TransactionList() {
         )}
       </div>
 
+      {/* ---- Desktop accounting mode legend ---- */}
+      {passbookMode === 'accounting' && passbookHeaders.legend && (
+        <div
+          role="note"
+          className="hidden lg:flex lg:items-center lg:gap-2 mb-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-subtle)] px-3 py-1.5 text-xs ink-secondary"
+        >
+          <span className="font-semibold ink-primary">Accounting mode:</span>
+          <span>{passbookHeaders.legend}</span>
+        </div>
+      )}
+
       {/* ================================================================ */}
       {/* Transaction List                                                 */}
       {/* ================================================================ */}
 
       {ctx.transactions.length === 0 ? (
         <div className="px-4 py-8 text-center">
-          <p className="text-sm font-medium text-zinc-900 dark:text-zinc-100">
+          <p className="text-sm font-medium ink-primary">
             No data yet
           </p>
-          <p className="mx-auto mt-1 max-w-md text-sm text-zinc-600 dark:text-zinc-400">
+          <p className="mx-auto mt-1 max-w-md text-sm ink-secondary">
             Add accounts and categories in Settings, then use Add to record your first transaction.
             To import a Google Sheets export, open Settings and choose Data Tools (Import / Export
             Data on mobile), then Import from Google Sheets.
           </p>
           <Link
             href="/settings"
-            className="mt-3 inline-block rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
+            className="mt-3 inline-block rounded-lg bg-[var(--semantic-jade)] px-4 py-2 text-sm font-medium text-white hover:opacity-95"
           >
             Open Settings
           </Link>
         </div>
       ) : filteredTransactions.length === 0 ? (
         <div className="py-4 text-center">
-          <p className="text-sm text-zinc-500 dark:text-zinc-400">
+          <p className="text-sm ink-muted">
             No transactions match your filters.
           </p>
           <button
             onClick={clearFilters}
-            className="mt-2 text-xs font-medium text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300"
+            className="mt-2 text-xs font-medium text-semantic-jade hover:opacity-80"
           >
             Clear filters
           </button>
@@ -629,275 +788,92 @@ export function TransactionList() {
             <div className="lg:hidden">
               {grouped.map((group, gi) => (
                 <div key={group.date}>
-                  <div className={`mb-2 text-xs font-semibold text-zinc-500 dark:text-zinc-400${gi > 0 ? ' mt-4' : ''}`}>
+                  <div className={`mb-2 text-xs font-semibold ink-muted${gi > 0 ? ' mt-4' : ''}`}>
                     {group.displayDate}
                   </div>
-                  <div className="divide-y divide-zinc-100 dark:divide-zinc-700">
+                  <div className="divide-y divide-[var(--border-hairline)]">
                     {group.txs.map(tx => (
-                      <div
+                      <MobileTransactionRow
                         key={tx.id}
-                        className="py-2.5 transition-colors hover:bg-zinc-50 dark:hover:bg-zinc-800/30"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex min-w-0 items-center gap-2">
-                            <span className={`inline-block h-2.5 w-2.5 shrink-0 rounded-full ${
-                              tx.type === 'income' ? 'bg-emerald-500' : tx.type === 'expense' ? 'bg-red-500' : 'bg-blue-500'
-                            }`} />
-                            <span className="truncate text-sm font-medium text-zinc-900 dark:text-zinc-100">
-                              {tx.description || <span className="italic text-zinc-500 dark:text-zinc-400">No description</span>}
-                            </span>
-                          </div>
-                          <div className="flex items-center gap-1 shrink-0">
-                            <span className={`text-sm font-semibold tabular-nums ${
-                              tx.type === 'income' ? 'text-emerald-700 dark:text-emerald-400' :
-                              tx.type === 'expense' ? 'text-red-700 dark:text-red-400' :
-                              'text-blue-700 dark:text-blue-400'
-                            }`}>
-                              {formatAmount(tx.amount, hideAmounts)}
-                            </span>
-                            <div className="relative">
-                              <button onClick={() => setActionMenuId(actionMenuId === tx.id ? null : tx.id)}
-                                className="rounded p-3 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-600 dark:text-zinc-500 dark:hover:bg-zinc-700 dark:hover:text-zinc-300"
-                                aria-label="Transaction actions">
-                                <svg className="h-4 w-4" fill="currentColor" viewBox="0 0 20 20">
-                                  <path d="M10 6a2 2 0 110-4 2 2 0 010 4zM10 12a2 2 0 110-4 2 2 0 010 4zM10 18a2 2 0 110-4 2 2 0 010 4z" />
-                                </svg>
-                              </button>
-                              {actionMenuId === tx.id && (
-                                <>
-                                  <div className="fixed inset-0 z-10" onClick={() => setActionMenuId(null)} />
-                                  <div className="absolute right-0 top-full z-20 mt-1 w-32 rounded-lg border border-zinc-200 bg-white py-1 shadow-lg dark:border-zinc-600 dark:bg-zinc-800">
-                                    <button onClick={() => { setActionMenuId(null); handleEdit(tx); }}
-                                      className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm text-zinc-700 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-700">
-                                      Edit
-                                    </button>
-                                    <button onClick={() => { setActionMenuId(null); handleDelete(tx.id); }}
-                                      className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm text-red-600 hover:bg-zinc-100 dark:text-red-400 dark:hover:bg-zinc-700">
-                                      Delete
-                                    </button>
-                                  </div>
-                                </>
-                              )}
-                            </div>
-                          </div>
-                        </div>
-
-                        <div className="mt-0.5 text-sm font-semibold text-zinc-800 dark:text-zinc-200">
-                          {tx.category}
-                        </div>
-                    <div className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
-                      {tx.type === 'income'
-                        ? `→ ${accountLabel(tx.toAccount)}`
-                        : tx.type === 'expense'
-                          ? `${accountLabel(tx.fromAccount)} →`
-                          : `${accountLabel(tx.fromAccount)} → ${accountLabel(tx.toAccount)}`}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          ))}
-            </div>
-          ) : (
-            <div className="divide-y divide-zinc-100 dark:divide-zinc-700 lg:hidden">
-              {pageTransactions.map((tx) => (
-                <div
-                  key={tx.id}
-                  className="py-2.5 transition-colors hover:bg-zinc-50 dark:hover:bg-zinc-800/30"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex min-w-0 items-center gap-2">
-                      <span className={`inline-block h-2.5 w-2.5 shrink-0 rounded-full ${
-                        tx.type === 'income' ? 'bg-emerald-500' : tx.type === 'expense' ? 'bg-red-500' : 'bg-blue-500'
-                      }`} />
-                      <span className="truncate text-sm font-medium text-zinc-900 dark:text-zinc-100">
-                        {tx.description || <span className="italic text-zinc-500 dark:text-zinc-400">No description</span>}
-                      </span>
-                    </div>
-                    <div className="flex items-center gap-1 shrink-0">
-                      <span className={`text-sm font-semibold tabular-nums ${
-                        tx.type === 'income' ? 'text-emerald-700 dark:text-emerald-400' :
-                        tx.type === 'expense' ? 'text-red-700 dark:text-red-400' :
-                        'text-blue-700 dark:text-blue-400'
-                      }`}>
-                        {formatAmount(tx.amount, hideAmounts)}
-                      </span>
-                      <div className="relative">
-                        <button onClick={() => setActionMenuId(actionMenuId === tx.id ? null : tx.id)}
-                          className="rounded p-3 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-600 dark:text-zinc-500 dark:hover:bg-zinc-700 dark:hover:text-zinc-300"
-                          aria-label="Transaction actions">
-                          <svg className="h-4 w-4" fill="currentColor" viewBox="0 0 20 20">
-                            <path d="M10 6a2 2 0 110-4 2 2 0 010 4zM10 12a2 2 0 110-4 2 2 0 010 4zM10 18a2 2 0 110-4 2 2 0 010 4z" />
-                          </svg>
-                        </button>
-                        {actionMenuId === tx.id && (
-                          <>
-                            <div className="fixed inset-0 z-10" onClick={() => setActionMenuId(null)} />
-                            <div className="absolute right-0 top-full z-20 mt-1 w-32 rounded-lg border border-zinc-200 bg-white py-1 shadow-lg dark:border-zinc-600 dark:bg-zinc-800">
-                              <button onClick={() => { setActionMenuId(null); handleEdit(tx); }}
-                                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm text-zinc-700 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-700">
-                                Edit
-                              </button>
-                              <button onClick={() => { setActionMenuId(null); handleDelete(tx.id); }}
-                                className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm text-red-600 hover:bg-zinc-100 dark:text-red-400 dark:hover:bg-zinc-700">
-                                Delete
-                              </button>
-                            </div>
-                          </>
-                        )}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
-                    {new Date(tx.date).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
-                    <span className="mx-1">·</span>
-                    <span className="font-semibold text-zinc-700 dark:text-zinc-300">{tx.category}</span>
-                  </div>
-                  <div className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
-                    {tx.type === 'income'
-                      ? `→ ${accountLabel(tx.toAccount)}`
-                      : tx.type === 'expense'
-                        ? `${accountLabel(tx.fromAccount)} →`
-                        : `${accountLabel(tx.fromAccount)} → ${accountLabel(tx.toAccount)}`}
+                        tx={tx}
+                        showDate={false}
+                        hideAmounts={hideAmounts}
+                        accountMap={accountMap}
+                        isMenuOpen={actionMenuId === tx.id}
+                        onToggleMenu={() => setActionMenuId(actionMenuId === tx.id ? null : tx.id)}
+                        onCloseMenu={() => setActionMenuId(null)}
+                        onEdit={() => handleEdit(tx)}
+                        onDelete={() => handleDelete(tx.id)}
+                      />
+                    ))}
                   </div>
                 </div>
               ))}
             </div>
+          ) : (
+            <div className="divide-y divide-[var(--border-hairline)] lg:hidden">
+              {pageTransactions.map((tx) => (
+                <MobileTransactionRow
+                  key={tx.id}
+                  tx={tx}
+                  showDate={true}
+                  hideAmounts={hideAmounts}
+                  accountMap={accountMap}
+                  isMenuOpen={actionMenuId === tx.id}
+                  onToggleMenu={() => setActionMenuId(actionMenuId === tx.id ? null : tx.id)}
+                  onCloseMenu={() => setActionMenuId(null)}
+                  onEdit={() => handleEdit(tx)}
+                  onDelete={() => handleDelete(tx.id)}
+                />
+              ))}
+            </div>
           )}
 
-          {/* ---- Desktop: table layout ---- */}
+          {/* ---- Desktop: passbook table layout ---- */}
           <table className="hidden lg:table w-full">
             <thead>
-              <tr className="border-b border-zinc-200 text-left text-xs font-medium uppercase text-zinc-500 dark:border-zinc-700 dark:text-zinc-400">
-                <th scope="col" className="w-8 pb-2 pr-4" />
+              <tr className="border-b border-[var(--border-hairline)] text-left text-xs font-medium uppercase tracking-wide ink-muted">
+                <th scope="col" className="w-7 pb-2 pr-3" />
                 <th scope="col" className="pb-2 pr-4">Date</th>
                 <th scope="col" className="pb-2 pr-4">Description</th>
                 <th scope="col" className="pb-2 pr-4">Category</th>
                 <th scope="col" className="pb-2 pr-4">Account</th>
-                <th scope="col" className="pb-2 pl-4 text-right">Amount</th>
+                <th scope="col" className="pb-2 pl-4 text-right">{passbookHeaders.outLabel}</th>
+                <th scope="col" className="pb-2 pl-4 text-right">{passbookHeaders.inLabel}</th>
                 <th scope="col" className="w-20 pb-2 pl-4 text-right">Actions</th>
               </tr>
             </thead>
             <tbody>
               {grouped ? (
                 grouped.flatMap((group) => [
-                  <tr key={`hdr-${group.date}`} className="border-b border-zinc-100 dark:border-zinc-700">
-                    <td colSpan={7} className="py-1.5 text-xs font-semibold text-zinc-500 dark:text-zinc-400">
+                  <tr key={`hdr-${group.date}`} className="border-b border-[var(--border-hairline)] bg-[var(--surface-subtle)]/50">
+                    <td colSpan={8} className="px-2 py-1.5 text-xs font-semibold ink-secondary">
                       {group.displayDate}
                     </td>
                   </tr>,
-                    ...group.txs.map(tx => (
-                    <tr key={tx.id} className="border-b border-zinc-100 last:border-b-0 dark:border-zinc-700 transition-colors hover:bg-zinc-50 dark:hover:bg-zinc-800/30">
-                      <td className="py-2.5 pr-4">
-                        <span className={`block h-2 w-2 rounded-full ${
-                          tx.type === 'income' ? 'bg-emerald-500' : tx.type === 'expense' ? 'bg-red-500' : 'bg-blue-500'
-                        }`} />
-                      </td>
-                      <td className="whitespace-nowrap py-2.5 pr-4 text-sm text-zinc-500 dark:text-zinc-400">
-                        {new Date(tx.date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
-                      </td>
-                      <td className="py-2.5 pr-4 text-sm text-zinc-500 dark:text-zinc-400">
-                        {tx.description || <span className="italic text-zinc-500 dark:text-zinc-400">No description</span>}
-                      </td>
-                      <td className="py-2.5 pr-4 text-sm font-medium text-zinc-900 dark:text-zinc-100">
-                        {tx.category}
-                      </td>
-                      <td className="whitespace-nowrap py-2.5 pr-4 text-sm text-zinc-500 dark:text-zinc-400">
-                        {tx.type === 'income'
-                          ? `→ ${accountLabel(tx.toAccount)}`
-                          : tx.type === 'expense'
-                            ? `${accountLabel(tx.fromAccount)} →`
-                            : `${accountLabel(tx.fromAccount)} → ${accountLabel(tx.toAccount)}`}
-                      </td>
-                      <td className={`py-2.5 pl-4 text-right text-sm font-semibold tabular-nums ${
-                        tx.type === 'income' ? 'text-emerald-700 dark:text-emerald-400' :
-                        tx.type === 'expense' ? 'text-red-700 dark:text-red-400' :
-                        'text-zinc-700 dark:text-zinc-300'
-                      }`}>
-                        {formatAmount(tx.amount, hideAmounts)}
-                      </td>
-                      <td className="whitespace-nowrap py-2.5 pl-4 text-right">
-                        <button
-                          onClick={() => handleEdit(tx)}
-                          className="rounded p-1.5 text-zinc-400 hover:bg-zinc-100 hover:text-blue-600 dark:text-zinc-500 dark:hover:bg-zinc-700 dark:hover:text-blue-400"
-                          aria-label="Edit transaction"
-                        >
-                          <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
-                          </svg>
-                        </button>
-                        <button
-                          onClick={() => handleDelete(tx.id)}
-                          className="rounded p-1.5 text-zinc-400 hover:bg-zinc-100 hover:text-red-600 dark:text-zinc-500 dark:hover:bg-zinc-700 dark:hover:text-red-400"
-                          aria-label="Delete transaction"
-                        >
-                          <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-                          </svg>
-                        </button>
-                        {deletingId === tx.id && (
-                          <span className="ml-1 inline-block h-3 w-3 animate-spin rounded-full border-2 border-zinc-300 border-t-transparent dark:border-zinc-600 dark:border-t-transparent" />
-                        )}
-                      </td>
-                    </tr>
-                  ))
+                  ...group.txs.map(tx => (
+                    <DesktopTransactionRow
+                      key={tx.id}
+                      tx={tx}
+                      hideAmounts={hideAmounts}
+                      accountMap={accountMap}
+                      isDeleting={deletingId === tx.id}
+                      onEdit={() => handleEdit(tx)}
+                      onDelete={() => handleDelete(tx.id)}
+                    />
+                  )),
                 ])
               ) : (
                 pageTransactions.map(tx => (
-                  <tr key={tx.id} className="border-b border-zinc-100 last:border-b-0 dark:border-zinc-700 transition-colors hover:bg-zinc-50 dark:hover:bg-zinc-800/30">
-                    <td className="py-2.5 pr-4">
-                      <span className={`block h-2 w-2 rounded-full ${
-                        tx.type === 'income' ? 'bg-emerald-500' : tx.type === 'expense' ? 'bg-red-500' : 'bg-blue-500'
-                      }`} />
-                    </td>
-                    <td className="whitespace-nowrap py-2.5 pr-4 text-sm text-zinc-500 dark:text-zinc-400">
-                      {new Date(tx.date).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}
-                    </td>
-                    <td className="py-2.5 pr-4 text-sm text-zinc-500 dark:text-zinc-400">
-                      {tx.description || <span className="italic text-zinc-500 dark:text-zinc-400">No description</span>}
-                    </td>
-                    <td className="py-2.5 pr-4 text-sm font-medium text-zinc-900 dark:text-zinc-100">
-                      {tx.category}
-                    </td>
-                    <td className="whitespace-nowrap py-2.5 pr-4 text-sm text-zinc-500 dark:text-zinc-400">
-                      {tx.type === 'income'
-                        ? `→ ${accountLabel(tx.toAccount)}`
-                        : tx.type === 'expense'
-                          ? `${accountLabel(tx.fromAccount)} →`
-                          : `${accountLabel(tx.fromAccount)} → ${accountLabel(tx.toAccount)}`}
-                    </td>
-                    <td className={`py-2.5 pl-4 text-right text-sm font-semibold tabular-nums ${
-                      tx.type === 'income' ? 'text-emerald-700 dark:text-emerald-400' :
-                      tx.type === 'expense' ? 'text-red-700 dark:text-red-400' :
-                      'text-zinc-700 dark:text-zinc-300'
-                    }`}>
-                      {formatAmount(tx.amount, hideAmounts)}
-                    </td>
-                    <td className="whitespace-nowrap py-2.5 pl-4 text-right">
-                      <button
-                        onClick={() => handleEdit(tx)}
-                        className="rounded p-1.5 text-zinc-400 hover:bg-zinc-100 hover:text-blue-600 dark:text-zinc-500 dark:hover:bg-zinc-700 dark:hover:text-blue-400"
-                        aria-label="Edit transaction"
-                      >
-                        <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
-                        </svg>
-                      </button>
-                      <button
-                        onClick={() => handleDelete(tx.id)}
-                        className="rounded p-1.5 text-zinc-400 hover:bg-zinc-100 hover:text-red-600 dark:text-zinc-500 dark:hover:bg-zinc-700 dark:hover:text-red-400"
-                        aria-label="Delete transaction"
-                      >
-                        <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-                        </svg>
-                      </button>
-                      {deletingId === tx.id && (
-                        <span className="ml-1 inline-block h-3 w-3 animate-spin rounded-full border-2 border-zinc-300 border-t-transparent dark:border-zinc-600 dark:border-t-transparent" />
-                      )}
-                    </td>
-                  </tr>
+                  <DesktopTransactionRow
+                    key={tx.id}
+                    tx={tx}
+                    hideAmounts={hideAmounts}
+                    accountMap={accountMap}
+                    isDeleting={deletingId === tx.id}
+                    onEdit={() => handleEdit(tx)}
+                    onDelete={() => handleDelete(tx.id)}
+                  />
                 ))
               )}
             </tbody>
@@ -907,12 +883,12 @@ export function TransactionList() {
 
       {/* Table footer — counts + pagination */}
       <div className="flex items-center justify-between mt-4">
-        <span className="text-xs text-zinc-500 dark:text-zinc-400">
+        <span className="text-xs ink-muted">
           Showing {pageTransactions.length} of {ctx.transactions.length} transaction{ctx.transactions.length !== 1 ? 's' : ''}
         </span>
         {totalPages > 1 && (
           <div className="flex items-center gap-3">
-            <span className="text-xs text-zinc-500 dark:text-zinc-400">
+            <span className="text-xs ink-muted tabular-money">
               Page {page} of {totalPages}
             </span>
             <div className="flex gap-2">
@@ -933,7 +909,6 @@ export function TransactionList() {
         onClose={() => setEditingTx(null)}
         mode="edit"
       />
-
     </div>
   );
 }
@@ -941,6 +916,278 @@ export function TransactionList() {
 // ============================================================
 // Sub-components
 // ============================================================
+
+function AccountLink({
+  accountId,
+  accountMap,
+}: {
+  accountId: string | null;
+  accountMap: Map<string, string>;
+}) {
+  if (!accountId) return null;
+  const name = accountMap.get(accountId);
+  if (!name) {
+    return <span className="ink-muted">{DELETED_ACCOUNT_LABEL}</span>;
+  }
+  return (
+    <Link
+      href={`/accounts/detail/?id=${encodeURIComponent(accountId)}`}
+      className="hover:text-[var(--semantic-jade)] hover:underline underline-offset-2 transition-colors"
+    >
+      {name}
+    </Link>
+  );
+}
+
+function AccountFlow({
+  tx,
+  accountMap,
+}: {
+  tx: Transaction;
+  accountMap: Map<string, string>;
+}) {
+  if (tx.type === 'income') {
+    return (
+      <>
+        <span aria-hidden="true">→ </span>
+        <AccountLink accountId={tx.toAccount} accountMap={accountMap} />
+      </>
+    );
+  }
+  if (tx.type === 'expense') {
+    if (tx.toAccount) {
+      return (
+        <>
+          <AccountLink accountId={tx.fromAccount} accountMap={accountMap} />
+          <span aria-hidden="true"> → </span>
+          <AccountLink accountId={tx.toAccount} accountMap={accountMap} />
+        </>
+      );
+    }
+    return <AccountLink accountId={tx.fromAccount} accountMap={accountMap} />;
+  }
+  return (
+    <>
+      <AccountLink accountId={tx.fromAccount} accountMap={accountMap} />
+      <span aria-hidden="true"> → </span>
+      <AccountLink accountId={tx.toAccount} accountMap={accountMap} />
+    </>
+  );
+}
+
+function MobileTransactionRow({
+  tx,
+  showDate,
+  hideAmounts,
+  accountMap,
+  isMenuOpen,
+  onToggleMenu,
+  onCloseMenu,
+  onEdit,
+  onDelete,
+}: {
+  tx: Transaction;
+  showDate: boolean;
+  hideAmounts: boolean;
+  accountMap: Map<string, string>;
+  isMenuOpen: boolean;
+  onToggleMenu: () => void;
+  onCloseMenu: () => void;
+  onEdit: () => void;
+  onDelete: () => void;
+}) {
+  const trimmedDesc = tx.description?.trim() ?? '';
+  const hasDescription = trimmedDesc.length > 0;
+  const headline = hasDescription ? trimmedDesc : tx.category;
+
+  const formattedAmount =
+    tx.type === 'income'
+      ? formatSignedPhp(tx.amount, { showPlus: true, hideAmounts })
+      : tx.type === 'expense'
+        ? formatSignedPhp(-tx.amount, { hideAmounts })
+        : formatSignedPhp(tx.amount, { hideAmounts });
+
+  const amountColorClass =
+    tx.type === 'income'
+      ? 'text-semantic-jade'
+      : tx.type === 'expense'
+        ? 'ink-primary'
+        : 'text-semantic-plum';
+
+  const shortDate = parseLocalDate(tx.date).toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+  });
+
+  const showCategoryInSubtitle = hasDescription;
+
+  return (
+    <div className="py-2.5 transition-colors hover:bg-[var(--surface-subtle)]/50">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className={`inline-block h-2.5 w-2.5 shrink-0 rounded-full ${typeDotClass(tx.type)}`} />
+          <span className="truncate text-sm font-semibold ink-primary">
+            {headline}
+          </span>
+        </div>
+        <div className="flex items-center gap-1 shrink-0">
+          <span className={`text-sm font-semibold tabular-money ${amountColorClass}`}>
+            {formattedAmount}
+          </span>
+          <div className="relative">
+            <button
+              onClick={onToggleMenu}
+              className="rounded p-3 ink-muted hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
+              aria-label="Transaction actions"
+            >
+              <svg className="h-4 w-4" fill="currentColor" viewBox="0 0 20 20">
+                <path d="M10 6a2 2 0 110-4 2 2 0 010 4zM10 12a2 2 0 110-4 2 2 0 010 4zM10 18a2 2 0 110-4 2 2 0 010 4z" />
+              </svg>
+            </button>
+            {isMenuOpen && (
+              <>
+                <div className="fixed inset-0 z-10" onClick={onCloseMenu} />
+                <div className="absolute right-0 top-full z-20 mt-1 w-32 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] py-1 shadow-lg">
+                  <button
+                    onClick={() => { onCloseMenu(); onEdit(); }}
+                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm ink-primary hover:bg-[var(--surface-subtle)]"
+                  >
+                    Edit
+                  </button>
+                  <button
+                    onClick={() => { onCloseMenu(); onDelete(); }}
+                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm text-semantic-crimson hover:bg-[var(--surface-subtle)]"
+                  >
+                    Delete
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {(showDate || showCategoryInSubtitle || tx.type === 'transaction') && (
+        <div className="mt-0.5 flex flex-wrap items-center gap-1.5 pl-4 text-xs ink-muted">
+          {showDate && <span className="tabular-money">{shortDate}</span>}
+          {showDate && showCategoryInSubtitle && <span aria-hidden="true">·</span>}
+          {showCategoryInSubtitle && (
+            <span className="font-medium ink-secondary">{tx.category}</span>
+          )}
+          {tx.type === 'transaction' && (
+            <span className="rounded-full bg-semantic-plum-soft px-1.5 py-0.5 text-[10px] font-medium text-semantic-plum">
+              Transfer
+            </span>
+          )}
+        </div>
+      )}
+
+      <div className="mt-0.5 pl-4 text-xs ink-muted">
+        <AccountFlow tx={tx} accountMap={accountMap} />
+      </div>
+    </div>
+  );
+}
+
+function DesktopTransactionRow({
+  tx,
+  hideAmounts,
+  accountMap,
+  isDeleting,
+  onEdit,
+  onDelete,
+}: {
+  tx: Transaction;
+  hideAmounts: boolean;
+  accountMap: Map<string, string>;
+  isDeleting: boolean;
+  onEdit: () => void;
+  onDelete: () => void;
+}) {
+  const trimmedDesc = tx.description?.trim() ?? '';
+  const formattedDate = parseLocalDate(tx.date).toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
+
+  return (
+    <tr className="border-b border-[var(--border-hairline)] last:border-b-0 transition-colors hover:bg-[var(--surface-subtle)]/50">
+      <td className="py-2.5 pr-3">
+        <span className={`block h-2 w-2 rounded-full ${typeDotClass(tx.type)}`} />
+      </td>
+      <td className="whitespace-nowrap py-2.5 pr-4 text-sm ink-muted tabular-money">
+        {formattedDate}
+      </td>
+      <td className="py-2.5 pr-4 text-sm">
+        {trimmedDesc ? (
+          <span className="ink-primary">{trimmedDesc}</span>
+        ) : (
+          <span className="ink-muted">—</span>
+        )}
+      </td>
+      <td className="py-2.5 pr-4 text-sm font-medium ink-primary">
+        {tx.category}
+      </td>
+      <td className="whitespace-nowrap py-2.5 pr-4 text-sm ink-secondary">
+        <AccountFlow tx={tx} accountMap={accountMap} />
+      </td>
+      {tx.type === 'expense' ? (
+        <>
+          <td className="whitespace-nowrap py-2.5 pl-4 text-right text-sm font-semibold ink-primary tabular-money">
+            {formatSignedPhp(tx.amount, { hideAmounts })}
+          </td>
+          <td className="whitespace-nowrap py-2.5 pl-4 text-right text-sm ink-muted tabular-money">
+            —
+          </td>
+        </>
+      ) : tx.type === 'income' ? (
+        <>
+          <td className="whitespace-nowrap py-2.5 pl-4 text-right text-sm ink-muted tabular-money">
+            —
+          </td>
+          <td className="whitespace-nowrap py-2.5 pl-4 text-right text-sm font-semibold text-semantic-jade tabular-money">
+            {formatSignedPhp(tx.amount, { hideAmounts })}
+          </td>
+        </>
+      ) : (
+        <td colSpan={2} className="whitespace-nowrap py-2.5 pl-4 text-right text-sm tabular-money">
+          <span className="inline-flex items-center justify-end gap-2">
+            <span className="rounded-full bg-semantic-plum-soft px-2 py-0.5 text-[11px] font-medium text-semantic-plum">
+              Transfer
+            </span>
+            <span className="font-medium ink-secondary">
+              {formatSignedPhp(tx.amount, { hideAmounts })}
+            </span>
+          </span>
+        </td>
+      )}
+      <td className="whitespace-nowrap py-2.5 pl-4 text-right">
+        <button
+          onClick={onEdit}
+          className="rounded p-1.5 ink-muted hover:bg-[var(--surface-subtle)] hover:text-[var(--semantic-jade)]"
+          aria-label="Edit transaction"
+        >
+          <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
+          </svg>
+        </button>
+        <button
+          onClick={onDelete}
+          className="rounded p-1.5 ink-muted hover:bg-[var(--surface-subtle)] hover:text-[var(--semantic-crimson)]"
+          aria-label="Delete transaction"
+        >
+          <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+          </svg>
+        </button>
+        {isDeleting && (
+          <span className="ml-1 inline-block h-3 w-3 animate-spin rounded-full border-2 border-zinc-300 border-t-transparent dark:border-zinc-600 dark:border-t-transparent" />
+        )}
+      </td>
+    </tr>
+  );
+}
 
 function FilterPills({
   monthParam, accountParam, catParam, qParam, displayMonthYear, accountMap,
@@ -950,7 +1197,7 @@ function FilterPills({
   accountParam: string | null;
   catParam: string | null;
   qParam: string | null;
-  displayMonthYear: { year: number; month: number };
+  displayMonthYear: MonthYear;
   accountMap: Map<string, string>;
   onRemoveMonth: () => void;
   onRemoveAccount: () => void;
@@ -960,27 +1207,27 @@ function FilterPills({
   return (
     <div className="flex flex-wrap items-center gap-1.5">
       {monthParam && monthParam !== 'all' && (
-        <span className="inline-flex items-center gap-1 rounded-full bg-blue-100 px-2.5 py-0.5 text-xs font-medium text-blue-700 dark:bg-blue-900/30 dark:text-blue-400">
+        <span className="inline-flex items-center gap-1 rounded-full bg-semantic-jade-soft px-2.5 py-0.5 text-xs font-medium text-semantic-jade">
           {formatMonthYear(displayMonthYear)}
-          <button onClick={onRemoveMonth} aria-label="Remove month filter" className="ml-0.5 leading-none hover:text-blue-900 dark:hover:text-blue-200">×</button>
+          <button onClick={onRemoveMonth} aria-label="Remove month filter" className="ml-0.5 leading-none hover:opacity-75">×</button>
         </span>
       )}
       {accountParam && (
-        <span className="inline-flex items-center gap-1 rounded-full bg-blue-100 px-2.5 py-0.5 text-xs font-medium text-blue-700 dark:bg-blue-900/30 dark:text-blue-400">
+        <span className="inline-flex items-center gap-1 rounded-full bg-semantic-jade-soft px-2.5 py-0.5 text-xs font-medium text-semantic-jade">
           {accountParam.split(',').map(id => accountMap.get(id)).filter(Boolean).join(', ')}
-          <button onClick={onRemoveAccount} aria-label="Remove account filter" className="ml-0.5 leading-none hover:text-blue-900 dark:hover:text-blue-200">×</button>
+          <button onClick={onRemoveAccount} aria-label="Remove account filter" className="ml-0.5 leading-none hover:opacity-75">×</button>
         </span>
       )}
       {catParam && (
-        <span className="inline-flex items-center gap-1 rounded-full bg-blue-100 px-2.5 py-0.5 text-xs font-medium text-blue-700 dark:bg-blue-900/30 dark:text-blue-400">
+        <span className="inline-flex items-center gap-1 rounded-full bg-semantic-jade-soft px-2.5 py-0.5 text-xs font-medium text-semantic-jade">
           {catParam}
-          <button onClick={onRemoveCat} aria-label="Remove category filter" className="ml-0.5 leading-none hover:text-blue-900 dark:hover:text-blue-200">×</button>
+          <button onClick={onRemoveCat} aria-label="Remove category filter" className="ml-0.5 leading-none hover:opacity-75">×</button>
         </span>
       )}
       {qParam && (
-        <span className="inline-flex items-center gap-1 rounded-full bg-blue-100 px-2.5 py-0.5 text-xs font-medium text-blue-700 dark:bg-blue-900/30 dark:text-blue-400">
+        <span className="inline-flex items-center gap-1 rounded-full bg-semantic-jade-soft px-2.5 py-0.5 text-xs font-medium text-semantic-jade">
           &ldquo;{qParam}&rdquo;
-          <button onClick={onRemoveQ} aria-label="Remove search filter" className="ml-0.5 leading-none hover:text-blue-900 dark:hover:text-blue-200">×</button>
+          <button onClick={onRemoveQ} aria-label="Remove search filter" className="ml-0.5 leading-none hover:opacity-75">×</button>
         </span>
       )}
     </div>
@@ -989,9 +1236,9 @@ function FilterPills({
 
 function StatCard({ label, value, color }: { label: string; value: string; color: string }) {
   return (
-    <div className="rounded-lg border border-zinc-200 bg-white p-3 shadow-sm dark:border-zinc-700 dark:bg-zinc-800/50">
-      <p className="text-xs font-medium text-zinc-500 dark:text-zinc-400">{label}</p>
-      <p className={`mt-1 text-base font-semibold tabular-nums ${color}`}>{value}</p>
+    <div className="passbook-card p-3 shadow-xs">
+      <p className="text-xs font-medium ink-muted">{label}</p>
+      <p className={`mt-1 text-base font-semibold tabular-money ${color}`}>{value}</p>
     </div>
   );
 }

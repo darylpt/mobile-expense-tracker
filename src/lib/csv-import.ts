@@ -140,7 +140,7 @@ function parseAmount(raw: string): number {
 
 // ── Parser ───────────────────────────────────────────────────
 
-const MAX_ROWS = 2000;
+const MAX_ROWS = 20000;
 
 export function parseCsv(text: string): ParsedCsv {
   // 1. Strip UTF-8 BOM
@@ -173,7 +173,7 @@ export function parseCsv(text: string): ParsedCsv {
   const rowsToParse = dataLines.slice(0, MAX_ROWS);
   const truncated = dataLines.length > MAX_ROWS;
 
-  const carryOverEntries = new Map<string, { amount: number; month: number }>(); // account → {amount, month}
+  const carryOverEntries = new Map<string, { amount: number; date: string }>(); // account key → earliest {amount, date}
   const accountNames = new Set<string>();
   const categoryRows = new Map<string, CsvRow[]>(); // category name → rows for type inference
   const transactions: Transaction[] = [];
@@ -185,7 +185,6 @@ export function parseCsv(text: string): ParsedCsv {
   let transferCount = 0;
   let carryOverCount = 0;
   let totalAmount = 0;
-  let firstCarryOverMonth: number | null = null;
 
   // Detect date format from the first data row
   let dateFormat: DateFormat = 'us';
@@ -234,24 +233,19 @@ export function parseCsv(text: string): ParsedCsv {
       continue;
     }
 
-    // Extract month from parsed date for carry-over filtering
-    const coMonth = parseInt(date.split('-')[1], 10);
-
     // ── Carry Over handling ──
     if (category.toLowerCase() === 'carry over') {
-      if (firstCarryOverMonth === null) {
-        firstCarryOverMonth = coMonth;
-      }
       const targetAccount = toAccount || fromAccount;
       if (targetAccount) {
         accountNames.add(targetAccount);
-        // Only record the first carry-over per account, AND only from the
-        // first month that has carry-over rows. Later months' carry-overs
-        // represent accumulated running balances, not opening balances.
-        if (!carryOverEntries.has(targetAccount) && coMonth === firstCarryOverMonth) {
-          carryOverEntries.set(targetAccount, { amount, month: coMonth });
+        const accountKey = targetAccount.toLowerCase();
+        // Record the chronologically earliest carry-over row per account
+        // regardless of which month that account first appeared (handles
+        // mid-year accounts and both chronological and reverse-chronological CSVs).
+        const existing = carryOverEntries.get(accountKey);
+        if (!existing || date < existing.date) {
+          carryOverEntries.set(accountKey, { amount, date });
         }
-        // ponytail: subsequent carry-overs for same account are silently skipped
       }
       carryOverCount++;
       totalAmount += amount;
@@ -330,7 +324,7 @@ export function parseCsv(text: string): ParsedCsv {
   const accounts: Account[] = [];
   let acctSortOrder = 0;
   for (const name of sortedAccountNames) {
-    const entry = carryOverEntries.get(name);
+    const entry = carryOverEntries.get(name.toLowerCase());
     const startingBalance = entry ? entry.amount : 0;
     accounts.push({
       id: accountUuid.get(name.toLowerCase())!,

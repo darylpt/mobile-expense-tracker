@@ -16,13 +16,16 @@ import Link from 'next/link';
 import { useTransactionContext } from '@/context/TransactionContext';
 import { useAuth } from '@/context/AuthContext';
 import { getAuthGeneration } from '@/lib/auth-scope';
-import { calculateExpectedBalances, type ExpectedBalanceRow } from '@/lib/reconciliation';
-import { getToday, formatCurrency } from '@/lib/utils';
+import {
+  calculateExpectedBalances,
+  calculateReconciliationDiff,
+  isCashAccount,
+  type ExpectedBalanceRow,
+} from '@/lib/reconciliation';
+import { formatSignedPhp } from '@/lib/money';
+import { getToday } from '@/lib/utils';
 import { Header } from '@/components/layout/Header';
 import { CashDenominationInput } from '@/components/available-balance/CashDenominationInput';
-
-/** Account ID for Cash — special-cased for denomination input */
-const CASH_ACCOUNT_ID = 'cash';
 
 type BalanceSnapshotMap = Awaited<ReturnType<typeof getBalanceSnapshots>>;
 
@@ -53,8 +56,15 @@ function isScopeCurrent(
 }
 
 export default function AvailableBalancePage() {
-  const { transactions, accounts, isLoading, isScopeVerified } = useTransactionContext();
+  const {
+    transactions,
+    accounts,
+    isLoading,
+    isScopeVerified,
+    hideAmounts = false,
+  } = useTransactionContext();
   const { state: authState, user, authGeneration = 0 } = useAuth();
+  const [asOfDate, setAsOfDate] = useState<string>(() => getToday());
 
   const userId = user?.id ?? '';
   // IndexedDB is readable only once the provider verified local ownership.
@@ -217,9 +227,9 @@ export default function AvailableBalancePage() {
   const expectedRows = useMemo<ExpectedBalanceRow[]>(
     () =>
       canReadLocalData
-        ? calculateExpectedBalances(transactions, accounts, getToday())
+        ? calculateExpectedBalances(transactions, accounts, asOfDate)
         : [],
-    [canReadLocalData, transactions, accounts]
+    [canReadLocalData, transactions, accounts, asOfDate]
   );
 
   // Shared generation rejects identity-stale callbacks before React rerenders;
@@ -235,13 +245,13 @@ export default function AvailableBalancePage() {
     }));
   }, [canReadLocalData, scopeToken, authGeneration, updateBucketBalances]);
 
-  const handleCashTotalChange = useCallback((total: number) => {
+  const handleCashTotalChange = useCallback((accountId: string, total: number) => {
     if (!canReadLocalData || getAuthGeneration() !== authGeneration) {
       return;
     }
     updateBucketBalances(scopeToken, (balances) => ({
       ...balances,
-      [CASH_ACCOUNT_ID]: { value: total, updatedAt: Date.now() },
+      [accountId]: { value: total, updatedAt: Date.now() },
     }));
   }, [canReadLocalData, scopeToken, authGeneration, updateBucketBalances]);
 
@@ -338,9 +348,9 @@ export default function AvailableBalancePage() {
   // loading branch: header only, no account rows, amounts or child editors.
   if (isLoading || !canReadLocalData) {
     return (
-      <div className="flex min-h-screen flex-col bg-zinc-50 dark:bg-zinc-950">
+      <div className="flex min-h-screen flex-col surface-canvas">
         <Header title="Available Balance" />
-        <main className="mx-auto w-full max-w-7xl flex-1 px-4 pb-20 pt-6 sm:px-6 sm:pb-0 sm:pt-8">
+        <main className="mx-auto w-full max-w-6xl flex-1 px-4 pb-20 pt-6 sm:px-6 sm:pb-8 sm:pt-8">
           <LoadingSkeleton />
         </main>
       </div>
@@ -349,20 +359,20 @@ export default function AvailableBalancePage() {
 
   if (accounts.length === 0) {
     return (
-      <div className="flex min-h-screen flex-col bg-zinc-50 dark:bg-zinc-950">
+      <div className="flex min-h-screen flex-col surface-canvas">
         <Header title="Available Balance" />
-        <main className="mx-auto flex w-full max-w-7xl flex-1 flex-col items-center justify-center px-4 pb-20 pt-16 text-center sm:pb-0 sm:pt-16">
-          <p className="text-base font-medium text-zinc-900 dark:text-zinc-100">
+        <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col items-center justify-center px-4 pb-20 pt-16 text-center sm:px-6 sm:pb-8 sm:pt-16">
+          <p className="text-base font-medium text-[var(--ink-primary)]">
             No data yet
           </p>
-          <p className="mt-2 max-w-md text-sm text-zinc-600 dark:text-zinc-400">
+          <p className="mt-2 max-w-md text-sm text-[var(--ink-secondary)]">
             Add at least one account in Settings to reconcile your balances. To import a Google
             Sheets export, open Settings and choose Data Tools (Import / Export Data on mobile),
             then Import from Google Sheets.
           </p>
           <Link
             href="/settings"
-            className="mt-4 rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-medium text-white hover:bg-blue-700"
+            className="mt-4 rounded-lg bg-[var(--semantic-jade)] px-5 py-2.5 text-sm font-medium text-white hover:opacity-95"
           >
             Open Settings
           </Link>
@@ -371,20 +381,62 @@ export default function AvailableBalancePage() {
     );
   }
 
+  const todayIso = getToday();
+
   return (
-    <div className="flex min-h-screen flex-col bg-zinc-50 dark:bg-zinc-950">
+    <div className="flex min-h-screen flex-col surface-canvas">
       <Header title="Available Balance" />
 
-      <main className="mx-auto w-full max-w-7xl flex-1 px-4 pb-20 pt-6 sm:px-6 sm:pb-0 sm:pt-8">
+      <main className="mx-auto w-full max-w-6xl flex-1 px-4 pb-24 pt-6 sm:px-6 sm:pb-10 sm:pt-8">
+        {/* Top bar: breadcrumb + as-of date picker */}
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-xs font-medium text-[var(--ink-secondary)]">
+            <Link
+              href="/accounts"
+              className="inline-flex items-center gap-1 rounded-md px-2 py-1 transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
+            >
+              <span aria-hidden="true">←</span>
+              <span>Accounts</span>
+            </Link>
+            <span className="text-[var(--ink-muted)]">/</span>
+            <span className="text-[var(--ink-primary)]">Reconcile</span>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <label
+              htmlFor="reconcile-as-of-date"
+              className="text-xs font-medium text-[var(--ink-secondary)]"
+            >
+              As of
+            </label>
+            <input
+              id="reconcile-as-of-date"
+              type="date"
+              value={asOfDate}
+              onChange={(e) => setAsOfDate(e.target.value || getToday())}
+              aria-label="As of date"
+              className="rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2.5 py-1.5 text-xs tabular-money text-[var(--ink-primary)] focus:border-[var(--semantic-jade)] focus:outline-none focus:ring-2 focus:ring-[var(--semantic-jade)]/20"
+            />
+            {asOfDate !== todayIso && (
+              <button
+                type="button"
+                onClick={() => setAsOfDate(todayIso)}
+                className="rounded-md px-2 py-1 text-xs font-medium text-[var(--semantic-jade)] hover:bg-[var(--semantic-jade-soft)]"
+              >
+                Today
+              </button>
+            )}
+          </div>
+        </div>
 
         {/* Reconciliation table — desktop. Keyed by scope so no child editor
             instance (denomination input) survives an identity transition. */}
         <div key={`desktop-${scopeKey}`} className="hidden lg:block">
-          <div className="rounded-xl border border-zinc-200 bg-white shadow-sm dark:border-zinc-700 dark:bg-zinc-800/50">
+          <div className="passbook-card shadow-xs">
             <div className="overflow-x-auto">
               <table className="w-full text-left text-sm">
                 <thead>
-                  <tr className="border-b border-zinc-200 text-xs uppercase text-zinc-500 dark:border-zinc-700 dark:text-zinc-400">
+                  <tr className="border-b border-[var(--border-hairline)] text-xs uppercase text-[var(--ink-muted)]">
                     <th className="py-3 pl-4 pr-4 font-medium sm:pl-6">Account</th>
                     <th className="py-3 px-2 text-right font-medium">Expected</th>
                     <th className="py-3 px-2 text-right font-medium">Current</th>
@@ -394,27 +446,49 @@ export default function AvailableBalancePage() {
                 <tbody>
                   {expectedRows.map((row) => {
                     const current = currentBalances[row.accountId]?.value ?? 0;
-                    const difference = row.expected - current;
+                    const { difference, status } = calculateReconciliationDiff(
+                      current,
+                      row.expected
+                    );
                     const updatedAt = currentBalances[row.accountId]?.updatedAt;
+                    const isCash = isCashAccount({
+                      id: row.accountId,
+                      name: row.accountName,
+                    });
+                    const diffColorClass =
+                      status === 'surplus'
+                        ? 'text-semantic-jade'
+                        : status === 'shortage'
+                          ? 'text-semantic-crimson'
+                          : 'text-[var(--ink-muted)]';
 
                     return (
                       <tr
                         key={row.accountId}
-                        className="border-b border-zinc-100 text-zinc-800 last:border-0 dark:border-zinc-800 dark:text-zinc-200"
+                        className="border-b border-[var(--border-hairline)] text-[var(--ink-primary)] last:border-0"
                       >
                         <td className="py-3 pl-4 pr-4 font-medium sm:pl-6">
-                          {row.accountName}
+                          <Link
+                            href={`/accounts/detail/?id=${encodeURIComponent(row.accountId)}`}
+                            className="hover:text-[var(--semantic-jade)] hover:underline"
+                          >
+                            {row.accountName}
+                          </Link>
                         </td>
-                        <td className="py-3 px-2 text-right tabular-nums">
-                          {formatCurrency(row.expected)}
+                        <td className="py-3 px-2 text-right tabular-money">
+                          {formatSignedPhp(row.expected, { hideAmounts })}
                         </td>
                         <td className="py-3 px-2 text-right">
-                          {row.accountId === CASH_ACCOUNT_ID ? (
+                          {isCash ? (
                             <div className="flex flex-col items-end gap-1">
                               {cashUseDenominations ? (
                                 <CashDenominationInput
-                                  date={getToday()}
-                                  onTotalChange={handleCashTotalChange}
+                                  date={asOfDate}
+                                  accountId={row.accountId}
+                                  hideAmounts={hideAmounts}
+                                  onTotalChange={(total) =>
+                                    handleCashTotalChange(row.accountId, total)
+                                  }
                                 />
                               ) : (() => {
                                 const cashEntry = currentBalances[row.accountId];
@@ -423,14 +497,14 @@ export default function AvailableBalancePage() {
                                   <>
                                     <div className="flex items-center gap-2">
                                       {cashIsSubSplit ? (
-                                        <span className="tabular-nums font-medium text-zinc-900 dark:text-zinc-100">
-                                          {formatCurrency(cashEntry!.value)}
+                                        <span className="tabular-money font-medium text-[var(--ink-primary)]">
+                                          {formatSignedPhp(cashEntry!.value, { hideAmounts })}
                                         </span>
                                       ) : (
                                         <CurrencyInput
                                           value={current}
                                           onChange={(v) => handleCurrentChange(row.accountId, v)}
-                                          ariaLabel="Current balance for Cash"
+                                          ariaLabel={`Current balance for ${row.accountName}`}
                                         />
                                       )}
                                       <button
@@ -438,7 +512,7 @@ export default function AvailableBalancePage() {
                                         onClick={() => handleSubSplitToggle(row.accountId)}
                                         className={`flex h-9 w-9 items-center justify-center rounded-md transition-colors ${
                                           cashIsSubSplit
-                                            ? 'bg-blue-100 text-blue-600 dark:bg-blue-900/30 dark:text-blue-400'
+                                            ? 'bg-[var(--semantic-jade-soft)] text-[var(--semantic-jade)]'
                                             : 'text-zinc-400 hover:bg-zinc-100 hover:text-zinc-600 dark:hover:bg-zinc-700 dark:hover:text-zinc-300'
                                         }`}
                                         aria-label={cashIsSubSplit ? 'Disable sub-split' : 'Enable sub-split'}
@@ -461,20 +535,20 @@ export default function AvailableBalancePage() {
                                       />
                                     )}
                                     {updatedAt && (
-                                      <span className="text-[10px] text-zinc-500 dark:text-zinc-400">
+                                      <span className="text-[10px] text-[var(--ink-muted)]">
                                         Updated: {new Date(updatedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
                                       </span>
                                     )}
-                                    <button
-                                      type="button"
-                                      onClick={() => setCashUseDenominations((v) => !v)}
-                                      className="text-xs text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300"
-                                    >
-                                      {cashUseDenominations ? 'Enter total instead' : 'Use denominations'}
-                                    </button>
                                   </>
                                 );
                               })()}
+                              <button
+                                type="button"
+                                onClick={() => setCashUseDenominations((v) => !v)}
+                                className="text-xs font-medium text-[var(--semantic-jade)] hover:underline"
+                              >
+                                {cashUseDenominations ? 'Enter total instead' : 'Use denominations'}
+                              </button>
                             </div>
                           ) : (() => {
                             const ncEntry = currentBalances[row.accountId];
@@ -483,8 +557,8 @@ export default function AvailableBalancePage() {
                               <div className="flex flex-col items-end gap-0.5">
                                 <div className="flex items-center gap-2">
                                   {ncIsSubSplit ? (
-                                    <span className="tabular-nums font-medium text-zinc-900 dark:text-zinc-100">
-                                      {formatCurrency(ncEntry!.value)}
+                                    <span className="tabular-money font-medium text-[var(--ink-primary)]">
+                                      {formatSignedPhp(ncEntry!.value, { hideAmounts })}
                                     </span>
                                   ) : (
                                     <CurrencyInput
@@ -498,7 +572,7 @@ export default function AvailableBalancePage() {
                                     onClick={() => handleSubSplitToggle(row.accountId)}
                                     className={`flex h-9 w-9 items-center justify-center rounded-md transition-colors ${
                                       ncIsSubSplit
-                                        ? 'bg-blue-100 text-blue-600 dark:bg-blue-900/30 dark:text-blue-400'
+                                        ? 'bg-[var(--semantic-jade-soft)] text-[var(--semantic-jade)]'
                                         : 'text-zinc-400 hover:bg-zinc-100 hover:text-zinc-600 dark:hover:bg-zinc-700 dark:hover:text-zinc-300'
                                     }`}
                                     aria-label={ncIsSubSplit ? 'Disable sub-split' : 'Enable sub-split'}
@@ -521,7 +595,7 @@ export default function AvailableBalancePage() {
                                   />
                                 )}
                                 {updatedAt && (
-                                  <span className="text-[10px] text-zinc-500 dark:text-zinc-400">
+                                  <span className="text-[10px] text-[var(--ink-muted)]">
                                     Updated: {new Date(updatedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
                                   </span>
                                 )}
@@ -530,13 +604,9 @@ export default function AvailableBalancePage() {
                           })()}
                         </td>
                         <td
-                          className={`py-3 pr-4 pl-2 text-right tabular-nums font-medium sm:pr-6 ${
-                            difference >= 0
-                              ? 'text-emerald-700 dark:text-emerald-400'
-                              : 'text-red-700 dark:text-red-400'
-                          }`}
+                          className={`py-3 pr-4 pl-2 text-right tabular-money font-medium sm:pr-6 ${diffColorClass}`}
                         >
-                          {formatCurrency(Math.abs(difference))}
+                          {formatSignedPhp(difference, { showPlus: true, hideAmounts })}
                         </td>
                       </tr>
                     );
@@ -546,7 +616,7 @@ export default function AvailableBalancePage() {
             </div>
 
             {expectedRows.length === 0 && (
-              <p className="py-8 text-center text-sm text-zinc-500 dark:text-zinc-400">
+              <p className="py-8 text-center text-sm text-[var(--ink-muted)]">
                 No accounts configured.
               </p>
             )}
@@ -557,45 +627,67 @@ export default function AvailableBalancePage() {
         <div key={`mobile-${scopeKey}`} className="space-y-3 lg:hidden">
           {expectedRows.map((row) => {
             const current = currentBalances[row.accountId]?.value ?? 0;
-            const difference = row.expected - current;
+            const { difference, status } = calculateReconciliationDiff(
+              current,
+              row.expected
+            );
             const updatedAt = currentBalances[row.accountId]?.updatedAt;
+            const isCash = isCashAccount({
+              id: row.accountId,
+              name: row.accountName,
+            });
+            const diffColorClass =
+              status === 'surplus'
+                ? 'text-semantic-jade'
+                : status === 'shortage'
+                  ? 'text-semantic-crimson'
+                  : 'text-[var(--ink-muted)]';
 
             return (
               <div
                 key={row.accountId}
-                className="rounded-xl border border-zinc-200 bg-white p-4 shadow-sm dark:border-zinc-700 dark:bg-zinc-800/50"
+                className="passbook-card p-4 shadow-xs"
               >
                 {/* Account name */}
-                <div className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-                  {row.accountName}
+                <div className="text-sm font-semibold text-[var(--ink-primary)]">
+                  <Link
+                    href={`/accounts/detail/?id=${encodeURIComponent(row.accountId)}`}
+                    className="hover:text-[var(--semantic-jade)] hover:underline"
+                  >
+                    {row.accountName}
+                  </Link>
                 </div>
 
                 <div className="mt-3 space-y-1.5">
                   {/* Expected */}
                   <div className="flex items-center justify-between text-sm">
-                    <span className="text-zinc-500 dark:text-zinc-400">Expected</span>
-                    <span className="tabular-nums text-zinc-800 dark:text-zinc-200">
-                      {formatCurrency(row.expected)}
+                    <span className="text-[var(--ink-secondary)]">Expected</span>
+                    <span className="tabular-money text-[var(--ink-primary)]">
+                      {formatSignedPhp(row.expected, { hideAmounts })}
                     </span>
                   </div>
 
                   {/* Current */}
-                  {row.accountId === CASH_ACCOUNT_ID && cashUseDenominations ? (
+                  {isCash && cashUseDenominations ? (
                     <div className="space-y-2">
-                      <div className="text-sm text-zinc-500 dark:text-zinc-400">Current</div>
+                      <div className="text-sm text-[var(--ink-secondary)]">Current</div>
                       <CashDenominationInput
-                        date={getToday()}
-                        onTotalChange={handleCashTotalChange}
+                        date={asOfDate}
+                        accountId={row.accountId}
+                        hideAmounts={hideAmounts}
+                        onTotalChange={(total) =>
+                          handleCashTotalChange(row.accountId, total)
+                        }
                       />
                       {updatedAt && (
-                        <span className="block text-right text-[10px] text-zinc-500 dark:text-zinc-400">
+                        <span className="block text-right text-[10px] text-[var(--ink-muted)]">
                           Updated: {new Date(updatedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
                         </span>
                       )}
                       <button
                         type="button"
                         onClick={() => setCashUseDenominations((v) => !v)}
-                        className="text-xs text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300"
+                        className="text-xs font-medium text-[var(--semantic-jade)] hover:underline"
                       >
                         Enter total instead
                       </button>
@@ -603,14 +695,14 @@ export default function AvailableBalancePage() {
                   ) : (
                     <>
                       <div className="flex items-center justify-between gap-3 text-sm">
-                        <span className="shrink-0 text-zinc-500 dark:text-zinc-400">Current</span>
+                        <span className="shrink-0 text-[var(--ink-secondary)]">Current</span>
                         <div className="flex items-center gap-2">
                           {(() => {
                             const mEntry = currentBalances[row.accountId];
                             const mIsSubSplit = mEntry?.useSubSplit;
                             return mIsSubSplit ? (
-                              <span className="tabular-nums font-medium text-zinc-900 dark:text-zinc-100">
-                                {formatCurrency(mEntry!.value)}
+                              <span className="tabular-money font-medium text-[var(--ink-primary)]">
+                                {formatSignedPhp(mEntry!.value, { hideAmounts })}
                               </span>
                             ) : (
                               <CurrencyInput
@@ -625,7 +717,7 @@ export default function AvailableBalancePage() {
                             onClick={() => handleSubSplitToggle(row.accountId)}
                             className={`flex h-9 w-9 items-center justify-center rounded-md transition-colors ${
                               currentBalances[row.accountId]?.useSubSplit
-                                ? 'bg-blue-100 text-blue-600 dark:bg-blue-900/30 dark:text-blue-400'
+                                ? 'bg-[var(--semantic-jade-soft)] text-[var(--semantic-jade)]'
                                 : 'text-zinc-400 hover:bg-zinc-100 hover:text-zinc-600 dark:hover:bg-zinc-700 dark:hover:text-zinc-300'
                             }`}
                             aria-label={
@@ -638,11 +730,11 @@ export default function AvailableBalancePage() {
                               <path d="M10.38 1.103a.75.75 0 00-.76 0l-7.25 4.25a.75.75 0 000 1.294l7.25 4.25a.75.75 0 00.76 0l7.25-4.25a.75.75 0 000-1.294l-7.25-4.25z" />
                             </svg>
                           </button>
-                          {row.accountId === CASH_ACCOUNT_ID && (
+                          {isCash && (
                             <button
                               type="button"
                               onClick={() => setCashUseDenominations((v) => !v)}
-                              className="whitespace-nowrap text-xs text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300"
+                              className="whitespace-nowrap text-xs font-medium text-[var(--semantic-jade)] hover:underline"
                             >
                               Use denominations
                             </button>
@@ -662,7 +754,7 @@ export default function AvailableBalancePage() {
                         </div>
                       )}
                       {updatedAt && (
-                        <div className="text-right text-[10px] text-zinc-500 dark:text-zinc-400">
+                        <div className="text-right text-[10px] text-[var(--ink-muted)]">
                           Updated: {new Date(updatedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
                         </div>
                       )}
@@ -670,20 +762,13 @@ export default function AvailableBalancePage() {
                   )}
 
                   {/* Divider */}
-                  <div className="border-t border-zinc-100 dark:border-zinc-700" />
+                  <div className="border-t border-[var(--border-hairline)]" />
 
                   {/* Difference */}
                   <div className="flex items-center justify-between text-sm">
-                    <span className="text-zinc-500 dark:text-zinc-400">Difference</span>
-                    <span
-                      className={`tabular-nums font-medium ${
-                        difference >= 0
-                          ? 'text-emerald-700 dark:text-emerald-400'
-                          : 'text-red-700 dark:text-red-400'
-                      }`}
-                    >
-                      {difference >= 0 ? '' : '-'}
-                      {formatCurrency(Math.abs(difference))}
+                    <span className="text-[var(--ink-secondary)]">Difference</span>
+                    <span className={`tabular-money font-medium ${diffColorClass}`}>
+                      {formatSignedPhp(difference, { showPlus: true, hideAmounts })}
                     </span>
                   </div>
                 </div>
@@ -692,14 +777,14 @@ export default function AvailableBalancePage() {
           })}
 
           {expectedRows.length === 0 && (
-            <p className="py-8 text-center text-sm text-zinc-500 dark:text-zinc-400">
+            <p className="py-8 text-center text-sm text-[var(--ink-muted)]">
               No accounts configured.
             </p>
           )}
         </div>
 
         {/* Footer note */}
-        <p className="mt-4 text-center text-xs text-zinc-500 dark:text-zinc-400">
+        <p className="mt-4 text-center text-xs text-[var(--ink-muted)]">
           This is a reconciliation tool. No adjusting transactions are created.
         </p>
       </main>

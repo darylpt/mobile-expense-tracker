@@ -11,6 +11,7 @@
 'use client';
 
 import { useState, useRef, Fragment } from 'react';
+import Link from 'next/link';
 import { Header } from '@/components/layout/Header';
 import { Button } from '@/components/common/Button';
 import { Input } from '@/components/common/Input';
@@ -191,7 +192,31 @@ export default function PayoutPage() {
     <div className="flex min-h-screen flex-col bg-zinc-50 dark:bg-zinc-950">
       <Header title="Payout" />
 
-      <main className="mx-auto w-full max-w-7xl flex-1 px-4 pb-20 pt-6 sm:px-6 sm:pb-0 sm:pt-8">
+      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6">
+        <nav
+          aria-label="Breadcrumb"
+          className="mb-4 flex items-center gap-1.5 text-sm text-[var(--ink-muted)]"
+        >
+          <Link
+            href="/plan"
+            className="inline-flex items-center gap-1 font-medium text-[var(--semantic-jade)] hover:underline"
+          >
+            <svg
+              className="h-4 w-4"
+              fill="none"
+              viewBox="0 0 24 24"
+              strokeWidth={2}
+              stroke="currentColor"
+              aria-hidden="true"
+            >
+              <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 19.5L8.25 12l7.5-7.5" />
+            </svg>
+            Plan
+          </Link>
+          <span aria-hidden="true">/</span>
+          <span className="text-[var(--ink-primary)]">Payout Calculator</span>
+        </nav>
+
         <div className="space-y-6 lg:grid lg:grid-cols-2 lg:gap-6 lg:space-y-0">
           {/* ── Left column: inputs ── */}
           <div className="space-y-6">
@@ -369,18 +394,18 @@ export default function PayoutPage() {
               <div className="flex flex-wrap items-baseline justify-between gap-2">
                 <span className="text-sm font-medium text-zinc-700 dark:text-zinc-300">
                   Total:{' '}
-                  <span className="text-zinc-900 dark:text-zinc-100">
+                  <span className="tabular-money text-zinc-900 dark:text-zinc-100">
                     {formatCurrency(totalAmount)}
                   </span>
                 </span>
                 <span className="text-sm font-medium text-zinc-700 dark:text-zinc-300">
                   Allocated:{' '}
                   <span
-                    className={
+                    className={`tabular-money ${
                       warnings.length > 0
                         ? 'text-amber-800 dark:text-amber-400'
                         : 'text-emerald-700 dark:text-emerald-400'
-                    }
+                    }`}
                   >
                     {splitMode === 'percentage'
                       ? `${((allocated / (totalAmount || 1)) * 100).toFixed(1)}%`
@@ -425,7 +450,7 @@ export default function PayoutPage() {
                             <td className="py-2 pl-4 pr-4 font-medium sm:pl-6">
                               {split.person || '(unnamed)'}
                             </td>
-                            <td className="py-2 px-2 text-right tabular-nums">
+                            <td className="py-2 px-2 text-right tabular-money tabular-nums">
                               {formatCurrency(amount)}
                             </td>
                           </tr>
@@ -439,7 +464,7 @@ export default function PayoutPage() {
                                   <td className="py-1.5 pl-8 pr-4 text-xs sm:pl-10">
                                     └ {LABELS[key]}
                                   </td>
-                                  <td className="py-1.5 px-2 text-right text-xs tabular-nums">
+                                  <td className="py-1.5 px-2 text-right text-xs tabular-money tabular-nums">
                                     {formatCurrency(ssa[key])}
                                   </td>
                                 </tr>
@@ -453,7 +478,7 @@ export default function PayoutPage() {
                   <tfoot>
                     <tr className="border-t border-zinc-200 font-semibold text-zinc-900 dark:border-zinc-700 dark:text-zinc-100">
                       <td className="py-2 pl-4 pr-4 sm:pl-6">Total</td>
-                      <td className="py-2 px-2 text-right tabular-nums">
+                      <td className="py-2 px-2 text-right tabular-money tabular-nums">
                         {formatCurrency(allocated)}
                       </td>
                     </tr>
@@ -472,7 +497,7 @@ export default function PayoutPage() {
                         <span className="text-sm font-medium text-zinc-900 dark:text-zinc-100">
                           {split.person || '(unnamed)'}
                         </span>
-                        <span className="text-sm font-semibold tabular-nums text-zinc-800 dark:text-zinc-200">
+                        <span className="text-sm font-semibold tabular-money tabular-nums text-zinc-800 dark:text-zinc-200">
                           {formatCurrency(amount)}
                         </span>
                       </div>
@@ -483,7 +508,7 @@ export default function PayoutPage() {
                               <span className="text-zinc-500 dark:text-zinc-400">
                                 └ {LABELS[key]}
                               </span>
-                              <span className="tabular-nums text-zinc-600 dark:text-zinc-400">
+                              <span className="tabular-money tabular-nums text-zinc-600 dark:text-zinc-400">
                                 {formatCurrency(ssa[key])}
                               </span>
                             </div>
@@ -499,7 +524,7 @@ export default function PayoutPage() {
               <div className="border-t border-zinc-200 px-4 py-3 lg:hidden dark:border-zinc-700">
                 <div className="flex items-center justify-between text-sm font-semibold text-zinc-900 dark:text-zinc-100">
                   <span>Total</span>
-                  <span className="tabular-nums">{formatCurrency(allocated)}</span>
+                  <span className="tabular-money tabular-nums">{formatCurrency(allocated)}</span>
                 </div>
               </div>
 

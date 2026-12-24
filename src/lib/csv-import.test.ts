@@ -122,6 +122,49 @@ describe('parseCsv', () => {
     expect(result.errors).toHaveLength(1);
     expect(result.errors[0].message).toContain('Transfer must use different From and To accounts');
   });
+
+  it('should not truncate a 2,200-row CSV import', () => {
+    const rows = ['Date,Amount,Description,Type,Category,From Account,To Account'];
+    for (let i = 0; i < 2200; i++) {
+      const month = (i % 12) + 1;
+      const day = (i % 28) + 1;
+      rows.push(`${month}/${day}/2026,₱10.00,Item ${i},Expense,Food,Cash,`);
+    }
+    const result = parseCsv(rows.join('\n'));
+    expect(result.errors).toHaveLength(0);
+    expect(result.summary.truncated).toBe(false);
+    expect(result.summary.totalRows).toBe(2200);
+    expect(result.transactions).toHaveLength(2200);
+  });
+
+  it('should preserve the first mid-year Carry over per account while skipping subsequent monthly carry-overs', () => {
+    const csv = [
+      'Date,Amount,Description,Type,Category,From Account,To Account',
+      // January carry-over for Cash
+      '1/1/2026,₱500.00,Opening,Income,Carry over,,Cash',
+      '1/5/2026,₱100.00,Lunch,Expense,Food,Cash,',
+      // February carry-over for Cash (should be skipped; January 500 stays)
+      '2/1/2026,₱400.00,Feb Opening,Income,Carry over,,Cash',
+      // Mid-year account (GoTyme) first appears with a June carry-over (should be preserved!)
+      '6/1/2026,₱12500.50,GoTyme Opening,Income,Carry over,,GoTyme',
+      '6/10/2026,₱500.00,Groceries,Expense,Food,GoTyme,',
+      // July carry-over for GoTyme (should be skipped; June 12500.50 stays)
+      '7/1/2026,₱12000.50,Jul Opening,Income,Carry over,,GoTyme',
+      // Subsequent carry-over for Cash (should also be skipped)
+      '7/1/2026,₱999.00,Jul Cash,Income,Carry over,,Cash',
+    ].join('\n');
+
+    const result = parseCsv(csv);
+    expect(result.errors).toHaveLength(0);
+    expect(result.summary.carryOverCount).toBe(5);
+    expect(result.transactions).toHaveLength(2);
+    expect(result.accounts).toHaveLength(2);
+
+    const cash = result.accounts.find((a) => a.name === 'Cash');
+    const gotyme = result.accounts.find((a) => a.name === 'GoTyme');
+    expect(cash?.startingBalance).toBe(500);
+    expect(gotyme?.startingBalance).toBe(12500.5);
+  });
 });
 
 describe('checkStorageQuota', () => {

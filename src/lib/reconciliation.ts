@@ -6,12 +6,46 @@
 // ============================================================
 
 import type { Transaction, Account } from '@/types';
+import { fromCentavos, subtractMoney, toCentavos } from './money';
 
 /** One row in the Available Balance reconciliation table. */
 export interface ExpectedBalanceRow {
   accountId: string;
   accountName: string;
   expected: number; // running balance as of the date
+}
+
+export type ReconciliationStatus = 'balanced' | 'surplus' | 'shortage';
+
+export interface ReconciliationDiff {
+  difference: number;
+  status: ReconciliationStatus;
+}
+
+/**
+ * Compute the signed reconciliation difference (`current - expected`)
+ * using centavo-quantized math so tiny float drift never triggers false
+ * surplus/shortage statuses.
+ */
+export function calculateReconciliationDiff(
+  current: number,
+  expected: number
+): ReconciliationDiff {
+  const difference = subtractMoney(current, expected);
+  const status: ReconciliationStatus =
+    difference > 0 ? 'surplus' : difference < 0 ? 'shortage' : 'balanced';
+  return { difference, status };
+}
+
+/**
+ * Identify the Cash account regardless of whether its ID is the legacy `'cash'`
+ * slug or a migrated UUID.
+ */
+export function isCashAccount(account: Pick<Account, 'id' | 'name'>): boolean {
+  return (
+    account.id.toLowerCase() === 'cash' ||
+    account.name.trim().toLowerCase() === 'cash'
+  );
 }
 
 /**
@@ -31,31 +65,47 @@ export function calculateExpectedBalances(
   accounts: Account[],
   asOfDate: string
 ): ExpectedBalanceRow[] {
-  const netFlow = new Map<string, number>();
+  const netFlowCentavos = new Map<string, number>();
 
   for (const tx of allTransactions) {
     if (tx.date > asOfDate) continue;
+    const amountCentavos = toCentavos(tx.amount);
 
     switch (tx.type) {
       case 'income':
         if (tx.toAccount) {
-          netFlow.set(tx.toAccount, (netFlow.get(tx.toAccount) ?? 0) + tx.amount);
+          netFlowCentavos.set(
+            tx.toAccount,
+            (netFlowCentavos.get(tx.toAccount) ?? 0) + amountCentavos
+          );
         }
         break;
       case 'expense':
         if (tx.fromAccount) {
-          netFlow.set(tx.fromAccount, (netFlow.get(tx.fromAccount) ?? 0) - tx.amount);
+          netFlowCentavos.set(
+            tx.fromAccount,
+            (netFlowCentavos.get(tx.fromAccount) ?? 0) - amountCentavos
+          );
         }
         if (tx.toAccount) {
-          netFlow.set(tx.toAccount, (netFlow.get(tx.toAccount) ?? 0) + tx.amount);
+          netFlowCentavos.set(
+            tx.toAccount,
+            (netFlowCentavos.get(tx.toAccount) ?? 0) + amountCentavos
+          );
         }
         break;
       case 'transaction':
         if (tx.fromAccount) {
-          netFlow.set(tx.fromAccount, (netFlow.get(tx.fromAccount) ?? 0) - tx.amount);
+          netFlowCentavos.set(
+            tx.fromAccount,
+            (netFlowCentavos.get(tx.fromAccount) ?? 0) - amountCentavos
+          );
         }
         if (tx.toAccount) {
-          netFlow.set(tx.toAccount, (netFlow.get(tx.toAccount) ?? 0) + tx.amount);
+          netFlowCentavos.set(
+            tx.toAccount,
+            (netFlowCentavos.get(tx.toAccount) ?? 0) + amountCentavos
+          );
         }
         break;
     }
@@ -67,7 +117,9 @@ export function calculateExpectedBalances(
   const rows: ExpectedBalanceRow[] = accounts.map((acct) => ({
     accountId: acct.id,
     accountName: acct.name,
-    expected: acct.startingBalance + (netFlow.get(acct.id) ?? 0),
+    expected: fromCentavos(
+      toCentavos(acct.startingBalance) + (netFlowCentavos.get(acct.id) ?? 0)
+    ),
   }));
 
   rows.sort((a, b) => (sortMap.get(a.accountId) ?? 0) - (sortMap.get(b.accountId) ?? 0));

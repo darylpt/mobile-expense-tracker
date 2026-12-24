@@ -1,0 +1,296 @@
+// ============================================================
+// passbook.test.ts — Tests for passbook statement & headers
+// ============================================================
+
+import { getPassbookHeaders, buildAccountPassbook } from './passbook';
+import { tx } from './test-utils';
+import type { Account, Transaction } from '@/types';
+
+const GOTYME: Account = {
+  id: 'gotyme',
+  name: 'GoTyme',
+  startingBalance: 1000,
+  createdAt: 0,
+  updatedAt: 0,
+};
+
+const CASH: Account = {
+  id: 'cash',
+  name: 'Cash',
+  startingBalance: 500,
+  createdAt: 0,
+  updatedAt: 0,
+};
+
+const ACCOUNTS: Account[] = [GOTYME, CASH];
+
+describe('getPassbookHeaders', () => {
+  it('returns consumer asset headers by default', () => {
+    expect(getPassbookHeaders('consumer')).toEqual({
+      outLabel: 'OUT (-)',
+      inLabel: 'IN (+)',
+      balanceLabel: 'Balance',
+    });
+  });
+
+  it('returns consumer liability headers', () => {
+    expect(getPassbookHeaders('consumer', true)).toEqual({
+      outLabel: 'Charge',
+      inLabel: 'Payment',
+      balanceLabel: 'Owed',
+    });
+  });
+
+  it('returns accounting asset headers with legend', () => {
+    expect(getPassbookHeaders('accounting', false)).toEqual({
+      outLabel: 'Credit (Out)',
+      inLabel: 'Debit (In)',
+      balanceLabel: 'Balance',
+      legend:
+        'Asset account: Debit increases balance, Credit decreases balance.',
+    });
+  });
+
+  it('returns accounting liability headers with legend', () => {
+    expect(getPassbookHeaders('accounting', true)).toEqual({
+      outLabel: 'Credit (Charge)',
+      inLabel: 'Debit (Pay)',
+      balanceLabel: 'Owed',
+      legend:
+        'Liability account: Credit increases amount owed, Debit decreases amount owed.',
+    });
+  });
+});
+
+describe('buildAccountPassbook', () => {
+  it('returns opening === closing and empty rows when no transactions affect the account', () => {
+    const txs: Transaction[] = [
+      tx({
+        id: 'tx-1',
+        date: '2026-12-05',
+        type: 'expense',
+        amount: 200,
+        fromAccount: 'cash',
+      }),
+    ];
+
+    const stmt = buildAccountPassbook(txs, GOTYME, ACCOUNTS, '2026-12');
+    expect(stmt.accountId).toBe('gotyme');
+    expect(stmt.accountName).toBe('GoTyme');
+    expect(stmt.monthStr).toBe('2026-12');
+    expect(stmt.openingBalance).toBe(1000);
+    expect(stmt.closingBalance).toBe(1000);
+    expect(stmt.totalInflow).toBe(0);
+    expect(stmt.totalOutflow).toBe(0);
+    expect(stmt.rows).toEqual([]);
+  });
+
+  it('computes chronological running balances and returns rows newest-first', () => {
+    const txs: Transaction[] = [
+      // Deliberately out of order
+      tx({
+        id: 'tx-3',
+        date: '2026-12-10',
+        type: 'expense',
+        amount: 250.25,
+        category: 'Food',
+        fromAccount: 'gotyme',
+        description: 'Lunch',
+        createdAt: 300,
+      }),
+      tx({
+        id: 'tx-1',
+        date: '2026-12-02',
+        type: 'income',
+        amount: 500.5,
+        category: 'Salary',
+        toAccount: 'gotyme',
+        description: 'Bonus',
+        createdAt: 100,
+      }),
+      tx({
+        id: 'tx-2',
+        date: '2026-12-02',
+        type: 'transaction',
+        amount: 100.1,
+        category: 'Transfer',
+        fromAccount: 'gotyme',
+        toAccount: 'cash',
+        description: 'ATM',
+        createdAt: 200,
+      }),
+    ];
+
+    const stmt = buildAccountPassbook(txs, GOTYME, ACCOUNTS, '2026-12');
+    expect(stmt.openingBalance).toBe(1000);
+    // 1000 + 500.50 = 1500.50; - 100.10 = 1400.40; - 250.25 = 1150.15
+    expect(stmt.closingBalance).toBe(1150.15);
+    expect(stmt.totalInflow).toBe(500.5);
+    expect(stmt.totalOutflow).toBe(350.35);
+
+    // Newest-first order: tx-3, tx-2, tx-1
+    expect(stmt.rows.map((r) => r.id)).toEqual(['tx-3', 'tx-2', 'tx-1']);
+    expect(stmt.rows[0].runningBalance).toBe(1150.15);
+    expect(stmt.rows[0].outflow).toBe(250.25);
+    expect(stmt.rows[0].inflow).toBeNull();
+    expect(stmt.rows[0].counterpartyAccountId).toBeNull();
+    expect(stmt.rows[0].counterpartyAccountName).toBeNull();
+
+    expect(stmt.rows[1].runningBalance).toBe(1400.4);
+    expect(stmt.rows[1].outflow).toBe(100.1);
+    expect(stmt.rows[1].inflow).toBeNull();
+    expect(stmt.rows[1].counterpartyAccountId).toBe('cash');
+    expect(stmt.rows[1].counterpartyAccountName).toBe('Cash');
+
+    expect(stmt.rows[2].runningBalance).toBe(1500.5);
+    expect(stmt.rows[2].inflow).toBe(500.5);
+    expect(stmt.rows[2].outflow).toBeNull();
+  });
+
+  it('folds prior-month transactions into openingBalance and excludes future months', () => {
+    const txs: Transaction[] = [
+      tx({
+        id: 'prior-in',
+        date: '2026-11-15',
+        type: 'income',
+        amount: 2000,
+        toAccount: 'gotyme',
+        createdAt: 1,
+      }),
+      tx({
+        id: 'prior-out',
+        date: '2026-11-30',
+        type: 'expense',
+        amount: 300,
+        fromAccount: 'gotyme',
+        createdAt: 2,
+      }),
+      tx({
+        id: 'dec-tx',
+        date: '2026-12-01',
+        type: 'expense',
+        amount: 200,
+        fromAccount: 'gotyme',
+        createdAt: 3,
+      }),
+      tx({
+        id: 'jan-tx',
+        date: '2027-01-01',
+        type: 'income',
+        amount: 9999,
+        toAccount: 'gotyme',
+        createdAt: 4,
+      }),
+    ];
+
+    const stmt = buildAccountPassbook(txs, GOTYME, ACCOUNTS, '2026-12');
+    // 1000 starting + 2000 - 300 = 2700
+    expect(stmt.openingBalance).toBe(2700);
+    expect(stmt.rows).toHaveLength(1);
+    expect(stmt.rows[0].id).toBe('dec-tx');
+    expect(stmt.rows[0].runningBalance).toBe(2500);
+    expect(stmt.closingBalance).toBe(2500);
+    expect(stmt.totalInflow).toBe(0);
+    expect(stmt.totalOutflow).toBe(200);
+  });
+
+  it('includes all-time transactions when monthStr is omitted or null', () => {
+    const txs: Transaction[] = [
+      tx({
+        id: 't1',
+        date: '2026-11-15',
+        type: 'income',
+        amount: 100,
+        toAccount: 'gotyme',
+        createdAt: 1,
+      }),
+      tx({
+        id: 't2',
+        date: '2026-12-15',
+        type: 'expense',
+        amount: 40,
+        fromAccount: 'gotyme',
+        createdAt: 2,
+      }),
+    ];
+
+    const stmt = buildAccountPassbook(txs, GOTYME, ACCOUNTS, null);
+    expect(stmt.monthStr).toBeNull();
+    expect(stmt.openingBalance).toBe(1000);
+    expect(stmt.closingBalance).toBe(1060);
+    expect(stmt.rows.map((r) => r.id)).toEqual(['t2', 't1']);
+  });
+
+  it('breaks ties by (date ASC, createdAt ASC, id ASC)', () => {
+    const txs: Transaction[] = [
+      tx({
+        id: 'b',
+        date: '2026-12-05',
+        type: 'expense',
+        amount: 100,
+        fromAccount: 'gotyme',
+        createdAt: 50,
+      }),
+      tx({
+        id: 'a',
+        date: '2026-12-05',
+        type: 'income',
+        amount: 200,
+        toAccount: 'gotyme',
+        createdAt: 50,
+      }),
+    ];
+
+    const stmt = buildAccountPassbook(txs, GOTYME, ACCOUNTS, '2026-12');
+    // Chronologically: 'a' (1000 + 200 = 1200) then 'b' (1200 - 100 = 1100)
+    // Returned newest-first: ['b', 'a']
+    expect(stmt.rows.map((r) => r.id)).toEqual(['b', 'a']);
+    expect(stmt.rows[0].runningBalance).toBe(1100);
+    expect(stmt.rows[1].runningBalance).toBe(1200);
+  });
+
+  it('resolves incoming transfer counterparty and handles unknown counterparty safely', () => {
+    const txs: Transaction[] = [
+      tx({
+        id: 'in-transfer',
+        date: '2026-12-03',
+        type: 'transaction',
+        amount: 300,
+        fromAccount: 'cash',
+        toAccount: 'gotyme',
+        createdAt: 1,
+      }),
+      tx({
+        id: 'orphan-transfer',
+        date: '2026-12-04',
+        type: 'transaction',
+        amount: 50,
+        fromAccount: 'deleted-acct',
+        toAccount: 'gotyme',
+        createdAt: 2,
+      }),
+    ];
+
+    const stmt = buildAccountPassbook(txs, GOTYME, ACCOUNTS, '2026-12');
+    const orphanRow = stmt.rows[0];
+    const cashRow = stmt.rows[1];
+
+    expect(cashRow.counterpartyAccountId).toBe('cash');
+    expect(cashRow.counterpartyAccountName).toBe('Cash');
+    expect(orphanRow.counterpartyAccountId).toBe('deleted-acct');
+    expect(orphanRow.counterpartyAccountName).toBeNull();
+  });
+
+  it('avoids float drift across many fractional centavo entries', () => {
+    const txs: Transaction[] = [
+      tx({ id: '1', date: '2026-12-01', type: 'income', amount: 0.1, toAccount: 'gotyme', createdAt: 1 }),
+      tx({ id: '2', date: '2026-12-02', type: 'income', amount: 0.2, toAccount: 'gotyme', createdAt: 2 }),
+      tx({ id: '3', date: '2026-12-03', type: 'expense', amount: 0.3, fromAccount: 'gotyme', createdAt: 3 }),
+    ];
+    const stmt = buildAccountPassbook(txs, GOTYME, ACCOUNTS, '2026-12');
+    expect(stmt.totalInflow).toBe(0.3);
+    expect(stmt.totalOutflow).toBe(0.3);
+    expect(stmt.closingBalance).toBe(1000);
+    expect(stmt.rows[1].runningBalance).toBe(1000.3);
+  });
+});
