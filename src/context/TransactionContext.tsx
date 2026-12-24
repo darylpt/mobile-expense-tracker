@@ -18,6 +18,7 @@ import {
   hasAnyLocalData,
 } from '@/lib/idb';
 import { backgroundSync } from '@/lib/sync';
+import { normalizeTransactionSemantics } from '@/lib/transaction-semantics';
 import {
   captureAuthScope,
   getAuthGeneration,
@@ -52,6 +53,18 @@ interface ReadScope {
 
 function captureReadScope(auth: RenderedAuth): ReadScope {
   return { auth, scope: captureAuthScope() };
+}
+
+/** Resolve a category UUID only when (name, type) matches exactly one category. */
+function resolveUnambiguousCategoryId(
+  categories: Pick<Category, 'id' | 'name' | 'type'>[],
+  name: string,
+  type: Category['type']
+): string | null {
+  const matches = categories.filter(
+    (category) => category.type === type && category.name === name
+  );
+  return matches.length === 1 ? matches[0].id : null;
 }
 
 /**
@@ -407,10 +420,21 @@ export function TransactionProvider({ children }: TransactionProviderProps) {
         setError(null);
         const id = await addTransactionToDB(tx);
         if (!isCurrent()) return id;
-        // Optimistic update: add the new transaction to local state
+        // Optimistic update mirroring IDB normalization/resolved category IDs.
+        const normalized = normalizeTransactionSemantics(tx);
+        const categoryId =
+          normalized.categoryId ??
+          resolveUnambiguousCategoryId(categories, normalized.category, normalized.type);
+        const feeCategoryId =
+          normalized.feeAmount > 0 && normalized.feeCategory
+            ? normalized.feeCategoryId ??
+              resolveUnambiguousCategoryId(categories, normalized.feeCategory, 'expense')
+            : null;
         const now = Date.now();
         const newTx: Transaction = {
-          ...tx,
+          ...normalized,
+          categoryId,
+          feeCategoryId,
           id,
           createdAt: now,
           updatedAt: now,
@@ -424,7 +448,7 @@ export function TransactionProvider({ children }: TransactionProviderProps) {
         throw err;
       }
     },
-    [isScopeVerified, renderedAuth]
+    [isScopeVerified, renderedAuth, categories]
   );
 
   // Update a transaction

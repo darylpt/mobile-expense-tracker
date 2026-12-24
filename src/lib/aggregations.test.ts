@@ -654,3 +654,269 @@ describe('calculateExpenseBreakdown', () => {
     expect(orderedCats[1].category).toBe('Large');
   });
 });
+
+// ---------------------------------------------------------------------------
+// Phase 3 ledger semantics
+// ---------------------------------------------------------------------------
+
+describe('Phase 3 aggregation semantics', () => {
+  const ACCOUNTS_P3: Account[] = [
+    { id: 'bank', name: 'Bank', startingBalance: 1000, createdAt: 0, updatedAt: 0 },
+    { id: 'savings', name: 'Savings', startingBalance: 0, createdAt: 0, updatedAt: 0 },
+    { id: 'cash', name: 'Cash', startingBalance: 0, createdAt: 0, updatedAt: 0 },
+  ];
+
+  it('accounts for transfer fees, refunds, adjustments, and keeps TOTAL accounting identity', () => {
+    const txs: Transaction[] = [
+      tx({
+        date: '2026-06-02',
+        type: 'transaction',
+        amount: 100,
+        fromAccount: 'bank',
+        toAccount: 'savings',
+        feeAmount: 10,
+        feeCategory: 'Bank Fees',
+      }),
+      tx({
+        date: '2026-06-03',
+        type: 'expense',
+        entryKind: 'refund',
+        amount: 20,
+        category: 'Food',
+        fromAccount: null,
+        toAccount: 'bank',
+      }),
+      tx({
+        date: '2026-06-04',
+        type: 'expense',
+        amount: 30,
+        category: 'Food',
+        fromAccount: 'bank',
+      }),
+      tx({
+        date: '2026-06-05',
+        type: 'income',
+        entryKind: 'reconciliation_adjustment',
+        amount: 5,
+        category: 'Reconciliation Adjustment',
+        fromAccount: null,
+        toAccount: 'cash',
+      }),
+      tx({
+        date: '2026-06-06',
+        type: 'expense',
+        entryKind: 'reconciliation_adjustment',
+        amount: 2,
+        category: 'Reconciliation Adjustment',
+        fromAccount: 'cash',
+        toAccount: null,
+      }),
+    ];
+
+    const rows = calculateAccountBalances(txs, [], ACCOUNTS_P3, JUNE_2026);
+    const bank = rows.find((row) => row.accountId === 'bank')!;
+    const savings = rows.find((row) => row.accountId === 'savings')!;
+    const cash = rows.find((row) => row.accountId === 'cash')!;
+    const total = rows.find((row) => row.accountId === 'TOTAL')!;
+
+    expect(bank).toMatchObject({ inflow: 20, outflow: 140, endingBalance: 880 });
+    expect(savings).toMatchObject({ inflow: 100, outflow: 0, endingBalance: 100 });
+    expect(cash).toMatchObject({ inflow: 5, outflow: 2, endingBalance: 3 });
+
+    expect(total.startingBalance).toBe(1000);
+    expect(total.inflow).toBe(25);
+    expect(total.outflow).toBe(42); // 30 expense + 10 fee + 2 adjustment
+    expect(total.endingBalance).toBe(983);
+    expect(total.startingBalance + total.inflow - total.outflow).toBe(
+      total.endingBalance
+    );
+    expect(total.endingBalance).toBe(bank.endingBalance + savings.endingBalance + cash.endingBalance);
+  });
+
+  it('applies prior-period transfer fees to starting balances', () => {
+    const prior = [
+      tx({
+        date: '2026-05-10',
+        type: 'transaction',
+        amount: 100,
+        fromAccount: 'bank',
+        toAccount: 'savings',
+        feeAmount: 10,
+      }),
+    ];
+    const rows = calculateAccountBalances([], prior, ACCOUNTS_P3, JUNE_2026);
+    expect(rows.find((row) => row.accountId === 'bank')!.startingBalance).toBe(890);
+    expect(rows.find((row) => row.accountId === 'savings')!.startingBalance).toBe(100);
+    const total = rows.find((row) => row.accountId === 'TOTAL')!;
+    expect(total.startingBalance).toBe(990);
+  });
+
+  it('nets refunds and fee categories in expense breakdown while excluding adjustments', () => {
+    const categories = [
+      { id: 'cat-food', name: 'Food', type: 'expense' as const, createdAt: 0, updatedAt: 0 },
+      { id: 'cat-fee', name: 'Bank Fees', type: 'expense' as const, createdAt: 0, updatedAt: 0 },
+    ];
+    const txs: Transaction[] = [
+      tx({
+        date: '2026-06-01',
+        type: 'expense',
+        amount: 100,
+        category: 'Old Food',
+        categoryId: 'cat-food',
+        fromAccount: 'bank',
+      }),
+      tx({
+        date: '2026-06-02',
+        type: 'expense',
+        entryKind: 'refund',
+        amount: 40,
+        category: 'Old Food',
+        categoryId: 'cat-food',
+        fromAccount: null,
+        toAccount: 'bank',
+      }),
+      tx({
+        date: '2026-06-03',
+        type: 'transaction',
+        amount: 500,
+        category: 'Transfer',
+        fromAccount: 'bank',
+        toAccount: 'savings',
+        feeAmount: 15,
+        feeCategory: 'Old Fees',
+        feeCategoryId: 'cat-fee',
+      }),
+      tx({
+        date: '2026-06-04',
+        type: 'expense',
+        entryKind: 'reconciliation_adjustment',
+        amount: 999,
+        category: 'Reconciliation Adjustment',
+        fromAccount: 'bank',
+      }),
+    ];
+
+    const rows = calculateExpenseBreakdown(
+      txs,
+      { Food: 200, 'Bank Fees': 50 },
+      ['Food', 'Bank Fees'],
+      categories
+    );
+    expect(rows.find((row) => row.category === 'Food')).toMatchObject({
+      planned: 200,
+      amount: 60,
+      difference: 140,
+    });
+    expect(rows.find((row) => row.category === 'Bank Fees')).toMatchObject({
+      planned: 50,
+      amount: 15,
+      difference: 35,
+    });
+    expect(rows.find((row) => row.category === 'Reconciliation Adjustment')).toBeUndefined();
+    expect(rows.find((row) => row.category === 'Total')).toMatchObject({
+      planned: 250,
+      amount: 75,
+      difference: 175,
+    });
+  });
+
+  it('excludes reconciliation adjustments and refunds from income breakdown', () => {
+    const txs: Transaction[] = [
+      tx({ date: '2026-06-01', type: 'income', amount: 100, category: 'Salary', toAccount: 'bank' }),
+      tx({
+        date: '2026-06-02',
+        type: 'income',
+        entryKind: 'reconciliation_adjustment',
+        amount: 50,
+        category: 'Reconciliation Adjustment',
+        toAccount: 'bank',
+      }),
+      tx({
+        date: '2026-06-03',
+        type: 'expense',
+        entryKind: 'refund',
+        amount: 25,
+        category: 'Salary',
+        toAccount: 'bank',
+      }),
+    ];
+    const rows = calculateIncomeBreakdown(txs);
+    expect(rows.find((row) => row.category === 'Salary')!.amount).toBe(100);
+    expect(rows.find((row) => row.category === 'Reconciliation Adjustment')).toBeUndefined();
+    expect(rows.find((row) => row.category === 'Total')!.amount).toBe(100);
+  });
+
+  it('resolves current income category names by categoryId when categories are supplied', () => {
+    const categories = [
+      { id: 'cat-salary', name: 'Salary', type: 'income' as const, createdAt: 0, updatedAt: 0 },
+    ];
+    const txs: Transaction[] = [
+      tx({
+        date: '2026-06-01',
+        type: 'income',
+        amount: 100,
+        category: 'Old Salary',
+        categoryId: 'cat-salary',
+        toAccount: 'bank',
+      }),
+    ];
+    const rows = calculateIncomeBreakdown(txs, categories);
+    expect(rows.find((row) => row.category === 'Salary')).toMatchObject({
+      amount: 100,
+      percentage: 100,
+    });
+    expect(rows.find((row) => row.category === 'Old Salary')).toBeUndefined();
+
+    const ordered = calculateIncomeBreakdown(txs, ['Salary'], categories);
+    expect(ordered.find((row) => row.category === 'Salary')!.amount).toBe(100);
+  });
+
+  it('keeps TOTAL accounting identity for partial fee-bearing transfers', () => {
+    const partialToOnly: Transaction[] = [
+      tx({
+        date: '2026-06-02',
+        type: 'transaction',
+        amount: 100,
+        fromAccount: null,
+        toAccount: 'savings',
+        feeAmount: 10,
+      }),
+    ];
+    const rowsToOnly = calculateAccountBalances(
+      partialToOnly,
+      [],
+      ACCOUNTS_P3,
+      JUNE_2026
+    );
+    const totalToOnly = rowsToOnly.find((row) => row.accountId === 'TOTAL')!;
+    expect(
+      totalToOnly.startingBalance +
+        totalToOnly.inflow -
+        totalToOnly.outflow
+    ).toBe(totalToOnly.endingBalance);
+
+    const partialNeither: Transaction[] = [
+      tx({
+        date: '2026-06-02',
+        type: 'transaction',
+        amount: 100,
+        fromAccount: null,
+        toAccount: null,
+        feeAmount: 10,
+      }),
+    ];
+    const rowsNeither = calculateAccountBalances(
+      partialNeither,
+      [],
+      ACCOUNTS_P3,
+      JUNE_2026
+    );
+    const totalNeither = rowsNeither.find((row) => row.accountId === 'TOTAL')!;
+    expect(totalNeither.outflow).toBe(0);
+    expect(
+      totalNeither.startingBalance +
+        totalNeither.inflow -
+        totalNeither.outflow
+    ).toBe(totalNeither.endingBalance);
+  });
+});

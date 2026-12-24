@@ -4,7 +4,13 @@
 
 /** IDB database configuration */
 export const DB_NAME = 'expense-tracker-db';
-export const DB_VERSION = 18;
+export const DB_VERSION = 19;
+
+/** Default fee category label for atomic transfer fees. */
+export const DEFAULT_TRANSFER_FEE_CATEGORY = 'Bank Fees';
+
+/** Category label for posted reconciliation adjustments. */
+export const RECONCILIATION_ADJUSTMENT_CATEGORY = 'Reconciliation Adjustment';
 
 /** localStorage key recording how many legacy expense-to-account rows were migrated in IDB v17. */
 export const SAVINGS_MIGRATION_NOTICE_KEY = 'savings_transfer_migration_notice_v17';

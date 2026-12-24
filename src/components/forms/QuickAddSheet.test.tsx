@@ -160,9 +160,12 @@ describe('QuickAddSheet', () => {
       amount: 150,
       date: '2026-12-24',
       type: 'expense',
+      entryKind: 'standard',
       category: 'Food',
       fromAccount: 'acc-cash',
       toAccount: null,
+      feeAmount: 0,
+      feeCategory: null,
       description: 'Lunch with team',
     });
 
@@ -238,11 +241,148 @@ describe('QuickAddSheet', () => {
       amount: 500,
       date: '2026-12-24',
       type: 'transaction',
+      entryKind: 'standard',
       category: 'Transfer',
       fromAccount: 'acc-bpi',
       toAccount: 'acc-gcash',
+      feeAmount: 0,
+      feeCategory: null,
       description: 'Top up wallet',
     });
+  });
+
+  test('submits a Refund / Reimbursement as contra-expense crediting the destination account', async () => {
+    render(
+      <QuickAddProvider>
+        <TestHarness />
+      </QuickAddProvider>
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open Empty' }));
+
+    // Toggle refund mode on the default expense type
+    const refundToggle = screen.getByTestId('toggle-refund-mode');
+    expect(refundToggle.getAttribute('aria-pressed')).toBe('false');
+    fireEvent.click(refundToggle);
+    expect(refundToggle.getAttribute('aria-pressed')).toBe('true');
+
+    expect(screen.queryByRole('group', { name: 'From Account' })).toBeNull();
+    expect(
+      screen.getByText(
+        "Credits this account (or lowers card owed) and reduces this category's spending without inflating income"
+      )
+    ).toBeTruthy();
+
+    const refundToGroup = screen.getByRole('group', { name: 'Refund To Account' });
+    fireEvent.click(within(refundToGroup).getByRole('button', { name: 'Cash' }));
+
+    const categoryGroup = screen.getByRole('group', { name: 'Category' });
+    fireEvent.click(within(categoryGroup).getByRole('button', { name: 'Food' }));
+
+    fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '75' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Outflow' }));
+
+    await waitFor(() => {
+      expect(mockAddTransaction).toHaveBeenCalledTimes(1);
+    });
+
+    expect(mockAddTransaction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'expense',
+        entryKind: 'refund',
+        amount: 75,
+        category: 'Food',
+        fromAccount: null,
+        toAccount: 'acc-cash',
+        feeAmount: 0,
+        feeCategory: null,
+      })
+    );
+  });
+
+  test('resets refund mode when switching away from expense', () => {
+    render(
+      <QuickAddProvider>
+        <TestHarness />
+      </QuickAddProvider>
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open Empty' }));
+    fireEvent.click(screen.getByTestId('toggle-refund-mode'));
+    expect(screen.getByRole('group', { name: 'Refund To Account' })).toBeTruthy();
+
+    const typeGroup = screen.getByRole('group', { name: 'Transaction type' });
+    fireEvent.click(within(typeGroup).getByRole('button', { name: 'Inflow' }));
+    expect(screen.queryByTestId('toggle-refund-mode')).toBeNull();
+
+    fireEvent.click(within(typeGroup).getByRole('button', { name: 'Outflow' }));
+    expect(screen.getByTestId('toggle-refund-mode').getAttribute('aria-pressed')).toBe('false');
+  });
+
+  test('submits a Transfer with an atomic + Fee, live deducted preview, and clears fee after submit', async () => {
+    render(
+      <QuickAddProvider>
+        <TestHarness
+          prefill={{
+            type: 'transaction',
+            fromAccount: 'acc-bpi',
+            toAccount: 'acc-gcash',
+            amount: '500',
+            date: '2026-12-24',
+          }}
+        />
+      </QuickAddProvider>
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open Prefilled' }));
+
+    expect(screen.queryByTestId('input-transfer-fee')).toBeNull();
+    const feeToggle = screen.getByTestId('toggle-transfer-fee');
+    fireEvent.click(feeToggle);
+    expect(feeToggle.getAttribute('aria-pressed')).toBe('true');
+
+    const feeInput = screen.getByTestId('input-transfer-fee') as HTMLInputElement;
+    fireEvent.change(feeInput, { target: { value: '15' } });
+
+    const feeCategorySelect = screen.getByTestId('select-fee-category') as HTMLSelectElement;
+    expect(feeCategorySelect.value).toBe('Bank Fees');
+    expect(
+      Array.from(feeCategorySelect.options).map((option) => option.value)
+    ).toEqual(['Bank Fees', 'Food', 'Transport', 'Savings']);
+
+    const preview = screen.getByTestId('transfer-fee-preview');
+    expect(preview.textContent).toBe(
+      'Total deducted from BPI: ₱515.00 · GCash receives: ₱500.00 · Fee expense: ₱15.00'
+    );
+
+    fireEvent.change(feeCategorySelect, { target: { value: 'Food' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Transfer' }));
+
+    await waitFor(() => {
+      expect(mockAddTransaction).toHaveBeenCalledTimes(1);
+    });
+
+    expect(mockAddTransaction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'transaction',
+        entryKind: 'standard',
+        amount: 500,
+        category: 'Transfer',
+        fromAccount: 'acc-bpi',
+        toAccount: 'acc-gcash',
+        feeAmount: 15,
+        feeCategory: 'Food',
+      })
+    );
+
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog')).toBeNull();
+    });
+
+    // Reopen: fee toggle is cleared while type/accounts stay sticky
+    fireEvent.click(screen.getByRole('button', { name: 'Open Empty' }));
+    expect(screen.getByTestId('toggle-transfer-fee').getAttribute('aria-pressed')).toBe('false');
+    expect(screen.queryByTestId('input-transfer-fee')).toBeNull();
   });
 
   test('does not render To Account chips for expense categories even with legacy hasDestinationAccount', () => {

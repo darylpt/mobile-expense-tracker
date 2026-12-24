@@ -1871,3 +1871,130 @@ describe('payout plans and installment bills sync', () => {
     });
   });
 });
+
+describe('Phase 3 ledger semantics sync', () => {
+  it('maps Phase 3 transaction and budget target fields to snake_case and back', async () => {
+    const localTx = {
+      id: 'tx-p3',
+      amount: 100,
+      date: '2026-12-02',
+      type: 'transaction',
+      category: 'Transfer',
+      fromAccount: 'a1',
+      toAccount: 'a2',
+      description: 'Move',
+      entryKind: 'standard',
+      feeAmount: 15,
+      feeCategory: 'Bank Fees',
+      categoryId: 'cat-1',
+      feeCategoryId: 'cat-fee',
+      createdAt: 1000,
+      updatedAt: 2000,
+    };
+    const remote = preparePayloadForRemote(localTx);
+    expect(remote).toMatchObject({
+      entry_kind: 'standard',
+      fee_amount: 15,
+      fee_category: 'Bank Fees',
+      category_id: 'cat-1',
+      fee_category_id: 'cat-fee',
+    });
+    expect(remote.entryKind).toBeUndefined();
+    expect(remote.feeAmount).toBeUndefined();
+
+    await putDatasetReplacementMarker(
+      marker({ status: 'applied', generation: 1, snapshot: null })
+    );
+    state.pulls.transactions = [
+      {
+        id: 'remote-p3',
+        amount: 25,
+        date: '2026-12-03',
+        type: 'expense',
+        category: 'Old Food',
+        from_account: 'a1',
+        to_account: null,
+        description: 'Refund',
+        entry_kind: 'refund',
+        fee_amount: 0,
+        fee_category: null,
+        category_id: 'cat-food',
+        fee_category_id: null,
+        created_at: iso(1000),
+        updated_at: iso(5000),
+        deleted_at: null,
+        dataset_generation: 1,
+      },
+    ];
+    state.pulls.budget_targets = [
+      {
+        id: 'remote-bt',
+        category: 'Old Food',
+        category_id: 'cat-food',
+        month: null,
+        amount: 500,
+        created_at: iso(1000),
+        updated_at: iso(5000),
+        deleted_at: null,
+        dataset_generation: 1,
+      },
+    ];
+
+    await pullStore(STORES.TRANSACTIONS, USER, 1);
+    await pullStore(STORES.BUDGET_TARGETS, USER, 1);
+
+    const db = await getDB();
+    expect(await db.get(STORES.TRANSACTIONS, 'remote-p3')).toMatchObject({
+      id: 'remote-p3',
+      entryKind: 'refund',
+      feeAmount: 0,
+      feeCategory: null,
+      categoryId: 'cat-food',
+      feeCategoryId: null,
+      fromAccount: 'a1',
+      toAccount: null,
+      createdAt: 1000,
+      updatedAt: 5000,
+    });
+    expect(await db.get(STORES.BUDGET_TARGETS, 'remote-bt')).toMatchObject({
+      id: 'remote-bt',
+      category: 'Old Food',
+      categoryId: 'cat-food',
+      month: null,
+      amount: 500,
+    });
+  });
+
+  it('defaults Phase 3 fields when pulling legacy transaction rows without them', async () => {
+    await putDatasetReplacementMarker(
+      marker({ status: 'applied', generation: 1, snapshot: null })
+    );
+    state.pulls.transactions = [
+      {
+        id: 'legacy-tx',
+        amount: 10,
+        date: '2026-12-01',
+        type: 'expense',
+        category: 'Food',
+        from_account: 'a1',
+        to_account: null,
+        description: 'Legacy',
+        created_at: iso(1000),
+        updated_at: iso(5000),
+        deleted_at: null,
+        dataset_generation: 1,
+      },
+    ];
+
+    await pullStore(STORES.TRANSACTIONS, USER, 1);
+    const db = await getDB();
+    expect(await db.get(STORES.TRANSACTIONS, 'legacy-tx')).toMatchObject({
+      id: 'legacy-tx',
+      entryKind: 'standard',
+      feeAmount: 0,
+      feeCategory: null,
+      categoryId: null,
+      feeCategoryId: null,
+    });
+  });
+});

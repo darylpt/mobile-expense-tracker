@@ -12,16 +12,24 @@ if (typeof globalThis.structuredClone !== 'function') {
 import {
   addAccount,
   addCategory,
+  addTransaction,
+  countTransactionsForCategory,
+  deleteTransaction,
   getAllAccounts,
-  getAllCategories,
-  getBudgetTarget,
-  setBudgetTarget,
   getAllBudgetTargets,
+  getAllCategories,
+  getAllTransactions,
+  getBudgetTarget,
   getDB,
+  importAllData,
+  setBudgetTarget,
   updateAccount,
   updateCategory,
+  updateTransaction,
+  type BackupData,
 } from './idb';
 import { STORES } from './constants';
+import type { Transaction } from '@/types';
 // ponytail: BudgetTarget type import ready for future test assertions
 
 // ---------------------------------------------------------------------------
@@ -275,5 +283,595 @@ describe('idb — typed accounts & retired category hasDestinationAccount', () =
     const updated = (await getAllCategories()).find((c) => c.id === 'legacy-cat');
     expect(updated?.name).toBe('Renamed Savings');
     expect('hasDestinationAccount' in updated!).toBe(false);
+  });
+});
+
+describe('idb — Phase 3 transaction semantics, category rename propagation & budget category identity', () => {
+  async function clearPhase3Stores(): Promise<void> {
+    const db = await getDB();
+    for (const store of [
+      STORES.TRANSACTIONS,
+      STORES.CATEGORIES,
+      STORES.ACCOUNTS,
+      STORES.BUDGET_TARGETS,
+      STORES.SYNC_QUEUE,
+    ]) {
+      const tx = db.transaction(store, 'readwrite');
+      await tx.store.clear();
+      await tx.done;
+    }
+  }
+
+  beforeEach(async () => {
+    await clearPhase3Stores();
+  });
+
+  it('normalizes and validates addTransaction, resolving categoryId and feeCategoryId when unambiguous', async () => {
+    const catFood = await addCategory({ name: 'Food', type: 'expense' });
+    const catFee = await addCategory({ name: 'Bank Fees', type: 'expense' });
+    const catSalary = await addCategory({ name: 'Salary', type: 'income' });
+
+    const expenseId = await addTransaction({
+      amount: 100,
+      date: '2026-12-01',
+      type: 'expense',
+      category: 'Food',
+      fromAccount: 'acct-1',
+      toAccount: null,
+      description: 'Lunch',
+    });
+    const transferId = await addTransaction({
+      amount: 500,
+      date: '2026-12-02',
+      type: 'transaction',
+      category: 'Transfer',
+      fromAccount: 'acct-1',
+      toAccount: 'acct-2',
+      feeAmount: 12.5,
+      feeCategory: 'Bank Fees',
+    });
+    const refundId = await addTransaction({
+      amount: 20,
+      date: '2026-12-03',
+      type: 'expense',
+      entryKind: 'refund',
+      category: 'Food',
+      fromAccount: null,
+      toAccount: 'acct-1',
+    });
+    const adjustmentId = await addTransaction({
+      amount: 5,
+      date: '2026-12-04',
+      type: 'income',
+      entryKind: 'reconciliation_adjustment',
+      category: 'Reconciliation Adjustment',
+      fromAccount: null,
+      toAccount: 'acct-1',
+    });
+    const incomeId = await addTransaction({
+      amount: 1000,
+      date: '2026-12-05',
+      type: 'income',
+      category: 'Salary',
+      fromAccount: null,
+      toAccount: 'acct-1',
+    });
+
+    const txs = await getAllTransactions();
+    const byId = new Map(txs.map((t) => [t.id, t]));
+
+    expect(byId.get(expenseId)).toMatchObject({
+      entryKind: 'standard',
+      feeAmount: 0,
+      feeCategory: null,
+      categoryId: catFood,
+      feeCategoryId: null,
+    });
+    expect(byId.get(transferId)).toMatchObject({
+      entryKind: 'standard',
+      feeAmount: 12.5,
+      feeCategory: 'Bank Fees',
+      categoryId: null,
+      feeCategoryId: catFee,
+    });
+    expect(byId.get(refundId)).toMatchObject({
+      entryKind: 'refund',
+      fromAccount: null,
+      toAccount: 'acct-1',
+      feeAmount: 0,
+      categoryId: catFood,
+    });
+    expect(byId.get(adjustmentId)).toMatchObject({
+      entryKind: 'reconciliation_adjustment',
+      categoryId: null,
+    });
+    expect(byId.get(incomeId)).toMatchObject({ categoryId: catSalary });
+
+    const before = await (await getDB()).count(STORES.SYNC_QUEUE);
+    await expect(
+      addTransaction({
+        amount: 10,
+        date: '2026-12-06',
+        type: 'expense',
+        category: 'Food',
+        fromAccount: null,
+        toAccount: null,
+      })
+    ).rejects.toThrow(/source account/i);
+    await expect(
+      addTransaction({
+        amount: 10,
+        date: '2026-12-06',
+        type: 'income',
+        entryKind: 'refund',
+        category: 'Food',
+        fromAccount: null,
+        toAccount: 'acct-1',
+      })
+    ).rejects.toThrow(/expense/i);
+    await expect(
+      addTransaction({
+        amount: 10,
+        date: '2026-12-06',
+        type: 'transaction',
+        category: 'Transfer',
+        fromAccount: 'acct-1',
+        toAccount: 'acct-2',
+        feeAmount: -1,
+      })
+    ).rejects.toThrow(/fee/i);
+    expect(await (await getDB()).count(STORES.SYNC_QUEUE)).toBe(before);
+  });
+
+  it('normalizes legacy updateTransaction rows and resolves omitted category ids', async () => {
+    const catFood = await addCategory({ name: 'Food', type: 'expense' });
+    const db = await getDB();
+    const legacy: Transaction = {
+      id: 'tx-legacy-update',
+      amount: 50,
+      date: '2026-12-01',
+      type: 'expense',
+      category: 'Food',
+      fromAccount: 'acct-1',
+      toAccount: null,
+      description: 'Legacy',
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    await db.put(STORES.TRANSACTIONS, legacy);
+
+    await updateTransaction({ ...legacy, description: 'Updated' });
+    const updated = await db.get(STORES.TRANSACTIONS, legacy.id);
+    expect(updated).toMatchObject({
+      description: 'Updated',
+      entryKind: 'standard',
+      feeAmount: 0,
+      feeCategory: null,
+      categoryId: catFood,
+      feeCategoryId: null,
+    });
+    expect(updated!.updatedAt).toBeGreaterThan(1);
+
+    await expect(
+      updateTransaction({ ...updated!, amount: 0 })
+    ).rejects.toThrow(/amount/i);
+    expect((await db.get(STORES.TRANSACTIONS, legacy.id))?.description).toBe('Updated');
+
+    await deleteTransaction(legacy.id);
+    expect(await db.get(STORES.TRANSACTIONS, legacy.id)).toBeUndefined();
+  });
+
+  it('propagates category rename to linked/legacy transactions, fee categories, and budget targets', async () => {
+    const catFood = await addCategory({ name: 'Food', type: 'expense' });
+    const catFee = await addCategory({ name: 'Bank Fees', type: 'expense' });
+    const catSalary = await addCategory({ name: 'Salary', type: 'income' });
+    await setBudgetTarget('Food', 1000, '2026-12');
+
+    const expenseId = await addTransaction({
+      amount: 100,
+      date: '2026-12-01',
+      type: 'expense',
+      category: 'Food',
+      fromAccount: 'acct-1',
+      toAccount: null,
+    });
+    const refundId = await addTransaction({
+      amount: 20,
+      date: '2026-12-02',
+      type: 'expense',
+      entryKind: 'refund',
+      category: 'Food',
+      fromAccount: null,
+      toAccount: 'acct-1',
+    });
+    const transferId = await addTransaction({
+      amount: 500,
+      date: '2026-12-03',
+      type: 'transaction',
+      category: 'Transfer',
+      fromAccount: 'acct-1',
+      toAccount: 'acct-2',
+      feeAmount: 10,
+      feeCategory: 'Bank Fees',
+    });
+    const incomeId = await addTransaction({
+      amount: 1000,
+      date: '2026-12-04',
+      type: 'income',
+      category: 'Salary',
+      fromAccount: null,
+      toAccount: 'acct-1',
+    });
+
+    // Legacy name-only transaction (no categoryId) should also be relinked.
+    const db = await getDB();
+    const legacyFood: Transaction = {
+      id: 'tx-legacy-food',
+      amount: 10,
+      date: '2026-12-05',
+      type: 'expense',
+      category: 'Food',
+      fromAccount: 'acct-1',
+      toAccount: null,
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    await db.put(STORES.TRANSACTIONS, legacyFood);
+    const queueBefore = await db.getAll(STORES.SYNC_QUEUE);
+    const latestTimestamp = queueBefore.reduce((max, e) => Math.max(max, e.timestamp), 0);
+    const countBefore = queueBefore.length;
+
+    await updateCategory({ id: catFood, name: 'Dining' });
+
+    const txs = new Map((await getAllTransactions()).map((t) => [t.id, t]));
+    expect(txs.get(expenseId)).toMatchObject({
+      category: 'Dining',
+      categoryId: catFood,
+    });
+    expect(txs.get(refundId)).toMatchObject({
+      category: 'Dining',
+      categoryId: catFood,
+    });
+    expect(txs.get(legacyFood.id)).toMatchObject({
+      category: 'Dining',
+      categoryId: catFood,
+    });
+    expect(txs.get(legacyFood.id)!.updatedAt).toBeGreaterThan(1);
+    expect(txs.get(transferId)).toMatchObject({
+      category: 'Transfer',
+      feeCategory: 'Bank Fees',
+      feeCategoryId: catFee,
+    });
+    expect(txs.get(incomeId)).toMatchObject({
+      category: 'Salary',
+      categoryId: catSalary,
+    });
+
+    const foodTarget = (await getAllBudgetTargets()).find(
+      (t) => t.categoryId === catFood && t.month === '2026-12'
+    );
+    expect(foodTarget).toMatchObject({ category: 'Dining', categoryId: catFood });
+
+    const queueAfterRename = await db.getAll(STORES.SYNC_QUEUE);
+    expect(queueAfterRename.length).toBe(countBefore + 1 + 3 + 1); // category + 3 txs + target
+    const renameEntries = queueAfterRename.filter(
+      (entry) => entry.timestamp > latestTimestamp
+    );
+    expect(renameEntries.map((entry) => entry.storeName).sort()).toEqual(
+      ['budgetTargets', 'categories', 'transactions', 'transactions', 'transactions'].sort()
+    );
+
+    await updateCategory({ id: catFee, name: 'Fees' });
+    const afterFeeRename = new Map((await getAllTransactions()).map((t) => [t.id, t]));
+    expect(afterFeeRename.get(transferId)).toMatchObject({
+      feeCategory: 'Fees',
+      feeCategoryId: catFee,
+    });
+
+    await updateCategory({ id: catSalary, name: 'Wages' });
+    const afterSalaryRename = new Map((await getAllTransactions()).map((t) => [t.id, t]));
+    expect(afterSalaryRename.get(incomeId)).toMatchObject({
+      category: 'Wages',
+      categoryId: catSalary,
+    });
+  });
+
+  it('counts transactions for a category by id, legacy name/type, and fee links', () => {
+    const category = {
+      id: 'cat-food',
+      name: 'Food',
+      type: 'expense' as const,
+    };
+    const transactions: Transaction[] = [
+      {
+        id: 'by-id',
+        amount: 10,
+        date: '2026-12-01',
+        type: 'expense',
+        category: 'Old',
+        categoryId: 'cat-food',
+        fromAccount: 'a1',
+        toAccount: null,
+        createdAt: 1,
+        updatedAt: 1,
+      },
+      {
+        id: 'legacy-name',
+        amount: 10,
+        date: '2026-12-01',
+        type: 'expense',
+        category: 'Food',
+        fromAccount: 'a1',
+        toAccount: null,
+        createdAt: 1,
+        updatedAt: 1,
+      },
+      {
+        id: 'wrong-type',
+        amount: 10,
+        date: '2026-12-01',
+        type: 'income',
+        category: 'Food',
+        fromAccount: null,
+        toAccount: 'a1',
+        createdAt: 1,
+        updatedAt: 1,
+      },
+      {
+        id: 'fee-id',
+        amount: 10,
+        date: '2026-12-01',
+        type: 'transaction',
+        category: 'Transfer',
+        fromAccount: 'a1',
+        toAccount: 'a2',
+        feeAmount: 5,
+        feeCategoryId: 'cat-food',
+        createdAt: 1,
+        updatedAt: 1,
+      },
+      {
+        id: 'fee-legacy-name',
+        amount: 10,
+        date: '2026-12-01',
+        type: 'transaction',
+        category: 'Transfer',
+        fromAccount: 'a1',
+        toAccount: 'a2',
+        feeAmount: 5,
+        feeCategory: 'Food',
+        createdAt: 1,
+        updatedAt: 1,
+      },
+      {
+        id: 'fee-zero',
+        amount: 10,
+        date: '2026-12-01',
+        type: 'transaction',
+        category: 'Transfer',
+        fromAccount: 'a1',
+        toAccount: 'a2',
+        feeAmount: 0,
+        feeCategory: 'Food',
+        createdAt: 1,
+        updatedAt: 1,
+      },
+      {
+        id: 'other-linked',
+        amount: 10,
+        date: '2026-12-01',
+        type: 'expense',
+        category: 'Food',
+        categoryId: 'cat-other',
+        fromAccount: 'a1',
+        toAccount: null,
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ];
+    expect(countTransactionsForCategory(category, transactions)).toBe(4);
+  });
+
+  it('setBudgetTarget stamps categoryId and matches existing targets by categoryId after rename', async () => {
+    const catFood = await addCategory({ name: 'Food', type: 'expense' });
+    await setBudgetTarget('Food', 3000);
+    let targets = await getAllBudgetTargets();
+    expect(targets).toHaveLength(1);
+    expect(targets[0]).toMatchObject({
+      category: 'Food',
+      categoryId: catFood,
+      month: null,
+      amount: 3000,
+    });
+
+    await updateCategory({ id: catFood, name: 'Dining' });
+    targets = await getAllBudgetTargets();
+    expect(targets[0]).toMatchObject({
+      category: 'Dining',
+      categoryId: catFood,
+    });
+
+    await setBudgetTarget('Dining', 4500);
+    targets = await getAllBudgetTargets();
+    expect(targets).toHaveLength(1);
+    expect(targets[0]).toMatchObject({
+      category: 'Dining',
+      categoryId: catFood,
+      month: null,
+      amount: 4500,
+    });
+
+    const categoryIdTarget = {
+      id: 'bt-stale-label',
+      category: 'Stale Label',
+      categoryId: catFood,
+      month: '2026-12',
+      amount: 100,
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    const db = await getDB();
+    await db.put(STORES.BUDGET_TARGETS, categoryIdTarget);
+    await setBudgetTarget('Dining', 700, '2026-12');
+    const saved = await db.get(STORES.BUDGET_TARGETS, 'bt-stale-label');
+    expect(saved).toMatchObject({
+      category: 'Dining',
+      categoryId: catFood,
+      month: '2026-12',
+      amount: 700,
+    });
+    expect(await getBudgetTarget('Dining', '2026-12')).toBe(700);
+  });
+
+  it('preserves Phase 3 fields through CSV import and resolves categoryId', async () => {
+    const csv = [
+      'Date,Amount,Description,Type,Category,From Account,To Account',
+      '1/5/2026,₱100.00,Lunch,Expense,Food,Cash,',
+    ].join('\n');
+    const { importFromCsv } = await import('./idb');
+    const parsed = await importFromCsv(csv, 'user-csv');
+    const db = await getDB();
+    const txs = await db.getAll(STORES.TRANSACTIONS);
+    expect(txs).toHaveLength(1);
+    expect(txs[0]).toMatchObject({
+      entryKind: 'standard',
+      feeAmount: 0,
+      feeCategory: null,
+      feeCategoryId: null,
+      categoryId: parsed.categories[0].id,
+    });
+    expect(parsed.transactions[0]).toMatchObject({
+      entryKind: 'standard',
+      feeAmount: 0,
+      feeCategory: null,
+      categoryId: parsed.categories[0].id,
+    });
+  });
+
+  it('keeps legacy name-only rows off duplicate same-name siblings during rename', async () => {
+    const catA = await addCategory({ name: 'Food', type: 'expense' });
+    const catB = await addCategory({ name: 'Food', type: 'expense' });
+    const linkedId = await addTransaction({
+      amount: 100,
+      date: '2026-12-01',
+      type: 'expense',
+      category: 'Food',
+      categoryId: catA,
+      fromAccount: 'acct-1',
+      toAccount: null,
+    });
+    const db = await getDB();
+    const legacyTx: Transaction = {
+      id: 'tx-legacy-dupe',
+      amount: 25,
+      date: '2026-12-02',
+      type: 'expense',
+      category: 'Food',
+      fromAccount: 'acct-1',
+      toAccount: null,
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    await db.put(STORES.TRANSACTIONS, legacyTx);
+    await db.put(STORES.BUDGET_TARGETS, {
+      id: 'bt-legacy-dupe',
+      category: 'Food',
+      month: null,
+      amount: 100,
+      createdAt: 1,
+      updatedAt: 1,
+    });
+
+    await updateCategory({ id: catA, name: 'Dining' });
+    expect((await db.get(STORES.TRANSACTIONS, linkedId))?.category).toBe('Dining');
+    expect(await db.get(STORES.TRANSACTIONS, 'tx-legacy-dupe')).toMatchObject({
+      category: 'Food',
+      updatedAt: 1,
+    });
+    expect(await db.get(STORES.TRANSACTIONS, 'tx-legacy-dupe')).not.toHaveProperty(
+      'categoryId'
+    );
+    expect(await db.get(STORES.BUDGET_TARGETS, 'bt-legacy-dupe')).toMatchObject({
+      category: 'Food',
+      updatedAt: 1,
+    });
+    expect(await db.get(STORES.BUDGET_TARGETS, 'bt-legacy-dupe')).not.toHaveProperty(
+      'categoryId'
+    );
+
+    // After the duplicate sibling is renamed, the legacy name is unambiguous
+    // and the remaining sibling claims the legacy name-only rows.
+    await updateCategory({ id: catB, name: 'Meals' });
+    expect(await db.get(STORES.TRANSACTIONS, 'tx-legacy-dupe')).toMatchObject({
+      category: 'Meals',
+      categoryId: catB,
+    });
+    expect(await db.get(STORES.BUDGET_TARGETS, 'bt-legacy-dupe')).toMatchObject({
+      category: 'Meals',
+      categoryId: catB,
+    });
+  });
+
+  it('bumps category updatedAt monotonically across rapid renames', async () => {
+    const catId = await addCategory({ name: 'Food', type: 'expense' });
+    const db = await getDB();
+    const current = (await db.get(STORES.CATEGORIES, catId))!;
+    const future = Date.now() + 100000;
+    await db.put(STORES.CATEGORIES, { ...current, updatedAt: future });
+
+    await updateCategory({ id: catId, name: 'Dining' });
+    const afterFirst = (await db.get(STORES.CATEGORIES, catId))!;
+    expect(afterFirst.updatedAt).toBe(future + 1);
+
+    await updateCategory({ id: catId, name: 'Supper' });
+    const afterSecond = (await db.get(STORES.CATEGORIES, catId))!;
+    expect(afterSecond.updatedAt).toBeGreaterThan(afterFirst.updatedAt);
+    expect(afterSecond.updatedAt).toBe(future + 2);
+  });
+
+  it('normalizes restored transactions and budget targets in importAllData', async () => {
+    const backup: BackupData = {
+      version: 2,
+      exportedAt: '2026-12-01T00:00:00.000Z',
+      data: {
+        [STORES.TRANSACTIONS]: [
+          {
+            id: 'tx-restore-legacy',
+            amount: 50,
+            date: '2026-12-01',
+            type: 'expense',
+            category: 'Food',
+            fromAccount: 'acct-1',
+            toAccount: null,
+            createdAt: 1,
+            updatedAt: 1,
+          },
+        ],
+        [STORES.BUDGET_TARGETS]: [
+          {
+            id: 'bt-restore-legacy',
+            category: 'Food',
+            month: null,
+            amount: 500,
+            createdAt: 1,
+            updatedAt: 1,
+          },
+        ],
+      },
+    };
+
+    await importAllData(backup);
+    const db = await getDB();
+    expect(await db.get(STORES.TRANSACTIONS, 'tx-restore-legacy')).toMatchObject({
+      entryKind: 'standard',
+      feeAmount: 0,
+      feeCategory: null,
+      categoryId: null,
+      feeCategoryId: null,
+    });
+    expect(await db.get(STORES.BUDGET_TARGETS, 'bt-restore-legacy')).toMatchObject({
+      category: 'Food',
+      categoryId: null,
+    });
   });
 });

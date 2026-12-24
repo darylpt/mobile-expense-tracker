@@ -4,8 +4,8 @@
 // Mirrors the "Available Balance" sheet tab — shows expected vs
 // current balance per account as of today.
 //
-// This is a reconciliation tool only — no adjusting transactions
-// are created.
+// Reconciliation compares against saved snapshots; posting an
+// adjustment is always an explicit Confirm step per account.
 // ============================================================
 
 'use client';
@@ -22,7 +22,8 @@ import {
   isCashAccount,
   type ExpectedBalanceRow,
 } from '@/lib/reconciliation';
-import { formatSignedPhp } from '@/lib/money';
+import { buildReconciliationAdjustmentDraft } from '@/lib/transaction-semantics';
+import { formatSignedPhp, toCentavos } from '@/lib/money';
 import { getToday } from '@/lib/utils';
 import { Header } from '@/components/layout/Header';
 import { CashDenominationInput } from '@/components/available-balance/CashDenominationInput';
@@ -62,6 +63,8 @@ export default function AvailableBalancePage() {
     isLoading,
     isScopeVerified,
     hideAmounts = false,
+    addTransaction,
+    refreshTransactions,
   } = useTransactionContext();
   const { state: authState, user, authGeneration = 0 } = useAuth();
   const [asOfDate, setAsOfDate] = useState<string>(() => getToday());
@@ -113,6 +116,23 @@ export default function AvailableBalancePage() {
   useLayoutEffect(() => {
     scopeTokenRef.current = scopeToken;
   }, [scopeToken]);
+
+  // Per-account explicit post-adjustment UI state, reset on scope transitions.
+  const [adjustConfirmAccountId, setAdjustConfirmAccountId] = useState<string | null>(null);
+  const [postingAccountId, setPostingAccountId] = useState<string | null>(null);
+  const [adjustMessage, setAdjustMessage] = useState<{
+    accountId: string;
+    kind: 'posted' | 'error';
+    text: string;
+  } | null>(null);
+  const postingRef = useRef<Set<string>>(new Set());
+  const [prevAdjustScopeKey, setPrevAdjustScopeKey] = useState(scopeKey);
+  if (prevAdjustScopeKey !== scopeKey) {
+    setPrevAdjustScopeKey(scopeKey);
+    setAdjustConfirmAccountId(null);
+    setPostingAccountId(null);
+    setAdjustMessage(null);
+  }
 
   // A balance update applies only while its bucket is still the live one.
   const updateBucketBalances = useCallback(
@@ -234,32 +254,39 @@ export default function AvailableBalancePage() {
 
   // Shared generation rejects identity-stale callbacks before React rerenders;
   // the bucket token also rejects callbacks captured before verification flips.
+  const clearAdjustConfirmation = useCallback((accountId: string) => {
+    setAdjustConfirmAccountId((prev) => (prev === accountId ? null : prev));
+  }, []);
+
   const handleCurrentChange = useCallback((accountId: string, value: string) => {
     if (!canReadLocalData || getAuthGeneration() !== authGeneration) {
       return;
     }
+    clearAdjustConfirmation(accountId);
     const num = parseFloat(value);
     updateBucketBalances(scopeToken, (balances) => ({
       ...balances,
       [accountId]: { value: isNaN(num) ? 0 : num, updatedAt: Date.now() },
     }));
-  }, [canReadLocalData, scopeToken, authGeneration, updateBucketBalances]);
+  }, [canReadLocalData, scopeToken, authGeneration, updateBucketBalances, clearAdjustConfirmation]);
 
   const handleCashTotalChange = useCallback((accountId: string, total: number) => {
     if (!canReadLocalData || getAuthGeneration() !== authGeneration) {
       return;
     }
+    clearAdjustConfirmation(accountId);
     updateBucketBalances(scopeToken, (balances) => ({
       ...balances,
       [accountId]: { value: total, updatedAt: Date.now() },
     }));
-  }, [canReadLocalData, scopeToken, authGeneration, updateBucketBalances]);
+  }, [canReadLocalData, scopeToken, authGeneration, updateBucketBalances, clearAdjustConfirmation]);
 
   // ponytail: sub-split handlers — stable via useCallback, functional updater avoids closure deps
   const handleSubSplitToggle = useCallback((accountId: string) => {
     if (!canReadLocalData || getAuthGeneration() !== authGeneration) {
       return;
     }
+    clearAdjustConfirmation(accountId);
     updateBucketBalances(scopeToken, (balances) => {
       const entry = balances[accountId];
       if (entry?.useSubSplit) {
@@ -285,13 +312,14 @@ export default function AvailableBalancePage() {
         },
       };
     });
-  }, [canReadLocalData, scopeToken, authGeneration, updateBucketBalances]);
+  }, [canReadLocalData, scopeToken, authGeneration, updateBucketBalances, clearAdjustConfirmation]);
 
   const handleSubSplitChange = useCallback(
     (accountId: string, subId: string, field: 'label' | 'amount', value: string) => {
       if (!canReadLocalData || getAuthGeneration() !== authGeneration) {
         return;
       }
+      clearAdjustConfirmation(accountId);
       updateBucketBalances(scopeToken, (balances) => {
         const entry = balances[accountId];
         if (!entry?.useSubSplit || !entry.subSplits) return balances;
@@ -307,13 +335,14 @@ export default function AvailableBalancePage() {
         };
       });
     },
-    [canReadLocalData, scopeToken, authGeneration, updateBucketBalances]
+    [canReadLocalData, scopeToken, authGeneration, updateBucketBalances, clearAdjustConfirmation]
   );
 
   const handleAddSubSplit = useCallback((accountId: string) => {
     if (!canReadLocalData || getAuthGeneration() !== authGeneration) {
       return;
     }
+    clearAdjustConfirmation(accountId);
     updateBucketBalances(scopeToken, (balances) => {
       const entry = balances[accountId];
       if (!entry?.useSubSplit) return balances;
@@ -326,12 +355,13 @@ export default function AvailableBalancePage() {
         },
       };
     });
-  }, [canReadLocalData, scopeToken, authGeneration, updateBucketBalances]);
+  }, [canReadLocalData, scopeToken, authGeneration, updateBucketBalances, clearAdjustConfirmation]);
 
   const handleRemoveSubSplit = useCallback((accountId: string, subId: string) => {
     if (!canReadLocalData || getAuthGeneration() !== authGeneration) {
       return;
     }
+    clearAdjustConfirmation(accountId);
     updateBucketBalances(scopeToken, (balances) => {
       const entry = balances[accountId];
       if (!entry?.useSubSplit || !entry.subSplits) return balances;
@@ -342,7 +372,75 @@ export default function AvailableBalancePage() {
         [accountId]: { ...entry, subSplits: newSubSplits, value: sum, updatedAt: Date.now() },
       };
     });
-  }, [canReadLocalData, scopeToken, authGeneration, updateBucketBalances]);
+  }, [canReadLocalData, scopeToken, authGeneration, updateBucketBalances, clearAdjustConfirmation]);
+
+  const handleRequestAdjustment = useCallback((accountId: string) => {
+    if (!canReadLocalData || !isScopeVerified || getAuthGeneration() !== authGeneration) {
+      return;
+    }
+    setAdjustMessage(null);
+    setAdjustConfirmAccountId(accountId);
+  }, [canReadLocalData, isScopeVerified, authGeneration]);
+
+  const handleCancelAdjustment = useCallback(() => {
+    setAdjustConfirmAccountId(null);
+  }, []);
+
+  const handleConfirmAdjustment = useCallback(async (accountId: string, difference: number) => {
+    if (!canReadLocalData || !isScopeVerified || getAuthGeneration() !== authGeneration) {
+      return;
+    }
+    if (toCentavos(difference) === 0) return;
+    const postingKey = `${scopeKey}\u0000${accountId}`;
+    if (postingRef.current.has(postingKey)) return;
+
+    const token = scopeToken;
+    const generation = authGeneration;
+    const isCurrent = () =>
+      canReadLocalData && isScopeCurrent(token, generation, scopeTokenRef.current);
+
+    postingRef.current.add(postingKey);
+    setPostingAccountId(accountId);
+    setAdjustConfirmAccountId(null);
+    setAdjustMessage(null);
+
+    try {
+      if (typeof addTransaction !== 'function') {
+        throw new Error('Transaction service unavailable');
+      }
+      const draft = buildReconciliationAdjustmentDraft(accountId, difference, asOfDate);
+      await addTransaction(draft);
+      await refreshTransactions?.();
+      if (!isCurrent()) return;
+      setAdjustMessage({
+        accountId,
+        kind: 'posted',
+        text: 'Reconciliation adjustment posted. Expected balance now matches actual.',
+      });
+    } catch (err) {
+      if (!isCurrent()) return;
+      setAdjustMessage({
+        accountId,
+        kind: 'error',
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Failed to post reconciliation adjustment',
+      });
+    } finally {
+      postingRef.current.delete(postingKey);
+      setPostingAccountId((prev) => (prev === accountId ? null : prev));
+    }
+  }, [
+    canReadLocalData,
+    isScopeVerified,
+    authGeneration,
+    scopeKey,
+    scopeToken,
+    asOfDate,
+    addTransaction,
+    refreshTransactions,
+  ]);
 
   // While local access is unauthorized, reuse the existing non-financial
   // loading branch: header only, no account rows, amounts or child editors.
@@ -606,7 +704,28 @@ export default function AvailableBalancePage() {
                         <td
                           className={`py-3 pr-4 pl-2 text-right tabular-money font-medium sm:pr-6 ${diffColorClass}`}
                         >
-                          {formatSignedPhp(difference, { showPlus: true, hideAmounts })}
+                          <div className="flex flex-col items-end gap-1">
+                            <span>{formatSignedPhp(difference, { showPlus: true, hideAmounts })}</span>
+                            {isScopeVerified &&
+                              (toCentavos(difference) !== 0 ||
+                                adjustMessage?.accountId === row.accountId) && (
+                                <PostAdjustmentControl
+                                  difference={difference}
+                                  isConfirming={adjustConfirmAccountId === row.accountId}
+                                  isPosting={postingAccountId === row.accountId}
+                                  message={
+                                    adjustMessage?.accountId === row.accountId
+                                      ? adjustMessage
+                                      : null
+                                  }
+                                  onRequest={() => handleRequestAdjustment(row.accountId)}
+                                  onConfirm={() =>
+                                    handleConfirmAdjustment(row.accountId, difference)
+                                  }
+                                  onCancel={handleCancelAdjustment}
+                                />
+                              )}
+                          </div>
                         </td>
                       </tr>
                     );
@@ -771,6 +890,26 @@ export default function AvailableBalancePage() {
                       {formatSignedPhp(difference, { showPlus: true, hideAmounts })}
                     </span>
                   </div>
+
+                  {isScopeVerified &&
+                    (toCentavos(difference) !== 0 ||
+                      adjustMessage?.accountId === row.accountId) && (
+                      <PostAdjustmentControl
+                        difference={difference}
+                        isConfirming={adjustConfirmAccountId === row.accountId}
+                        isPosting={postingAccountId === row.accountId}
+                        message={
+                          adjustMessage?.accountId === row.accountId
+                            ? adjustMessage
+                            : null
+                        }
+                        onRequest={() => handleRequestAdjustment(row.accountId)}
+                        onConfirm={() =>
+                          handleConfirmAdjustment(row.accountId, difference)
+                        }
+                        onCancel={handleCancelAdjustment}
+                      />
+                    )}
                 </div>
               </div>
             );
@@ -785,9 +924,82 @@ export default function AvailableBalancePage() {
 
         {/* Footer note */}
         <p className="mt-4 text-center text-xs text-[var(--ink-muted)]">
-          This is a reconciliation tool. No adjusting transactions are created.
+          Enter your actual balances to compare. Post Adjustment posts a balance adjustment for the difference, excluded from monthly income, spending, and budgets.
         </p>
       </main>
+    </div>
+  );
+}
+
+// ============================================================
+// PostAdjustmentControl — compact explicit Confirm/Cancel action
+// ============================================================
+
+function PostAdjustmentControl({
+  difference,
+  isConfirming,
+  isPosting,
+  message,
+  onRequest,
+  onConfirm,
+  onCancel,
+}: {
+  difference: number;
+  isConfirming: boolean;
+  isPosting: boolean;
+  message: { kind: 'posted' | 'error'; text: string } | null;
+  onRequest: () => void;
+  onConfirm: () => void;
+  onCancel: () => void;
+}) {
+  const canPost = toCentavos(difference) !== 0;
+
+  return (
+    <div className="flex flex-col items-end gap-1">
+      {canPost && (
+        isPosting ? (
+          <span className="text-[11px] font-medium text-[var(--ink-muted)]">
+            Posting…
+          </span>
+        ) : isConfirming ? (
+          <div className="flex items-center justify-end gap-1.5">
+            <button
+              type="button"
+              data-testid="btn-confirm-adjustment"
+              onClick={onConfirm}
+              className="rounded-md bg-[var(--semantic-jade)] px-2.5 py-1 text-[11px] font-semibold text-white transition hover:opacity-90 focus:outline-none focus:ring-2 focus:ring-[var(--semantic-jade)]/40"
+            >
+              Confirm
+            </button>
+            <button
+              type="button"
+              onClick={onCancel}
+              className="rounded-md px-2.5 py-1 text-[11px] font-medium text-[var(--ink-secondary)] transition hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
+            >
+              Cancel
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            data-testid="btn-post-adjustment"
+            onClick={onRequest}
+            className="rounded-md border border-[var(--semantic-jade)] px-2.5 py-1 text-[11px] font-semibold text-semantic-jade transition hover:bg-semantic-jade-soft focus:outline-none focus:ring-2 focus:ring-[var(--semantic-jade)]/40"
+          >
+            Post Adjustment
+          </button>
+        )
+      )}
+      {message && (
+        <span
+          role="status"
+          className={`max-w-[200px] text-right text-[11px] font-medium ${
+            message.kind === 'posted' ? 'text-semantic-jade' : 'text-semantic-crimson'
+          }`}
+        >
+          {message.text}
+        </span>
+      )}
     </div>
   );
 }

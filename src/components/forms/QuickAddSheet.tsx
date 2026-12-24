@@ -14,10 +14,19 @@ import { useTransactions } from '@/hooks/useTransactions';
 import { useAccounts } from '@/hooks/useAccounts';
 import { useCategories } from '@/hooks/useCategories';
 import { NumericKeypad, evaluateAmountExpression } from './NumericKeypad';
-import { validateTransactionForm, type FormState } from './TransactionFormFields';
+import {
+  validateTransactionForm,
+  normalizeEntryKind,
+  getFeeCategoryOptions,
+  formatTransferFeePreview,
+  REFUND_HELPER_HINT,
+  type FormState,
+} from './TransactionFormFields';
 import { formatCurrency, getToday } from '@/lib/utils';
+import { DEFAULT_TRANSFER_FEE_CATEGORY } from '@/lib/constants';
+import { fromCentavos, toCentavos } from '@/lib/money';
 import { isLiabilityAccount } from '@/lib/account-types';
-import type { Category, TransactionType } from '@/types';
+import type { Category, TransactionEntryKind, TransactionType } from '@/types';
 
 const TYPE_OPTIONS: {
   value: TransactionType;
@@ -64,6 +73,10 @@ function createInitialFormState(): FormState {
     fromAccount: '',
     toAccount: '',
     description: '',
+    entryKind: 'standard',
+    feeAmount: '',
+    feeCategory: DEFAULT_TRANSFER_FEE_CATEGORY,
+    feeEnabled: 'false',
   };
 }
 
@@ -78,7 +91,21 @@ function applyPrefill(
   if (prefill?.fromAccount !== undefined && prefill?.type === undefined && nextType === 'income') {
     nextType = 'expense';
   }
+  if (prefill?.entryKind === 'refund' && prefill?.type === undefined) {
+    nextType = 'expense';
+  }
   const typeChanged = nextType !== prev.type;
+
+  // Resolve Phase 3 entry kind, resetting refund mode whenever we leave expense.
+  let nextEntryKind: TransactionEntryKind = 'standard';
+  if (prefill?.entryKind !== undefined) {
+    nextEntryKind = normalizeEntryKind(prefill.entryKind);
+  } else if (nextType === 'expense' && prefill?.type === undefined && !typeChanged) {
+    nextEntryKind = normalizeEntryKind(prev.entryKind);
+  }
+  if (nextType !== 'expense') {
+    nextEntryKind = 'standard';
+  }
 
   let nextCategory = prev.category;
   if (prefill?.category !== undefined) {
@@ -115,6 +142,29 @@ function applyPrefill(
     nextFromAccount = '';
   }
 
+  // Refund entries credit the destination account and never carry a source.
+  if (nextType === 'expense' && nextEntryKind === 'refund') {
+    if (prefill?.toAccount === undefined && prefill?.fromAccount !== undefined) {
+      nextToAccount = prefill.fromAccount;
+    } else if (!nextToAccount && nextFromAccount) {
+      nextToAccount = nextFromAccount;
+    }
+    nextFromAccount = '';
+  }
+
+  const feeEnabled =
+    nextType === 'transaction' &&
+    nextEntryKind === 'standard' &&
+    prefill?.feeAmount !== undefined
+      ? 'true'
+      : 'false';
+  const feeAmount =
+    feeEnabled === 'true' && prefill?.feeAmount !== undefined
+      ? prefill.feeAmount
+      : '';
+  const feeCategory =
+    prefill?.feeCategory?.trim() || DEFAULT_TRANSFER_FEE_CATEGORY;
+
   return {
     amount: prefill?.amount ?? '',
     date: prefill?.date ?? getToday(),
@@ -123,6 +173,10 @@ function applyPrefill(
     fromAccount: nextFromAccount,
     toAccount: nextToAccount,
     description: prefill?.description ?? '',
+    entryKind: nextEntryKind,
+    feeAmount,
+    feeCategory,
+    feeEnabled,
   };
 }
 
@@ -196,14 +250,63 @@ export function QuickAddSheet(): React.JSX.Element | null {
         return {
           ...prev,
           type: nextType,
+          entryKind: 'standard',
           category: cats.length > 0 ? cats[0].name : '',
           fromAccount: nextType === 'income' ? '' : prev.fromAccount,
           toAccount: nextType === 'expense' ? '' : prev.toAccount,
+          feeEnabled: 'false',
+          feeAmount: '',
+          feeCategory: prev.feeCategory?.trim() || DEFAULT_TRANSFER_FEE_CATEGORY,
         };
       });
     },
     [getCategoriesByType]
   );
+
+  const handleToggleRefund = useCallback(() => {
+    setError(null);
+    setForm((prev) => {
+      const nextIsRefund = !(
+        prev.type === 'expense' && normalizeEntryKind(prev.entryKind) === 'refund'
+      );
+      if (nextIsRefund) {
+        return {
+          ...prev,
+          entryKind: 'refund',
+          toAccount: prev.toAccount || prev.fromAccount,
+          fromAccount: '',
+          feeEnabled: 'false',
+          feeAmount: '',
+        };
+      }
+      return {
+        ...prev,
+        entryKind: 'standard',
+        fromAccount: prev.fromAccount || prev.toAccount,
+        toAccount: '',
+      };
+    });
+  }, []);
+
+  const handleToggleFee = useCallback(() => {
+    setError(null);
+    setForm((prev) => {
+      const enabled = prev.feeEnabled === 'true';
+      if (enabled) {
+        return {
+          ...prev,
+          feeEnabled: 'false',
+          feeAmount: '',
+          feeCategory: prev.feeCategory?.trim() || DEFAULT_TRANSFER_FEE_CATEGORY,
+        };
+      }
+      return {
+        ...prev,
+        feeEnabled: 'true',
+        feeCategory: prev.feeCategory?.trim() || DEFAULT_TRANSFER_FEE_CATEGORY,
+      };
+    });
+  }, []);
 
   const handleCategorySelect = useCallback(
     (categoryName: string) => {
@@ -211,7 +314,10 @@ export function QuickAddSheet(): React.JSX.Element | null {
       setForm((prev) => ({
         ...prev,
         category: categoryName,
-        toAccount: prev.type === 'expense' ? '' : prev.toAccount,
+        toAccount:
+          prev.type === 'expense' && normalizeEntryKind(prev.entryKind) !== 'refund'
+            ? ''
+            : prev.toAccount,
       }));
     },
     []
@@ -225,12 +331,15 @@ export function QuickAddSheet(): React.JSX.Element | null {
     const evaluated = evaluateAmountExpression(form.amount);
     const resolvedAmountStr = evaluated.value !== null ? String(evaluated.value) : '';
 
-    const hasFrom = form.type === 'expense' || form.type === 'transaction';
-    const hasTo = form.type === 'income' || form.type === 'transaction';
+    const entryKind = normalizeEntryKind(form.entryKind);
+    const isRefund = form.type === 'expense' && entryKind === 'refund';
+    const hasFrom = (form.type === 'expense' && !isRefund) || form.type === 'transaction';
+    const hasTo = form.type === 'income' || form.type === 'transaction' || isRefund;
 
     const sanitizedForm: FormState = {
       ...form,
       amount: resolvedAmountStr,
+      entryKind: isRefund ? 'refund' : 'standard',
       fromAccount: hasFrom ? form.fromAccount : '',
       toAccount: hasTo ? form.toAccount : '',
     };
@@ -241,6 +350,18 @@ export function QuickAddSheet(): React.JSX.Element | null {
       return;
     }
 
+    const feeEnabled =
+      sanitizedForm.type === 'transaction' &&
+      sanitizedForm.entryKind === 'standard' &&
+      sanitizedForm.feeEnabled === 'true';
+    const feeAmountNum = feeEnabled
+      ? fromCentavos(toCentavos(parseFloat(sanitizedForm.feeAmount || '0')))
+      : 0;
+    const feeCategory =
+      sanitizedForm.type === 'transaction' && feeAmountNum > 0
+        ? sanitizedForm.feeCategory?.trim() || DEFAULT_TRANSFER_FEE_CATEGORY
+        : null;
+
     submittingRef.current = true;
     setIsSubmitting(true);
     try {
@@ -248,22 +369,35 @@ export function QuickAddSheet(): React.JSX.Element | null {
         amount: evaluated.value!,
         date: sanitizedForm.date,
         type: sanitizedForm.type,
+        entryKind: isRefund ? 'refund' : 'standard',
         category: sanitizedForm.category,
-        fromAccount: hasFrom ? sanitizedForm.fromAccount || null : null,
-        toAccount: hasTo ? sanitizedForm.toAccount || null : null,
+        fromAccount: isRefund || sanitizedForm.type === 'income'
+          ? null
+          : sanitizedForm.fromAccount || null,
+        toAccount: sanitizedForm.toAccount || null,
+        feeAmount: isRefund ? 0 : feeAmountNum,
+        feeCategory: isRefund ? null : feeCategory,
         description: sanitizedForm.description.trim() || undefined,
       });
 
-      // Clear amount & description while keeping type, category, and accounts sticky
-      setForm((prev) => ({
-        amount: '',
-        date: getToday(),
-        type: prev.type,
-        category: prev.category,
-        fromAccount: prev.fromAccount,
-        toAccount: prev.toAccount,
-        description: '',
-      }));
+      // Clear amount, note, and transfer fee while keeping type, category, and accounts sticky
+      setForm((prev) => {
+        const wasRefund =
+          prev.type === 'expense' && normalizeEntryKind(prev.entryKind) === 'refund';
+        return {
+          amount: '',
+          date: getToday(),
+          type: prev.type,
+          entryKind: 'standard',
+          category: prev.category,
+          fromAccount: wasRefund ? prev.toAccount : prev.fromAccount,
+          toAccount: prev.type === 'expense' ? '' : prev.toAccount,
+          description: '',
+          feeEnabled: 'false',
+          feeAmount: '',
+          feeCategory: prev.feeCategory?.trim() || DEFAULT_TRANSFER_FEE_CATEGORY,
+        };
+      });
       setError(null);
       closeQuickAdd();
     } catch (err) {
@@ -283,17 +417,41 @@ export function QuickAddSheet(): React.JSX.Element | null {
 
   const evaluated = evaluateAmountExpression(form.amount);
   const filteredCategories = categories.filter((c) => c.type === form.type);
+  const entryKind = normalizeEntryKind(form.entryKind);
+  const isRefund = form.type === 'expense' && entryKind === 'refund';
+  const isStandardTransfer =
+    form.type === 'transaction' && entryKind === 'standard';
+  const feeEnabled = isStandardTransfer && form.feeEnabled === 'true';
 
   const showFromAccount =
-    form.type === 'expense' || form.type === 'transaction';
-  // New savings moves must use Transfer; never render a destination account for expenses.
-  const showToAccount = form.type === 'income' || form.type === 'transaction';
+    (form.type === 'expense' && !isRefund) || form.type === 'transaction';
+  // New savings moves must use Transfer; refunds credit their destination account.
+  const showToAccount =
+    form.type === 'income' || form.type === 'transaction' || isRefund;
+  const toAccountLabel = isRefund ? 'Refund To Account' : 'To Account';
 
   const selectedToAccount = accounts.find((acc) => acc.id === form.toAccount);
   const isLiabilityPayment =
     form.type === 'transaction' &&
     selectedToAccount !== undefined &&
     isLiabilityAccount(selectedToAccount);
+
+  const feeCategoryOptions = getFeeCategoryOptions(categories, form.feeCategory);
+  const feeCategoryValue =
+    (form.feeCategory ?? '').trim() || DEFAULT_TRANSFER_FEE_CATEGORY;
+  const feeAmountNum = parseFloat(form.feeAmount ?? '');
+  const amountNum =
+    evaluated.value !== null ? evaluated.value : parseFloat(form.amount);
+  const showFeePreview =
+    feeEnabled &&
+    Number.isFinite(amountNum) &&
+    amountNum > 0 &&
+    Number.isFinite(feeAmountNum) &&
+    feeAmountNum >= 0;
+  const fromAccountName =
+    accounts.find((acc) => acc.id === form.fromAccount)?.name ?? 'From Account';
+  const toAccountName =
+    accounts.find((acc) => acc.id === form.toAccount)?.name ?? 'To Account';
 
   const chipBase =
     'shrink-0 rounded-full px-3.5 py-2 text-sm font-medium transition focus:outline-none focus:ring-2 focus:ring-zinc-400';
@@ -314,21 +472,21 @@ export function QuickAddSheet(): React.JSX.Element | null {
         role="dialog"
         aria-modal="true"
         aria-label="Quick Add Transaction"
-        className="fixed inset-x-0 bottom-0 z-50 max-h-[92dvh] overflow-y-auto rounded-t-2xl bg-white p-5 shadow-2xl dark:bg-zinc-900 md:inset-auto md:top-1/2 md:left-1/2 md:w-full md:max-w-lg md:-translate-x-1/2 md:-translate-y-1/2 md:rounded-2xl md:p-6"
+        className="fixed inset-x-0 bottom-0 z-50 max-h-[92dvh] overflow-y-auto rounded-t-2xl bg-[var(--surface-card)] p-5 shadow-2xl md:inset-auto md:top-1/2 md:left-1/2 md:w-full md:max-w-lg md:-translate-x-1/2 md:-translate-y-1/2 md:rounded-2xl md:p-6"
       >
         {/* Drag handle on mobile */}
         <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-zinc-300 dark:bg-zinc-700 md:hidden" />
 
         {/* Header */}
         <div className="mb-4 flex items-center justify-between">
-          <h2 className="text-base font-semibold text-zinc-900 dark:text-zinc-100">
+          <h2 className="text-base font-semibold text-[var(--ink-primary)]">
             Quick Add
           </h2>
           <button
             type="button"
             onClick={closeQuickAdd}
             aria-label="Close"
-            className="rounded-lg p-1.5 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 focus:outline-none focus:ring-2 focus:ring-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
+            className="rounded-lg p-1.5 text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] focus:outline-none focus:ring-2 focus:ring-zinc-400"
           >
             <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path
@@ -346,7 +504,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
           <div
             role="group"
             aria-label="Transaction type"
-            className="grid grid-cols-3 gap-1 rounded-xl bg-zinc-100 p-1 dark:bg-zinc-800"
+            className="grid grid-cols-3 gap-1 rounded-xl bg-[var(--surface-subtle)] p-1"
           >
             {TYPE_OPTIONS.map((opt) => {
               const isSelected = form.type === opt.value;
@@ -359,7 +517,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
                   className={`rounded-lg py-2 text-sm font-medium transition focus:outline-none focus:ring-2 focus:ring-zinc-400 ${
                     isSelected
                       ? opt.activeClass
-                      : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'
+                      : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
                   }`}
                 >
                   {opt.label}
@@ -368,10 +526,41 @@ export function QuickAddSheet(): React.JSX.Element | null {
             })}
           </div>
 
+          {/* Refund / Reimbursement toggle (expense only) */}
+          {form.type === 'expense' && (
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  data-testid="toggle-refund-mode"
+                  aria-pressed={isRefund}
+                  onClick={handleToggleRefund}
+                  className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition focus:outline-none focus:ring-2 focus:ring-[var(--semantic-jade)]/40 ${
+                    isRefund
+                      ? 'bg-semantic-jade-soft text-semantic-jade ring-1 ring-inset ring-[var(--semantic-jade)]/30'
+                      : 'bg-[var(--surface-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+                  }`}
+                >
+                  Refund / Reimbursement
+                </button>
+                {isRefund && (
+                  <span className="text-[11px] font-medium text-semantic-jade">
+                    Contra-expense
+                  </span>
+                )}
+              </div>
+              {isRefund && (
+                <p className="text-xs text-[var(--ink-muted)]">
+                  {REFUND_HELPER_HINT}
+                </p>
+              )}
+            </div>
+          )}
+
           {/* Amount Display + Direct Input */}
-          <div className="rounded-xl border border-zinc-200 bg-zinc-50/70 px-4 py-3 dark:border-zinc-700/80 dark:bg-zinc-800/50">
+          <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)]/60 px-4 py-3">
             <div className="flex items-baseline gap-2">
-              <span className="font-mono text-2xl font-semibold text-zinc-400 dark:text-zinc-500">
+              <span className="font-mono text-2xl font-semibold text-[var(--ink-muted)]">
                 ₱
               </span>
               <input
@@ -384,13 +573,13 @@ export function QuickAddSheet(): React.JSX.Element | null {
                   setError(null);
                   setForm((prev) => ({ ...prev, amount: e.target.value }));
                 }}
-                className="w-full bg-transparent font-mono text-3xl font-semibold tabular-nums text-zinc-900 placeholder:text-zinc-300 focus:outline-none dark:text-zinc-50 dark:placeholder:text-zinc-600"
+                className="w-full bg-transparent font-mono text-3xl font-semibold tabular-nums text-[var(--ink-primary)] placeholder:text-zinc-300 focus:outline-none dark:placeholder:text-zinc-600"
               />
               <button
                 type="button"
                 onClick={() => setShowKeypad((prev) => !prev)}
                 aria-expanded={showKeypad}
-                className="shrink-0 rounded-lg px-2 py-1 text-xs font-medium text-zinc-500 hover:bg-zinc-200/70 hover:text-zinc-800 dark:text-zinc-400 dark:hover:bg-zinc-700 dark:hover:text-zinc-100"
+                className="shrink-0 rounded-lg px-2 py-1 text-xs font-medium text-[var(--ink-secondary)] hover:bg-[var(--surface-card)] hover:text-[var(--ink-primary)]"
               >
                 {showKeypad ? 'Hide pad' : 'Keypad'}
               </button>
@@ -399,7 +588,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
             {evaluated.hasOperator && evaluated.value !== null && (
               <div
                 data-testid="amount-evaluated-preview"
-                className="mt-1 font-mono text-sm font-medium tabular-nums text-zinc-500 dark:text-zinc-400"
+                className="mt-1 font-mono text-sm font-medium tabular-nums text-[var(--ink-secondary)]"
               >
                 = {formatCurrency(evaluated.value)}
               </div>
@@ -408,7 +597,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
 
           {/* Inline Numeric Keypad */}
           {showKeypad && (
-            <div className="rounded-xl bg-zinc-50 p-2 dark:bg-zinc-800/40">
+            <div className="rounded-xl bg-[var(--surface-subtle)]/70 p-2">
               <NumericKeypad
                 value={form.amount}
                 onChange={(next) => {
@@ -423,7 +612,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
           {/* Account Chips */}
           {showFromAccount && (
             <div>
-              <div className="mb-1.5 text-xs font-medium text-zinc-500 dark:text-zinc-400">
+              <div className="mb-1.5 text-xs font-medium text-[var(--ink-muted)]">
                 From Account
               </div>
               <div
@@ -432,7 +621,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
                 className="flex gap-2 overflow-x-auto pb-1"
               >
                 {accounts.length === 0 ? (
-                  <span className="text-xs text-zinc-400">No accounts available</span>
+                  <span className="text-xs text-[var(--ink-muted)]">No accounts available</span>
                 ) : (
                   accounts.map((acc) => {
                     const selected = form.fromAccount === acc.id;
@@ -458,8 +647,8 @@ export function QuickAddSheet(): React.JSX.Element | null {
 
           {showToAccount && (
             <div>
-              <div className="mb-1.5 flex items-center gap-2 text-xs font-medium text-zinc-500 dark:text-zinc-400">
-                <span>To Account</span>
+              <div className="mb-1.5 flex items-center gap-2 text-xs font-medium text-[var(--ink-muted)]">
+                <span>{toAccountLabel}</span>
                 {isLiabilityPayment && (
                   <span className="rounded-full bg-semantic-plum-soft px-2 py-0.5 text-[10px] font-semibold text-semantic-plum">
                     Pay Card / Debt
@@ -468,11 +657,11 @@ export function QuickAddSheet(): React.JSX.Element | null {
               </div>
               <div
                 role="group"
-                aria-label="To Account"
+                aria-label={toAccountLabel}
                 className="flex gap-2 overflow-x-auto pb-1"
               >
                 {accounts.length === 0 ? (
-                  <span className="text-xs text-zinc-400">No accounts available</span>
+                  <span className="text-xs text-[var(--ink-muted)]">No accounts available</span>
                 ) : (
                   accounts.map((acc) => {
                     const selected = form.toAccount === acc.id;
@@ -496,9 +685,131 @@ export function QuickAddSheet(): React.JSX.Element | null {
             </div>
           )}
 
+          {/* + Fee chip on standard transfers */}
+          {isStandardTransfer && (
+            <div className="space-y-2.5 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)]/50 p-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  data-testid="toggle-transfer-fee"
+                  aria-pressed={feeEnabled}
+                  onClick={handleToggleFee}
+                  className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition focus:outline-none focus:ring-2 focus:ring-[var(--semantic-plum)]/40 ${
+                    feeEnabled
+                      ? 'bg-semantic-plum-soft text-semantic-plum ring-1 ring-inset ring-[var(--semantic-plum)]/30'
+                      : 'bg-[var(--surface-card)] text-[var(--ink-secondary)] ring-1 ring-inset ring-[var(--border-hairline)] hover:text-[var(--ink-primary)]'
+                  }`}
+                >
+                  + Fee
+                </button>
+                <span className="text-[11px] text-[var(--ink-muted)]">
+                  Deducted from source on the same atomic entry
+                </span>
+              </div>
+
+              {feeEnabled && (
+                <div className="space-y-2.5">
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    <div>
+                      <label
+                        htmlFor="quick-add-fee-amount"
+                        className="mb-1 block text-xs font-medium text-[var(--ink-muted)]"
+                      >
+                        Fee Amount (₱)
+                      </label>
+                      <input
+                        id="quick-add-fee-amount"
+                        data-testid="input-transfer-fee"
+                        type="number"
+                        inputMode="decimal"
+                        step="0.01"
+                        min="0"
+                        placeholder="15"
+                        value={form.feeAmount ?? ''}
+                        onChange={(e) => {
+                          setError(null);
+                          setForm((prev) => ({
+                            ...prev,
+                            feeAmount: e.target.value,
+                          }));
+                        }}
+                        className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-2 text-sm tabular-money text-[var(--ink-primary)] focus:border-[var(--semantic-plum)] focus:outline-none"
+                      />
+                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setError(null);
+                            setForm((prev) => ({ ...prev, feeAmount: '15' }));
+                          }}
+                          className="rounded-full bg-[var(--surface-card)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--ink-secondary)] ring-1 ring-inset ring-[var(--border-hairline)] hover:text-[var(--ink-primary)]"
+                        >
+                          ₱15 <span className="text-[10px] text-[var(--ink-muted)]">InstaPay</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setError(null);
+                            setForm((prev) => ({ ...prev, feeAmount: '25' }));
+                          }}
+                          className="rounded-full bg-[var(--surface-card)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--ink-secondary)] ring-1 ring-inset ring-[var(--border-hairline)] hover:text-[var(--ink-primary)]"
+                        >
+                          ₱25
+                        </button>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label
+                        htmlFor="quick-add-fee-category"
+                        className="mb-1 block text-xs font-medium text-[var(--ink-muted)]"
+                      >
+                        Fee Category
+                      </label>
+                      <select
+                        id="quick-add-fee-category"
+                        data-testid="select-fee-category"
+                        aria-label="Fee Category"
+                        value={feeCategoryValue}
+                        onChange={(e) => {
+                          setError(null);
+                          setForm((prev) => ({
+                            ...prev,
+                            feeCategory: e.target.value,
+                          }));
+                        }}
+                        className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-2 text-sm text-[var(--ink-primary)] focus:border-[var(--semantic-plum)] focus:outline-none"
+                      >
+                        {feeCategoryOptions.map((name) => (
+                          <option key={name} value={name}>
+                            {name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  {showFeePreview && (
+                    <p
+                      data-testid="transfer-fee-preview"
+                      className="rounded-lg bg-[var(--surface-card)] px-3 py-2 text-xs tabular-money text-[var(--ink-secondary)] ring-1 ring-inset ring-[var(--border-hairline)]"
+                    >
+                      {formatTransferFeePreview({
+                        amount: amountNum,
+                        feeAmount: feeAmountNum,
+                        fromAccountName,
+                        toAccountName,
+                      })}
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Category Chips */}
           <div>
-            <div className="mb-1.5 text-xs font-medium text-zinc-500 dark:text-zinc-400">
+            <div className="mb-1.5 text-xs font-medium text-[var(--ink-muted)]">
               Category
             </div>
             <div
@@ -507,7 +818,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
               className="flex gap-2 overflow-x-auto pb-1"
             >
               {filteredCategories.length === 0 ? (
-                <span className="text-xs text-zinc-400">No categories for this type</span>
+                <span className="text-xs text-[var(--ink-muted)]">No categories for this type</span>
               ) : (
                 filteredCategories.map((cat) => {
                   const selected = form.category === cat.name;
@@ -532,7 +843,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
             <div>
               <label
                 htmlFor="quick-add-date"
-                className="mb-1 block text-xs font-medium text-zinc-500 dark:text-zinc-400"
+                className="mb-1 block text-xs font-medium text-[var(--ink-muted)]"
               >
                 Date
               </label>
@@ -544,14 +855,14 @@ export function QuickAddSheet(): React.JSX.Element | null {
                   setError(null);
                   setForm((prev) => ({ ...prev, date: e.target.value }));
                 }}
-                className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-2 text-sm text-zinc-900 focus:border-zinc-400 focus:outline-none dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100"
+                className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-2 text-sm text-[var(--ink-primary)] focus:border-zinc-400 focus:outline-none"
               />
             </div>
 
             <div>
               <label
                 htmlFor="quick-add-note"
-                className="mb-1 block text-xs font-medium text-zinc-500 dark:text-zinc-400"
+                className="mb-1 block text-xs font-medium text-[var(--ink-muted)]"
               >
                 Note
               </label>
@@ -563,7 +874,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
                 onChange={(e) =>
                   setForm((prev) => ({ ...prev, description: e.target.value }))
                 }
-                className="w-full rounded-xl border border-zinc-200 bg-white px-3 py-2 text-sm text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-400 focus:outline-none dark:border-zinc-700 dark:bg-zinc-800 dark:text-zinc-100 dark:placeholder:text-zinc-500"
+                className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-2 text-sm text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:border-zinc-400 focus:outline-none"
               />
             </div>
           </div>
@@ -572,7 +883,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
           {error && (
             <div
               role="alert"
-              className="rounded-xl bg-red-50 px-3.5 py-2.5 text-sm text-red-700 dark:bg-red-900/30 dark:text-red-400"
+              className="rounded-xl bg-semantic-crimson-soft px-3.5 py-2.5 text-sm text-semantic-crimson"
             >
               {error}
             </div>

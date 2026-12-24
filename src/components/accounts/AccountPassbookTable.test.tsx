@@ -380,4 +380,88 @@ describe('AccountPassbookTable', () => {
     expect(onRowClick.mock.calls[0][0].id).toBe('tx-overdraft');
     expect(screen.getAllByText('View in Ledger →').length).toBeGreaterThan(0);
   });
+
+  it('renders Refund, Adjustment, and transfer fee pills on passbook rows', () => {
+    mockContextAccounts = [BPI_ACCOUNT, GCASH_ACCOUNT];
+    mockContextTransactions = [
+      {
+        id: 'tx-refund',
+        amount: 150,
+        date: '2026-12-06',
+        type: 'expense',
+        entryKind: 'refund',
+        category: 'Groceries',
+        fromAccount: null,
+        toAccount: BPI_ACCOUNT.id,
+        description: 'Returned item',
+        createdAt: 600,
+        updatedAt: 600,
+      },
+      {
+        id: 'tx-adjust',
+        amount: 50,
+        date: '2026-12-07',
+        type: 'income',
+        entryKind: 'reconciliation_adjustment',
+        category: 'Reconciliation Adjustment',
+        fromAccount: null,
+        toAccount: BPI_ACCOUNT.id,
+        description: 'Balance fix',
+        createdAt: 700,
+        updatedAt: 700,
+      },
+      {
+        id: 'tx-fee',
+        amount: 200,
+        date: '2026-12-08',
+        type: 'transaction',
+        entryKind: 'standard',
+        category: 'Transfer',
+        fromAccount: BPI_ACCOUNT.id,
+        toAccount: GCASH_ACCOUNT.id,
+        feeAmount: 15,
+        feeCategory: 'Bank Fees',
+        description: 'Send money',
+        createdAt: 800,
+        updatedAt: 800,
+      },
+    ];
+
+    render(<AccountPassbookTable account={BPI_ACCOUNT} />);
+
+    expect(screen.getAllByText('Refund').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Adjustment').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('incl. ₱15.00 fee').length).toBeGreaterThan(0);
+    // Refund credits the account (inflow +₱150.00, jade)
+    const refundAmount = screen.getAllByText('+₱150.00');
+    expect(refundAmount.length).toBeGreaterThan(0);
+    expect(refundAmount.some((el) => el.className.includes('text-semantic-jade'))).toBe(true);
+  });
+
+  it('resolves renamed category labels by UUID when categories are passed', () => {
+    mockContextTransactions = [
+      {
+        id: 'tx-renamed',
+        amount: 120,
+        date: '2026-12-03',
+        type: 'expense',
+        category: 'Food',
+        categoryId: 'cat-food',
+        fromAccount: BPI_ACCOUNT.id,
+        toAccount: null,
+        description: 'Lunch',
+        createdAt: 300,
+        updatedAt: 300,
+      },
+    ];
+
+    render(
+      <AccountPassbookTable
+        account={BPI_ACCOUNT}
+        categories={[{ id: 'cat-food', name: 'Food & Dining' }]}
+      />
+    );
+
+    expect(screen.getAllByText('Food & Dining').length).toBeGreaterThan(0);
+  });
 });

@@ -990,3 +990,102 @@ describe('TransactionList shared month sync', () => {
     expect(screen.getAllByText('May lunch').length).toBeGreaterThan(0);
   });
 });
+
+describe('TransactionList Phase 3 badges and KPI semantics', () => {
+  test('renders Refund, Adjustment, and + fee labels and nets/excludes them in KPIs', () => {
+    const txs: Transaction[] = [
+      {
+        id: 'inc-1',
+        amount: 1000,
+        date: currentMonthDate(10),
+        type: 'income',
+        category: 'Salary',
+        fromAccount: null,
+        toAccount: 'acc-1',
+        description: 'Paycheck',
+        createdAt: 1,
+        updatedAt: 1,
+      },
+      {
+        id: 'exp-1',
+        amount: 300,
+        date: currentMonthDate(11),
+        type: 'expense',
+        category: 'Food',
+        fromAccount: 'acc-1',
+        toAccount: null,
+        description: 'Groceries',
+        createdAt: 2,
+        updatedAt: 2,
+      },
+      {
+        id: 'ref-1',
+        amount: 100,
+        date: currentMonthDate(12),
+        type: 'expense',
+        entryKind: 'refund',
+        category: 'Food',
+        fromAccount: null,
+        toAccount: 'acc-1',
+        description: 'Returned item',
+        createdAt: 3,
+        updatedAt: 3,
+      },
+      {
+        id: 'adj-1',
+        amount: 500,
+        date: currentMonthDate(13),
+        type: 'income',
+        entryKind: 'reconciliation_adjustment',
+        category: 'Reconciliation Adjustment',
+        fromAccount: null,
+        toAccount: 'acc-1',
+        description: 'Balance fix',
+        createdAt: 4,
+        updatedAt: 4,
+      },
+      {
+        id: 'trf-1',
+        amount: 200,
+        date: currentMonthDate(14),
+        type: 'transaction',
+        entryKind: 'standard',
+        category: 'Transfer',
+        fromAccount: 'acc-1',
+        toAccount: 'acc-2',
+        feeAmount: 15,
+        feeCategory: 'Bank Fees',
+        description: 'Send money',
+        createdAt: 5,
+        updatedAt: 5,
+      },
+    ];
+    mockUseTransactionContext.mockReturnValue({
+      ...contextValue(txs),
+      accounts: [
+        { id: 'acc-1', name: 'Cash Wallet', startingBalance: 0, createdAt: 0, updatedAt: 0 },
+        { id: 'acc-2', name: 'BPI Savings', startingBalance: 0, createdAt: 0, updatedAt: 0 },
+      ],
+    });
+    render(<TransactionList />);
+
+    expect(screen.getAllByText('Refund').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Adjustment').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('+ ₱15.00 fee').length).toBeGreaterThan(0);
+
+    const refundAmounts = screen.getAllByText('+₱100.00');
+    expect(refundAmounts.length).toBeGreaterThan(0);
+    expect(
+      refundAmounts.some((el) => el.className.includes('text-semantic-jade'))
+    ).toBe(true);
+
+    expect(
+      screen
+        .getAllByText('Income')
+        .some((el) => el.nextElementSibling?.textContent === '₱1,000.00')
+    ).toBe(true);
+    expect(screen.getByText('Expenses').nextElementSibling?.textContent).toBe('₱215.00');
+    expect(screen.getByText('Net').nextElementSibling?.textContent).toBe('+₱785.00');
+    expect(screen.getByText('Transfers').nextElementSibling?.textContent).toBe('₱200.00');
+  });
+});

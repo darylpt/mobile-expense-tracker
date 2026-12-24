@@ -136,6 +136,7 @@ async function expectStoredAccount(
 /** Open Settings -> Accounts, handling the mobile hub drill-down. */
 async function openSettingsAccounts(page: Page): Promise<void> {
   await page.goto('/settings');
+  await page.waitForLoadState('networkidle');
   const mobileHub = page.getByRole('button', { name: /Accounts & Balances/i });
   if (await mobileHub.isVisible()) {
     await mobileHub.click();
@@ -162,7 +163,14 @@ async function addTypedAccount(
     rollupGroup?: string;
   }
 ): Promise<void> {
-  await page.getByRole('button', { name: /Add Account/i }).filter({ visible: true }).click();
+  // Retry the first click until hydration has attached handlers on cold starts.
+  await expect(async () => {
+    const nameField = visibleAccountField(page, 'input[aria-label="Account name"]');
+    if (!(await nameField.isVisible())) {
+      await page.getByRole('button', { name: /Add Account/i }).filter({ visible: true }).click();
+    }
+    await expect(nameField).toBeVisible({ timeout: 1000 });
+  }).toPass({ timeout: 15000 });
 
   await visibleAccountField(page, 'input[aria-label="Account name"]').fill(input.name);
   await visibleAccountField(page, 'select[aria-label="Account Type"]').selectOption({

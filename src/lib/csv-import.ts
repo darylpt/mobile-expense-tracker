@@ -376,6 +376,12 @@ export function parseCsv(text: string): ParsedCsv {
       if (!toUuid) throw new Error(`Account "${t.toAccount}" not found during UUID remap`);
       t.toAccount = toUuid;
     }
+    // Phase 3 semantics: CSV rows are standard entries; link stable categoryId.
+    t.entryKind = 'standard';
+    t.feeAmount = 0;
+    t.feeCategory = null;
+    t.feeCategoryId = null;
+    t.categoryId = categoryUuid.get(t.category.toLowerCase()) ?? null;
   }
 
   // ── Summary ──

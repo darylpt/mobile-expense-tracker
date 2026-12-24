@@ -3,6 +3,13 @@
 // ============================================================
 
 import type { Transaction, MonthlySummary, CategoryBreakdownItem, AccountBreakdownItem, MonthYear } from '@/types';
+import { fromCentavos, toCentavos } from './money';
+import {
+  getTransferFeeAmount,
+  getTransferFeeCategory,
+  isReconciliationAdjustment,
+  isRefundTransaction,
+} from './transaction-semantics';
 
 /** Generate a UUID v4 via the Web Crypto API. */
 export function generateId(): string {
@@ -110,32 +117,44 @@ export function sortTransactionsByDate(txs: Transaction[]): Transaction[] {
  * Calculate a monthly summary from a list of transactions.
  */
 export function calculateMonthlySummary(txs: Transaction[]): MonthlySummary {
-  let totalIncome = 0;
-  let totalExpenses = 0;
+  let totalIncomeC = 0;
+  let totalExpensesC = 0;
   let incomeCount = 0;
   let expenseCount = 0;
   let transferCount = 0;
 
   for (const tx of txs) {
+    if (isReconciliationAdjustment(tx)) continue;
+
+    if (isRefundTransaction(tx)) {
+      // Contra-expense: nets spending without inflating income.
+      totalExpensesC -= toCentavos(tx.amount);
+      expenseCount++;
+      continue;
+    }
+
     switch (tx.type) {
       case 'income':
-        totalIncome += tx.amount;
+        totalIncomeC += toCentavos(tx.amount);
         incomeCount++;
         break;
       case 'expense':
-        totalExpenses += tx.amount;
+        totalExpensesC += toCentavos(tx.amount);
         expenseCount++;
         break;
-      case 'transaction':
+      case 'transaction': {
         transferCount++;
+        const feeC = toCentavos(getTransferFeeAmount(tx));
+        if (feeC > 0) totalExpensesC += feeC;
         break;
+      }
     }
   }
 
   return {
-    totalIncome,
-    totalExpenses,
-    netBalance: totalIncome - totalExpenses,
+    totalIncome: fromCentavos(totalIncomeC),
+    totalExpenses: fromCentavos(totalExpensesC),
+    netBalance: fromCentavos(totalIncomeC - totalExpensesC),
     incomeCount,
     expenseCount,
     transferCount,
@@ -144,46 +163,72 @@ export function calculateMonthlySummary(txs: Transaction[]): MonthlySummary {
 
 /**
  * Calculate category breakdown from a list of transactions.
+ * Refunds net against their expense category, transfer fees appear under
+ * their configured expense fee category, and reconciliation adjustments are
+ * excluded.
  */
 export function calculateCategoryBreakdown(txs: Transaction[]): CategoryBreakdownItem[] {
-  const grouped = new Map<
-    string,
-    { category: string; totalAmount: number; count: number; type: Transaction['type'] }
-  >();
-
-  for (const tx of txs) {
-    const key = `${tx.type}:${tx.category}`;
-    const existing = grouped.get(key);
-    if (existing) {
-      existing.totalAmount += tx.amount;
-      existing.count++;
-    } else {
-      grouped.set(key, {
-        category: tx.category,
-        totalAmount: tx.amount,
-        count: 1,
-        type: tx.type,
-      });
-    }
+  interface Accumulator {
+    category: string;
+    type: Transaction['type'];
+    totalAmountC: number;
+    count: number;
   }
 
-  // Compute totals per type so each category's percentage is relative to its type group
-  const typeTotals = new Map<string, number>();
+  const grouped = new Map<string, Accumulator>();
+  const typeTotalsC = new Map<string, number>();
+
+  const add = (
+    type: Transaction['type'],
+    category: string,
+    deltaC: number,
+    countDelta: number
+  ) => {
+    const key = `${type}:${category}`;
+    const existing = grouped.get(key);
+    if (existing) {
+      existing.totalAmountC += deltaC;
+      existing.count += countDelta;
+    } else {
+      grouped.set(key, {
+        category,
+        type,
+        totalAmountC: deltaC,
+        count: countDelta,
+      });
+    }
+    typeTotalsC.set(type, (typeTotalsC.get(type) ?? 0) + deltaC);
+  };
+
   for (const tx of txs) {
-    typeTotals.set(tx.type, (typeTotals.get(tx.type) ?? 0) + tx.amount);
+    if (isReconciliationAdjustment(tx)) continue;
+
+    if (isRefundTransaction(tx)) {
+      add('expense', tx.category, -toCentavos(tx.amount), 1);
+      continue;
+    }
+
+    add(tx.type, tx.category, toCentavos(tx.amount), 1);
+
+    if (tx.type === 'transaction') {
+      const feeC = toCentavos(getTransferFeeAmount(tx));
+      if (feeC > 0) {
+        add('expense', getTransferFeeCategory(tx), feeC, 1);
+      }
+    }
   }
 
   return Array.from(grouped.values())
     .map((data) => {
-      const typeTotal = typeTotals.get(data.type) ?? 0;
+      const typeTotal = typeTotalsC.get(data.type) ?? 0;
       return {
         category: data.category,
         type: data.type,
-        totalAmount: data.totalAmount,
+        totalAmount: fromCentavos(data.totalAmountC),
         count: data.count,
         percentage:
-          data.totalAmount > 0 && typeTotal > 0
-            ? (data.totalAmount / typeTotal) * 100
+          data.totalAmountC > 0 && typeTotal > 0
+            ? (data.totalAmountC / typeTotal) * 100
             : 0,
       };
     })
@@ -193,48 +238,48 @@ export function calculateCategoryBreakdown(txs: Transaction[]): CategoryBreakdow
 /**
  * Calculate account breakdown from a list of transactions.
  * Groups by account, tracking inflows (money in) and outflows (money out).
- * - income → inflow to toAccount
- * - expense → outflow from fromAccount
- * - transaction → outflow from fromAccount + inflow to toAccount
+ * - income / adjustment income → inflow to toAccount
+ * - expense / adjustment expense → outflow from fromAccount
+ * - refund (expense with toAccount) → inflow to toAccount
+ * - transaction → outflow from fromAccount (principal + fee) + inflow to toAccount
  */
 export function calculateAccountBreakdown(txs: Transaction[]): AccountBreakdownItem[] {
-  const grouped = new Map<string, { totalIncome: number; totalExpenses: number }>();
+  const grouped = new Map<string, { totalIncomeC: number; totalExpensesC: number }>();
+  const ensure = (account: string) => {
+    let entry = grouped.get(account);
+    if (!entry) {
+      entry = { totalIncomeC: 0, totalExpensesC: 0 };
+      grouped.set(account, entry);
+    }
+    return entry;
+  };
 
   for (const tx of txs) {
-    if (tx.type === 'income' && tx.toAccount) {
-      const entry = grouped.get(tx.toAccount) ?? { totalIncome: 0, totalExpenses: 0 };
-      entry.totalIncome += tx.amount;
-      grouped.set(tx.toAccount, entry);
-    } else if (tx.type === 'expense' && tx.fromAccount) {
-      const entry = grouped.get(tx.fromAccount) ?? { totalIncome: 0, totalExpenses: 0 };
-      entry.totalExpenses += tx.amount;
-      grouped.set(tx.fromAccount, entry);
-      // Savings/Investment expenses may also have a toAccount — treat that as inflow to destination
-      if (tx.toAccount) {
-        const dest = grouped.get(tx.toAccount) ?? { totalIncome: 0, totalExpenses: 0 };
-        dest.totalIncome += tx.amount;
-        grouped.set(tx.toAccount, dest);
-      }
-    } else if (tx.type === 'transaction') {
-      if (tx.fromAccount) {
-        const src = grouped.get(tx.fromAccount) ?? { totalIncome: 0, totalExpenses: 0 };
-        src.totalExpenses += tx.amount;
-        grouped.set(tx.fromAccount, src);
-      }
-      if (tx.toAccount) {
-        const dest = grouped.get(tx.toAccount) ?? { totalIncome: 0, totalExpenses: 0 };
-        dest.totalIncome += tx.amount;
-        grouped.set(tx.toAccount, dest);
-      }
+    const amountC = toCentavos(tx.amount);
+    if (tx.type === 'transaction') {
+      const feeC = toCentavos(getTransferFeeAmount(tx));
+      if (tx.fromAccount) ensure(tx.fromAccount).totalExpensesC += amountC + feeC;
+      if (tx.toAccount) ensure(tx.toAccount).totalIncomeC += amountC;
+      continue;
+    }
+
+    if (tx.type === 'income') {
+      if (tx.toAccount) ensure(tx.toAccount).totalIncomeC += amountC;
+      continue;
+    }
+
+    if (tx.type === 'expense') {
+      if (tx.fromAccount) ensure(tx.fromAccount).totalExpensesC += amountC;
+      if (tx.toAccount) ensure(tx.toAccount).totalIncomeC += amountC;
     }
   }
 
   return Array.from(grouped.entries())
     .map(([account, data]) => ({
       account,
-      totalIncome: data.totalIncome,
-      totalExpenses: data.totalExpenses,
-      netFlow: data.totalIncome - data.totalExpenses,
+      totalIncome: fromCentavos(data.totalIncomeC),
+      totalExpenses: fromCentavos(data.totalExpensesC),
+      netFlow: fromCentavos(data.totalIncomeC - data.totalExpensesC),
     }))
     .sort((a, b) => b.netFlow - a.netFlow);
 }

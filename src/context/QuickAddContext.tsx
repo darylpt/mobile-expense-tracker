@@ -7,7 +7,7 @@
 'use client';
 
 import React, { createContext, useCallback, useContext, useMemo, useState } from 'react';
-import type { TransactionType } from '@/types';
+import type { TransactionEntryKind, TransactionType } from '@/types';
 
 export interface QuickAddPrefill {
   type?: TransactionType;
@@ -17,6 +17,9 @@ export interface QuickAddPrefill {
   fromAccount?: string;
   toAccount?: string;
   description?: string;
+  entryKind?: TransactionEntryKind;
+  feeAmount?: string;
+  feeCategory?: string;
 }
 
 export interface QuickAddContextValue {

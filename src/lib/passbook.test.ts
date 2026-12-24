@@ -397,3 +397,161 @@ describe('toDisplayLiabilityBalance', () => {
     });
   });
 });
+
+describe('Phase 3 passbook semantics', () => {
+  it('charges transfer principal + fee to source and credits principal to destination', () => {
+    const txs: Transaction[] = [
+      tx({
+        id: 'transfer-1',
+        date: '2026-12-02',
+        type: 'transaction',
+        amount: 100,
+        category: 'Transfer',
+        fromAccount: 'gotyme',
+        toAccount: 'cash',
+        feeAmount: 12.5,
+        feeCategory: 'Bank Fees',
+        createdAt: 1,
+      }),
+    ];
+
+    const source = buildAccountPassbook(txs, GOTYME, ACCOUNTS, '2026-12');
+    const dest = buildAccountPassbook(txs, CASH, ACCOUNTS, '2026-12');
+
+    expect(source.rows[0]).toMatchObject({
+      id: 'transfer-1',
+      entryKind: 'standard',
+      feeAmount: 12.5,
+      feeCategory: 'Bank Fees',
+      outflow: 112.5,
+      inflow: null,
+      runningBalance: 887.5,
+    });
+    expect(source.totalOutflow).toBe(112.5);
+    expect(source.closingBalance).toBe(887.5);
+
+    expect(dest.rows[0]).toMatchObject({
+      inflow: 100,
+      outflow: null,
+      runningBalance: 600,
+    });
+    expect(dest.closingBalance).toBe(600);
+  });
+
+  it('credits refunds to asset accounts and reduces liability owed', () => {
+    const card: Account = {
+      id: 'card-1',
+      name: 'Credit Card',
+      startingBalance: 0,
+      accountClass: 'liability',
+      accountType: 'credit_card',
+      createdAt: 0,
+      updatedAt: 0,
+    };
+    const bank: Account = {
+      id: 'bank-1',
+      name: 'Bank',
+      startingBalance: 100,
+      createdAt: 0,
+      updatedAt: 0,
+    };
+    const txs: Transaction[] = [
+      tx({
+        id: 'charge',
+        date: '2026-12-01',
+        type: 'expense',
+        amount: 200,
+        category: 'Food',
+        fromAccount: 'card-1',
+        createdAt: 1,
+      }),
+      tx({
+        id: 'refund',
+        date: '2026-12-02',
+        type: 'expense',
+        entryKind: 'refund',
+        amount: 50,
+        category: 'Food',
+        fromAccount: null,
+        toAccount: 'card-1',
+        createdAt: 2,
+      }),
+      tx({
+        id: 'bank-refund',
+        date: '2026-12-03',
+        type: 'expense',
+        entryKind: 'refund',
+        amount: 25,
+        category: 'Food',
+        fromAccount: null,
+        toAccount: 'bank-1',
+        createdAt: 3,
+      }),
+    ];
+
+    const cardStmt = buildAccountPassbook(txs, card, [card, bank], '2026-12');
+    expect(cardStmt.rows[0]).toMatchObject({
+      id: 'refund',
+      entryKind: 'refund',
+      inflow: 50,
+      runningBalance: -150,
+      feeAmount: 0,
+      feeCategory: null,
+    });
+    expect(cardStmt.closingBalance).toBe(-150);
+
+    const bankStmt = buildAccountPassbook(txs, bank, [card, bank], '2026-12');
+    expect(bankStmt.rows[0]).toMatchObject({
+      id: 'bank-refund',
+      entryKind: 'refund',
+      inflow: 25,
+      runningBalance: 125,
+    });
+  });
+
+  it('applies reconciliation adjustment credits and debits and folds prior fees', () => {
+    const txs: Transaction[] = [
+      tx({
+        id: 'prior-fee',
+        date: '2026-11-30',
+        type: 'transaction',
+        amount: 100,
+        category: 'Transfer',
+        fromAccount: 'gotyme',
+        toAccount: 'cash',
+        feeAmount: 10,
+        createdAt: 1,
+      }),
+      tx({
+        id: 'adj-in',
+        date: '2026-12-04',
+        type: 'income',
+        entryKind: 'reconciliation_adjustment',
+        amount: 50,
+        category: 'Reconciliation Adjustment',
+        fromAccount: null,
+        toAccount: 'gotyme',
+        createdAt: 2,
+      }),
+      tx({
+        id: 'adj-out',
+        date: '2026-12-05',
+        type: 'expense',
+        entryKind: 'reconciliation_adjustment',
+        amount: 20,
+        category: 'Reconciliation Adjustment',
+        fromAccount: 'gotyme',
+        toAccount: null,
+        createdAt: 3,
+      }),
+    ];
+    const stmt = buildAccountPassbook(txs, GOTYME, ACCOUNTS, '2026-12');
+    expect(stmt.openingBalance).toBe(890); // 1000 - 110 prior transfer
+    expect(stmt.rows.map((row) => row.id)).toEqual(['adj-out', 'adj-in']);
+    expect(stmt.rows[1]).toMatchObject({
+      entryKind: 'reconciliation_adjustment',
+      inflow: 50,
+    });
+    expect(stmt.closingBalance).toBe(920);
+  });
+});

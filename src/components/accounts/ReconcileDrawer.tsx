@@ -8,7 +8,9 @@
 // when isCashAccount(account) is true), persists to IndexedDB
 // balanceSnapshots, and shows signed Difference (surplus/shortage).
 //
-// Reconciliation tool only — no adjusting transactions are created.
+// Snapshots never auto-post adjustments; an explicit "Post
+// Adjustment" action (with inline Confirm/Cancel) posts one
+// reconciliation_adjustment row to converge expected to actual.
 // ============================================================
 
 import React, { useState, useMemo, useEffect, useCallback, useLayoutEffect, useRef } from 'react';
@@ -23,7 +25,8 @@ import {
   calculateReconciliationDiff,
   isCashAccount,
 } from '@/lib/reconciliation';
-import { formatSignedPhp } from '@/lib/money';
+import { buildReconciliationAdjustmentDraft } from '@/lib/transaction-semantics';
+import { formatSignedPhp, toCentavos } from '@/lib/money';
 import { getToday } from '@/lib/utils';
 import { CashDenominationInput } from '@/components/available-balance/CashDenominationInput';
 
@@ -67,7 +70,7 @@ export function ReconcileDrawer({
   onClose,
   onSaved,
 }: ReconcileDrawerProps) {
-  const { transactions, accounts, isScopeVerified, hideAmounts } =
+  const { transactions, accounts, isScopeVerified, hideAmounts, addTransaction, refreshTransactions } =
     useTransactionContext();
   const { state: authState, user, authGeneration = 0 } = useAuth();
 
@@ -112,6 +115,20 @@ export function ReconcileDrawer({
   useLayoutEffect(() => {
     scopeTokenRef.current = scopeToken;
   }, [scopeToken]);
+
+  // Explicit post-adjustment flow state, reset on auth/scope transitions.
+  const [adjustState, setAdjustState] = useState<{
+    key: string;
+    step: 'idle' | 'confirm' | 'posting';
+    status: 'idle' | 'posted' | 'error';
+    message: string | null;
+  }>({ key: scopeKey, step: 'idle', status: 'idle', message: null });
+  let adjust = adjustState;
+  if (adjustState.key !== scopeKey) {
+    adjust = { key: scopeKey, step: 'idle', status: 'idle', message: null };
+    setAdjustState(adjust);
+  }
+  const adjustInFlightRef = useRef(false);
 
   const cashAccount = isCashAccount(account);
 
@@ -177,6 +194,11 @@ export function ReconcileDrawer({
       );
 
       setSaveStatus('saving');
+      setAdjustState((prev) =>
+        prev.key === scopeKey
+          ? { ...prev, step: 'idle', status: 'idle', message: null }
+          : prev
+      );
       upsertBalanceSnapshot(account.id, {
         value: nextValue,
         useSubSplit: bucket.useSubSplit,
@@ -194,7 +216,7 @@ export function ReconcileDrawer({
           }
         });
     },
-    [account.id, canReadLocalData, authGeneration, scopeToken, onSaved, bucket.useSubSplit, bucket.subSplits]
+    [account.id, canReadLocalData, authGeneration, scopeToken, scopeKey, onSaved, bucket.useSubSplit, bucket.subSplits]
   );
 
   const handleManualInputChange = useCallback(
@@ -233,6 +255,68 @@ export function ReconcileDrawer({
     () => calculateReconciliationDiff(bucket.value, expectedBalance),
     [bucket.value, expectedBalance]
   );
+
+  const hasAdjustment =
+    canReadLocalData && isScopeVerified && bucket.loaded && toCentavos(difference) !== 0;
+
+  const handleConfirmAdjustment = useCallback(async () => {
+    if (!canReadLocalData || !isScopeVerified) return;
+    if (getAuthGeneration() !== authGeneration) return;
+    if (adjustInFlightRef.current) return;
+    if (toCentavos(difference) === 0) return;
+
+    const token = scopeToken;
+    const generation = authGeneration;
+    adjustInFlightRef.current = true;
+    setAdjustState((prev) =>
+      prev.key === scopeKey
+        ? { ...prev, step: 'posting', status: 'idle', message: null }
+        : prev
+    );
+
+    try {
+      if (typeof addTransaction !== 'function') {
+        throw new Error('Transaction service unavailable');
+      }
+      const draft = buildReconciliationAdjustmentDraft(
+        account.id,
+        difference,
+        asOfDate
+      );
+      await addTransaction(draft);
+      await refreshTransactions?.();
+      if (!isScopeCurrent(token, generation, scopeTokenRef.current)) return;
+      setAdjustState({
+        key: scopeKey,
+        step: 'idle',
+        status: 'posted',
+        message: 'Reconciliation adjustment posted. Expected balance now matches actual.',
+      });
+    } catch (err) {
+      if (!isScopeCurrent(token, generation, scopeTokenRef.current)) return;
+      const message =
+        err instanceof Error ? err.message : 'Failed to post reconciliation adjustment';
+      setAdjustState({
+        key: scopeKey,
+        step: 'idle',
+        status: 'error',
+        message,
+      });
+    } finally {
+      adjustInFlightRef.current = false;
+    }
+  }, [
+    canReadLocalData,
+    isScopeVerified,
+    authGeneration,
+    difference,
+    scopeToken,
+    scopeKey,
+    addTransaction,
+    refreshTransactions,
+    account.id,
+    asOfDate,
+  ]);
 
   const diffColorClass =
     status === 'surplus'
@@ -353,6 +437,97 @@ export function ReconcileDrawer({
         </div>
       </div>
 
+      {/* Explicit Post Adjustment panel (opt-in, never auto-posts) */}
+      {hasAdjustment && (
+        <div className="mt-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-subtle)]/50 p-3">
+          <p className="text-xs text-[var(--ink-secondary)]">
+            Posts a reconciliation adjustment to match your actual balance. Excluded from monthly income, spending, and budgets.
+          </p>
+          <div className="mt-2.5">
+            {adjust.step === 'confirm' ? (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs text-[var(--ink-secondary)]">
+                  Post{' '}
+                  <span className="font-semibold tabular-money text-[var(--ink-primary)]">
+                    {formatSignedPhp(difference, { showPlus: true, hideAmounts })}
+                  </span>{' '}
+                  adjustment to {account.name}?
+                </p>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    data-testid="btn-confirm-adjustment"
+                    onClick={handleConfirmAdjustment}
+                    className="rounded-lg bg-[var(--semantic-jade)] px-3 py-1.5 text-xs font-semibold text-white transition hover:opacity-90 focus:outline-none focus:ring-2 focus:ring-[var(--semantic-jade)]/40"
+                  >
+                    Confirm
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setAdjustState((prev) =>
+                        prev.key === scopeKey
+                          ? { ...prev, step: 'idle', status: 'idle', message: null }
+                          : prev
+                      )
+                    }
+                    className="rounded-lg px-3 py-1.5 text-xs font-medium text-[var(--ink-secondary)] transition hover:bg-[var(--surface-card)] hover:text-[var(--ink-primary)]"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            ) : adjust.step === 'posting' ? (
+              <p className="text-xs font-medium text-[var(--ink-secondary)]">
+                Posting reconciliation adjustment…
+              </p>
+            ) : (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs text-[var(--ink-muted)]">
+                  Difference:{' '}
+                  <span className={`font-semibold tabular-money ${diffColorClass}`}>
+                    {formatSignedPhp(difference, { showPlus: true, hideAmounts })}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  data-testid="btn-post-adjustment"
+                  onClick={() =>
+                    setAdjustState((prev) =>
+                      prev.key === scopeKey
+                        ? { ...prev, step: 'confirm', status: 'idle', message: null }
+                        : prev
+                    )
+                  }
+                  className="rounded-lg border border-[var(--semantic-jade)] px-3 py-1.5 text-xs font-semibold text-semantic-jade transition hover:bg-semantic-jade-soft focus:outline-none focus:ring-2 focus:ring-[var(--semantic-jade)]/40"
+                >
+                  Post Adjustment
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {adjust.status === 'posted' && adjust.message && (
+        <p
+          role="status"
+          data-testid="adjustment-status"
+          className="mt-3 rounded-lg bg-semantic-jade-soft px-3 py-2 text-xs font-medium text-semantic-jade"
+        >
+          {adjust.message}
+        </p>
+      )}
+
+      {adjust.status === 'error' && adjust.message && (
+        <p
+          role="alert"
+          className="mt-3 rounded-lg bg-semantic-crimson-soft px-3 py-2 text-xs text-semantic-crimson"
+        >
+          {adjust.message}
+        </p>
+      )}
+
       {/* Input Area */}
       <div className="mt-4 space-y-3">
         {cashAccount && cashUseDenominations ? (
@@ -426,7 +601,7 @@ export function ReconcileDrawer({
                       month: 'short',
                       day: 'numeric',
                     })}`
-                  : 'Reconciliation only — no adjusting entries created.'}
+                  : 'Snapshots are saved separately from posted adjustments.'}
           </span>
         </div>
         <Link

@@ -21,6 +21,14 @@ import {
   type NormalizedAccountMetadata,
 } from './account-types';
 import { fromCentavos, toCentavos } from './money';
+import {
+  getTransferFeeAmount,
+  getTransferFeeCategory,
+  isReconciliationAdjustment,
+  isRefundTransaction,
+  resolveCategoryDisplayName,
+} from './transaction-semantics';
+import type { Category } from '@/types';
 
 // ============================================================
 // Helpers
@@ -63,8 +71,11 @@ function accountNameMap(accounts: Account[]): Map<string, string> {
  * All configured accounts are included, even zero-balance dormant accounts.
  *
  * A **TOTAL** row is appended at the end. On the TOTAL row, internal transfers
- * (`type === 'transaction'`) are excluded from `inflow` and `outflow` so
- * transfers between own accounts do not inflate aggregate inflow/outflow.
+ * (`type === 'transaction'`) are excluded from principal `inflow` and `outflow`,
+ * while their atomic fee stays in outflow. Non-transfer activity (refunds,
+ * reconciliation adjustments) stays included so `starting + inflow - outflow`
+ * always equals the sum of account ending balances. Transfer fees leave total
+ * net wealth and therefore remain in aggregate outflow.
  */
 export function calculateAccountBalances(
   transactions: Transaction[],       // current-month transactions
@@ -86,6 +97,7 @@ export function calculateAccountBalances(
   }
   for (const tx of priorTxs) {
     const amountC = toCentavos(tx.amount);
+    const feeC = toCentavos(getTransferFeeAmount(tx));
     switch (tx.type) {
       case 'income':
         addPriorC(tx.toAccount, amountC);
@@ -95,7 +107,9 @@ export function calculateAccountBalances(
         addPriorC(tx.toAccount, amountC);
         break;
       case 'transaction':
-        addPriorC(tx.fromAccount, -amountC);
+        // Transfer fee is an atomic outflow on the source account; the
+        // destination receives only the principal amount.
+        addPriorC(tx.fromAccount, -(amountC + feeC));
         addPriorC(tx.toAccount, amountC);
         break;
     }
@@ -126,6 +140,7 @@ export function calculateAccountBalances(
 
   for (const tx of transactions) {
     const amountC = toCentavos(tx.amount);
+    const feeC = toCentavos(getTransferFeeAmount(tx));
     switch (tx.type) {
       case 'income':
         // Income: money goes to toAccount
@@ -133,16 +148,28 @@ export function calculateAccountBalances(
         if (tx.toAccount) totalExternalInflowC += amountC;
         break;
       case 'expense':
-        // Expense: money leaves fromAccount; if toAccount exists (Savings/Investment), it also receives
+        // Expense/refund: money leaves fromAccount (if any); a destination
+        // account (legacy savings or contra-expense refund) is credited.
         addOutflowC(tx.fromAccount, amountC);
         addInflowC(tx.toAccount, amountC);
         if (tx.fromAccount) totalExternalOutflowC += amountC;
         if (tx.toAccount) totalExternalInflowC += amountC;
         break;
       case 'transaction':
-        // Transfer: leaves fromAccount, arrives toAccount (excluded from TOTAL inflow/outflow)
-        addOutflowC(tx.fromAccount, amountC);
+        // Transfer: source loses principal + fee, destination gains principal.
+        addOutflowC(tx.fromAccount, amountC + feeC);
         addInflowC(tx.toAccount, amountC);
+        // TOTAL excludes internal transfer principal but the fee leaves net
+        // wealth, so it stays in aggregate outflow. Partial transfers keep
+        // their lone leg in TOTAL so the accounting identity always holds.
+        if (tx.fromAccount && tx.toAccount) {
+          if (feeC > 0 && tx.fromAccount) totalExternalOutflowC += feeC;
+        } else if (tx.fromAccount) {
+          totalExternalOutflowC += amountC;
+          if (feeC > 0 && tx.fromAccount) totalExternalOutflowC += feeC;
+        } else if (tx.toAccount) {
+          totalExternalInflowC += amountC;
+        }
         break;
     }
   }
@@ -428,38 +455,65 @@ export function calculateBalanceSheet(
  */
 export function calculateIncomeBreakdown(
   transactions: Transaction[],
-  allCategories: string[] = []
+  allCategories: string[] | Category[] = [],
+  categoriesArg?: Category[]
 ): IncomeBreakdownRow[] {
-  const incomeTxs = transactions.filter((tx) => tx.type === 'income');
-  const totalIncome = incomeTxs.reduce((sum, tx) => sum + tx.amount, 0);
+  // Support either (txs, allCategories) / (txs, allCategories, categories)
+  // or passing the Category[] in place of allCategories to resolve categoryId.
+  let categories: Category[] = categoriesArg ?? [];
+  let categoryNames: string[];
+  if (
+    allCategories.length > 0 &&
+    typeof allCategories[0] !== 'string'
+  ) {
+    categories = allCategories as Category[];
+    categoryNames = categories.map((category) => category.name);
+  } else {
+    categoryNames = allCategories as string[];
+  }
 
-  // Group by category
-  const byCategory = new Map<string, number>();
+  const incomeTxs = transactions.filter(
+    (tx) =>
+      tx.type === 'income' &&
+      !isReconciliationAdjustment(tx) &&
+      !isRefundTransaction(tx)
+  );
+  const byCategoryC = new Map<string, number>();
+  let totalIncomeC = 0;
+
+  // Group by category in centavo-quantized integer math
   for (const tx of incomeTxs) {
-    byCategory.set(tx.category, (byCategory.get(tx.category) ?? 0) + tx.amount);
+    const categoryName = resolveCategoryDisplayName(
+      tx.category,
+      tx.categoryId,
+      categories
+    );
+    const amountC = toCentavos(tx.amount);
+    byCategoryC.set(categoryName, (byCategoryC.get(categoryName) ?? 0) + amountC);
+    totalIncomeC += amountC;
   }
 
   const rows: IncomeBreakdownRow[] = [];
 
   // Emit in allCategories order (respects sortOrder from Settings)
   const seen = new Set<string>();
-  for (const cat of allCategories) {
-    const amount = byCategory.get(cat) ?? 0;
+  for (const cat of categoryNames) {
+    const amountC = byCategoryC.get(cat) ?? 0;
     seen.add(cat);
     rows.push({
       category: cat,
-      amount,
-      percentage: totalIncome > 0 ? (amount / totalIncome) * 100 : 0,
+      amount: fromCentavos(amountC),
+      percentage: totalIncomeC > 0 ? (amountC / totalIncomeC) * 100 : 0,
     });
   }
 
   // Any extra categories from transactions not in allCategories go last
-  for (const [cat, amount] of byCategory) {
+  for (const [cat, amountC] of byCategoryC) {
     if (!seen.has(cat)) {
       rows.push({
         category: cat,
-        amount,
-        percentage: totalIncome > 0 ? (amount / totalIncome) * 100 : 0,
+        amount: fromCentavos(amountC),
+        percentage: totalIncomeC > 0 ? (amountC / totalIncomeC) * 100 : 0,
       });
     }
   }
@@ -467,7 +521,7 @@ export function calculateIncomeBreakdown(
   // TOTAL row
   rows.push({
     category: 'Total',
-    amount: totalIncome,
+    amount: fromCentavos(totalIncomeC),
     percentage: 100,
   });
 
@@ -492,53 +546,112 @@ export function calculateIncomeBreakdown(
 export function calculateExpenseBreakdown(
   transactions: Transaction[],
   budgetTargets: Record<string, number> = {},
-  allCategories: string[] = []
+  allCategories: string[] | Category[] = [],
+  categoriesArg?: Category[]
 ): ExpenseBreakdownRow[] {
-  const expenseTxs = transactions.filter((tx) => tx.type === 'expense');
-  const totalExpenses = expenseTxs.reduce((sum, tx) => sum + tx.amount, 0);
-
-  // Group by category
-  const byCategory = new Map<string, number>();
-  for (const tx of expenseTxs) {
-    byCategory.set(tx.category, (byCategory.get(tx.category) ?? 0) + tx.amount);
+  // Support either (txs, budgets, allCategories, categories) or passing the
+  // Category[] in place of allCategories so callers can resolve categoryId.
+  let categories: Category[] = categoriesArg ?? [];
+  let categoryNames: string[];
+  if (
+    allCategories.length > 0 &&
+    typeof allCategories[0] !== 'string'
+  ) {
+    categories = allCategories as Category[];
+    categoryNames = categories.map((category) => category.name);
+  } else {
+    categoryNames = allCategories as string[];
   }
+
+  const byCategoryC = new Map<string, number>();
+  for (const tx of transactions) {
+    if (isReconciliationAdjustment(tx)) continue;
+
+    if (isRefundTransaction(tx)) {
+      const categoryName = resolveCategoryDisplayName(
+        tx.category || 'Uncategorized',
+        tx.categoryId,
+        categories
+      );
+      byCategoryC.set(
+        categoryName,
+        (byCategoryC.get(categoryName) ?? 0) - toCentavos(tx.amount)
+      );
+      continue;
+    }
+
+    switch (tx.type) {
+      case 'expense': {
+        const categoryName = resolveCategoryDisplayName(
+          tx.category || 'Uncategorized',
+          tx.categoryId,
+          categories
+        );
+        byCategoryC.set(
+          categoryName,
+          (byCategoryC.get(categoryName) ?? 0) + toCentavos(tx.amount)
+        );
+        break;
+      }
+      case 'transaction': {
+        const feeC = toCentavos(getTransferFeeAmount(tx));
+        if (feeC > 0) {
+          const feeCategory = resolveCategoryDisplayName(
+            getTransferFeeCategory(tx),
+            tx.feeCategoryId,
+            categories
+          );
+          byCategoryC.set(
+            feeCategory,
+            (byCategoryC.get(feeCategory) ?? 0) + feeC
+          );
+        }
+        break;
+      }
+      default:
+        break;
+    }
+  }
+
+  let totalExpensesC = 0;
+  for (const amountC of byCategoryC.values()) totalExpensesC += amountC;
+
+  const buildRow = (cat: string): ExpenseBreakdownRow => {
+    const amountC = byCategoryC.get(cat) ?? 0;
+    const plannedC = toCentavos(budgetTargets[cat] ?? 0);
+    return {
+      category: cat,
+      planned: fromCentavos(plannedC),
+      amount: fromCentavos(amountC),
+      difference: fromCentavos(plannedC - amountC),
+      percentage:
+        totalExpensesC > 0 ? (amountC / totalExpensesC) * 100 : 0,
+    };
+  };
 
   const rows: ExpenseBreakdownRow[] = [];
 
   // Emit in allCategories order (respects sortOrder from Settings)
   const seen = new Set<string>();
-  for (const cat of allCategories) {
-    const amount = byCategory.get(cat) ?? 0;
+  for (const cat of categoryNames) {
     seen.add(cat);
-    rows.push({
-      category: cat,
-      planned: budgetTargets[cat] ?? 0,
-      amount,
-      difference: (budgetTargets[cat] ?? 0) - amount,
-      percentage: totalExpenses > 0 ? (amount / totalExpenses) * 100 : 0,
-    });
+    rows.push(buildRow(cat));
   }
 
   // Any extra categories from transactions not in allCategories go last
-  for (const [cat, amount] of byCategory) {
+  for (const cat of byCategoryC.keys()) {
     if (!seen.has(cat)) {
-      rows.push({
-        category: cat,
-        planned: budgetTargets[cat] ?? 0,
-        amount,
-        difference: (budgetTargets[cat] ?? 0) - amount,
-        percentage: totalExpenses > 0 ? (amount / totalExpenses) * 100 : 0,
-      });
+      rows.push(buildRow(cat));
     }
   }
 
   // TOTAL row
-  const totalPlanned = rows.reduce((s, r) => s + r.planned, 0);
+  const totalPlannedC = rows.reduce((sum, row) => sum + toCentavos(row.planned), 0);
   rows.push({
     category: 'Total',
-    planned: totalPlanned,
-    amount: totalExpenses,
-    difference: totalPlanned - totalExpenses,
+    planned: fromCentavos(totalPlannedC),
+    amount: fromCentavos(totalExpensesC),
+    difference: fromCentavos(totalPlannedC - totalExpensesC),
     percentage: 100,
   });
 

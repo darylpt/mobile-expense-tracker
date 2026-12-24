@@ -31,6 +31,15 @@ import {
 
 const OLD_VERSION = 16;
 
+/** v18->v19 backfilled semantic defaults (no matching categories seeded). */
+const PHASE3_DEFAULTS = {
+  entryKind: 'standard',
+  feeAmount: 0,
+  feeCategory: null,
+  categoryId: null,
+  feeCategoryId: null,
+};
+
 async function seedV16Database(
   accounts: Record<string, unknown>[],
   transactions: Record<string, unknown>[],
@@ -243,6 +252,7 @@ test('v16 -> v17 backfills account metadata and migrates legacy expense+toAccoun
     const migrated1 = await db.get(STORES.TRANSACTIONS, 'tx-legacy-savings-1');
     expect(migrated1).toEqual({
       ...legacySavingsExpense1,
+      ...PHASE3_DEFAULTS,
       type: 'transaction',
       updatedAt: expect.any(Number),
     });
@@ -251,6 +261,7 @@ test('v16 -> v17 backfills account metadata and migrates legacy expense+toAccoun
     const migrated2 = await db.get(STORES.TRANSACTIONS, 'tx-legacy-savings-2');
     expect(migrated2).toEqual({
       ...legacySavingsExpense2,
+      ...PHASE3_DEFAULTS,
       type: 'transaction',
       updatedAt: expect.any(Number),
     });
@@ -298,10 +309,22 @@ test('v16 -> v17 backfills account metadata and migrates legacy expense+toAccoun
     );
 
     // Normal expenses, incomes, and existing transfers are untouched
-    expect(await db.get(STORES.TRANSACTIONS, 'tx-expense')).toEqual(regularExpense);
-    expect(await db.get(STORES.TRANSACTIONS, 'tx-expense-empty-to')).toEqual(expenseEmptyTo);
-    expect(await db.get(STORES.TRANSACTIONS, 'tx-income')).toEqual(incomeTx);
-    expect(await db.get(STORES.TRANSACTIONS, 'tx-transfer')).toEqual(existingTransfer);
+    expect(await db.get(STORES.TRANSACTIONS, 'tx-expense')).toEqual({
+      ...regularExpense,
+      ...PHASE3_DEFAULTS,
+    });
+    expect(await db.get(STORES.TRANSACTIONS, 'tx-expense-empty-to')).toEqual({
+      ...expenseEmptyTo,
+      ...PHASE3_DEFAULTS,
+    });
+    expect(await db.get(STORES.TRANSACTIONS, 'tx-income')).toEqual({
+      ...incomeTx,
+      ...PHASE3_DEFAULTS,
+    });
+    expect(await db.get(STORES.TRANSACTIONS, 'tx-transfer')).toEqual({
+      ...existingTransfer,
+      ...PHASE3_DEFAULTS,
+    });
   } finally {
     db.close();
   }

@@ -4,11 +4,12 @@ import SettingsPage from './page';
 import { CsvImportPreview } from '@/components/forms/CsvImportPreview';
 import type { DatasetReplacementMarker } from '@/lib/dataset-replacement';
 import type { ParsedCsv } from '@/lib/csv-import';
-import type { Account, Category } from '@/types';
+import type { Account, Category, Transaction } from '@/types';
 
 let mockMarker: DatasetReplacementMarker | null;
 const mockRefresh = jest.fn(async () => {});
 const mockRecords: never[] = [];
+let mockTransactions: Transaction[] = [];
 let mockAccounts: Account[] = [];
 let mockCategories: Category[] = [];
 const mockAddAccount = jest.fn(async (account: Omit<Account, 'id' | 'createdAt' | 'updatedAt'>) => {
@@ -36,7 +37,10 @@ jest.mock('@/context/AuthContext', () => ({
   useAuth: () => ({ state: 'authenticated', user: { id: 'user-1' } }),
 }));
 jest.mock('@/context/TransactionContext', () => ({
-  useTransactionContext: () => ({ transactions: mockRecords, refreshTransactions: mockRefresh }),
+  useTransactionContext: () => ({
+    transactions: mockTransactions,
+    refreshTransactions: mockRefresh,
+  }),
 }));
 jest.mock('@/hooks/useAccounts', () => ({
   useAccounts: () => ({
@@ -74,6 +78,28 @@ jest.mock('@/lib/idb', () => ({
   getOrphanAccountGroups: async () => [],
   getAutoBackup: () => null,
   getSyncQueueCount: async () => 0,
+  getAllTransactions: async () => mockTransactions,
+  countTransactionsForCategory: (
+    category: Pick<Category, 'id' | 'name' | 'type'>,
+    transactions: Transaction[]
+  ) => {
+    let count = 0;
+    for (const tx of transactions) {
+      const matchesCategory =
+        tx.categoryId === category.id ||
+        (!tx.categoryId &&
+          tx.category === category.name &&
+          tx.type === category.type);
+      const matchesFeeCategory =
+        tx.feeCategoryId === category.id ||
+        (category.type === 'expense' &&
+          !tx.feeCategoryId &&
+          (tx.feeAmount ?? 0) > 0 &&
+          tx.feeCategory === category.name);
+      if (matchesCategory || matchesFeeCategory) count += 1;
+    }
+    return count;
+  },
 }));
 jest.mock('@/lib/sync', () => ({
   backgroundSync: jest.fn(),
@@ -87,8 +113,10 @@ beforeEach(() => {
   window.history.replaceState(null, '', '/settings');
   localStorage.removeItem('passbook_label_mode');
   localStorage.removeItem('last_sync_time');
+  mockRefresh.mockClear();
   mockAccounts = [];
   mockCategories = [];
+  mockTransactions = [];
   mockAddAccount.mockClear();
   mockUpdateAccount.mockClear();
   mockDeleteAccount.mockClear();
@@ -494,4 +522,90 @@ it('retires the legacy Requires To Account control when adding an expense catego
     expect(mockAddCategory).toHaveBeenCalledWith({ name: 'Coffee', type: 'expense' });
   });
   expect(mockAddCategory.mock.calls[0][0]).not.toHaveProperty('hasDestinationAccount');
+});
+
+it('blocks deleting a category referenced by categoryId even when the stored name is stale', async () => {
+  mockCategories = [
+    { id: 'cat-food', name: 'Food', type: 'expense', createdAt: 1, updatedAt: 1 },
+  ];
+  mockTransactions = [
+    {
+      id: 'tx-1',
+      amount: 120,
+      date: '2026-12-01',
+      type: 'expense',
+      category: 'Old Food Label',
+      categoryId: 'cat-food',
+      fromAccount: 'acct-1',
+      toAccount: null,
+      createdAt: 1,
+      updatedAt: 1,
+    },
+  ];
+
+  render(<SettingsPage />);
+  fireEvent.click(screen.getByRole('button', { name: 'Categories' }));
+  const expenseGroup = screen.getByRole('heading', { name: 'Expense' }).parentElement!;
+  const table = within(expenseGroup).getByRole('table');
+  fireEvent.click(within(table).getByRole('button', { name: 'Del' }));
+
+  expect(await screen.findByText(/Cannot delete "Food"/)).toBeTruthy();
+  expect(mockDeleteCategory).not.toHaveBeenCalled();
+});
+
+it('blocks deleting a category referenced by feeCategoryId on a transfer fee', async () => {
+  mockCategories = [
+    { id: 'cat-fees', name: 'Bank Fees', type: 'expense', createdAt: 1, updatedAt: 1 },
+  ];
+  mockTransactions = [
+    {
+      id: 'tx-fee',
+      amount: 500,
+      date: '2026-12-02',
+      type: 'transaction',
+      category: 'Transfer',
+      fromAccount: 'acct-1',
+      toAccount: 'acct-2',
+      feeAmount: 15,
+      feeCategory: 'Old Fee Label',
+      feeCategoryId: 'cat-fees',
+      createdAt: 2,
+      updatedAt: 2,
+    },
+  ];
+
+  render(<SettingsPage />);
+  fireEvent.click(screen.getByRole('button', { name: 'Categories' }));
+  const expenseGroup = screen.getByRole('heading', { name: 'Expense' }).parentElement!;
+  const table = within(expenseGroup).getByRole('table');
+  fireEvent.click(within(table).getByRole('button', { name: 'Del' }));
+
+  expect(await screen.findByText(/Cannot delete "Bank Fees"/)).toBeTruthy();
+  expect(mockDeleteCategory).not.toHaveBeenCalled();
+});
+
+it('surfaces rename confirmation feedback and refreshes transactions/categories', async () => {
+  mockCategories = [
+    { id: 'cat-food', name: 'Food', type: 'expense', createdAt: 1, updatedAt: 1 },
+  ];
+  mockRefresh.mockClear();
+
+  render(<SettingsPage />);
+  fireEvent.click(screen.getByRole('button', { name: 'Categories' }));
+  const expenseGroup = screen.getByRole('heading', { name: 'Expense' }).parentElement!;
+  fireEvent.click(within(expenseGroup).getByRole('button', { name: 'Edit' }));
+
+  const nameInput = within(expenseGroup).getAllByLabelText('Category name')[0];
+  fireEvent.change(nameInput, { target: { value: 'Dining' } });
+  fireEvent.click(within(expenseGroup).getAllByRole('button', { name: 'Save' })[0]);
+
+  await waitFor(() => {
+    expect(mockUpdateCategory).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'cat-food', name: 'Dining', type: 'expense' })
+    );
+  });
+  expect(
+    await screen.findByText('Renamed category and updated linked transactions & budgets.')
+  ).toBeTruthy();
+  await waitFor(() => expect(mockRefresh).toHaveBeenCalled());
 });

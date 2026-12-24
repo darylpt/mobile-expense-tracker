@@ -143,7 +143,6 @@ test('v17 -> v18 adds stores and indexes while preserving existing data', async 
   const db = await getDB();
   try {
     expect(db.version).toBe(DB_VERSION);
-    expect(db.version).toBe(18);
     expect(db.objectStoreNames.contains(STORES.PAYOUT_PLANS)).toBe(true);
     expect(db.objectStoreNames.contains(STORES.INSTALLMENT_BILLS)).toBe(true);
 

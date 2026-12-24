@@ -31,8 +31,9 @@ import {
   putSyncBaseline,
 } from './idb';
 import { STORES, LAST_USER_STORAGE_KEY } from './constants';
-import type { Account } from '@/types';
+import type { Account, Transaction } from '@/types';
 import { normalizeAccountMetadata } from './account-types';
+import { normalizeTransactionSemantics } from './transaction-semantics';
 import { normalizeDividendRecord } from './dividends';
 import {
   LOCAL_DATASET_OWNER,
@@ -94,6 +95,11 @@ const FIELD_MAP: Record<string, string> = {
   monthlyBill: 'monthly_bill',
   sharedSplitRatio: 'shared_split_ratio',
   active: 'active',
+  entryKind: 'entry_kind',
+  feeAmount: 'fee_amount',
+  feeCategory: 'fee_category',
+  categoryId: 'category_id',
+  feeCategoryId: 'fee_category_id',
 };
 
 
@@ -1633,6 +1639,20 @@ function remoteToLocalRecord(storeName: string, record: Record<string, unknown>)
     return {
       ...camel,
       ...normalizeAccountMetadata(camel as unknown as Account),
+    };
+  }
+  if (storeName === STORES.TRANSACTIONS) {
+    return normalizeTransactionSemantics(
+      camel as unknown as Partial<Transaction>
+    ) as unknown as Record<string, unknown>;
+  }
+  if (storeName === STORES.BUDGET_TARGETS) {
+    return {
+      ...camel,
+      categoryId:
+        typeof camel.categoryId === 'string' && camel.categoryId.length > 0
+          ? camel.categoryId
+          : null,
     };
   }
   return camel;

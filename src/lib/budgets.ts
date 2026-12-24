@@ -7,6 +7,13 @@
 
 import type { BudgetTarget, Category, Transaction } from '@/types';
 import { fromCentavos, toCentavos } from './money';
+import {
+  getTransferFeeAmount,
+  getTransferFeeCategory,
+  isReconciliationAdjustment,
+  isRefundTransaction,
+  resolveCategoryDisplayName,
+} from './transaction-semantics';
 
 export type BudgetStatus = 'ok' | 'warn' | 'over' | 'unbudgeted';
 
@@ -35,9 +42,11 @@ export interface BudgetSummary {
  * or budget targets for `monthStr`.
  *
  * Budget lookup precedence per category:
- *   1. `(category, monthStr)` month override
- *   2. `(category, null)` global default
- *   3. `0`
+ *   1. `(category, monthStr)` month override beats `(category, null)` global
+ *   2. within the same scope, a categoryId-linked target beats a legacy
+ *      `categoryId == null` name fallback
+ *   3. tie-break by the latest `updatedAt`
+ *   4. fallback amount `0`
  */
 export function buildBudgetProgress(
   monthTransactions: Transaction[],
@@ -45,31 +54,99 @@ export function buildBudgetProgress(
   budgetTargets: BudgetTarget[],
   monthStr: string
 ): BudgetSummary {
-  // 1. Collect spent centavos per expense category
+  // 1. Collect spent centavos per expense category (current category name by
+  //    categoryId first, falling back to the denormalized label).
   const spentCentavosByCategory = new Map<string, number>();
-  for (const tx of monthTransactions) {
-    if (tx.type !== 'expense') continue;
-    const catName = tx.category || 'Uncategorized';
+  const touchedCategories = new Set<string>();
+
+  const addSpent = (categoryName: string, deltaC: number, touched: boolean) => {
     spentCentavosByCategory.set(
-      catName,
-      (spentCentavosByCategory.get(catName) ?? 0) + toCentavos(tx.amount)
+      categoryName,
+      (spentCentavosByCategory.get(categoryName) ?? 0) + deltaC
     );
+    if (touched) touchedCategories.add(categoryName);
+  };
+
+  for (const tx of monthTransactions) {
+    if (isReconciliationAdjustment(tx)) continue;
+
+    if (isRefundTransaction(tx)) {
+      const categoryName = resolveCategoryDisplayName(
+        tx.category || 'Uncategorized',
+        tx.categoryId,
+        categories
+      );
+      addSpent(categoryName, -toCentavos(tx.amount), true);
+      continue;
+    }
+
+    if (tx.type === 'expense') {
+      const categoryName = resolveCategoryDisplayName(
+        tx.category || 'Uncategorized',
+        tx.categoryId,
+        categories
+      );
+      addSpent(categoryName, toCentavos(tx.amount), true);
+      continue;
+    }
+
+    if (tx.type === 'transaction') {
+      const feeC = toCentavos(getTransferFeeAmount(tx));
+      if (feeC > 0) {
+        const feeCategory = resolveCategoryDisplayName(
+          getTransferFeeCategory(tx),
+          tx.feeCategoryId,
+          categories
+        );
+        addSpent(feeCategory, feeC, true);
+      }
+    }
   }
 
-  // 2. Build month override and global default target maps
-  const monthTargets = new Map<string, BudgetTarget>();
-  const globalTargets = new Map<string, BudgetTarget>();
+  // 2. Build month override and global default target maps, resolving each
+  //    target's categoryId to the current category name first. Within the
+  //    same scope a categoryId-linked match always beats a legacy name-only
+  //    fallback, even if the legacy target has a newer updatedAt.
+  interface ResolvedTargetEntry {
+    target: BudgetTarget;
+    matchedById: boolean;
+  }
+  const monthTargets = new Map<string, ResolvedTargetEntry>();
+  const globalTargets = new Map<string, ResolvedTargetEntry>();
+
+  const targetMatchedById = (target: BudgetTarget): boolean =>
+    typeof target.categoryId === 'string' &&
+    target.categoryId.length > 0 &&
+    categories.some((category) => category.id === target.categoryId);
+
+  const shouldReplaceTarget = (
+    existing: ResolvedTargetEntry | undefined,
+    candidate: ResolvedTargetEntry
+  ): boolean => {
+    if (!existing) return true;
+    if (candidate.matchedById !== existing.matchedById) {
+      return candidate.matchedById;
+    }
+    return candidate.target.updatedAt >= existing.target.updatedAt;
+  };
 
   for (const target of budgetTargets) {
+    const resolvedCategory = resolveCategoryDisplayName(
+      target.category,
+      target.categoryId,
+      categories
+    );
+    const candidate: ResolvedTargetEntry = {
+      target,
+      matchedById: targetMatchedById(target),
+    };
     if (target.month === monthStr) {
-      const existing = monthTargets.get(target.category);
-      if (!existing || target.updatedAt >= existing.updatedAt) {
-        monthTargets.set(target.category, target);
+      if (shouldReplaceTarget(monthTargets.get(resolvedCategory), candidate)) {
+        monthTargets.set(resolvedCategory, candidate);
       }
     } else if (target.month === null) {
-      const existing = globalTargets.get(target.category);
-      if (!existing || target.updatedAt >= existing.updatedAt) {
-        globalTargets.set(target.category, target);
+      if (shouldReplaceTarget(globalTargets.get(resolvedCategory), candidate)) {
+        globalTargets.set(resolvedCategory, candidate);
       }
     }
   }
@@ -125,9 +202,9 @@ export function buildBudgetProgress(
     const globalTarget = globalTargets.get(category);
     const plannedRaw =
       monthTarget !== undefined
-        ? monthTarget.amount
+        ? monthTarget.target.amount
         : globalTarget !== undefined
-          ? globalTarget.amount
+          ? globalTarget.target.amount
           : 0;
 
     const plannedCentavos = toCentavos(plannedRaw);
@@ -143,11 +220,17 @@ export function buildBudgetProgress(
 
     const percentUsed =
       plannedCentavos > 0
-        ? Math.round((spentCentavos / plannedCentavos) * 1000) / 10
+        ? Math.max(
+            0,
+            Math.round((spentCentavos / plannedCentavos) * 1000) / 10
+          )
         : 0;
 
+    const touched = touchedCategories.has(category);
     let status: BudgetStatus;
-    if (plannedCentavos <= 0) {
+    if (spentCentavos <= 0 && (plannedCentavos > 0 || touched)) {
+      status = 'ok';
+    } else if (plannedCentavos <= 0) {
       status = 'unbudgeted';
     } else if (spentCentavos > plannedCentavos) {
       status = 'over';
@@ -159,7 +242,8 @@ export function buildBudgetProgress(
       status = 'ok';
     }
 
-    const hasActivity = plannedCentavos > 0 || spentCentavos > 0;
+    const hasActivity =
+      touched || plannedCentavos > 0 || spentCentavos !== 0;
 
     return {
       category,

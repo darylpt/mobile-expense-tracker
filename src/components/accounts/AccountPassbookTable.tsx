@@ -10,7 +10,7 @@
 
 import React, { useMemo, useState } from 'react';
 import Link from 'next/link';
-import type { Account, MonthYear, Transaction } from '@/types';
+import type { Account, Category, MonthYear, Transaction } from '@/types';
 import {
   buildAccountPassbook,
   getPassbookHeaders,
@@ -19,6 +19,7 @@ import {
   type PassbookStatement,
 } from '@/lib/passbook';
 import { formatSignedPhp } from '@/lib/money';
+import { resolveCategoryDisplayName } from '@/lib/transaction-semantics';
 import {
   formatMonthYear,
   getNextMonthYear,
@@ -37,6 +38,8 @@ export interface AccountPassbookTableProps {
   allTransactions?: Transaction[];
   /** Optional accounts list override (defaults to TransactionContext) */
   accounts?: Account[];
+  /** Optional categories list for resolving renamed category labels by UUID */
+  categories?: Pick<Category, 'id' | 'name'>[];
   /** Optional monthYear override (defaults to useTransactions().monthYear) */
   monthYear?: MonthYear;
   /** Optional hideAmounts override (defaults to TransactionContext) */
@@ -74,12 +77,15 @@ function formatPassbookDate(isoDate: string): string {
 }
 
 /** Return the primary headline for a passbook row — never "No description". */
-function getRowHeadline(row: PassbookRow): {
+function getRowHeadline(
+  row: PassbookRow,
+  resolvedCategory?: string
+): {
   headline: string;
   showCategoryBadge: boolean;
 } {
   const trimmedDesc = row.description.trim();
-  const trimmedCat = row.category.trim();
+  const trimmedCat = (resolvedCategory ?? row.category).trim();
   if (trimmedDesc.length > 0) {
     return {
       headline: trimmedDesc,
@@ -130,6 +136,7 @@ export function AccountPassbookTable({
   account,
   allTransactions: allTransactionsProp,
   accounts: accountsProp,
+  categories: categoriesProp,
   monthYear: monthYearProp,
   hideAmounts: hideAmountsProp,
   isLiability = false,
@@ -144,6 +151,7 @@ export function AccountPassbookTable({
 
   const allTransactions = allTransactionsProp ?? txHook.transactions;
   const allAccounts = accountsProp ?? txCtx.accounts;
+  const allCategories = categoriesProp ?? txCtx.categories ?? [];
   const activeMonthYear = monthYearProp ?? txHook.monthYear;
   const hideAmounts = hideAmountsProp ?? txCtx.hideAmounts ?? false;
 
@@ -410,7 +418,15 @@ export function AccountPassbookTable({
                 </tr>
               ) : (
                 statement.rows.map((row) => {
-                  const { headline, showCategoryBadge } = getRowHeadline(row);
+                  const displayCategory = resolveCategoryDisplayName(
+                    row.category,
+                    row.transaction.categoryId,
+                    allCategories
+                  );
+                  const { headline, showCategoryBadge } = getRowHeadline(
+                    row,
+                    displayCategory
+                  );
                   const isExpanded = expandedRowId === row.id;
                   const counterpartyText = row.counterpartyAccountName
                     ? row.outflow !== null && row.inflow === null
@@ -442,7 +458,27 @@ export function AccountPassbookTable({
                             </span>
                             {showCategoryBadge && (
                               <span className="rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--ink-secondary)]">
-                                {row.category}
+                                {displayCategory}
+                              </span>
+                            )}
+                            {row.entryKind === 'refund' && (
+                              <span className="rounded-full bg-semantic-jade-soft px-2 py-0.5 text-[11px] font-semibold text-semantic-jade">
+                                Refund
+                              </span>
+                            )}
+                            {row.entryKind === 'reconciliation_adjustment' && (
+                              <span className="rounded-full bg-semantic-amber-soft px-2 py-0.5 text-[11px] font-semibold text-semantic-amber">
+                                Adjustment
+                              </span>
+                            )}
+                            {row.feeAmount > 0 && (
+                              <span
+                                title={row.feeCategory ?? undefined}
+                                className="rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--ink-muted)]"
+                              >
+                                {row.outflow !== null
+                                  ? `incl. ${formatSignedPhp(row.feeAmount, { hideAmounts })} fee`
+                                  : `fee ${formatSignedPhp(row.feeAmount, { hideAmounts })}`}
                               </span>
                             )}
                           </div>
@@ -494,8 +530,27 @@ export function AccountPassbookTable({
                                 </span>
                                 <span>
                                   <strong className="text-[var(--ink-primary)]">Category:</strong>{' '}
-                                  {row.category || 'Uncategorized'}
+                                  {displayCategory || 'Uncategorized'}
                                 </span>
+                                {row.entryKind === 'refund' && (
+                                  <span>
+                                    <strong className="text-[var(--ink-primary)]">Kind:</strong>{' '}
+                                    Refund / Reimbursement
+                                  </span>
+                                )}
+                                {row.entryKind === 'reconciliation_adjustment' && (
+                                  <span>
+                                    <strong className="text-[var(--ink-primary)]">Kind:</strong>{' '}
+                                    Reconciliation Adjustment
+                                  </span>
+                                )}
+                                {row.feeAmount > 0 && (
+                                  <span>
+                                    <strong className="text-[var(--ink-primary)]">Fee:</strong>{' '}
+                                    {formatSignedPhp(row.feeAmount, { hideAmounts })}
+                                    {row.feeCategory ? ` (${row.feeCategory})` : ''}
+                                  </span>
+                                )}
                                 <span>
                                   <strong className="text-[var(--ink-primary)]">Date:</strong>{' '}
                                   {row.date}
@@ -572,7 +627,15 @@ export function AccountPassbookTable({
           </div>
         ) : (
           statement.rows.map((row) => {
-            const { headline, showCategoryBadge } = getRowHeadline(row);
+            const displayCategory = resolveCategoryDisplayName(
+              row.category,
+              row.transaction.categoryId,
+              allCategories
+            );
+            const { headline, showCategoryBadge } = getRowHeadline(
+              row,
+              displayCategory
+            );
             const isExpanded = expandedRowId === row.id;
 
             let signedAmountDisplay: string;
@@ -624,7 +687,27 @@ export function AccountPassbookTable({
                     <div className="mt-1 flex flex-wrap items-center gap-1.5">
                       {showCategoryBadge && (
                         <span className="rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--ink-secondary)]">
-                          {row.category}
+                          {displayCategory}
+                        </span>
+                      )}
+                      {row.entryKind === 'refund' && (
+                        <span className="rounded-full bg-semantic-jade-soft px-2 py-0.5 text-[11px] font-semibold text-semantic-jade">
+                          Refund
+                        </span>
+                      )}
+                      {row.entryKind === 'reconciliation_adjustment' && (
+                        <span className="rounded-full bg-semantic-amber-soft px-2 py-0.5 text-[11px] font-semibold text-semantic-amber">
+                          Adjustment
+                        </span>
+                      )}
+                      {row.feeAmount > 0 && (
+                        <span
+                          title={row.feeCategory ?? undefined}
+                          className="rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--ink-muted)]"
+                        >
+                          {row.outflow !== null
+                            ? `incl. ${formatSignedPhp(row.feeAmount, { hideAmounts })} fee`
+                            : `fee ${formatSignedPhp(row.feeAmount, { hideAmounts })}`}
                         </span>
                       )}
                       {row.counterpartyAccountName && (
@@ -669,7 +752,15 @@ export function AccountPassbookTable({
                 {isExpanded && (
                   <div className="mt-3 flex items-center justify-between border-t border-[var(--border-hairline)] pt-2.5 text-xs text-[var(--ink-secondary)]">
                     <span>
-                      {getTypeLabel(row.type)} · {row.category || 'Uncategorized'}
+                      {row.entryKind === 'refund'
+                        ? 'Refund'
+                        : row.entryKind === 'reconciliation_adjustment'
+                          ? 'Adjustment'
+                          : getTypeLabel(row.type)}{' '}
+                      · {displayCategory || 'Uncategorized'}
+                      {row.feeAmount > 0
+                        ? ` · Fee ${formatSignedPhp(row.feeAmount, { hideAmounts })}${row.feeCategory ? ` (${row.feeCategory})` : ''}`
+                        : ''}
                     </span>
                     <Link
                       href="/transactions"

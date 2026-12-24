@@ -5,6 +5,9 @@
 /** The type of a financial transaction */
 export type TransactionType = 'income' | 'expense' | 'transaction';
 
+/** Ledger semantics for Phase 3 (refunds, reconciliation adjustments) */
+export type TransactionEntryKind = 'standard' | 'refund' | 'reconciliation_adjustment';
+
 /** Represents a single financial transaction record */
 export interface Transaction {
   id: string;             // UUID or unique identifier
@@ -12,11 +15,21 @@ export interface Transaction {
   date: string;           // ISO 8601 string, e.g., "YYYY-MM-DD"
   type: TransactionType;
   category: string;       // e.g., "Food", "Paycheck", "Savings Transfer"
-  fromAccount: string | null; // account id; null for pure income
-  toAccount: string | null;   // account id; null for pure expense
+  fromAccount: string | null; // account id; null for pure income/refund/adjustment income
+  toAccount: string | null;   // account id; null for pure expense/adjustment expense
   description?: string;   // Optional text description
   createdAt: number;      // Timestamp for creation (e.g., Date.now())
   updatedAt: number;      // Timestamp for last update
+  /** Defaults to 'standard' for legacy records. */
+  entryKind?: TransactionEntryKind;
+  /** Atomic transfer fee (>= 0, default 0); only > 0 on standard transfers. */
+  feeAmount?: number;
+  /** Fee category label, e.g. "Bank Fees", when feeAmount > 0. */
+  feeCategory?: string | null;
+  /** Stable UUID reference to Category.id. */
+  categoryId?: string | null;
+  /** Stable UUID reference to the expense fee Category.id when feeAmount > 0. */
+  feeCategoryId?: string | null;
 }
 
 /** Broad classification of an account: asset (owned/held) vs liability (owed). */
@@ -161,6 +174,8 @@ export interface Payout {
 export interface BudgetTarget {
   id: string;
   category: string;      // references an Expense category name
+  /** Stable UUID reference to an Expense Category.id. */
+  categoryId?: string | null;
   month: string | null;  // "2026-06" format. null = global default
   amount: number;        // the "Planned" value
   createdAt: number;

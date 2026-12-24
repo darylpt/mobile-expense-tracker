@@ -7,6 +7,7 @@
 
 import type { Transaction, Account } from '@/types';
 import { fromCentavos, subtractMoney, toCentavos } from './money';
+import { getTransferFeeAmount } from './transaction-semantics';
 
 /** One row in the Available Balance reconciliation table. */
 export interface ExpectedBalanceRow {
@@ -57,8 +58,12 @@ export function isCashAccount(
  * - Each account starts at `account.startingBalance`.
  * - All transactions with `date <= asOfDate` affect the balance:
  *   - Income:   `toAccount` gets +amount
- *   - Expense:  `fromAccount` gets −amount; if `toAccount` exists it gets +amount
- *   - Transfer: `fromAccount` gets −amount, `toAccount` gets +amount
+ *   - Expense/refund: `fromAccount` gets −amount (when present);
+ *     `toAccount` gets +amount (credits a refund destination)
+ *   - Transfer: `fromAccount` gets −(amount + feeAmount), `toAccount` gets +amount
+ *   - Reconciliation adjustment: income credits `toAccount`; expense debits
+ *     `fromAccount`, matching posted adjustment rows so the expected balance
+ *     converges to the reconciled current balance.
  *
  * Every account is included (even zero-balance) so the user can reconcile.
  * Results sorted by account sortOrder (same order as Settings).
@@ -98,10 +103,13 @@ export function calculateExpectedBalances(
         }
         break;
       case 'transaction':
+        // Transfer: source loses principal + atomic fee, destination gains
+        // principal.
         if (tx.fromAccount) {
+          const feeC = toCentavos(getTransferFeeAmount(tx));
           netFlowCentavos.set(
             tx.fromAccount,
-            (netFlowCentavos.get(tx.fromAccount) ?? 0) - amountCentavos
+            (netFlowCentavos.get(tx.fromAccount) ?? 0) - (amountCentavos + feeC)
           );
         }
         if (tx.toAccount) {

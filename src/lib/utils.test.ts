@@ -3,7 +3,9 @@
 // ============================================================
 
 import {
+  calculateAccountBreakdown,
   calculateCategoryBreakdown,
+  calculateMonthlySummary,
   filterTransactionsByMonth,
   formatImportError,
 } from './utils';
@@ -193,5 +195,152 @@ describe('formatImportError', () => {
     expect(formatImportError(new Error('a'.repeat(300)))).toBe(
       `Import failed: Error: ${'a'.repeat(200)}`,
     );
+  });
+});
+
+describe('Phase 3 monthly summary & breakdown semantics', () => {
+  it('nets refunds, includes transfer fees, and excludes reconciliation adjustments', () => {
+    const txs = [
+      tx({ date: '2026-12-01', type: 'income', amount: 1000, category: 'Salary' }),
+      tx({ date: '2026-12-02', type: 'expense', amount: 300, category: 'Food' }),
+      tx({
+        date: '2026-12-03',
+        type: 'expense',
+        entryKind: 'refund',
+        amount: 350,
+        category: 'Food',
+        toAccount: 'bank',
+      }),
+      tx({
+        date: '2026-12-04',
+        type: 'transaction',
+        amount: 500,
+        category: 'Transfer',
+        fromAccount: 'bank',
+        toAccount: 'savings',
+        feeAmount: 25,
+        feeCategory: 'Bank Fees',
+      }),
+      tx({
+        date: '2026-12-05',
+        type: 'income',
+        entryKind: 'reconciliation_adjustment',
+        amount: 999,
+        category: 'Reconciliation Adjustment',
+        toAccount: 'bank',
+      }),
+      tx({
+        date: '2026-12-06',
+        type: 'expense',
+        entryKind: 'reconciliation_adjustment',
+        amount: 111,
+        category: 'Reconciliation Adjustment',
+        fromAccount: 'bank',
+      }),
+    ];
+
+    expect(calculateMonthlySummary(txs)).toEqual({
+      totalIncome: 1000,
+      totalExpenses: -25,
+      netBalance: 1025,
+      incomeCount: 1,
+      expenseCount: 2,
+      transferCount: 1,
+    });
+  });
+
+  it('nets refunds against the category and adds transfer fee category rows', () => {
+    const txs = [
+      tx({ date: '2026-12-01', type: 'expense', amount: 100, category: 'Food' }),
+      tx({
+        date: '2026-12-02',
+        type: 'expense',
+        entryKind: 'refund',
+        amount: 40,
+        category: 'Food',
+        toAccount: 'bank',
+      }),
+      tx({ date: '2026-12-03', type: 'expense', amount: 60, category: 'Transport' }),
+      tx({
+        date: '2026-12-04',
+        type: 'transaction',
+        amount: 500,
+        category: 'Transfer',
+        fromAccount: 'bank',
+        toAccount: 'savings',
+        feeAmount: 20,
+        feeCategory: 'Bank Fees',
+      }),
+      tx({
+        date: '2026-12-05',
+        type: 'expense',
+        entryKind: 'reconciliation_adjustment',
+        amount: 999,
+        category: 'Reconciliation Adjustment',
+        fromAccount: 'bank',
+      }),
+    ];
+
+    const result = calculateCategoryBreakdown(txs);
+    expect(result.find((r) => r.category === 'Food')).toMatchObject({
+      type: 'expense',
+      totalAmount: 60,
+      count: 2,
+    });
+    expect(result.find((r) => r.category === 'Transport')).toMatchObject({
+      type: 'expense',
+      totalAmount: 60,
+      count: 1,
+    });
+    expect(result.find((r) => r.category === 'Bank Fees')).toMatchObject({
+      type: 'expense',
+      totalAmount: 20,
+      count: 1,
+    });
+    expect(result.find((r) => r.category === 'Transfer')).toMatchObject({
+      type: 'transaction',
+      totalAmount: 500,
+    });
+    expect(result.find((r) => r.category === 'Reconciliation Adjustment')).toBeUndefined();
+  });
+
+  it('applies transfer fees, refunds, and adjustments to account breakdown', () => {
+    const txs = [
+      tx({
+        date: '2026-12-01',
+        type: 'transaction',
+        amount: 100,
+        fromAccount: 'bank',
+        toAccount: 'savings',
+        feeAmount: 10,
+      }),
+      tx({
+        date: '2026-12-02',
+        type: 'expense',
+        entryKind: 'refund',
+        amount: 25,
+        fromAccount: null,
+        toAccount: 'bank',
+      }),
+      tx({
+        date: '2026-12-03',
+        type: 'expense',
+        entryKind: 'reconciliation_adjustment',
+        amount: 5,
+        fromAccount: 'bank',
+        toAccount: null,
+      }),
+    ];
+    const result = calculateAccountBreakdown(txs);
+    expect(result.find((r) => r.account === 'bank')).toMatchObject({
+      totalIncome: 25,
+      totalExpenses: 115,
+      netFlow: -90,
+    });
+    expect(result.find((r) => r.account === 'savings')).toMatchObject({
+      totalIncome: 100,
+      totalExpenses: 0,
+      netFlow: 100,
+    });
   });
 });

@@ -4,7 +4,9 @@
 -- Preconditions
 --   * A disposable PostgreSQL database.
 --   * supabase/tests/support/supabase_bootstrap.sql applied.
---   * Migrations 001 through 015 applied.
+--   * Migrations 001 through 015 applied. When run under the full 001–018
+--     migration chain, ledger items also carry the additive 018 keys
+--     (`entry_kind`, `fee_amount`, `fee_category`).
 --   * Run as the database owner/superuser (the script seeds synthetic users).
 --
 -- Run:
@@ -231,8 +233,8 @@ BEGIN
     SELECT array_agg(k ORDER BY k)
     FROM jsonb_object_keys(v_item) k
   ) = ARRAY[
-    'amount', 'category', 'date', 'description', 'from_account', 'id',
-    'to_account', 'type'
+    'amount', 'category', 'date', 'description', 'entry_kind',
+    'fee_amount', 'fee_category', 'from_account', 'id', 'to_account', 'type'
   ]::text[], v_item::text;
   ASSERT v_item->>'date' = '2026-12-08', v_item::text;
   ASSERT v_item->>'type' = 'expense', v_item::text;

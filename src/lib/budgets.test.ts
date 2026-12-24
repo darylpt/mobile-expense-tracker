@@ -216,3 +216,171 @@ describe('buildBudgetProgress', () => {
     ]);
   });
 });
+
+describe('Phase 3 budget semantics', () => {
+  it('nets refunds, clamps percent at 0, excludes adjustments, and resolves category/fee category ids', () => {
+    const categories: Category[] = [
+      cat('Food', { id: 'cat-food', sortOrder: 1 }),
+      cat('Bank Fees', { id: 'cat-fee', sortOrder: 2 }),
+      cat('Transport', { id: 'cat-transport', sortOrder: 3 }),
+    ];
+    const targets: BudgetTarget[] = [
+      target('Old Food', '2026-12', 1000, { id: 'bt-food', categoryId: 'cat-food' }),
+      target('Old Fees', '2026-12', 100, { id: 'bt-fee', categoryId: 'cat-fee' }),
+      target('Transport', null, 500),
+    ];
+    const txs: Transaction[] = [
+      tx({
+        date: '2026-12-02',
+        type: 'expense',
+        amount: 1200,
+        category: 'Old Food',
+        categoryId: 'cat-food',
+      }),
+      tx({
+        date: '2026-12-03',
+        type: 'expense',
+        entryKind: 'refund',
+        amount: 500,
+        category: 'Old Food',
+        categoryId: 'cat-food',
+        toAccount: 'bank',
+      }),
+      tx({
+        date: '2026-12-04',
+        type: 'transaction',
+        amount: 2000,
+        category: 'Transfer',
+        fromAccount: 'bank',
+        toAccount: 'savings',
+        feeAmount: 30,
+        feeCategory: 'Old Fees',
+        feeCategoryId: 'cat-fee',
+      }),
+      tx({
+        date: '2026-12-05',
+        type: 'expense',
+        entryKind: 'reconciliation_adjustment',
+        amount: 9999,
+        category: 'Reconciliation Adjustment',
+        fromAccount: 'bank',
+      }),
+    ];
+
+    const summary = buildBudgetProgress(txs, categories, targets, '2026-12');
+    expect(summary.rows.map((r) => r.category)).toEqual([
+      'Food',
+      'Bank Fees',
+      'Transport',
+    ]);
+    expect(summary.rows.find((r) => r.category === 'Food')).toEqual({
+      category: 'Food',
+      planned: 1000,
+      spent: 700,
+      difference: 300,
+      percentUsed: 70,
+      status: 'ok',
+      hasActivity: true,
+    });
+    expect(summary.rows.find((r) => r.category === 'Bank Fees')).toEqual({
+      category: 'Bank Fees',
+      planned: 100,
+      spent: 30,
+      difference: 70,
+      percentUsed: 30,
+      status: 'ok',
+      hasActivity: true,
+    });
+    expect(summary.rows.find((r) => r.category === 'Reconciliation Adjustment')).toBeUndefined();
+    expect(summary.totalSpent).toBe(730);
+    expect(summary.totalPlanned).toBe(1600);
+    expect(summary.totalDifference).toBe(870);
+  });
+
+  it('marks fully refunded categories ok with zero percent and keeps activity true', () => {
+    const categories = [cat('Food', { id: 'cat-food', sortOrder: 1 })];
+    const targets = [target('Food', '2026-12', 1000)];
+    const txs = [
+      tx({ date: '2026-12-01', type: 'expense', amount: 200, category: 'Food', categoryId: 'cat-food' }),
+      tx({
+        date: '2026-12-02',
+        type: 'expense',
+        entryKind: 'refund',
+        amount: 300,
+        category: 'Food',
+        categoryId: 'cat-food',
+        toAccount: 'bank',
+      }),
+    ];
+    const summary = buildBudgetProgress(txs, categories, targets, '2026-12');
+    const food = summary.rows[0];
+    expect(food).toEqual({
+      category: 'Food',
+      planned: 1000,
+      spent: -100,
+      difference: 1100,
+      percentUsed: 0,
+      status: 'ok',
+      hasActivity: true,
+    });
+  });
+
+  it('falls back to target.category when target.categoryId is unmatched', () => {
+    const categories = [cat('Food', { id: 'cat-food', sortOrder: 1 })];
+    const targets = [
+      target('Food', '2026-12', 300, { categoryId: 'missing-category' }),
+    ];
+    const summary = buildBudgetProgress([], categories, targets, '2026-12');
+    expect(summary.rows[0].planned).toBe(300);
+  });
+
+  it('lets a legacy monthly override beat a categoryId-linked global default', () => {
+    const categories = [cat('Food', { id: 'cat-food', sortOrder: 1 })];
+    const targets: BudgetTarget[] = [
+      target('Food', null, 777, {
+        id: 'bt-global-linked',
+        categoryId: 'cat-food',
+        updatedAt: 500,
+      }),
+      target('Food', '2026-12', 111, {
+        id: 'bt-month-legacy',
+        categoryId: null,
+        updatedAt: 100,
+      }),
+    ];
+    const summary = buildBudgetProgress([], categories, targets, '2026-12');
+    expect(summary.rows[0].planned).toBe(111);
+  });
+
+  it('lets a categoryId-linked target beat a newer legacy name-only target in the same scope', () => {
+    const categories = [cat('Food', { id: 'cat-food', sortOrder: 1 })];
+
+    const globalSummary = buildBudgetProgress([], categories, [
+      target('Food', null, 300, {
+        id: 'bt-global-linked',
+        categoryId: 'cat-food',
+        updatedAt: 100,
+      }),
+      target('Food', null, 999, {
+        id: 'bt-global-legacy-newer',
+        categoryId: null,
+        updatedAt: 900,
+      }),
+    ], '2026-12');
+    expect(globalSummary.rows[0].planned).toBe(300);
+
+    const monthlySummary = buildBudgetProgress([], categories, [
+      target('Food', '2026-12', 320, {
+        id: 'bt-month-linked',
+        categoryId: 'cat-food',
+        updatedAt: 100,
+      }),
+      target('Food', '2026-12', 999, {
+        id: 'bt-month-legacy-newer',
+        categoryId: null,
+        updatedAt: 900,
+      }),
+    ], '2026-12');
+    expect(monthlySummary.rows[0].planned).toBe(320);
+  });
+});

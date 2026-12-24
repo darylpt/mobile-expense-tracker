@@ -5,9 +5,19 @@
 // centavo-quantized integer math. No side effects.
 // ============================================================
 
-import type { Account, Transaction, TransactionType } from '@/types';
+import type {
+  Account,
+  Transaction,
+  TransactionEntryKind,
+  TransactionType,
+} from '@/types';
 import { isLiabilityAccount } from './account-types';
 import { fromCentavos, toCentavos } from './money';
+import {
+  getTransactionEntryKind,
+  getTransferFeeAmount,
+  getTransferFeeCategory,
+} from './transaction-semantics';
 
 export type PassbookLabelMode = 'consumer' | 'accounting';
 
@@ -24,6 +34,9 @@ export interface PassbookRow {
   description: string;
   category: string;
   type: TransactionType;
+  entryKind: TransactionEntryKind;
+  feeAmount: number;
+  feeCategory: string | null;
   counterpartyAccountId: string | null;
   counterpartyAccountName: string | null;
   outflow: number | null;
@@ -170,12 +183,31 @@ export function buildAccountPassbook(
   let openingCentavos = toCentavos(account.startingBalance);
   const statementTxs: Transaction[] = [];
 
+  // Account movements in centavos for one transaction:
+  //  - standard transfer: source pays principal + atomic fee; destination
+  //    receives principal
+  //  - refund (expense with toAccount, no source): destination is credited
+  //  - reconciliation adjustment / income / expense: generic account legs
+  const movementsFor = (
+    tx: Transaction
+  ): { inflowC: number; outflowC: number } => {
+    const amountC = toCentavos(tx.amount);
+    const feeC = toCentavos(getTransferFeeAmount(tx));
+    const isInflow = tx.toAccount === account.id;
+    const isOutflow = tx.fromAccount === account.id;
+    const inflowC = isInflow ? amountC : 0;
+    const outflowC = isOutflow
+      ? tx.type === 'transaction'
+        ? amountC + feeC
+        : amountC
+      : 0;
+    return { inflowC, outflowC };
+  };
+
   for (const tx of affecting) {
     if (monthStart !== null && normalizedMonth !== null) {
       if (tx.date < monthStart) {
-        const inflowC = tx.toAccount === account.id ? toCentavos(tx.amount) : 0;
-        const outflowC =
-          tx.fromAccount === account.id ? toCentavos(tx.amount) : 0;
+        const { inflowC, outflowC } = movementsFor(tx);
         openingCentavos += inflowC - outflowC;
       } else if (tx.date.startsWith(normalizedMonth)) {
         statementTxs.push(tx);
@@ -194,9 +226,8 @@ export function buildAccountPassbook(
   for (const tx of statementTxs) {
     const isInflow = tx.toAccount === account.id;
     const isOutflow = tx.fromAccount === account.id;
-
-    const inflowCentavos = isInflow ? toCentavos(tx.amount) : 0;
-    const outflowCentavos = isOutflow ? toCentavos(tx.amount) : 0;
+    const { inflowC: inflowCentavos, outflowC: outflowCentavos } =
+      movementsFor(tx);
 
     totalInflowCentavos += inflowCentavos;
     totalOutflowCentavos += outflowCentavos;
@@ -213,12 +244,19 @@ export function buildAccountPassbook(
       ? (accountNameById.get(counterpartyAccountId) ?? null)
       : null;
 
+    const feeAmount = getTransferFeeAmount(tx);
+    const feeCategory =
+      feeAmount > 0 ? getTransferFeeCategory(tx) : null;
+
     chronologicalRows.push({
       id: tx.id,
       date: tx.date,
       description: tx.description ?? '',
       category: tx.category,
       type: tx.type,
+      entryKind: getTransactionEntryKind(tx),
+      feeAmount,
+      feeCategory,
       counterpartyAccountId,
       counterpartyAccountName,
       outflow: isOutflow ? fromCentavos(outflowCentavos) : null,

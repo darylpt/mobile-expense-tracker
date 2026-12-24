@@ -22,9 +22,14 @@ import {
   isManagedStore,
   nextDatasetGeneration,
   retainExistingAccountIds,
+  retainExistingCategoryIds,
   type DatasetReplacementMarker,
   type DatasetSnapshot,
 } from './dataset-replacement';
+import {
+  normalizeTransactionSemantics,
+  validateTransactionSemantics,
+} from './transaction-semantics';
 import {
   affectedTransactionIds,
   findSelfTransferConflicts,
@@ -615,6 +620,140 @@ async function openHydratedDB(): Promise<IDBPDatabase<ExpenseTrackerDB>> {
         }
       }
 
+      // ── Migration: v18 → v19 (Phase 3 ledger semantics + category identity) ──
+      if (oldVersion < 19) {
+        const categories: Category[] = db.objectStoreNames.contains(STORES.CATEGORIES)
+          ? await transaction.objectStore(STORES.CATEGORIES).getAll()
+          : [];
+        const updatedTransactions = new Map<string, Transaction>();
+        const updatedBudgetTargets = new Map<string, BudgetTarget>();
+
+        if (db.objectStoreNames.contains(STORES.TRANSACTIONS)) {
+          const txStore = transaction.objectStore(STORES.TRANSACTIONS);
+          let cursor = await txStore.openCursor();
+          while (cursor) {
+            const legacy = cursor.value as Transaction;
+            const normalized = normalizeTransactionSemantics(legacy);
+            const next: Transaction = {
+              ...normalized,
+              categoryId:
+                legacy.categoryId === undefined
+                  ? resolveUnambiguousCategoryId(
+                      categories,
+                      legacy.category,
+                      legacy.type
+                    )
+                  : normalized.categoryId,
+            };
+            await cursor.update(next);
+            updatedTransactions.set(next.id, next);
+            cursor = await cursor.continue();
+          }
+        }
+
+        if (db.objectStoreNames.contains(STORES.BUDGET_TARGETS)) {
+          const btStore = transaction.objectStore(STORES.BUDGET_TARGETS);
+          let cursor = await btStore.openCursor();
+          while (cursor) {
+            const legacy = cursor.value as BudgetTarget;
+            const next: BudgetTarget = {
+              ...legacy,
+              categoryId:
+                legacy.categoryId === undefined
+                  ? resolveUnambiguousCategoryId(
+                      categories,
+                      legacy.category,
+                      'expense'
+                    )
+                  : legacy.categoryId ?? null,
+            };
+            await cursor.update(next);
+            updatedBudgetTargets.set(next.id, next);
+            cursor = await cursor.continue();
+          }
+        }
+
+        // Keep any existing queued payloads consistent with the backfilled
+        // fields without enqueueing new sync entries.
+        if (db.objectStoreNames.contains(STORES.SYNC_QUEUE)) {
+          const queueStore = transaction.objectStore(STORES.SYNC_QUEUE);
+          let cursor = await queueStore.openCursor();
+          while (cursor) {
+            const entry = cursor.value as SyncQueueEntry;
+            const payload = entry.payload as unknown;
+            if (
+              payload &&
+              typeof payload === 'object' &&
+              !Array.isArray(payload)
+            ) {
+              const record = payload as Record<string, unknown>;
+              let nextPayload: Record<string, unknown> | null = null;
+
+              if (entry.storeName === STORES.TRANSACTIONS) {
+                const row = updatedTransactions.get(entry.recordId);
+                if (row) {
+                  nextPayload = {
+                    ...record,
+                    entryKind: row.entryKind,
+                    feeAmount: row.feeAmount,
+                    feeCategory: row.feeCategory,
+                    categoryId: row.categoryId,
+                    feeCategoryId: row.feeCategoryId,
+                  };
+                } else if (
+                  record.entryKind === undefined ||
+                  record.feeAmount === undefined ||
+                  record.categoryId === undefined
+                ) {
+                  const normalized = normalizeTransactionSemantics(
+                    record as Partial<Transaction>
+                  );
+                  nextPayload = {
+                    ...record,
+                    entryKind: normalized.entryKind,
+                    feeAmount: normalized.feeAmount,
+                    feeCategory: normalized.feeCategory,
+                    categoryId:
+                      record.categoryId === undefined &&
+                      typeof record.category === 'string' &&
+                      typeof record.type === 'string'
+                        ? resolveUnambiguousCategoryId(
+                            categories,
+                            record.category,
+                            record.type as Transaction['type']
+                          )
+                        : normalized.categoryId,
+                    feeCategoryId: normalized.feeCategoryId,
+                  };
+                }
+              } else if (entry.storeName === STORES.BUDGET_TARGETS) {
+                const row = updatedBudgetTargets.get(entry.recordId);
+                if (row) {
+                  nextPayload = { ...record, categoryId: row.categoryId };
+                } else if (record.categoryId === undefined) {
+                  nextPayload = {
+                    ...record,
+                    categoryId:
+                      typeof record.category === 'string'
+                        ? resolveUnambiguousCategoryId(
+                            categories,
+                            record.category,
+                            'expense'
+                          )
+                        : null,
+                  };
+                }
+              }
+
+              if (nextPayload) {
+                await cursor.update({ ...entry, payload: nextPayload });
+              }
+            }
+            cursor = await cursor.continue();
+          }
+        }
+      }
+
     },
   });
 
@@ -834,34 +973,47 @@ export async function getAllTransactions(): Promise<Transaction[]> {
 }
 
 /**
- * Validate a transaction record against spec §3.2 rules.
+ * Resolve an unambiguous category UUID by exact `(name, type)` match.
+ * Returns null when absent or ambiguous.
+ */
+function resolveUnambiguousCategoryId(
+  categories: Pick<Category, 'id' | 'name' | 'type'>[],
+  name: string,
+  type: Category['type']
+): string | null {
+  const matches = categories.filter(
+    (category) => category.type === type && category.name === name
+  );
+  return matches.length === 1 ? matches[0].id : null;
+}
+
+/**
+ * Validate a transaction record against spec §3.2 + Phase 3 semantic rules.
  * Throws on invalid data — callers should catch and surface to user.
  */
-function validateTransaction(tx: Pick<Transaction, 'type' | 'amount' | 'category' | 'date' | 'fromAccount' | 'toAccount'>): void {
-  if (typeof tx.amount !== 'number' || !isFinite(tx.amount) || tx.amount <= 0) {
-    throw new Error('Transaction amount must be a positive number');
-  }
+function validateTransaction(
+  tx: Pick<
+    Transaction,
+    | 'type'
+    | 'amount'
+    | 'category'
+    | 'date'
+    | 'fromAccount'
+    | 'toAccount'
+    | 'entryKind'
+    | 'feeAmount'
+    | 'feeCategory'
+  >
+): void {
   if (!tx.date || !/^\d{4}-\d{2}-\d{2}$/.test(tx.date)) {
     throw new Error('Transaction date must be in YYYY-MM-DD format');
   }
   if (!tx.category || tx.category.trim() === '') {
     throw new Error('Transaction category is required');
   }
-  switch (tx.type) {
-    case 'income':
-      if (!tx.toAccount) throw new Error('Income transactions require a destination account');
-      if (tx.fromAccount) throw new Error('Income transactions must not have a source account');
-      break;
-    case 'expense':
-      if (!tx.fromAccount) throw new Error('Expense transactions require a source account');
-      break;
-    case 'transaction':
-      if (!tx.fromAccount) throw new Error('Transfer transactions require a source account');
-      if (!tx.toAccount) throw new Error('Transfer transactions require a destination account');
-      if (tx.fromAccount === tx.toAccount) throw new Error('Transfer source and destination accounts must differ');
-      break;
-    default:
-      throw new Error(`Invalid transaction type: ${tx.type}`);
+  const semanticsError = validateTransactionSemantics(tx);
+  if (semanticsError) {
+    throw new Error(semanticsError);
   }
 }
 
@@ -872,10 +1024,32 @@ export async function addTransaction(
   tx: Omit<Transaction, 'id' | 'createdAt' | 'updatedAt'>
 ): Promise<string> {
   validateTransaction(tx);
+  const normalized = normalizeTransactionSemantics(tx);
   const db = await getDB();
+  const categories = await db.getAll(STORES.CATEGORIES);
+
+  let categoryId = normalized.categoryId;
+  if (!categoryId) {
+    categoryId = resolveUnambiguousCategoryId(
+      categories,
+      normalized.category,
+      normalized.type
+    );
+  }
+  let feeCategoryId = normalized.feeCategoryId;
+  if (normalized.feeAmount > 0 && !feeCategoryId && normalized.feeCategory) {
+    feeCategoryId = resolveUnambiguousCategoryId(
+      categories,
+      normalized.feeCategory,
+      'expense'
+    );
+  }
+
   const now = Date.now();
   const newTx: Transaction = {
-    ...tx,
+    ...normalized,
+    categoryId,
+    feeCategoryId,
     id: generateId(),
     createdAt: now,
     updatedAt: now,
@@ -893,17 +1067,84 @@ export async function addTransaction(
  */
 export async function updateTransaction(tx: Transaction): Promise<void> {
   validateTransaction(tx);
+  const normalized = normalizeTransactionSemantics(tx);
   const db = await getDB();
   const existing = await db.get(STORES.TRANSACTIONS, tx.id);
   if (!existing) {
     throw new Error(`Transaction with id "${tx.id}" not found`);
   }
-  const updated = { ...tx, updatedAt: Date.now() };
+  const categories = await db.getAll(STORES.CATEGORIES);
+
+  let categoryId = normalized.categoryId;
+  if (!categoryId) {
+    categoryId = resolveUnambiguousCategoryId(
+      categories,
+      normalized.category,
+      normalized.type
+    );
+    if (
+      !categoryId &&
+      existing.categoryId &&
+      existing.category === normalized.category &&
+      existing.type === normalized.type
+    ) {
+      categoryId = existing.categoryId;
+    }
+  }
+  let feeCategoryId = normalized.feeCategoryId;
+  if (normalized.feeAmount > 0 && !feeCategoryId && normalized.feeCategory) {
+    feeCategoryId = resolveUnambiguousCategoryId(
+      categories,
+      normalized.feeCategory,
+      'expense'
+    );
+    if (
+      !feeCategoryId &&
+      existing.feeCategoryId &&
+      existing.feeCategory === normalized.feeCategory
+    ) {
+      feeCategoryId = existing.feeCategoryId;
+    }
+  }
+
+  const updated: Transaction = {
+    ...normalized,
+    categoryId,
+    feeCategoryId,
+    updatedAt: Date.now(),
+  };
   const idbTx = db.transaction([STORES.TRANSACTIONS, STORES.SYNC_QUEUE], 'readwrite');
   await idbTx.objectStore(STORES.TRANSACTIONS).put(updated);
   enqueueSyncEntryInTx(idbTx.objectStore(STORES.SYNC_QUEUE), STORES.TRANSACTIONS, tx.id, 'update', updated);
   await idbTx.done;
   requestSync();
+}
+
+/**
+ * Count transactions that reference a category by stable UUID or legacy
+ * `(name, type)` fallback, including transfer fee category references.
+ * Used by the Settings delete guard.
+ */
+export function countTransactionsForCategory(
+  category: Pick<Category, 'id' | 'name' | 'type'>,
+  transactions: Transaction[]
+): number {
+  let count = 0;
+  for (const tx of transactions) {
+    const matchesCategory =
+      tx.categoryId === category.id ||
+      (!tx.categoryId &&
+        tx.category === category.name &&
+        tx.type === category.type);
+    const matchesFeeCategory =
+      tx.feeCategoryId === category.id ||
+      (category.type === 'expense' &&
+        !tx.feeCategoryId &&
+        (tx.feeAmount ?? 0) > 0 &&
+        tx.feeCategory === category.name);
+    if (matchesCategory || matchesFeeCategory) count += 1;
+  }
+  return count;
 }
 
 /**
@@ -1129,10 +1370,111 @@ export async function updateCategory(
   const { hasDestinationAccount: _incomingRetired, ...incomingRest } = category;
   void _existingRetired;
   void _incomingRetired;
-  const updated: Category = { ...existingRest, ...incomingRest, updatedAt: Date.now() };
-  const idbTx = db.transaction([STORES.CATEGORIES, STORES.SYNC_QUEUE], 'readwrite');
-  await idbTx.objectStore(STORES.CATEGORIES).put(updated);
-  enqueueSyncEntryInTx(idbTx.objectStore(STORES.SYNC_QUEUE), STORES.CATEGORIES, category.id, 'update', updated);
+
+  const now = Date.now();
+  const updatedAt = Math.max(now, (existing.updatedAt ?? 0) + 1);
+  const updated: Category = { ...existingRest, ...incomingRest, updatedAt };
+  const idbTx = db.transaction(
+    [
+      STORES.CATEGORIES,
+      STORES.TRANSACTIONS,
+      STORES.BUDGET_TARGETS,
+      STORES.SYNC_QUEUE,
+    ],
+    'readwrite'
+  );
+  const catStore = idbTx.objectStore(STORES.CATEGORIES);
+  const syncStore = idbTx.objectStore(STORES.SYNC_QUEUE);
+  await catStore.put(updated);
+  enqueueSyncEntryInTx(syncStore, STORES.CATEGORIES, category.id, 'update', updated);
+
+  if (updated.name !== existing.name) {
+    const oldName = existing.name;
+    const newName = updated.name;
+    const categoryId = existing.id;
+    const categoryType = existing.type;
+    const bumpUpdatedAt = (previous: number | undefined): number =>
+      Math.max(updated.updatedAt, (previous ?? 0) + 1);
+
+    // Rebind legacy name-only rows only when the old name is unambiguous
+    // among same-type categories, so a duplicate sibling keeps its own rows.
+    const sameTypeCategories = await catStore.getAll();
+    const legacyOldNameAmbiguous = sameTypeCategories.some(
+      (candidate) =>
+        candidate.id !== categoryId &&
+        candidate.type === categoryType &&
+        candidate.name === oldName
+    );
+
+    // Propagate the rename to category/fee-category-linked transactions and
+    // legacy name-only rows, queueing one update per affected row.
+    const txStore = idbTx.objectStore(STORES.TRANSACTIONS);
+    const transactions = await txStore.getAll();
+    for (const tx of transactions) {
+      const matchesCategory =
+        tx.categoryId === categoryId ||
+        (!legacyOldNameAmbiguous &&
+          !tx.categoryId &&
+          tx.category === oldName &&
+          tx.type === categoryType);
+      const matchesFeeCategory =
+        tx.feeCategoryId === categoryId ||
+        (!legacyOldNameAmbiguous &&
+          categoryType === 'expense' &&
+          !tx.feeCategoryId &&
+          (tx.feeAmount ?? 0) > 0 &&
+          tx.feeCategory === oldName);
+
+      if (!matchesCategory && !matchesFeeCategory) continue;
+
+      const nextTx: Transaction = {
+        ...tx,
+        ...(matchesCategory
+          ? { category: newName, categoryId }
+          : {}),
+        ...(matchesFeeCategory
+          ? { feeCategory: newName, feeCategoryId: categoryId }
+          : {}),
+        updatedAt: bumpUpdatedAt(tx.updatedAt),
+      };
+      await txStore.put(nextTx);
+      enqueueSyncEntryInTx(
+        syncStore,
+        STORES.TRANSACTIONS,
+        nextTx.id,
+        'update',
+        nextTx
+      );
+    }
+
+    if (categoryType === 'expense') {
+      const btStore = idbTx.objectStore(STORES.BUDGET_TARGETS);
+      const targets = await btStore.getAll();
+      for (const target of targets) {
+        const matches =
+          target.categoryId === categoryId ||
+          (!legacyOldNameAmbiguous &&
+            !target.categoryId &&
+            target.category === oldName);
+        if (!matches) continue;
+        const nextTarget: BudgetTarget = {
+          ...target,
+          category: newName,
+          categoryId,
+          updatedAt: bumpUpdatedAt(target.updatedAt),
+        };
+        await btStore.put(nextTarget);
+        enqueueSyncEntryInTx(
+          syncStore,
+          STORES.BUDGET_TARGETS,
+          nextTarget.id,
+          'update',
+          nextTarget
+        );
+      }
+    }
+  }
+
   await idbTx.done;
   requestSync();
 }
@@ -1582,37 +1924,52 @@ export async function setBudgetTarget(
   month?: string
 ): Promise<void> {
   const db = await getDB();
-  const tx = db.transaction([STORES.BUDGET_TARGETS, STORES.SYNC_QUEUE], 'readwrite');
+  const tx = db.transaction(
+    [STORES.CATEGORIES, STORES.BUDGET_TARGETS, STORES.SYNC_QUEUE],
+    'readwrite'
+  );
   const store = tx.objectStore(STORES.BUDGET_TARGETS);
   const syncStore = tx.objectStore(STORES.SYNC_QUEUE);
-  const index = store.index('category');
 
   const targetMonth = month ?? null;
   const now = Date.now();
+  const categories = await tx.objectStore(STORES.CATEGORIES).getAll();
+  const resolvedCategoryId = resolveUnambiguousCategoryId(
+    categories,
+    category,
+    'expense'
+  );
 
-  // Try to find existing record
-  let cursor = await index.openCursor(category);
-  while (cursor) {
-    if (cursor.value.month === targetMonth) {
-      // Update existing
-      const updated = {
-        ...cursor.value,
-        amount,
-        updatedAt: now,
-      };
-      await cursor.update(updated);
-      enqueueSyncEntryInTx(syncStore, STORES.BUDGET_TARGETS, updated.id, 'update', updated);
-      await tx.done;
-      requestSync();
-      return;
-    }
-    cursor = await cursor.continue();
+  // Look up existing target by resolved categoryId first, then legacy name.
+  const targets = await store.getAll();
+  const existing = targets.find(
+    (target) =>
+      target.month === targetMonth &&
+      ((resolvedCategoryId !== null &&
+        target.categoryId === resolvedCategoryId) ||
+        target.category === category)
+  );
+
+  if (existing) {
+    const updated: BudgetTarget = {
+      ...existing,
+      category,
+      amount,
+      categoryId: resolvedCategoryId ?? existing.categoryId ?? null,
+      updatedAt: now,
+    };
+    await store.put(updated);
+    enqueueSyncEntryInTx(syncStore, STORES.BUDGET_TARGETS, updated.id, 'update', updated);
+    await tx.done;
+    requestSync();
+    return;
   }
 
   // Insert new
   const newTarget: BudgetTarget = {
     id: generateId(),
     category,
+    categoryId: resolvedCategoryId,
     month: targetMonth,
     amount,
     createdAt: now,
@@ -1934,6 +2291,18 @@ export async function importAllData(backup: BackupData | LegacyBackupV1): Promis
           ...normalizeAccountMetadata(account),
         };
       });
+    } else if (store === STORES.TRANSACTIONS) {
+      preparedData[store] = data[store].map((record) =>
+        normalizeTransactionSemantics(record as Transaction)
+      );
+    } else if (store === STORES.BUDGET_TARGETS) {
+      preparedData[store] = data[store].map((record) => {
+        const target = record as BudgetTarget;
+        return {
+          ...target,
+          categoryId: target.categoryId ?? null,
+        };
+      });
     } else {
       preparedData[store] = data[store];
     }
@@ -2012,6 +2381,15 @@ function remapAccountRef(id: string | null, acctMap: Map<string, string>): strin
   return acctMap.get(id) ?? id;
 }
 
+function remapCategoryRef(
+  id: string | null | undefined,
+  catMap: Map<string, string>
+): string | null | undefined {
+  if (id === undefined) return undefined;
+  if (id === null) return null;
+  return catMap.get(id) ?? id;
+}
+
 /**
  * Rewrite only the identity fields of a replacement snapshot. Everything else
  * in the snapshot stays byte-for-byte what the import committed.
@@ -2035,7 +2413,23 @@ function remapSnapshot(
       ...transaction,
       fromAccount: remapAccountRef(transaction.fromAccount, acctMap),
       toAccount: remapAccountRef(transaction.toAccount, acctMap),
+      ...(transaction.categoryId !== undefined
+        ? { categoryId: remapCategoryRef(transaction.categoryId, catMap) ?? null }
+        : {}),
+      ...(transaction.feeCategoryId !== undefined
+        ? { feeCategoryId: remapCategoryRef(transaction.feeCategoryId, catMap) ?? null }
+        : {}),
     })),
+    ...(snapshot.budgetTargets !== undefined
+      ? {
+          budgetTargets: snapshot.budgetTargets.map((target) => ({
+            ...target,
+            ...(target.categoryId !== undefined
+              ? { categoryId: remapCategoryRef(target.categoryId, catMap) ?? null }
+              : {}),
+          })),
+        }
+      : {}),
   };
 }
 
@@ -2094,6 +2488,7 @@ export async function ensureUuids(): Promise<void> {
       STORES.ACCOUNTS,
       STORES.CATEGORIES,
       STORES.TRANSACTIONS,
+      STORES.BUDGET_TARGETS,
       STORES.BALANCE_SNAPSHOTS,
       STORES.PAYOUT_PLANS,
       STORES.INSTALLMENT_BILLS,
@@ -2146,8 +2541,32 @@ export async function ensureUuids(): Promise<void> {
     for (const transaction of await txStore.getAll()) {
       const fromAccount = remapAccountRef(transaction.fromAccount, acctMap);
       const toAccount = remapAccountRef(transaction.toAccount, acctMap);
-      if (fromAccount !== transaction.fromAccount || toAccount !== transaction.toAccount) {
-        await txStore.put({ ...transaction, fromAccount, toAccount });
+      const categoryId = remapCategoryRef(transaction.categoryId, catMap);
+      const feeCategoryId = remapCategoryRef(transaction.feeCategoryId, catMap);
+      if (
+        fromAccount !== transaction.fromAccount ||
+        toAccount !== transaction.toAccount ||
+        categoryId !== transaction.categoryId ||
+        feeCategoryId !== transaction.feeCategoryId
+      ) {
+        await txStore.put({
+          ...transaction,
+          fromAccount,
+          toAccount,
+          categoryId: categoryId ?? null,
+          feeCategoryId: feeCategoryId ?? null,
+        });
+      }
+    }
+
+    const budgetStore = tx.objectStore(STORES.BUDGET_TARGETS);
+    for (const target of await budgetStore.getAll()) {
+      const categoryId = remapCategoryRef(target.categoryId, catMap);
+      if (categoryId !== target.categoryId) {
+        await budgetStore.put({
+          ...target,
+          categoryId: categoryId ?? null,
+        });
       }
     }
 
@@ -2245,6 +2664,14 @@ export async function ensureUuids(): Promise<void> {
         if (typeof p.toAccount === 'string') {
           const toAccount = remapAccountRef(p.toAccount, acctMap);
           if (toAccount !== p.toAccount) { p.toAccount = toAccount; changed = true; }
+        }
+        if (typeof p.categoryId === 'string' && catMap.has(p.categoryId)) {
+          p.categoryId = catMap.get(p.categoryId)!;
+          changed = true;
+        }
+        if (typeof p.feeCategoryId === 'string' && catMap.has(p.feeCategoryId)) {
+          p.feeCategoryId = catMap.get(p.feeCategoryId)!;
+          changed = true;
         }
         if (
           typeof p.transferChecklistAccountId === 'string' &&
@@ -2387,7 +2814,12 @@ export async function importFromCsv(
 
   try {
     const existingAccounts = await acctStore.getAll();
-    const retained = retainExistingAccountIds(parsed, existingAccounts);
+    const existingCategories = await catStore.getAll();
+    const withRetainedAccounts = retainExistingAccountIds(parsed, existingAccounts);
+    const retained = retainExistingCategoryIds(
+      withRetainedAccounts,
+      existingCategories
+    );
 
     await acctStore.clear();
     await catStore.clear();

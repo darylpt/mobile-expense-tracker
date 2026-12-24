@@ -1,10 +1,10 @@
 project: "mobile-expense-tracker"
-version: "0.26.0"
+version: "0.27.0"
 phase: "build"
 current_epic: "credit-debit-revamp"
-current_story: "phase-2b-payout-plan-installments"
-last_action: "2026-12-24 — Implemented and verified Phase 2B (Rolling PayoutPlan board with linked CC/BNPL ÷4 weekly sinking, clamped savings splits, +7d clone, transfer checklist + 1-tap Prefill Transfer, CC/BNPL InstallmentBills tracker with +1 Paid & half/shared totals, IDB v18, backup/restore, ensureUuids account-ID remapping, fail-closed hooks, and reviewable local migration 017_payout_plans_and_installments.sql with hardened apply_revision_write CAS; frozen staging unchanged at 001–013). Independent diff review APPROVE. Phase 3 remains proposed."
-story_end: "2026-12-24T13:45:00Z"
+current_story: "phase-3-ledger-semantics-and-category-identity"
+last_action: "2026-12-25 — Implemented and verified Phase 3 (Contra-expense refunds, atomic transfer fees, explicit inline-confirmed reconciliation adjustments, category UUID identity with rename propagation & delete guard, IDB v19, reviewable local migration 018_phase3_ledger_semantics.sql, aligned SQL/PWA budget target precedence, and Household Assistant contract-change for /summary & /ledger; frozen staging unchanged at 001–013). Independent cross-repo diff review APPROVE."
+story_end: "2026-12-25T00:00:00Z"
 stories:
   - "stock-schema"
   - "stock-crud"
@@ -20,10 +20,11 @@ stories:
   - "phase-1-precision-passbook"
   - "phase-2a-typed-accounts"
   - "phase-2b-payout-plan-installments"
+  - "phase-3-ledger-semantics-and-category-identity"
 metrics:
-  total_skills_simulated: 96
+  total_skills_simulated: 97
   lifecycle_strictness: "maximum"
-  tests_passing: "729/729 Jest tests in 53 suites; 6/6 production static-export E2E; 35/35 Chromium E2E (2 skipped); 78/78 staging-db tests; expense-integration & migration-roles passed; Household Assistant 104/104 OK"
+  tests_passing: "793/793 Jest tests in 55 suites; 6/6 production static-export E2E; 40/40 Chromium E2E (2 skipped); 78/78 staging-db tests; expense-integration (incl. 018 SQL/HTTP) & migration-roles passed; Household Assistant 107/107 OK"
   eslint_errors: 0
   eslint_warnings: 0
   ts_errors: 0

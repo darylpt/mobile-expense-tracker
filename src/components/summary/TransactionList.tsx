@@ -4,15 +4,28 @@ import React, { useState, useMemo, useEffect } from 'react';
 import Link from 'next/link';
 import { useAuth } from '@/context/AuthContext';
 import { useTransactionContext } from '@/context/TransactionContext';
-import { formatMonthYear, getPreviousMonthYear, getNextMonthYear, getCurrentMonthYear } from '@/lib/utils';
+import {
+  formatMonthYear,
+  getPreviousMonthYear,
+  getNextMonthYear,
+  getCurrentMonthYear,
+  calculateMonthlySummary,
+} from '@/lib/utils';
 import { formatSignedPhp, fromCentavos, toCentavos } from '@/lib/money';
+import {
+  getTransferFeeAmount,
+  getTransferFeeCategory,
+  isReconciliationAdjustment,
+  isRefundTransaction,
+  resolveCategoryDisplayName,
+} from '@/lib/transaction-semantics';
 import { getPassbookHeaders } from '@/lib/passbook';
 import { usePassbookMode } from '@/hooks/usePassbookMode';
 import { Button } from '@/components/common/Button';
 import { EditTransactionModal } from '@/components/forms/EditTransactionModal';
 import { AddTransactionButton } from '@/components/summary/AddTransactionButton';
 import { useTransactionFilterState } from '@/components/summary/useTransactionFilterState';
-import type { MonthYear, Transaction, TransactionType } from '@/types';
+import type { Category, MonthYear, Transaction, TransactionType } from '@/types';
 import { DELETED_ACCOUNT_LABEL } from '@/lib/orphans';
 
 function formatMonthParam(m: MonthYear): string {
@@ -113,6 +126,7 @@ export function TransactionList() {
 
   // Account name lookups
   const accountMap = useMemo(() => new Map(ctx.accounts.map(a => [a.id, a.name])), [ctx.accounts]);
+  const categoriesForDisplay = ctx.categories ?? [];
 
   // Shared app-wide month from TransactionContext (defensive fallback if omitted in mocks)
   const sharedMonthYear = useMemo<MonthYear>(
@@ -288,21 +302,19 @@ export function TransactionList() {
     normalizePage(hasActiveFilters);
   }, [hasActiveFilters, normalizePage]);
 
-  // Exact centavo-quantized summary stats for desktop KPI cards
+  // Exact centavo-quantized summary stats for desktop KPI cards.
+  // Uses Phase 3 monthly summary semantics: refunds net spending, transfer
+  // fees are included in expenses, and reconciliation adjustments are excluded.
   const summaryStats = useMemo(() => {
-    let incomeC = 0;
-    let expensesC = 0;
+    const summary = calculateMonthlySummary(filteredTransactions);
     let transfersC = 0;
     for (const tx of filteredTransactions) {
-      const amountC = toCentavos(tx.amount);
-      if (tx.type === 'income') incomeC += amountC;
-      else if (tx.type === 'expense') expensesC += amountC;
-      else transfersC += amountC;
+      if (tx.type === 'transaction') transfersC += toCentavos(tx.amount);
     }
     return {
-      income: fromCentavos(incomeC),
-      expenses: fromCentavos(expensesC),
-      net: fromCentavos(incomeC - expensesC),
+      income: summary.totalIncome,
+      expenses: summary.totalExpenses,
+      net: summary.netBalance,
       transfers: fromCentavos(transfersC),
     };
   }, [filteredTransactions]);
@@ -796,6 +808,7 @@ export function TransactionList() {
                       <MobileTransactionRow
                         key={tx.id}
                         tx={tx}
+                        categories={categoriesForDisplay}
                         showDate={false}
                         hideAmounts={hideAmounts}
                         accountMap={accountMap}
@@ -816,6 +829,7 @@ export function TransactionList() {
                 <MobileTransactionRow
                   key={tx.id}
                   tx={tx}
+                  categories={categoriesForDisplay}
                   showDate={true}
                   hideAmounts={hideAmounts}
                   accountMap={accountMap}
@@ -855,6 +869,7 @@ export function TransactionList() {
                     <DesktopTransactionRow
                       key={tx.id}
                       tx={tx}
+                      categories={categoriesForDisplay}
                       hideAmounts={hideAmounts}
                       accountMap={accountMap}
                       isDeleting={deletingId === tx.id}
@@ -868,6 +883,7 @@ export function TransactionList() {
                   <DesktopTransactionRow
                     key={tx.id}
                     tx={tx}
+                    categories={categoriesForDisplay}
                     hideAmounts={hideAmounts}
                     accountMap={accountMap}
                     isDeleting={deletingId === tx.id}
@@ -946,6 +962,14 @@ function AccountFlow({
   tx: Transaction;
   accountMap: Map<string, string>;
 }) {
+  if (isRefundTransaction(tx)) {
+    return (
+      <>
+        <span aria-hidden="true">→ </span>
+        <AccountLink accountId={tx.toAccount} accountMap={accountMap} />
+      </>
+    );
+  }
   if (tx.type === 'income') {
     return (
       <>
@@ -977,6 +1001,7 @@ function AccountFlow({
 
 function MobileTransactionRow({
   tx,
+  categories,
   showDate,
   hideAmounts,
   accountMap,
@@ -987,6 +1012,7 @@ function MobileTransactionRow({
   onDelete,
 }: {
   tx: Transaction;
+  categories: Pick<Category, 'id' | 'name'>[];
   showDate: boolean;
   hideAmounts: boolean;
   accountMap: Map<string, string>;
@@ -998,20 +1024,33 @@ function MobileTransactionRow({
 }) {
   const trimmedDesc = tx.description?.trim() ?? '';
   const hasDescription = trimmedDesc.length > 0;
-  const headline = hasDescription ? trimmedDesc : tx.category;
+  const displayCategory = resolveCategoryDisplayName(
+    tx.category,
+    tx.categoryId,
+    categories
+  );
+  const isRefund = isRefundTransaction(tx);
+  const isAdjustment = isReconciliationAdjustment(tx);
+  const feeAmount = getTransferFeeAmount(tx);
+  const feeCategory = feeAmount > 0 ? getTransferFeeCategory(tx) : null;
+  const headline = hasDescription ? trimmedDesc : displayCategory;
 
-  const formattedAmount =
-    tx.type === 'income'
+  const formattedAmount = isRefund
+    ? formatSignedPhp(tx.amount, { showPlus: true, hideAmounts })
+    : tx.type === 'income'
       ? formatSignedPhp(tx.amount, { showPlus: true, hideAmounts })
       : tx.type === 'expense'
         ? formatSignedPhp(-tx.amount, { hideAmounts })
         : formatSignedPhp(tx.amount, { hideAmounts });
 
-  const amountColorClass =
-    tx.type === 'income'
+  const amountColorClass = isRefund
+    ? 'text-semantic-jade'
+    : tx.type === 'income'
       ? 'text-semantic-jade'
       : tx.type === 'expense'
-        ? 'ink-primary'
+        ? isAdjustment
+          ? 'text-semantic-amber'
+          : 'ink-primary'
         : 'text-semantic-plum';
 
   const shortDate = parseLocalDate(tx.date).toLocaleDateString('en-US', {
@@ -1020,6 +1059,13 @@ function MobileTransactionRow({
   });
 
   const showCategoryInSubtitle = hasDescription;
+  const showSubtitle =
+    showDate ||
+    showCategoryInSubtitle ||
+    tx.type === 'transaction' ||
+    isRefund ||
+    isAdjustment ||
+    feeAmount > 0;
 
   return (
     <div className="py-2.5 transition-colors hover:bg-[var(--surface-subtle)]/50">
@@ -1067,16 +1113,34 @@ function MobileTransactionRow({
         </div>
       </div>
 
-      {(showDate || showCategoryInSubtitle || tx.type === 'transaction') && (
+      {showSubtitle && (
         <div className="mt-0.5 flex flex-wrap items-center gap-1.5 pl-4 text-xs ink-muted">
           {showDate && <span className="tabular-money">{shortDate}</span>}
           {showDate && showCategoryInSubtitle && <span aria-hidden="true">·</span>}
           {showCategoryInSubtitle && (
-            <span className="font-medium ink-secondary">{tx.category}</span>
+            <span className="font-medium ink-secondary">{displayCategory}</span>
+          )}
+          {isRefund && (
+            <span className="rounded-full bg-semantic-jade-soft px-1.5 py-0.5 text-[10px] font-semibold text-semantic-jade">
+              Refund
+            </span>
+          )}
+          {isAdjustment && (
+            <span className="rounded-full bg-semantic-amber-soft px-1.5 py-0.5 text-[10px] font-semibold text-semantic-amber">
+              Adjustment
+            </span>
           )}
           {tx.type === 'transaction' && (
             <span className="rounded-full bg-semantic-plum-soft px-1.5 py-0.5 text-[10px] font-medium text-semantic-plum">
               Transfer
+            </span>
+          )}
+          {feeAmount > 0 && (
+            <span
+              title={feeCategory ?? undefined}
+              className="text-[10px] font-medium text-[var(--ink-muted)] tabular-money"
+            >
+              + {formatSignedPhp(feeAmount, { hideAmounts })} fee
             </span>
           )}
         </div>
@@ -1091,6 +1155,7 @@ function MobileTransactionRow({
 
 function DesktopTransactionRow({
   tx,
+  categories,
   hideAmounts,
   accountMap,
   isDeleting,
@@ -1098,6 +1163,7 @@ function DesktopTransactionRow({
   onDelete,
 }: {
   tx: Transaction;
+  categories: Pick<Category, 'id' | 'name'>[];
   hideAmounts: boolean;
   accountMap: Map<string, string>;
   isDeleting: boolean;
@@ -1105,6 +1171,15 @@ function DesktopTransactionRow({
   onDelete: () => void;
 }) {
   const trimmedDesc = tx.description?.trim() ?? '';
+  const displayCategory = resolveCategoryDisplayName(
+    tx.category,
+    tx.categoryId,
+    categories
+  );
+  const isRefund = isRefundTransaction(tx);
+  const isAdjustment = isReconciliationAdjustment(tx);
+  const feeAmount = getTransferFeeAmount(tx);
+  const feeCategory = feeAmount > 0 ? getTransferFeeCategory(tx) : null;
   const formattedDate = parseLocalDate(tx.date).toLocaleDateString('en-US', {
     month: 'short',
     day: 'numeric',
@@ -1127,12 +1202,33 @@ function DesktopTransactionRow({
         )}
       </td>
       <td className="py-2.5 pr-4 text-sm font-medium ink-primary">
-        {tx.category}
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span>{displayCategory}</span>
+          {isRefund && (
+            <span className="rounded-full bg-semantic-jade-soft px-2 py-0.5 text-[11px] font-semibold text-semantic-jade">
+              Refund
+            </span>
+          )}
+          {isAdjustment && (
+            <span className="rounded-full bg-semantic-amber-soft px-2 py-0.5 text-[11px] font-semibold text-semantic-amber">
+              Adjustment
+            </span>
+          )}
+        </div>
       </td>
       <td className="whitespace-nowrap py-2.5 pr-4 text-sm ink-secondary">
         <AccountFlow tx={tx} accountMap={accountMap} />
       </td>
-      {tx.type === 'expense' ? (
+      {isRefund ? (
+        <>
+          <td className="whitespace-nowrap py-2.5 pl-4 text-right text-sm ink-muted tabular-money">
+            —
+          </td>
+          <td className="whitespace-nowrap py-2.5 pl-4 text-right text-sm font-semibold text-semantic-jade tabular-money">
+            {formatSignedPhp(tx.amount, { showPlus: true, hideAmounts })}
+          </td>
+        </>
+      ) : tx.type === 'expense' ? (
         <>
           <td className="whitespace-nowrap py-2.5 pl-4 text-right text-sm font-semibold ink-primary tabular-money">
             {formatSignedPhp(tx.amount, { hideAmounts })}
@@ -1152,13 +1248,23 @@ function DesktopTransactionRow({
         </>
       ) : (
         <td colSpan={2} className="whitespace-nowrap py-2.5 pl-4 text-right text-sm tabular-money">
-          <span className="inline-flex items-center justify-end gap-2">
-            <span className="rounded-full bg-semantic-plum-soft px-2 py-0.5 text-[11px] font-medium text-semantic-plum">
-              Transfer
+          <span className="inline-flex flex-col items-end gap-0.5">
+            <span className="inline-flex items-center justify-end gap-2">
+              <span className="rounded-full bg-semantic-plum-soft px-2 py-0.5 text-[11px] font-medium text-semantic-plum">
+                Transfer
+              </span>
+              <span className="font-medium ink-secondary">
+                {formatSignedPhp(tx.amount, { hideAmounts })}
+              </span>
             </span>
-            <span className="font-medium ink-secondary">
-              {formatSignedPhp(tx.amount, { hideAmounts })}
-            </span>
+            {feeAmount > 0 && (
+              <span
+                title={feeCategory ?? undefined}
+                className="text-[11px] font-medium text-[var(--ink-muted)] tabular-money"
+              >
+                + {formatSignedPhp(feeAmount, { hideAmounts })} fee
+              </span>
+            )}
           </span>
         </td>
       )}

@@ -20,6 +20,7 @@ import { usePassbookMode } from '@/hooks/usePassbookMode';
 import { useRouter } from 'next/navigation';
 import {
   getAllTransactions,
+  countTransactionsForCategory,
   exportAllData,
   importAllData,
   transactionsToCsv,
@@ -40,7 +41,7 @@ import {
   isLiabilityAccount,
 } from '@/lib/account-types';
 import { toDisplayLiabilityBalance } from '@/lib/passbook';
-import type { Account, AccountType, Category, TransactionType } from '@/types';
+import type { Account, AccountType, Category, Transaction, TransactionType } from '@/types';
 import { parseCsv, type ParsedCsv } from '@/lib/csv-import';
 import { getSyncQueueCount, resyncAll } from '@/lib/idb';
 import {
@@ -140,11 +141,15 @@ export default function SettingsPage() {
     moveStockTo,
   } = useStocks();
 
-  const { refreshTransactions } = useTransactionContext();
+  const { refreshTransactions, transactions = [] } = useTransactionContext();
 
   const refreshAfterReplacement = useCallback(async () => {
     await Promise.all([refreshAccounts(), refreshCategories(), refreshTransactions()]);
   }, [refreshAccounts, refreshCategories, refreshTransactions]);
+
+  const refreshAfterCategoryRename = useCallback(async () => {
+    await Promise.all([refreshCategories(), refreshTransactions()]);
+  }, [refreshCategories, refreshTransactions]);
 
   // Server and first client render must agree, so the hash is applied after mount.
   const [activeTab, setActiveTab] = useState<'accounts' | 'categories' | 'stocks' | 'preferences' | 'data' | 'applock'>(
@@ -202,10 +207,12 @@ export default function SettingsPage() {
               {mobilePage === 'categories' && (
                 <CategoriesSection
                   categories={categories}
+                  transactions={transactions}
                   onAdd={addCategory}
                   onUpdate={updateCategory}
                   onDelete={deleteCategory}
                   onMoveTo={moveCategoryTo}
+                  onRefreshAfterRename={refreshAfterCategoryRename}
                 />
               )}
               {mobilePage === 'stocks' && (
@@ -283,10 +290,12 @@ export default function SettingsPage() {
           {activeTab === 'categories' && (
             <CategoriesSection
               categories={categories}
+              transactions={transactions}
               onAdd={addCategory}
               onUpdate={updateCategory}
               onDelete={deleteCategory}
               onMoveTo={moveCategoryTo}
+              onRefreshAfterRename={refreshAfterCategoryRename}
             />
           )}
           {activeTab === 'stocks' && (
@@ -967,17 +976,28 @@ const CATEGORY_TYPES: { label: string; type: TransactionType }[] = [
 
 interface CategoriesSectionProps {
   categories: Category[];
+  transactions: Transaction[];
   onAdd: (category: Omit<Category, 'id' | 'createdAt' | 'updatedAt'>) => Promise<string>;
   onUpdate: (category: Partial<Category> & Pick<Category, 'id'>) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
   onMoveTo: (id: string, targetIndex: number) => Promise<void>;
+  onRefreshAfterRename?: () => Promise<void>;
 }
 
-function CategoriesSection({ categories, onAdd, onUpdate, onDelete, onMoveTo }: CategoriesSectionProps) {
+function CategoriesSection({
+  categories,
+  transactions,
+  onAdd,
+  onUpdate,
+  onDelete,
+  onMoveTo,
+  onRefreshAfterRename,
+}: CategoriesSectionProps) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [addType, setAddType] = useState<TransactionType | null>(null);
   const [editValues, setEditValues] = useState<Record<string, string>>({});
   const [deleteWarning, setDeleteWarning] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<string | null>(null);
   const [dragOverId, setDragOverId] = useState<string | null>(null);
 
   const startEdit = (cat: Category) => {
@@ -985,6 +1005,7 @@ function CategoriesSection({ categories, onAdd, onUpdate, onDelete, onMoveTo }: 
     setEditValues({ name: cat.name });
     setAddType(null);
     setDeleteWarning(null);
+    setFeedback(null);
   };
 
   const startAdd = (type: TransactionType) => {
@@ -992,6 +1013,7 @@ function CategoriesSection({ categories, onAdd, onUpdate, onDelete, onMoveTo }: 
     setEditingId(null);
     setEditValues({ name: '' });
     setDeleteWarning(null);
+    setFeedback(null);
   };
 
   const cancel = () => {
@@ -1013,12 +1035,19 @@ function CategoriesSection({ categories, onAdd, onUpdate, onDelete, onMoveTo }: 
       setDeleteWarning(`Category name "${name}" already exists in ${cat.type}.`);
       return;
     }
+    const renamed = cat.name !== name;
     try {
       const updates: Partial<Category> & Pick<Category, 'id'> = { id: editingId, name, type: cat.type };
       await onUpdate(updates);
+      await onRefreshAfterRename?.();
       setEditingId(null);
       setEditValues({});
       setDeleteWarning(null);
+      setFeedback(
+        renamed
+          ? 'Renamed category and updated linked transactions & budgets.'
+          : 'Category saved.'
+      );
     } catch {
       setDeleteWarning('Failed to save category.');
     }
@@ -1039,6 +1068,7 @@ function CategoriesSection({ categories, onAdd, onUpdate, onDelete, onMoveTo }: 
       setAddType(null);
       setEditValues({});
       setDeleteWarning(null);
+      setFeedback(null);
     } catch {
       setDeleteWarning('Failed to add category.');
     }
@@ -1046,9 +1076,9 @@ function CategoriesSection({ categories, onAdd, onUpdate, onDelete, onMoveTo }: 
 
   const handleDelete = async (cat: Category) => {
     setDeleteWarning(null);
-    const txs = await getAllTransactions();
-    const used = txs.some((tx) => tx.category === cat.name);
-    if (used) {
+    setFeedback(null);
+    const usedCount = countTransactionsForCategory(cat, transactions);
+    if (usedCount > 0) {
       setDeleteWarning(
         `Cannot delete "${cat.name}": it is used by one or more transactions. Remove or reassign those transactions first.`
       );
@@ -1096,6 +1126,15 @@ function CategoriesSection({ categories, onAdd, onUpdate, onDelete, onMoveTo }: 
       {deleteWarning && (
         <p role="status" aria-live="polite" className="mb-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:bg-amber-900/20 dark:text-amber-400">
           {deleteWarning}
+        </p>
+      )}
+      {feedback && (
+        <p
+          role="status"
+          aria-live="polite"
+          className="mb-3 rounded-lg bg-semantic-jade-soft px-3 py-2 text-sm font-medium text-semantic-jade"
+        >
+          {feedback}
         </p>
       )}
 

@@ -1730,6 +1730,156 @@ def verify_payout_plans_and_installments(ledger):
     print('Migration 017 verification passed: tables, RLS, CHECKs, triggers, revision RPC JSONB arrays, replay/mismatch/conflict, and strict privileges.')
 
 
+def verify_migration_018(ledger):
+    """Migration 018: Phase 3 ledger semantics over the real HTTP writer."""
+    ask = ledger.request
+    u = fixture_id(4000)
+    a_cash, a_bank = fixture_id(4010), fixture_id(4011)
+    c_food = fixture_id(4020)
+    bt_food = fixture_id(4021)
+    t_refund = fixture_id(4030)
+    t_fee_xfer = fixture_id(4031)
+    t_zero_xfer = fixture_id(4032)
+    t_adjust = fixture_id(4033)
+    t_income = fixture_id(4034)
+    t_nov_exp = fixture_id(4035)
+    t_nov_refund = fixture_id(4036)
+
+    tok = secrets.token_urlsafe(32)
+    ledger.tokens.append(tok)
+    p = len(ledger.tokens) - 1
+
+    def digest(token):
+        return hashlib.sha256(token.encode()).hexdigest()
+
+    ledger.sql(f'''
+        insert into auth.users (id) values ('{u}');
+        insert into expense_integration.credentials (token_hash, user_id)
+            values ('{digest(tok)}', '{u}');
+        insert into public.dataset_generations (user_id, generation) values ('{u}', 0);
+        insert into public.accounts (id, user_id, name, starting_balance) values
+          ('{a_cash}', '{u}', 'Cash', 1000),
+          ('{a_bank}', '{u}', 'Bank', 0);
+        insert into public.categories (id, user_id, name, type) values
+          ('{c_food}', '{u}', 'Food', 'expense');
+        insert into public.budget_targets
+          (id, user_id, category, category_id, month, amount)
+          values ('{bt_food}', '{u}', 'Food', '{c_food}', NULL, 400.00);
+        insert into public.transactions
+          (id, amount, date, type, category, from_account, to_account,
+           description, entry_kind, fee_amount, fee_category, category_id,
+           user_id, dataset_generation) values
+          ('{t_refund}', 200.00, '2026-12-06', 'expense', 'Food',
+           NULL, '{a_cash}', 'Refund', 'refund', 0, NULL, '{c_food}', '{u}', 0),
+          ('{t_fee_xfer}', 1000.00, '2026-12-07', 'transaction', 'Transfer',
+           '{a_cash}', '{a_bank}', 'Transfer with fee', 'standard', 15.00,
+           'Bank Fees', NULL, '{u}', 0),
+          ('{t_zero_xfer}', 500.00, '2026-12-08', 'transaction', 'Transfer',
+           '{a_cash}', '{a_bank}', 'Transfer without fee', 'standard', 0,
+           'Hidden Fee', NULL, '{u}', 0),
+          ('{t_adjust}', 250.00, '2026-12-09', 'expense', 'Adjustment',
+           '{a_cash}', NULL, 'Reconciliation adjustment',
+           'reconciliation_adjustment', 0, NULL, NULL, '{u}', 0),
+          ('{t_income}', 1000.00, '2026-12-10', 'income', 'Salary',
+           NULL, '{a_cash}', 'Income excluded', 'standard', 0, NULL, NULL,
+           '{u}', 0),
+          ('{t_nov_exp}', 50.00, '2026-11-10', 'expense', 'Food',
+           '{a_cash}', NULL, 'November expense', 'standard', 0, NULL,
+           '{c_food}', '{u}', 0),
+          ('{t_nov_refund}', 200.00, '2026-11-11', 'expense', 'Food',
+           NULL, '{a_cash}', 'November refund', 'refund', 0, NULL,
+           '{c_food}', '{u}', 0);
+    ''')
+
+    post_key = uuid4()
+    post_status, post_receipt = ask(
+        'expenses', principal=p, operation=post_key,
+        body={'amount': '250.00', 'currency': 'PHP', 'date': '2026-12-05',
+              'category_id': c_food, 'from_account_id': a_cash,
+              'description': 'HTTP standard expense',
+              'expected_dataset_generation': 0})
+    assert post_status == 201 and post_receipt['outcome'] == 'created', post_receipt
+    created_id = post_receipt['resource']['id']
+    row = ledger.sql(
+        "select entry_kind || '|' || fee_amount::text || '|' || "
+        "coalesce(fee_category, 'NULL') || '|' || category_id::text || '|' || "
+        "category || '|' || from_account::text || '|' || "
+        "coalesce(to_account::text, 'NULL') || '|' || user_id::text || '|' || "
+        "dataset_generation "
+        f"from public.transactions where id = '{created_id}';")
+    assert row == f'standard|0|NULL|{c_food}|Food|{a_cash}|NULL|{u}|0', row
+
+    def check_summary(month, count, spent, planned, difference):
+        st, body = ask(f'summary?month={month}', principal=p)
+        assert st == 200, (month, st, body)
+        assert set(body) == {
+            'principal_id', 'dataset_generation', 'as_of_utc', 'source',
+            'currency', 'month', 'expense_count', 'spent', 'planned',
+            'difference',
+        }, body
+        assert body['principal_id'] == u and body['dataset_generation'] == 0, body
+        assert body['month'] == month and body['expense_count'] == count, body
+        assert body['spent'] == spent, (month, body)
+        assert body['planned'] == planned, (month, body)
+        assert body['difference'] == difference, (month, body)
+        assert Decimal(body['difference']) == Decimal(body['planned']) - Decimal(body['spent']), body
+
+    # Standard expense 250 - refund 200 + transfer fee 15 = 65. The
+    # zero-fee transfer, reconciliation adjustment and income are excluded.
+    check_summary('2026-12', 3, '65.00', '400.00', '335.00')
+    # Refund exceeds month spending, yielding a negative net spent value.
+    check_summary('2026-11', 2, '-150.00', '400.00', '550.00')
+
+    bad_subcent = uuid4()
+    ledger.sql(
+        "insert into public.transactions "
+        "(id, amount, date, type, category, from_account, to_account, "
+        "description, entry_kind, fee_amount, user_id, dataset_generation) "
+        f"values ('{bad_subcent}', 100.00, '2026-09-01', 'transaction', "
+        f"'Transfer', '{a_cash}', '{a_bank}', 'Sub-cent fee', 'standard', "
+        f"0.001, '{u}', 0);")
+    for route in ('summary?month=2026-09', 'transactions?month=2026-09'):
+        st, body = ask(route, principal=p)
+        assert st == 422 and body['error']['code'] == 'domain_error', (route, body)
+        assert 'spent' not in json.dumps(body) and 'items' not in json.dumps(body), body
+    ledger.sql(f"delete from public.transactions where id = '{bad_subcent}';")
+
+    bad_huge = uuid4()
+    ledger.sql(
+        "insert into public.transactions "
+        "(id, amount, date, type, category, from_account, to_account, "
+        "description, entry_kind, fee_amount, user_id, dataset_generation) "
+        f"values ('{bad_huge}', 100.00, '2026-08-01', 'transaction', "
+        f"'Transfer', '{a_cash}', '{a_bank}', 'Huge fee', 'standard', "
+        f"70368744177664.01::double precision, '{u}', 0);")
+    for route in ('summary?month=2026-08', 'transactions?month=2026-08'):
+        st, body = ask(route, principal=p)
+        assert st == 422 and body['error']['code'] == 'domain_error', (route, body)
+        assert 'spent' not in json.dumps(body) and 'items' not in json.dumps(body), body
+    ledger.sql(f"delete from public.transactions where id = '{bad_huge}';")
+
+    st, page = ask('transactions?month=2026-12&type=all&limit=20', principal=p)
+    assert st == 200, (st, page)
+    items = {item['id']: item for item in page['items']}
+    assert set(items) == {created_id, t_refund, t_fee_xfer, t_zero_xfer,
+                          t_adjust, t_income}, page
+    for item in page['items']:
+        assert {'entry_kind', 'fee_amount', 'fee_category'} <= set(item), item
+
+    def check_item(tx_id, entry_kind, fee_amount, fee_category, tx_type):
+        item = items[tx_id]
+        assert (item['entry_kind'], item['fee_amount'], item['fee_category'],
+                item['type']) == (entry_kind, fee_amount, fee_category, tx_type), item
+
+    check_item(created_id, 'standard', None, None, 'expense')
+    check_item(t_refund, 'refund', None, None, 'expense')
+    check_item(t_fee_xfer, 'standard', '15.00', 'Bank Fees', 'transaction')
+    check_item(t_zero_xfer, 'standard', None, None, 'transaction')
+    check_item(t_adjust, 'reconciliation_adjustment', None, None, 'expense')
+    check_item(t_income, 'standard', None, None, 'income')
+    print('Migration 018 HTTP verification passed: category_id persistence, refund/fee/adjustment summary, negative net spending, ledger fields and invalid-fee refusal.')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--port', type=int, default=43188)
@@ -1746,7 +1896,10 @@ def main():
                 verify_transactions(ledger)
                 verify_typed_accounts(ledger)
                 verify_payout_plans_and_installments(ledger)
-                for sql_file in ('010_expense_integration_test.sql', '015_integration_ledger_test.sql'):
+                verify_migration_018(ledger)
+                for sql_file in ('010_expense_integration_test.sql',
+                                 '015_integration_ledger_test.sql',
+                                 '018_phase3_ledger_semantics_test.sql'):
                     sql_evidence = ledger.sql(file=ROOT / 'supabase/tests' / sql_file)
                     if sql_evidence:
                         print(sql_evidence)
