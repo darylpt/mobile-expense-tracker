@@ -215,7 +215,7 @@ test('v16 -> v17 backfills account metadata and migrates legacy expense+toAccoun
   const db = await getDB();
   try {
     expect(db.version).toBe(DB_VERSION);
-    expect(db.version).toBe(17);
+    expect(db.version).toBe(DB_VERSION);
 
     // Accounts receive canonical defaults while preserving all original fields & timestamps
     expect(await db.get(STORES.ACCOUNTS, 'acct-cash')).toEqual({
@@ -337,7 +337,7 @@ test('v16 -> v17 does not set migration notice when no legacy expense+toAccount 
   const { getDB } = await import('./idb');
   const db = await getDB();
   try {
-    expect(db.version).toBe(17);
+    expect(db.version).toBe(DB_VERSION);
     expect(localStorage.getItem(SAVINGS_MIGRATION_NOTICE_KEY)).toBeNull();
     expect(await db.getAll(STORES.SYNC_QUEUE)).toEqual([]);
   } finally {

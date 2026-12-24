@@ -231,3 +231,65 @@ export interface Dividend {
   createdAt: number;
   updatedAt: number;
 }
+
+/** One income source contributing to a payout plan */
+export interface PayoutIncomeSource {
+  id: string;
+  label: string;
+  amount: number;
+}
+
+/** One allocation/bill line in a payout plan */
+export interface PayoutAllocationItem {
+  id: string;
+  label: string;
+  accountId: string | null; // target holding/payment account (e.g., Cash, GCash, GoTyme)
+  amount: number;
+  fractionLabel?: string | null; // e.g., "2/4"
+  dueDay?: number | null; // 1–28 optional due day
+  checked: boolean;
+  includeInTransferChecklist?: boolean;
+  /** Optional live link to a liability account's InstallmentBills weekly sinking share (monthlyTotal / 4). */
+  linkedInstallmentAccountId?: string | null;
+}
+
+/** One savings split destination in a payout plan */
+export interface PayoutSavingsSplit {
+  id: string;
+  accountId: string | null; // target savings account (e.g., Emergency Fund, MP2)
+  label?: string | null; // fallback label if accountId is null or deleted
+  pct: number; // 0..100
+  checked: boolean;
+}
+
+/** A rolling multi-payout paycheck allocation plan */
+export interface PayoutPlan {
+  id: string;
+  payoutDate: string; // YYYY-MM-DD
+  label?: string | null; // optional custom header e.g. "Dec 15 Payout"
+  incomeSources: PayoutIncomeSource[];
+  allocations: PayoutAllocationItem[];
+  savingsSplits: PayoutSavingsSplit[];
+  transferChecklistAccountId?: string | null;
+  notes?: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** A credit-card / BNPL / loan installment bill tied to a liability account */
+export interface InstallmentBill {
+  id: string;
+  accountId: string; // liability account id (credit_card / bnpl / loan)
+  billingDay: number; // 1–28 (e.g., 5, 10)
+  purchaseDate: string; // YYYY-MM-DD
+  product: string;
+  totalAmount?: number | null;
+  paidTerms: number; // >= 0
+  totalTerms?: number | null; // >= 1, nullable for open/recurring bill
+  monthlyBill: number; // >= 0
+  sharedSplitRatio: number; // > 0 && <= 1.0 (default 1.0; 0.5 = 50/50 household split)
+  active: boolean;
+  notes?: string | null;
+  createdAt: number;
+  updatedAt: number;
+}

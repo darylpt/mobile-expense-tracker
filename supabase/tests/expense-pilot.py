@@ -100,7 +100,7 @@ class Ledger:
                 if result == (200, {'principal_id': fixture_id(1)}):
                     assert self.server.poll() is None, 'HTTP writer exited during startup'
                     return
-            except URLError:
+            except OSError:
                 pass
             time.sleep(0.05)
         raise RuntimeError(f'Isolated writer did not start:\n{log.read_text()}')
@@ -1180,6 +1180,556 @@ def verify_typed_accounts(ledger):
     print('Migration 016 & typed accounts HTTP verification passed: RPC compat, CHECK constraints, privileges, CC charge, and transfer exclusion.')
 
 
+def verify_payout_plans_and_installments(ledger):
+    """Migration 017: payout_plans + installment_bills schema, RLS, RPC, grants."""
+    u1, u2 = fixture_id(3000), fixture_id(3100)
+
+    def q(value):
+        return "'" + value.replace("'", "''") + "'"
+
+    def sql_json(value):
+        return q(json.dumps(value)) + '::jsonb'
+
+    def run_psql(statement, user=PG_OWNER, expect_ok=True):
+        result = subprocess.run(
+            [str(ledger.bin / 'psql'), *ledger.psql_args(user)],
+            input=statement, text=True, env=ledger.env,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+        if expect_ok:
+            assert result.returncode == 0, (statement, result.stderr)
+        return result
+
+    def as_user(user, statement):
+        result = run_psql(
+            f"set request.jwt.claim.sub = {q(user)};\n"
+            "set role authenticated;\n"
+            f"{statement}\n"
+            "reset role;"
+        )
+        return result.stdout.strip()
+
+    def expect_sql_error(statement, expected_substr):
+        result = run_psql(statement, expect_ok=False)
+        assert result.returncode != 0, f'Expected SQL error ({expected_substr}) but succeeded:\n{statement}'
+        assert expected_substr in result.stderr, (expected_substr, result.stderr)
+
+    def revision_statement(store, operation, record_id, expected, record, operation_id):
+        record_sql = 'NULL' if record is None else sql_json(record)
+        return (
+            f"select public.apply_revision_write({q(store)}, {q(operation)}, "
+            f"{q(str(record_id))}, {expected}, {record_sql}, {q(str(operation_id))});"
+        )
+
+    def call_revision(user, store, operation, record_id, expected, record, operation_id):
+        statement = revision_statement(store, operation, record_id, expected, record, operation_id)
+        output = as_user(user, statement)
+        return json.loads(output.splitlines()[-1])
+
+    # 1. Tables, RLS flags, triggers and indexes exist.
+    assert ledger.sql(
+        "select count(*) from information_schema.tables "
+        "where table_schema = 'public' and table_name in ('payout_plans', 'installment_bills');"
+    ) == '2'
+    for table, triggers in (
+        ('payout_plans', 'payout_plans_bump_revision,trg_payout_plans_lww'),
+        ('installment_bills', 'installment_bills_bump_revision,trg_installment_bills_lww'),
+    ):
+        assert ledger.sql(
+            f"select relrowsecurity from pg_class where oid = 'public.{table}'::regclass;"
+        ) == 't'
+        assert ledger.sql(
+            "select string_agg(tgname, ',' order by tgname) from pg_trigger "
+            f"where tgrelid = 'public.{table}'::regclass and not tgisinternal;"
+        ) == triggers
+        assert ledger.sql(
+            "select count(*) from pg_indexes "
+            f"where schemaname = 'public' and tablename = '{table}';"
+        ) not in ('0', '')
+
+    # 2. Function and table privileges are strict: PUBLIC has zero EXECUTE on
+    #    apply_revision_write, authenticated has the function + new tables, and
+    #    API login roles (including expense_integration_login) reach neither.
+    #    Create the staging-style login role after the HTTP writer preflight has
+    #    already run; it is only used for direct catalog/denial checks here.
+    ledger.sql(
+        "create role expense_integration_login login inherit; "
+        "grant expense_integration_api to expense_integration_login;"
+    )
+    signature = 'public.apply_revision_write(text,text,text,bigint,jsonb,text)'
+    assert ledger.sql(f"select has_function_privilege('public', '{signature}', 'EXECUTE');") == 'f'
+    assert ledger.sql(
+        "select count(*) from pg_proc p, "
+        "lateral aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) a "
+        f"where p.oid = '{signature}'::regprocedure "
+        "and a.grantee = 0 and a.privilege_type = 'EXECUTE';"
+    ) == '0'
+    assert ledger.sql(f"select has_function_privilege('authenticated', '{signature}', 'EXECUTE');") == 't'
+    for role in ('anon', 'service_role', 'expense_integration_login', 'expense_pilot_writer'):
+        assert ledger.sql(f"select has_function_privilege('{role}', '{signature}', 'EXECUTE');") == 'f', role
+
+    for table in ('public.payout_plans', 'public.installment_bills'):
+        for privilege in ('SELECT', 'INSERT', 'UPDATE', 'DELETE'):
+            assert ledger.sql(
+                f"select has_table_privilege('authenticated', '{table}', '{privilege}');"
+            ) == 't', (table, privilege)
+            for role in ('anon', 'expense_integration_login', 'expense_pilot_writer'):
+                assert ledger.sql(
+                    f"select has_table_privilege('{role}', '{table}', '{privilege}');"
+                ) == 'f', (role, table, privilege)
+        denied = run_psql(
+            f"select count(*) from {table};",
+            user='expense_integration_login',
+            expect_ok=False,
+        )
+        assert denied.returncode != 0 and 'permission denied' in denied.stderr, denied.stderr
+
+    # 3. User-owned RLS isolation and owner-binding checks.
+    ledger.sql(f"insert into auth.users (id) values ('{u1}'), ('{u2}');")
+    rls_plan_1, rls_plan_2 = str(uuid4()), str(uuid4())
+    rls_bill_1, rls_bill_2 = str(uuid4()), str(uuid4())
+    rls_account = str(uuid4())
+    ledger.sql(f'''
+        insert into public.payout_plans
+          (id, user_id, payout_date, label, income_sources, allocations, savings_splits)
+        values
+          ('{rls_plan_1}', '{u1}', '2026-12-15', 'User One Plan', '[]'::jsonb, '[]'::jsonb, '[]'::jsonb),
+          ('{rls_plan_2}', '{u2}', '2026-12-15', 'User Two Plan', '[]'::jsonb, '[]'::jsonb, '[]'::jsonb);
+        insert into public.installment_bills
+          (id, user_id, account_id, billing_day, purchase_date, product, monthly_bill)
+        values
+          ('{rls_bill_1}', '{u1}', '{rls_account}', 5, '2026-01-10', 'User One Phone', 1000),
+          ('{rls_bill_2}', '{u2}', '{rls_account}', 10, '2026-01-11', 'User Two Laptop', 2000);
+    ''')
+
+    assert as_user(u1, 'select count(*) from public.payout_plans;') == '1'
+    assert as_user(u1, 'select count(*) from public.installment_bills;') == '1'
+    assert as_user(u1, f"select count(*) from public.payout_plans where user_id = '{u2}';") == '0'
+    assert as_user(u1, f"select label from public.payout_plans where id = '{rls_plan_2}';") == ''
+    assert as_user(u1, f"select product from public.installment_bills where id = '{rls_bill_2}';") == ''
+    assert as_user(u1, f"update public.payout_plans set label = 'hacked' where id = '{rls_plan_2}' returning id;") == ''
+    assert as_user(u1, f"delete from public.installment_bills where id = '{rls_bill_2}' returning id;") == ''
+    assert ledger.sql(f"select label from public.payout_plans where id = '{rls_plan_2}';") == 'User Two Plan'
+    assert ledger.sql(f"select product from public.installment_bills where id = '{rls_bill_2}';") == 'User Two Laptop'
+
+    denied_insert = run_psql(
+        f"set request.jwt.claim.sub = {q(u1)};\n"
+        "set role authenticated;\n"
+        "insert into public.payout_plans (id, user_id, payout_date, income_sources, allocations, savings_splits) "
+        f"values ('{uuid4()}', '{u2}', '2026-12-20', '[]'::jsonb, '[]'::jsonb, '[]'::jsonb);\n"
+        "reset role;",
+        expect_ok=False,
+    )
+    assert denied_insert.returncode != 0 and 'row-level security policy' in denied_insert.stderr, denied_insert.stderr
+
+    own_plan = str(uuid4())
+    as_user(
+        u1,
+        "insert into public.payout_plans (id, user_id, payout_date, income_sources, allocations, savings_splits) "
+        f"values ('{own_plan}', '{u1}', '2026-12-20', '[]'::jsonb, '[]'::jsonb, '[]'::jsonb);",
+    )
+    assert ledger.sql(f"select user_id from public.payout_plans where id = '{own_plan}';") == u1
+
+    # 4. CHECK constraints reject invalid dates/days/amounts/arrays.
+    for column, bad_value, constraint in (
+        ('income_sources', "'{}'::jsonb", 'payout_plans_income_sources_check'),
+        ('allocations', "'{\"a\":1}'::jsonb", 'payout_plans_allocations_check'),
+        ('savings_splits', "'123'::jsonb", 'payout_plans_savings_splits_check'),
+    ):
+        values = ["'[]'::jsonb", "'[]'::jsonb", "'[]'::jsonb"]
+        values[['income_sources', 'allocations', 'savings_splits'].index(column)] = bad_value
+        expect_sql_error(
+            "insert into public.payout_plans "
+            "(id, user_id, payout_date, income_sources, allocations, savings_splits) values ("
+            f"'{uuid4()}', '{u1}', '2026-12-15', {values[0]}, {values[1]}, {values[2]});",
+            constraint,
+        )
+
+    bill_base = (
+        "insert into public.installment_bills "
+        "(id, user_id, account_id, billing_day, purchase_date, product, total_amount, "
+        "paid_terms, total_terms, monthly_bill, shared_split_ratio, active) values ("
+    )
+    for values_sql, constraint in (
+        (
+            f"'{uuid4()}', '{u1}', '{rls_account}', 29, '2026-01-10', 'Phone', 12000, 0, 12, 1000, 1, true)",
+            'installment_bills_billing_day_check',
+        ),
+        (
+            f"'{uuid4()}', '{u1}', '{rls_account}', 0, '2026-01-10', 'Phone', 12000, 0, 12, 1000, 1, true)",
+            'installment_bills_billing_day_check',
+        ),
+        (
+            f"'{uuid4()}', '{u1}', '{rls_account}', 5, '2026-01-10', 'Phone', -1, 0, 12, 1000, 1, true)",
+            'installment_bills_total_amount_check',
+        ),
+        (
+            f"'{uuid4()}', '{u1}', '{rls_account}', 5, '2026-01-10', 'Phone', 'Infinity'::double precision, 0, 12, 1000, 1, true)",
+            'installment_bills_total_amount_check',
+        ),
+        (
+            f"'{uuid4()}', '{u1}', '{rls_account}', 5, '2026-01-10', 'Phone', 12000, -1, 12, 1000, 1, true)",
+            'installment_bills_paid_terms_check',
+        ),
+        (
+            f"'{uuid4()}', '{u1}', '{rls_account}', 5, '2026-01-10', 'Phone', 12000, 0, 0, 1000, 1, true)",
+            'installment_bills_total_terms_check',
+        ),
+        (
+            f"'{uuid4()}', '{u1}', '{rls_account}', 5, '2026-01-10', 'Phone', 12000, 5, 4, 1000, 1, true)",
+            'installment_bills_total_terms_check',
+        ),
+        (
+            f"'{uuid4()}', '{u1}', '{rls_account}', 5, '2026-01-10', 'Phone', 12000, 0, 12, -0.01, 1, true)",
+            'installment_bills_monthly_bill_check',
+        ),
+        (
+            f"'{uuid4()}', '{u1}', '{rls_account}', 5, '2026-01-10', 'Phone', 12000, 0, 12, 'Infinity'::double precision, 1, true)",
+            'installment_bills_monthly_bill_check',
+        ),
+        (
+            f"'{uuid4()}', '{u1}', '{rls_account}', 5, '2026-01-10', 'Phone', 12000, 0, 12, 1000, 0, true)",
+            'installment_bills_shared_split_ratio_check',
+        ),
+        (
+            f"'{uuid4()}', '{u1}', '{rls_account}', 5, '2026-01-10', 'Phone', 12000, 0, 12, 1000, 1.1, true)",
+            'installment_bills_shared_split_ratio_check',
+        ),
+        (
+            f"'{uuid4()}', '{u1}', '{rls_account}', 5, '2026-01-10', '   ', 12000, 0, 12, 1000, 1, true)",
+            'installment_bills_product_check',
+        ),
+    ):
+        expect_sql_error(bill_base + values_sql + ';', constraint)
+
+    # 5. Revision bump + LWW triggers (rejected older update does not bump).
+    trigger_plan = str(uuid4())
+    trigger_bill = str(uuid4())
+    ledger.sql(f'''
+        insert into public.payout_plans
+          (id, user_id, payout_date, label, income_sources, allocations, savings_splits,
+           created_at, updated_at)
+        values
+          ('{trigger_plan}', '{u1}', '2026-12-15', 'Original', '[]'::jsonb, '[]'::jsonb, '[]'::jsonb,
+           '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
+        insert into public.installment_bills
+          (id, user_id, account_id, billing_day, purchase_date, product, monthly_bill,
+           created_at, updated_at)
+        values
+          ('{trigger_bill}', '{u1}', '{rls_account}', 5, '2026-01-10', 'Original Product', 1000,
+           '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z');
+    ''')
+    assert ledger.sql(f"select revision from public.payout_plans where id = '{trigger_plan}';") == '1'
+    assert ledger.sql(f"select revision from public.installment_bills where id = '{trigger_bill}';") == '1'
+
+    ledger.sql(
+        f"update public.payout_plans set label = 'Bumped', updated_at = updated_at + interval '1 second' "
+        f"where id = '{trigger_plan}';"
+    )
+    assert ledger.sql(f"select revision from public.payout_plans where id = '{trigger_plan}';") == '2'
+    ledger.sql(
+        f"update public.payout_plans set label = 'Stale', updated_at = updated_at - interval '1 second' "
+        f"where id = '{trigger_plan}';"
+    )
+    assert ledger.sql(f"select label || ':' || revision from public.payout_plans where id = '{trigger_plan}';") == 'Bumped:2'
+
+    ledger.sql(
+        f"update public.installment_bills set product = 'Bumped Product', "
+        f"updated_at = updated_at + interval '1 second' where id = '{trigger_bill}';"
+    )
+    assert ledger.sql(f"select revision from public.installment_bills where id = '{trigger_bill}';") == '2'
+    ledger.sql(
+        f"update public.installment_bills set product = 'Stale Product', "
+        f"updated_at = updated_at - interval '1 second' where id = '{trigger_bill}';"
+    )
+    assert ledger.sql(
+        f"select product || ':' || revision from public.installment_bills where id = '{trigger_bill}';"
+    ) == 'Bumped Product:2'
+
+    # 6. apply_revision_write on payout_plans: create/replay/mismatch/conflict/
+    #    JSONB array update/delete.
+    rpc_plan_id = str(uuid4())
+    mismatched_plan_id = str(uuid4())
+    rpc_plan_op = str(uuid4())
+    rpc_plan_create = {
+        'id': mismatched_plan_id,
+        'payout_date': '2026-12-15',
+        'label': 'RPC Plan',
+        'income_sources': [{'id': 'inc-1', 'label': 'Salary', 'amount': 25000}],
+        'allocations': [{'id': 'a-1', 'label': 'Rent', 'amount': 10000, 'checked': False}],
+        'savings_splits': [{'id': 's-1', 'accountId': None, 'pct': 50, 'checked': False}],
+        'transfer_checklist_account_id': None,
+        'notes': 'created',
+        'created_at': '2026-01-01T00:00:00Z',
+        'updated_at': '2026-01-01T00:00:00Z',
+        'user_id': u2,  # must be overridden to auth.uid()
+        'revision': 99,  # server-owned create revision must be 1
+        'deleted_at': '2026-01-01T00:00:00Z',  # server-owned create must be NULL
+    }
+    created = call_revision(u1, 'payout_plans', 'create', rpc_plan_id, 0, rpc_plan_create, rpc_plan_op)
+    assert created == {'status': 'applied', 'revision': 1}, created
+    assert ledger.sql(
+        f"select user_id || '|' || (income_sources->0->>'label') || '|' || (allocations->0->>'label') "
+        f"from public.payout_plans where id = '{rpc_plan_id}';"
+    ) == f"{u1}|Salary|Rent"
+    assert ledger.sql(
+        f"select revision, deleted_at is null from public.payout_plans where id = '{rpc_plan_id}';"
+    ) == '1|t'
+    assert ledger.sql(
+        f"select count(*) from public.payout_plans where id = '{mismatched_plan_id}';"
+    ) == '0'
+
+    replayed = call_revision(u1, 'payout_plans', 'create', rpc_plan_id, 0, rpc_plan_create, rpc_plan_op)
+    assert replayed['status'] == 'replayed' and replayed['revision'] == 1, replayed
+    assert ledger.sql(f"select count(*) from public.payout_plans where id = '{rpc_plan_id}';") == '1'
+
+    mismatched = call_revision(
+        u1, 'payout_plans', 'create', rpc_plan_id, 0,
+        dict(rpc_plan_create, label='Tampered'), rpc_plan_op,
+    )
+    assert (mismatched['status'], mismatched['reason']) == ('manual_reconciliation', 'request_mismatch'), mismatched
+    assert ledger.sql(f"select label from public.payout_plans where id = '{rpc_plan_id}';") == 'RPC Plan'
+
+    duplicate = call_revision(
+        u1, 'payout_plans', 'create', rpc_plan_id, 0,
+        dict(rpc_plan_create, label='Duplicate'), str(uuid4()),
+    )
+    assert duplicate == {'status': 'conflict', 'revision': 1}, duplicate
+
+    rpc_plan_update = dict(
+        rpc_plan_create,
+        label='RPC Plan Updated',
+        allocations=[
+            {'id': 'a-1', 'label': 'Rent', 'amount': 10000, 'checked': True},
+            {'id': 'a-2', 'label': 'Internet', 'amount': 1500, 'checked': False},
+        ],
+    )
+    updated = call_revision(
+        u1, 'payout_plans', 'update', rpc_plan_id, 1, rpc_plan_update, str(uuid4()),
+    )
+    assert updated == {'status': 'applied', 'revision': 2}, updated
+    assert ledger.sql(
+        f"select label || '|' || jsonb_array_length(allocations)::text || '|' || (allocations->1->>'label') "
+        f"from public.payout_plans where id = '{rpc_plan_id}';"
+    ) == 'RPC Plan Updated|2|Internet'
+
+    stale_update = call_revision(
+        u1, 'payout_plans', 'update', rpc_plan_id, 1,
+        dict(rpc_plan_update, label='Stale'), str(uuid4()),
+    )
+    assert stale_update == {'status': 'conflict', 'revision': 2}, stale_update
+    assert ledger.sql(f"select label from public.payout_plans where id = '{rpc_plan_id}';") == 'RPC Plan Updated'
+
+    # JSON string values must not be silently coerced into JSONB arrays.
+    bad_json_stmt = revision_statement(
+        'payout_plans', 'update', rpc_plan_id, 2,
+        dict(rpc_plan_update, income_sources='[]'), str(uuid4()),
+    )
+    bad_json = run_psql(
+        f"set request.jwt.claim.sub = {q(u1)};\n"
+        "set role authenticated;\n"
+        f"{bad_json_stmt}\n"
+        "reset role;",
+        expect_ok=False,
+    )
+    assert bad_json.returncode != 0 and 'payout_plans_income_sources_check' in bad_json.stderr, bad_json.stderr
+    assert ledger.sql(
+        f"select revision, label, jsonb_typeof(income_sources) from public.payout_plans where id = '{rpc_plan_id}';"
+    ) == '2|RPC Plan Updated|array'
+
+    deleted = call_revision(u1, 'payout_plans', 'delete', rpc_plan_id, 2, None, str(uuid4()))
+    assert deleted == {'status': 'applied', 'revision': 3}, deleted
+    assert ledger.sql(f"select deleted_at is not null from public.payout_plans where id = '{rpc_plan_id}';") == 't'
+
+    revive_plan = call_revision(
+        u1, 'payout_plans', 'update', rpc_plan_id, 3,
+        dict(rpc_plan_update, label='Resurrected'), str(uuid4()),
+    )
+    assert revive_plan == {'status': 'conflict', 'revision': 3}, revive_plan
+    assert ledger.sql(
+        f"select deleted_at is not null, label from public.payout_plans where id = '{rpc_plan_id}';"
+    ) == 't|RPC Plan Updated'
+
+    # 7. apply_revision_write on installment_bills: create/replay/mismatch/
+    #    update/conflict/delete.
+    rpc_bill_id = str(uuid4())
+    mismatched_bill_id = str(uuid4())
+    rpc_bill_op = str(uuid4())
+    rpc_bill_create = {
+        'id': mismatched_bill_id,
+        'account_id': rls_account,
+        'billing_day': 10,
+        'purchase_date': '2026-02-01',
+        'product': 'Laptop',
+        'total_amount': 30000,
+        'paid_terms': 2,
+        'total_terms': 12,
+        'monthly_bill': 2500,
+        'shared_split_ratio': 0.5,
+        'active': True,
+        'notes': None,
+        'created_at': '2026-01-01T00:00:00Z',
+        'updated_at': '2026-01-01T00:00:00Z',
+        'user_id': u2,  # must be overridden to auth.uid()
+        'revision': 99,  # server-owned create revision must be 1
+        'deleted_at': '2026-01-01T00:00:00Z',  # server-owned create must be NULL
+    }
+    created_bill = call_revision(
+        u1, 'installment_bills', 'create', rpc_bill_id, 0, rpc_bill_create, rpc_bill_op,
+    )
+    assert created_bill == {'status': 'applied', 'revision': 1}, created_bill
+    assert ledger.sql(
+        f"select user_id || '|' || product || '|' || paid_terms || '|' || shared_split_ratio "
+        f"from public.installment_bills where id = '{rpc_bill_id}';"
+    ) == f"{u1}|Laptop|2|0.5"
+    assert ledger.sql(
+        f"select revision, deleted_at is null from public.installment_bills where id = '{rpc_bill_id}';"
+    ) == '1|t'
+    assert ledger.sql(
+        f"select count(*) from public.installment_bills where id = '{mismatched_bill_id}';"
+    ) == '0'
+
+    replayed_bill = call_revision(
+        u1, 'installment_bills', 'create', rpc_bill_id, 0, rpc_bill_create, rpc_bill_op,
+    )
+    assert replayed_bill['status'] == 'replayed' and replayed_bill['revision'] == 1, replayed_bill
+
+    mismatched_bill = call_revision(
+        u1, 'installment_bills', 'create', rpc_bill_id, 0,
+        dict(rpc_bill_create, monthly_bill=2600), rpc_bill_op,
+    )
+    assert (mismatched_bill['status'], mismatched_bill['reason']) == (
+        'manual_reconciliation', 'request_mismatch',
+    ), mismatched_bill
+    assert ledger.sql(f"select monthly_bill from public.installment_bills where id = '{rpc_bill_id}';") == '2500'
+
+    duplicate_bill = call_revision(
+        u1, 'installment_bills', 'create', rpc_bill_id, 0,
+        dict(rpc_bill_create, product='Duplicate'), str(uuid4()),
+    )
+    assert duplicate_bill == {'status': 'conflict', 'revision': 1}, duplicate_bill
+
+    rpc_bill_update = dict(
+        rpc_bill_create,
+        paid_terms=3,
+        monthly_bill=2600.5,
+        active=True,
+        notes='updated',
+    )
+    updated_bill = call_revision(
+        u1, 'installment_bills', 'update', rpc_bill_id, 1, rpc_bill_update, str(uuid4()),
+    )
+    assert updated_bill == {'status': 'applied', 'revision': 2}, updated_bill
+    assert ledger.sql(
+        f"select paid_terms || '|' || monthly_bill || '|' || coalesce(notes, 'NULL') "
+        f"from public.installment_bills where id = '{rpc_bill_id}';"
+    ) == '3|2600.5|updated'
+
+    stale_bill = call_revision(
+        u1, 'installment_bills', 'update', rpc_bill_id, 1,
+        dict(rpc_bill_update, monthly_bill=999), str(uuid4()),
+    )
+    assert stale_bill == {'status': 'conflict', 'revision': 2}, stale_bill
+    assert ledger.sql(f"select monthly_bill from public.installment_bills where id = '{rpc_bill_id}';") == '2600.5'
+
+    deleted_bill = call_revision(
+        u1, 'installment_bills', 'delete', rpc_bill_id, 2, None, str(uuid4()),
+    )
+    assert deleted_bill == {'status': 'applied', 'revision': 3}, deleted_bill
+    assert ledger.sql(
+        f"select deleted_at is not null from public.installment_bills where id = '{rpc_bill_id}';"
+    ) == 't'
+
+    revive_bill = call_revision(
+        u1, 'installment_bills', 'update', rpc_bill_id, 3,
+        dict(rpc_bill_update, product='Resurrected'), str(uuid4()),
+    )
+    assert revive_bill == {'status': 'conflict', 'revision': 3}, revive_bill
+    assert ledger.sql(
+        f"select deleted_at is not null, product from public.installment_bills where id = '{rpc_bill_id}';"
+    ) == 't|Laptop'
+
+    # 8. Client-clock skew: rows whose stored updated_at is in the future still
+    #    accept RPC update/delete because updated_at advances monotonically.
+    future_plan_id = str(uuid4())
+    future_bill_id = str(uuid4())
+    ledger.sql(f'''
+        insert into public.payout_plans
+          (id, user_id, payout_date, label, income_sources, allocations, savings_splits,
+           created_at, updated_at)
+        values
+          ('{future_plan_id}', '{u1}', '2026-12-15', 'Future Plan', '[]'::jsonb, '[]'::jsonb, '[]'::jsonb,
+           now(), now() + interval '10 seconds');
+        insert into public.installment_bills
+          (id, user_id, account_id, billing_day, purchase_date, product, monthly_bill,
+           created_at, updated_at)
+        values
+          ('{future_bill_id}', '{u1}', '{rls_account}', 5, '2026-01-10', 'Future Bill', 1000,
+           now(), now() + interval '10 seconds');
+    ''')
+
+    future_plan_update = {
+        'payout_date': '2026-12-15',
+        'label': 'Future Plan Updated',
+        'income_sources': [],
+        'allocations': [],
+        'savings_splits': [],
+        'transfer_checklist_account_id': None,
+        'notes': 'future update',
+    }
+    updated_future_plan = call_revision(
+        u1, 'payout_plans', 'update', future_plan_id, 1, future_plan_update, str(uuid4()),
+    )
+    assert updated_future_plan == {'status': 'applied', 'revision': 2}, updated_future_plan
+    assert ledger.sql(
+        f"select label, revision from public.payout_plans where id = '{future_plan_id}';"
+    ) == 'Future Plan Updated|2'
+    deleted_future_plan = call_revision(
+        u1, 'payout_plans', 'delete', future_plan_id, 2, None, str(uuid4()),
+    )
+    assert deleted_future_plan == {'status': 'applied', 'revision': 3}, deleted_future_plan
+    assert ledger.sql(
+        f"select deleted_at is not null, revision from public.payout_plans where id = '{future_plan_id}';"
+    ) == 't|3'
+
+    future_bill_update = {
+        'account_id': rls_account,
+        'billing_day': 5,
+        'purchase_date': '2026-01-10',
+        'product': 'Future Bill Updated',
+        'total_amount': None,
+        'paid_terms': 0,
+        'total_terms': 12,
+        'monthly_bill': 1000,
+        'shared_split_ratio': 1,
+        'active': True,
+        'notes': None,
+    }
+    updated_future_bill = call_revision(
+        u1, 'installment_bills', 'update', future_bill_id, 1, future_bill_update, str(uuid4()),
+    )
+    assert updated_future_bill == {'status': 'applied', 'revision': 2}, updated_future_bill
+    assert ledger.sql(
+        f"select product, revision from public.installment_bills where id = '{future_bill_id}';"
+    ) == 'Future Bill Updated|2'
+    deleted_future_bill = call_revision(
+        u1, 'installment_bills', 'delete', future_bill_id, 2, None, str(uuid4()),
+    )
+    assert deleted_future_bill == {'status': 'applied', 'revision': 3}, deleted_future_bill
+    assert ledger.sql(
+        f"select deleted_at is not null, revision from public.installment_bills where id = '{future_bill_id}';"
+    ) == 't|3'
+
+    # Cross-user update cannot reach another principal's row.
+    cross_user = call_revision(
+        u2, 'payout_plans', 'update', rpc_plan_id, 1,
+        dict(rpc_plan_update, label='Cross'), str(uuid4()),
+    )
+    assert cross_user == {'status': 'conflict', 'revision': None}, cross_user
+
+    print('Migration 017 verification passed: tables, RLS, CHECKs, triggers, revision RPC JSONB arrays, replay/mismatch/conflict, and strict privileges.')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--port', type=int, default=43188)
@@ -1195,6 +1745,7 @@ def main():
                 verify_summary(ledger)
                 verify_transactions(ledger)
                 verify_typed_accounts(ledger)
+                verify_payout_plans_and_installments(ledger)
                 for sql_file in ('010_expense_integration_test.sql', '015_integration_ledger_test.sql'):
                     sql_evidence = ledger.sql(file=ROOT / 'supabase/tests' / sql_file)
                     if sql_evidence:

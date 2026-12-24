@@ -1,10 +1,10 @@
 project: "mobile-expense-tracker"
-version: "0.25.0"
+version: "0.26.0"
 phase: "build"
 current_epic: "credit-debit-revamp"
-current_story: "phase-2a-typed-accounts"
-last_action: "2026-12-24 — Implemented and verified Phase 2A (Typed asset/liability/custodial accounts, custodial spendable exclusion, custom rollup groups, Balance Sheet strip with creditOwedWithLimit utilization, 1-tap Pay Card, liability passbook, IDB v17 savings-transfer migration + sync enqueue retiring hasDestinationAccount, and reviewable local Supabase migration 016_typed_accounts_and_rollups.sql; frozen staging unchanged at 001–013). Independent diff review APPROVE. Phases 2B and 3 remain proposed."
-story_end: "2026-12-24T12:46:00Z"
+current_story: "phase-2b-payout-plan-installments"
+last_action: "2026-12-24 — Implemented and verified Phase 2B (Rolling PayoutPlan board with linked CC/BNPL ÷4 weekly sinking, clamped savings splits, +7d clone, transfer checklist + 1-tap Prefill Transfer, CC/BNPL InstallmentBills tracker with +1 Paid & half/shared totals, IDB v18, backup/restore, ensureUuids account-ID remapping, fail-closed hooks, and reviewable local migration 017_payout_plans_and_installments.sql with hardened apply_revision_write CAS; frozen staging unchanged at 001–013). Independent diff review APPROVE. Phase 3 remains proposed."
+story_end: "2026-12-24T13:45:00Z"
 stories:
   - "stock-schema"
   - "stock-crud"
@@ -19,11 +19,12 @@ stories:
   - "ui-accessibility-onboarding"
   - "phase-1-precision-passbook"
   - "phase-2a-typed-accounts"
+  - "phase-2b-payout-plan-installments"
 metrics:
-  total_skills_simulated: 95
+  total_skills_simulated: 96
   lifecycle_strictness: "maximum"
-  tests_passing: "648/648 Jest tests in 47 suites; 6/6 production static-export E2E; 30/30 Chromium E2E (2 skipped); 78/78 staging-db tests; expense-integration & migration-roles passed"
+  tests_passing: "729/729 Jest tests in 53 suites; 6/6 production static-export E2E; 35/35 Chromium E2E (2 skipped); 78/78 staging-db tests; expense-integration & migration-roles passed; Household Assistant 104/104 OK"
   eslint_errors: 0
-  eslint_warnings: 2 # pre-existing warnings in sync.test.ts
+  eslint_warnings: 0
   ts_errors: 0
   build_clean: true

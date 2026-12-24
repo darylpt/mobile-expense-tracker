@@ -217,6 +217,19 @@ export default function PayoutPage() {
           <span className="text-[var(--ink-primary)]">Payout Calculator</span>
         </nav>
 
+        <div className="mb-4 flex flex-col gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--semantic-plum-soft)] px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+          <p className="text-xs font-medium text-[var(--ink-secondary)] sm:text-sm">
+            Looking for the new Rolling Payout Plan &amp; Bill Sinking board? Open{' '}
+            <span className="font-semibold text-semantic-plum">Plan → Payout</span>.
+          </p>
+          <Link
+            href="/plan?tab=payout"
+            className="inline-flex shrink-0 items-center justify-center rounded-lg bg-[var(--semantic-plum)] px-3 py-1.5 text-xs font-semibold text-white transition-opacity hover:opacity-95"
+          >
+            Open Plan → Payout
+          </Link>
+        </div>
+
         <div className="space-y-6 lg:grid lg:grid-cols-2 lg:gap-6 lg:space-y-0">
           {/* ── Left column: inputs ── */}
           <div className="space-y-6">

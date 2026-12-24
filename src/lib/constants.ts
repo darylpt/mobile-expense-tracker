@@ -4,7 +4,7 @@
 
 /** IDB database configuration */
 export const DB_NAME = 'expense-tracker-db';
-export const DB_VERSION = 17;
+export const DB_VERSION = 18;
 
 /** localStorage key recording how many legacy expense-to-account rows were migrated in IDB v17. */
 export const SAVINGS_MIGRATION_NOTICE_KEY = 'savings_transfer_migration_notice_v17';
@@ -19,6 +19,8 @@ export const STORES = {
   CATEGORIES: 'categories',
   CASH_DENOMINATIONS: 'cashDenominations',
   PAYOUTS: 'payouts',
+  PAYOUT_PLANS: 'payoutPlans',
+  INSTALLMENT_BILLS: 'installmentBills',
   BUDGET_TARGETS: 'budgetTargets',
   DATASET_MARKERS: 'datasetMarkers',
   SYNC_QUEUE: 'syncQueue',

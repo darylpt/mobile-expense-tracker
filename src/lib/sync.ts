@@ -80,6 +80,20 @@ const FIELD_MAP: Record<string, string> = {
   qty: 'qty',
   rate: 'rate',
   fee: 'fee',
+  payoutDate: 'payout_date',
+  incomeSources: 'income_sources',
+  allocations: 'allocations',
+  savingsSplits: 'savings_splits',
+  transferChecklistAccountId: 'transfer_checklist_account_id',
+  notes: 'notes',
+  billingDay: 'billing_day',
+  purchaseDate: 'purchase_date',
+  product: 'product',
+  paidTerms: 'paid_terms',
+  totalTerms: 'total_terms',
+  monthlyBill: 'monthly_bill',
+  sharedSplitRatio: 'shared_split_ratio',
+  active: 'active',
 };
 
 
@@ -168,10 +182,28 @@ function errorCode(error: unknown): string | null {
 
 function samePersistedValue(left: unknown, right: unknown): boolean {
   if (left === right) return true;
-  if (!left || !right || typeof left !== 'object' || typeof right !== 'object') return false;
-  const entries = Object.entries(left);
-  return entries.length === Object.keys(right).length && entries.every(([key, value]) =>
-    Object.hasOwn(right, key) && samePersistedValue(value, (right as Record<string, unknown>)[key]));
+  if (Array.isArray(left) || Array.isArray(right)) {
+    if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) {
+      return false;
+    }
+    return left.every((value, index) => samePersistedValue(value, right[index]));
+  }
+  if (!left || !right || typeof left !== 'object' || typeof right !== 'object') {
+    return false;
+  }
+  const leftRecord = left as Record<string, unknown>;
+  const rightRecord = right as Record<string, unknown>;
+  const leftEntries = Object.entries(leftRecord).filter(([, value]) => value !== undefined);
+  const rightKeys = Object.keys(rightRecord).filter(
+    (key) => rightRecord[key] !== undefined,
+  );
+  if (leftEntries.length !== rightKeys.length) return false;
+  return leftEntries.every(
+    ([key, value]) =>
+      Object.hasOwn(rightRecord, key) &&
+      rightRecord[key] !== undefined &&
+      samePersistedValue(value, rightRecord[key]),
+  );
 }
 
 /**
@@ -240,6 +272,8 @@ const REVISION_PROTOCOL_STORES: Record<string, true> = {
   [STORES.STOCK_TRANSACTIONS]: true,
   [STORES.DIVIDENDS]: true,
   [STORES.BALANCE_SNAPSHOTS]: true,
+  [STORES.PAYOUT_PLANS]: true,
+  [STORES.INSTALLMENT_BILLS]: true,
 };
 
 type RevisionProtocolState = 'unknown' | 'available' | 'absent';
@@ -1537,6 +1571,8 @@ export async function backgroundSync(): Promise<void> {
       STORES.CATEGORIES,
       STORES.CASH_DENOMINATIONS,
       STORES.PAYOUTS,
+      STORES.PAYOUT_PLANS,
+      STORES.INSTALLMENT_BILLS,
       STORES.BUDGET_TARGETS,
       STORES.BALANCE_SNAPSHOTS,
       STORES.STOCKS,
@@ -1579,6 +1615,8 @@ function storeNameToTable(storeName: string): string {
     categories: 'categories',
     cashDenominations: 'cash_denominations',
     payouts: 'payouts',
+    payoutPlans: 'payout_plans',
+    installmentBills: 'installment_bills',
     budgetTargets: 'budget_targets',
     stocks: 'stocks',
     stockTransactions: 'stock_transactions',

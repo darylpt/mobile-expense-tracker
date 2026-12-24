@@ -14,7 +14,7 @@ if (typeof globalThis.structuredClone !== 'function') {
 }
 
 import { openDB, deleteDB } from 'idb';
-import { STORES, DB_NAME } from './constants';
+import { STORES, DB_NAME, DB_VERSION } from './constants';
 
 const OLD_VERSION = 15;
 
@@ -72,7 +72,7 @@ test('v15 -> v16 keeps existing records and adds the baseline store', async () =
   const { getDB } = await import('./idb');
   const db = await getDB();
 
-  expect(db.version).toBe(17);
+  expect(db.version).toBe(DB_VERSION);
   expect(await db.get(STORES.ACCOUNTS, ACCOUNT.id)).toEqual({
     ...ACCOUNT,
     accountClass: 'asset',

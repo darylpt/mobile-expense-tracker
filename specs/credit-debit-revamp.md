@@ -1,16 +1,18 @@
 # Credit/Debit Passbook & Cashflow Revamp
 
-Status: **Phase 0 locked; Phase 1 implemented & locally verified (`v0.24.0`); Phase 2A implemented & locally verified (`v0.25.0`, IDB v17, reviewable local Supabase migration `016_typed_accounts_and_rollups.sql` — NOT applied to frozen `homelog-expense-staging`); Phases 2B and 3 remain proposed — not yet implemented, not authorized for hosted migrations.**
-Recorded: 2026-12-24 (Phase 1 completed 2026-12-24; Phase 2A completed 2026-12-24). Owning repository: `mobile-expense-tracker`. Program coordination: Household Assistant
+Status: **Phase 0 locked; Phase 1 (`v0.24.0`), Phase 2A (`v0.25.0`, IDB v17, local migration `016`), and Phase 2B (`v0.26.0`, IDB v18, local migration `017_payout_plans_and_installments.sql`) implemented & locally verified — NONE of `014–017` is applied to frozen `homelog-expense-staging`; Phase 3 remains proposed — not yet implemented, not authorized for hosted migrations.**
+Recorded: 2026-12-24 (Phases 1, 2A, and 2B completed 2026-12-24). Owning repository: `mobile-expense-tracker`. Program coordination: Household Assistant
 [`docs/implementation-plan.md`](../../../household-assistant/docs/implementation-plan.md) (workspace
 "Continue Expense Tracker bot development").
 
 This spec folds the product/accounting/design audit and 2026 spreadsheet parity findings into the Expense Tracker plan.
-Phase 1 (`v0.24.0`) shipped on top of IndexedDB v16 with zero schema/sync/bot changes, and Phase 2A (`v0.25.0`) ships
-typed asset/liability/custodial accounts, custom rollups, 1-tap Pay Card, IDB v17, and reviewable local migration `016`
-while keeping `POST /expenses` compatible. The isolated Expense Tracker pilot/writer, the frozen
-`homelog-expense-staging` project (migrations `001–013` applied, `014–016` unapplied), and `R4`–`R8` release gates
-remain unchanged. `P1`–`P3` and `HS-01`–`HS-09` evidence remains as recorded in Household Assistant.
+Phase 1 (`v0.24.0`) shipped on IndexedDB v16 with zero schema/sync/bot changes, Phase 2A (`v0.25.0`) shipped typed
+asset/liability/custodial accounts, custom rollups, 1-tap Pay Card, IDB v17, and reviewable local migration `016`, and
+Phase 2B (`v0.26.0`) ships the rolling `PayoutPlan` board, CC/BNPL `InstallmentBill` tracker, IDB v18, and reviewable
+local migration `017` (non-managed revision-RPC tables; zero changes to the 6 CSV-managed tables or bot API). The
+isolated Expense Tracker pilot/writer, the frozen `homelog-expense-staging` project (migrations `001–013` applied,
+`014–017` unapplied), and `R4`–`R8` release gates remain unchanged. `P1`–`P3` and `HS-01`–`HS-09` evidence remains as
+recorded in Household Assistant.
 
 ## 1. Purpose
 
@@ -196,7 +198,7 @@ or bot integration routes):
 | **Phase 0 — Plan lock** *(Complete)* | Lock operator decisions, static-export routing, 2026 workbook parity scope | Docs only | Decisions recorded in §2 |
 | **Phase 1 — Precision Passbook UX, Budgets, Reconcile & Import Fixes** *(Implemented & Verified 2026-12-24, v0.24.0)* | Consolidated IA & client-side nav, static-export `/accounts/detail/?id=`, shared mobile+desktop month-keyed budgets, derived passbook with running balance & label toggle, bottom-sheet Quick Add (numeric keypad, `+/-` math, auto-clear note), fixed reconcile sign/colors & Cash UUID denomination fix, `Math.abs` sign fix, `csv-import.ts` `20000` row cap & earliest-date mid-year carry-over fix, calm semantic typography/colors | **None** (IDB v16, Supabase unchanged, zero bot API change) | Passed: `tsc --noEmit` (0), `eslint` (0 errors), Jest (`45/45` suites, `591/591` tests), static `next build` (13/13 routes), prod static E2E (`6/6`), Chromium E2E (`24/24` passed, 2 skipped incl. desktop/phone Phase 1 suite), `test:expense-integration` passed, independent diff review `APPROVE` |
 | **Phase 2A — Typed Accounts, Custodial Exclusion, Rollups & Pay Card** *(Implemented & Verified 2026-12-24, v0.25.0)* | IDB v17 + reviewable local Supabase `016_typed_accounts_and_rollups.sql`, asset/liability/custodial types, `includeInSpendableTotal` (enforced `false` for liabilities & custodial), custom `rollupGroup` rollups, Spendable Cash / Savings / Custodial / Credit Owed (`creditOwedWithLimit` utilization) / Net Worth cards, 1-tap `Pay Card`, v16→v17 savings transfer migration + sync queue enqueue retiring `hasDestinationAccount` | IDB v17 + local reviewable migration `016`; `POST /expenses` body unchanged (credit-card charge & savings-transfer `/summary` exclusion verified locally on disposable PG); optional additive discovery metadata not yet added; **staging frozen (`001–013`)** | Passed: `tsc --noEmit` (0), `eslint` (0 errors), Jest (`47/47` suites, `648/648` tests), static `next build` (13/13 routes), `test:expense-integration`, `test:expense-migration-roles`, `test:staging-db` (`78/78`), prod static E2E (`6/6`), Chromium E2E (`30/30` passed, 2 skipped incl. desktop/phone Phase 2A suite), independent diff review `APPROVE` |
-| **Phase 2B — Rolling PayoutPlan & CC/BNPL Installment Tracker** | IDB v18 + Supabase `017` (`payout_plans`, `installment_bills` via revision RPC), multi-payout rolling columns, account-grouped bills with fractional splits & due days, auto-split savings into real accounts, transfer checklist with `/` checkmarks, CC/BNPL installment tracker (`Remaining term`, `Monthly Bill`, `Half`, feeding weekly sinking splits) | IDB v18 + migration `017` (non-managed tables); **zero bot API impact**; staging frozen | v17→v18 migration + backup/restore roundtrip + sync revision CAS tests; Jest + static build + desktop/phone Playwright; bot regression |
+| **Phase 2B — Rolling PayoutPlan & CC/BNPL Installment Tracker** *(Implemented & Verified 2026-12-24, v0.26.0)* | IDB v18 (`payoutPlans`, `installmentBills` + backup/restore + `ensureUuids` account-ID remapping) + reviewable local Supabase `017_payout_plans_and_installments.sql` (`apply_revision_write` CAS w/ monotonic `updated_at`, server-owned create fields, tombstone protection, native JSONB updates), `/plan?tab=payout` multi-payout rolling board with account-grouped bills, fractional tags (`+7d` clone), clamped `max(0, net)` savings splits, transfer checklist + 1-tap `Prefill Transfer`, and `/plan?tab=bills` CC/BNPL installment tracker (`+1 Paid`, half/shared totals, dynamic `÷4` weekly sinking link); legacy `/payout` preserved | IDB v18 + local reviewable migration `017` (non-managed tables); **zero changes to 6 CSV-managed tables or bot API**; **staging frozen (`001–013`)** | Passed: `tsc --noEmit` (0), `eslint` (0 errors, 0 warnings), Jest (`53/53` suites, `729/729` tests), `test:expense-integration` (Migration `017` conformance), `test:expense-migration-roles`, `test:staging-db` (`78/78`), static `next build` (13/13 routes), prod static E2E (`6/6`), Chromium E2E (`35/35` passed, 2 skipped incl. Phase 2B `5/5` desktop/phone), Household Assistant Python `104/104` OK, independent diff review `APPROVE` |
 | **Phase 3 — Refunds, Transfer Fees, Adjustments & Category Identity** | IDB v19 + Supabase `018+` (`entryKind`, `feeAmount`, `feeCategory`, `categoryId`), Refund toggle, `+ Fee` chip, "Post adjustment" in Reconcile, category rename safety, optional `.xlsx` import & round-trip CSV, bot `/summary` & `/ledger` updates | Full **`contract-change`** across Expense Tracker + Household Assistant; staging frozen unless separately approved | Full migration/roundtrip/integration/bot contract tests + Playwright |
 
 ## 5. Acceptance Criteria (Proposed)
@@ -231,4 +233,4 @@ The bot stays a narrow, sender-bound Telegram front end (`POST /expenses`, `GET 
 Bot release gates remain unchanged: `HS-09` live 1-sender staging-bot HTTPS delivery and staging PWA cloud-to-device
 re-sync passed on 2026-12-24, while the second live Telegram sender, `HS-08` teardown decision, `OPS-04` automated host
 backups, `R4` Pantry Plan standalone acceptance, and `R5`–`R8` remain open. Frozen `homelog-expense-staging` (`001–013`;
-`014–016` unapplied) is not modified by any revamp phase without separate operator approval.
+`014–017` unapplied) is not modified by any revamp phase without separate operator approval.

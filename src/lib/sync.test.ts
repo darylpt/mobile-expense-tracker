@@ -8,8 +8,10 @@ import { STORES } from './constants';
 import {
   applyDatasetReplacement,
   backgroundSync,
+  preparePayloadForRemote,
   pullStore,
   processSyncQueue,
+  resetRevisionProtocolState,
   resolveReplacementConflict,
 } from './sync';
 import {
@@ -53,6 +55,7 @@ interface MockState {
   updates: Array<{ table: string; payload: Record<string, unknown>; id: unknown }>;
   rpcCalls: Array<{ name: string; params: Record<string, unknown> }>;
   rpc: ((params: Record<string, unknown>) => { data: unknown; error: unknown } | Promise<{ data: unknown; error: unknown }>) | null;
+  revisionRpcEnabled: boolean;
   onSelect: ((table: string) => Promise<void> | void) | null;
 }
 
@@ -80,6 +83,7 @@ jest.mock('./supabase', () => {
     updates: [],
     rpcCalls: [],
     rpc: null,
+    revisionRpcEnabled: false,
     onSelect: null,
   };
 
@@ -91,7 +95,8 @@ jest.mock('./supabase', () => {
     let rangeTo = Number.MAX_SAFE_INTEGER;
 
     const query: MockQuery = {
-      select(_columns: string) {
+      select(columns: string) {
+        void columns;
         state.selects.push(table);
         return query;
       },
@@ -100,7 +105,8 @@ jest.mock('./supabase', () => {
         filters[column] = value;
         return query;
       },
-      order(_column: string) {
+      order(column: string) {
+        void column;
         return query;
       },
       range(from: number, to: number) {
@@ -178,9 +184,9 @@ jest.mock('./supabase', () => {
     from: jest.fn((table: string) => createQuery(table)),
     rpc: jest.fn(async (name: string, params: Record<string, unknown>) => {
       state.rpcCalls.push({ name, params });
-      // This project does not serve the revision RPC; the client must fall back
-      // to its proven write path.
-      if (name === 'apply_revision_write') {
+      // Unless a test enables the revision RPC, model a server without it so
+      // the client must fall back to its proven legacy write path.
+      if (name === 'apply_revision_write' && !state.revisionRpcEnabled) {
         return { data: null, error: { code: 'PGRST202', message: 'function not found' } };
       }
       if (state.rpc) return await state.rpc(params);
@@ -266,7 +272,9 @@ beforeEach(async () => {
   state.updates = [];
   state.rpcCalls = [];
   state.rpc = null;
+  state.revisionRpcEnabled = false;
   state.onSelect = null;
+  resetRevisionProtocolState();
 });
 
 describe('applyDatasetReplacement', () => {
@@ -1484,6 +1492,382 @@ describe('typed account metadata sync round-trip', () => {
       statementDay: null,
       paymentDueDay: null,
       rollupGroup: null,
+    });
+  });
+});
+
+describe('payout plans and installment bills sync', () => {
+  const PLAN_ID = 'a9000000-0000-4000-8000-000000000001';
+  const BILL_ID = 'b9000000-0000-4000-8000-000000000001';
+  const DELETE_PLAN_ID = 'a9000000-0000-4000-8000-000000000002';
+
+  const planRecord = {
+    id: PLAN_ID,
+    payoutDate: '2026-12-15',
+    label: 'Dec 15 Payout',
+    incomeSources: [{ id: 'inc-1', label: 'Salary', amount: 25000 }],
+    allocations: [
+      {
+        id: 'alloc-1',
+        label: 'Rent',
+        accountId: 'acct-bank',
+        amount: 10000,
+        fractionLabel: '1/4',
+        dueDay: 1,
+        checked: false,
+        includeInTransferChecklist: true,
+        linkedInstallmentAccountId: null,
+      },
+    ],
+    savingsSplits: [
+      { id: 'split-1', accountId: 'acct-sav', label: 'Emergency', pct: 50, checked: false },
+    ],
+    transferChecklistAccountId: 'acct-gotyme',
+    notes: 'Remote notes',
+    createdAt: 1000,
+    updatedAt: 2000,
+  };
+
+  const billRecord = {
+    id: BILL_ID,
+    accountId: 'acct-cc',
+    billingDay: 5,
+    purchaseDate: '2026-01-10',
+    product: 'Phone',
+    totalAmount: 12000,
+    paidTerms: 1,
+    totalTerms: 12,
+    monthlyBill: 1000,
+    sharedSplitRatio: 0.5,
+    active: true,
+    notes: null,
+    createdAt: 1000,
+    updatedAt: 2000,
+  };
+
+  it('maps payout plan and installment bill fields to snake_case outbound', () => {
+    const remotePlan = preparePayloadForRemote(planRecord);
+    expect(remotePlan).toMatchObject({
+      id: PLAN_ID,
+      payout_date: '2026-12-15',
+      label: 'Dec 15 Payout',
+      income_sources: planRecord.incomeSources,
+      allocations: planRecord.allocations,
+      savings_splits: planRecord.savingsSplits,
+      transfer_checklist_account_id: 'acct-gotyme',
+      notes: 'Remote notes',
+      created_at: iso(1000),
+      updated_at: iso(2000),
+    });
+    expect(remotePlan.payoutDate).toBeUndefined();
+    expect(remotePlan.transferChecklistAccountId).toBeUndefined();
+
+    const remoteBill = preparePayloadForRemote(billRecord);
+    expect(remoteBill).toMatchObject({
+      id: BILL_ID,
+      account_id: 'acct-cc',
+      billing_day: 5,
+      purchase_date: '2026-01-10',
+      product: 'Phone',
+      total_amount: 12000,
+      paid_terms: 1,
+      total_terms: 12,
+      monthly_bill: 1000,
+      shared_split_ratio: 0.5,
+      active: true,
+      notes: null,
+      created_at: iso(1000),
+      updated_at: iso(2000),
+    });
+    expect(remoteBill.accountId).toBeUndefined();
+    expect(remoteBill.billingDay).toBeUndefined();
+    expect(remoteBill.monthlyBill).toBeUndefined();
+  });
+
+  it('pullStore converts snake_case tables back to camelCase while preserving JSONB arrays', async () => {
+    state.pulls.payout_plans = [
+      {
+        id: PLAN_ID,
+        user_id: USER,
+        payout_date: '2026-12-15',
+        label: 'Dec 15 Payout',
+        income_sources: planRecord.incomeSources,
+        allocations: planRecord.allocations,
+        savings_splits: planRecord.savingsSplits,
+        transfer_checklist_account_id: 'acct-gotyme',
+        notes: 'Remote notes',
+        created_at: iso(1000),
+        updated_at: iso(5000),
+        deleted_at: null,
+        revision: 2,
+      },
+    ];
+    state.pulls.installment_bills = [
+      {
+        id: BILL_ID,
+        user_id: USER,
+        account_id: 'acct-cc',
+        billing_day: 5,
+        purchase_date: '2026-01-10',
+        product: 'Phone',
+        total_amount: 12000,
+        paid_terms: 1,
+        total_terms: 12,
+        monthly_bill: 1000,
+        shared_split_ratio: 0.5,
+        active: true,
+        notes: null,
+        created_at: iso(1000),
+        updated_at: iso(5000),
+        deleted_at: null,
+        revision: 3,
+      },
+    ];
+
+    await pullStore(STORES.PAYOUT_PLANS, USER, 1);
+    await pullStore(STORES.INSTALLMENT_BILLS, USER, 1);
+
+    const db = await getDB();
+    const savedPlan = await db.get(STORES.PAYOUT_PLANS, PLAN_ID);
+    expect(savedPlan).toMatchObject({
+      id: PLAN_ID,
+      payoutDate: '2026-12-15',
+      label: 'Dec 15 Payout',
+      incomeSources: planRecord.incomeSources,
+      allocations: planRecord.allocations,
+      savingsSplits: planRecord.savingsSplits,
+      transferChecklistAccountId: 'acct-gotyme',
+      notes: 'Remote notes',
+      createdAt: 1000,
+      updatedAt: 5000,
+    });
+    expect(savedPlan).not.toHaveProperty('payout_date');
+    expect(savedPlan).not.toHaveProperty('income_sources');
+
+    const savedBill = await db.get(STORES.INSTALLMENT_BILLS, BILL_ID);
+    expect(savedBill).toMatchObject({
+      id: BILL_ID,
+      accountId: 'acct-cc',
+      billingDay: 5,
+      purchaseDate: '2026-01-10',
+      product: 'Phone',
+      totalAmount: 12000,
+      paidTerms: 1,
+      totalTerms: 12,
+      monthlyBill: 1000,
+      sharedSplitRatio: 0.5,
+      active: true,
+      notes: null,
+      createdAt: 1000,
+      updatedAt: 5000,
+    });
+    expect(savedBill).not.toHaveProperty('billing_day');
+    expect(savedBill).not.toHaveProperty('monthly_bill');
+  });
+
+  it('routes payout plan and installment bill writes through apply_revision_write including delete', async () => {
+    await putDatasetReplacementMarker(
+      marker({ status: 'applied', generation: 1, snapshot: null }),
+    );
+    state.remoteGeneration = 1;
+    state.revisionRpcEnabled = true;
+    const plansTablePayloads: Record<string, unknown>[] = [];
+    let revision = 1;
+    state.rpc = (params) => {
+      if (params.p_store === 'payout_plans' && params.p_record) {
+        plansTablePayloads.push(params.p_record as Record<string, unknown>);
+      }
+      return {
+        data: { status: 'applied', revision: revision++ },
+        error: null,
+      };
+    };
+
+    const db = await getDB();
+    await db.put(STORES.SYNC_QUEUE, {
+      id: 'queue-plan-create',
+      storeName: STORES.PAYOUT_PLANS,
+      recordId: PLAN_ID,
+      operation: 'create',
+      payload: planRecord,
+      timestamp: 1,
+      retryCount: 0,
+      ownerId: USER,
+      state: 'pending',
+    });
+    await db.put(STORES.SYNC_QUEUE, {
+      id: 'queue-bill-create',
+      storeName: STORES.INSTALLMENT_BILLS,
+      recordId: BILL_ID,
+      operation: 'create',
+      payload: billRecord,
+      timestamp: 2,
+      retryCount: 0,
+      ownerId: USER,
+      state: 'pending',
+    });
+    await db.put(STORES.SYNC_QUEUE, {
+      id: 'queue-plan-delete',
+      storeName: STORES.PAYOUT_PLANS,
+      recordId: DELETE_PLAN_ID,
+      operation: 'delete',
+      payload: null,
+      timestamp: 3,
+      retryCount: 0,
+      ownerId: USER,
+      state: 'pending',
+      expectedRevision: 2,
+    });
+
+    await processSyncQueue(1);
+
+    expect(await getSyncQueueCount()).toBe(0);
+    expect(state.upserts).toHaveLength(0);
+    const revisionCalls = state.rpcCalls.filter(
+      (call) => call.name === 'apply_revision_write',
+    );
+    expect(revisionCalls).toHaveLength(3);
+
+    const planCreate = revisionCalls.find((call) => call.params.p_operation === 'create' && call.params.p_store === 'payout_plans');
+    expect(planCreate?.params).toMatchObject({
+      p_store: 'payout_plans',
+      p_operation: 'create',
+      p_record_id: PLAN_ID,
+      p_expected_revision: 0,
+      p_operation_id: 'queue-plan-create',
+    });
+    expect(planCreate?.params.p_record).toMatchObject({
+      id: PLAN_ID,
+      user_id: USER,
+      payout_date: '2026-12-15',
+      income_sources: planRecord.incomeSources,
+      allocations: planRecord.allocations,
+      savings_splits: planRecord.savingsSplits,
+      transfer_checklist_account_id: 'acct-gotyme',
+      created_at: iso(1000),
+      updated_at: iso(2000),
+    });
+    expect(plansTablePayloads[0]).not.toHaveProperty('payoutDate');
+
+    const billCreate = revisionCalls.find((call) => call.params.p_store === 'installment_bills');
+    expect(billCreate?.params).toMatchObject({
+      p_store: 'installment_bills',
+      p_operation: 'create',
+      p_record_id: BILL_ID,
+      p_expected_revision: 0,
+      p_operation_id: 'queue-bill-create',
+    });
+    expect(billCreate?.params.p_record).toMatchObject({
+      id: BILL_ID,
+      user_id: USER,
+      account_id: 'acct-cc',
+      billing_day: 5,
+      purchase_date: '2026-01-10',
+      product: 'Phone',
+      total_amount: 12000,
+      paid_terms: 1,
+      total_terms: 12,
+      monthly_bill: 1000,
+      shared_split_ratio: 0.5,
+      active: true,
+    });
+
+    const planDelete = revisionCalls.find((call) => call.params.p_operation === 'delete');
+    expect(planDelete?.params).toMatchObject({
+      p_store: 'payout_plans',
+      p_operation: 'delete',
+      p_record_id: DELETE_PLAN_ID,
+      p_expected_revision: 2,
+      p_record: null,
+      p_operation_id: 'queue-plan-delete',
+    });
+
+    expect(await db.get(STORES.SYNC_META, `payoutPlans:${PLAN_ID}`)).toMatchObject({
+      revision: 1,
+    });
+    expect(await db.get(STORES.SYNC_META, `installmentBills:${BILL_ID}`)).toMatchObject({
+      revision: 2,
+    });
+  });
+
+  it('compares JSONB arrays when reconciling a create conflict, but blocks real array differences', async () => {
+    await putDatasetReplacementMarker(
+      marker({ status: 'applied', generation: 1, snapshot: null }),
+    );
+    state.remoteGeneration = 1;
+    state.revisionRpcEnabled = true;
+    state.rpc = () => ({
+      data: { status: 'conflict', revision: 1 },
+      error: null,
+    });
+
+    const db = await getDB();
+    const localPlan = { ...planRecord, updatedAt: 2000 };
+    const remotePlan = {
+      ...preparePayloadForRemote({ ...localPlan, userId: USER }),
+      revision: 1,
+      dataset_generation: undefined,
+    };
+    state.pulls.payout_plans = [remotePlan];
+    await db.put(STORES.SYNC_QUEUE, {
+      id: 'queue-identical-create',
+      storeName: STORES.PAYOUT_PLANS,
+      recordId: PLAN_ID,
+      operation: 'create',
+      payload: localPlan,
+      timestamp: 1,
+      retryCount: 0,
+      ownerId: USER,
+      state: 'pending',
+    });
+
+    await processSyncQueue(1);
+    expect(await getSyncQueueCount()).toBe(0);
+    expect(await db.get(STORES.SYNC_META, `payoutPlans:${PLAN_ID}`)).toMatchObject({
+      revision: 1,
+    });
+
+    const DIFFERENT_PLAN_ID = 'a9000000-0000-4000-8000-000000000003';
+    const differentLocal = {
+      ...planRecord,
+      id: DIFFERENT_PLAN_ID,
+      allocations: [
+        {
+          ...planRecord.allocations[0],
+          amount: 11111,
+        },
+      ],
+    };
+    state.pulls.payout_plans = [
+      ...state.pulls.payout_plans,
+      {
+        ...preparePayloadForRemote({ ...differentLocal, userId: USER }),
+        allocations: [
+          {
+            ...planRecord.allocations[0],
+            amount: 22222,
+          },
+        ],
+        revision: 1,
+      },
+    ];
+    await db.put(STORES.SYNC_QUEUE, {
+      id: 'queue-different-create',
+      storeName: STORES.PAYOUT_PLANS,
+      recordId: DIFFERENT_PLAN_ID,
+      operation: 'create',
+      payload: differentLocal,
+      timestamp: 2,
+      retryCount: 0,
+      ownerId: USER,
+      state: 'pending',
+    });
+
+    await processSyncQueue(1);
+    const remaining = await db.get(STORES.SYNC_QUEUE, 'queue-different-create');
+    expect(remaining).toMatchObject({
+      state: 'blocked',
+      blockReason: 'revision',
     });
   });
 });

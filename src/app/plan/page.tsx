@@ -1,12 +1,14 @@
 // ============================================================
-// Plan Hub (/plan) — Budgets & Payout workspace ("Precision Passbook")
+// Plan Hub (/plan) — Budgets, Rolling Payout & CC/BNPL Bills ("Precision Passbook")
 //
-// Segmented tabs (?tab=budgets|payout inside <Suspense>):
+// Segmented tabs (?tab=budgets|payout|bills inside <Suspense>):
 //   - Budgets (default): Month selector synced with TransactionContext,
 //     full BudgetWatchlist, and inline Edit Budgets form saving to
 //     setBudgetTarget(category, amount, monthStr).
-//   - Payout: Card linking into the Payout Calculator (/payout) plus
-//     roadmap note for Phase 2B rolling PayoutPlan & CC/BNPL tracker.
+//   - Payout: Rolling PayoutPlan board wired to accounts, linked CC/BNPL
+//     weekly sinking shares, auto-split savings and transfer checklist,
+//     plus a link to the legacy standalone /payout calculator.
+//   - Bills & CC: InstallmentBillsPanel for CC/BNPL/loan tracking.
 // ============================================================
 
 'use client';
@@ -18,10 +20,15 @@ import { Header } from '@/components/layout/Header';
 import { Button } from '@/components/common/Button';
 import { Input } from '@/components/common/Input';
 import { BudgetWatchlist } from '@/components/summary/BudgetWatchlist';
+import { PayoutPlanBoard } from '@/components/plan/PayoutPlanBoard';
+import { InstallmentBillsPanel } from '@/components/plan/InstallmentBillsPanel';
 import { useAuth } from '@/context/AuthContext';
 import { useTransactionContext } from '@/context/TransactionContext';
 import { useTransactions } from '@/hooks/useTransactions';
 import { useCategories } from '@/hooks/useCategories';
+import { useAccounts } from '@/hooks/useAccounts';
+import { usePayoutPlans } from '@/hooks/usePayoutPlans';
+import { useInstallmentBills } from '@/hooks/useInstallmentBills';
 import { getAllBudgetTargets, setBudgetTarget } from '@/lib/idb';
 import { getAuthGeneration } from '@/lib/auth-scope';
 import { buildBudgetProgress } from '@/lib/budgets';
@@ -33,7 +40,7 @@ import {
 } from '@/lib/utils';
 import type { BudgetTarget } from '@/types';
 
-type PlanTab = 'budgets' | 'payout';
+type PlanTab = 'budgets' | 'payout' | 'bills';
 
 export default function PlanPage() {
   return (
@@ -53,7 +60,8 @@ function PlanContent() {
   const searchParams = useSearchParams();
 
   const tabParam = searchParams.get('tab');
-  const urlTab: PlanTab = tabParam === 'payout' ? 'payout' : 'budgets';
+  const urlTab: PlanTab =
+    tabParam === 'payout' ? 'payout' : tabParam === 'bills' ? 'bills' : 'budgets';
   const [tabOverride, setTabOverride] = useState<{
     tab: PlanTab;
     fromUrlTab: PlanTab;
@@ -63,7 +71,7 @@ function PlanContent() {
 
   const handleSelectTab = (next: PlanTab) => {
     setTabOverride({ tab: next, fromUrlTab: urlTab });
-    router.replace(next === 'payout' ? '/plan?tab=payout' : '/plan?tab=budgets', {
+    router.replace(`/plan?tab=${next}`, {
       scroll: false,
     });
   };
@@ -107,6 +115,21 @@ function PlanContent() {
           >
             Payout
           </button>
+          <button
+            type="button"
+            role="tab"
+            id="plan-tab-bills"
+            aria-selected={activeTab === 'bills'}
+            aria-controls="plan-panel-bills"
+            onClick={() => handleSelectTab('bills')}
+            className={`flex-1 rounded-lg px-4 py-2 text-sm font-semibold transition-colors sm:flex-initial ${
+              activeTab === 'bills'
+                ? 'bg-[var(--surface-card)] text-[var(--semantic-jade)] shadow-xs'
+                : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+            }`}
+          >
+            Bills &amp; CC
+          </button>
         </div>
       </div>
 
@@ -118,13 +141,21 @@ function PlanContent() {
         >
           <BudgetsTab />
         </div>
-      ) : (
+      ) : activeTab === 'payout' ? (
         <div
           id="plan-panel-payout"
           role="tabpanel"
           aria-labelledby="plan-tab-payout"
         >
           <PayoutTab />
+        </div>
+      ) : (
+        <div
+          id="plan-panel-bills"
+          role="tabpanel"
+          aria-labelledby="plan-tab-bills"
+        >
+          <BillsTab />
         </div>
       )}
     </div>
@@ -558,71 +589,89 @@ function BudgetsTab() {
 // ============================================================
 
 function PayoutTab() {
+  const { isScopeVerified, hideAmounts } = useTransactionContext();
+  const { accounts } = useAccounts();
+  const {
+    payoutPlans,
+    isLoading,
+    error,
+    addPayoutPlan,
+    updatePayoutPlan,
+    deletePayoutPlan,
+    clonePayoutPlan,
+  } = usePayoutPlans();
+  const { summary: installmentSummary } = useInstallmentBills();
+
   return (
-    <div className="grid gap-6 lg:grid-cols-2">
-      {/* ── Payout Calculator Card ── */}
-      <section className="passbook-card flex flex-col justify-between p-5 shadow-xs sm:p-6">
-        <div>
-          <span className="inline-flex items-center rounded-full bg-[var(--semantic-jade-soft)] px-2.5 py-0.5 text-xs font-semibold text-[var(--semantic-jade)]">
-            Available Now
-          </span>
-          <h2 className="mt-3 text-lg font-semibold text-[var(--ink-primary)]">
-            Payout Calculator
-          </h2>
-          <p className="mt-1.5 text-sm text-[var(--ink-secondary)]">
-            Split a total payout across people or buckets by percentage or fixed amount,
-            with optional savings sub-splits (Emergency, Wants, Investment, Motor).
-          </p>
-          <p className="mt-2 text-xs text-[var(--ink-muted)]">
-            Standalone calculator — saving a payout records the breakdown without creating ledger transactions.
-          </p>
-        </div>
+    <div className="space-y-5">
+      <PayoutPlanBoard
+        plans={payoutPlans}
+        accounts={accounts}
+        installmentSummary={installmentSummary}
+        isLoading={isLoading}
+        error={error}
+        hideAmounts={hideAmounts}
+        readOnly={!isScopeVerified}
+        onAddPlan={addPayoutPlan}
+        onUpdatePlan={updatePayoutPlan}
+        onDeletePlan={deletePayoutPlan}
+        onClonePlan={clonePayoutPlan}
+      />
 
-        <div className="mt-6">
-          <Link
-            href="/payout"
-            className="inline-flex items-center gap-2 rounded-lg bg-[var(--semantic-jade)] px-4 py-2.5 text-sm font-semibold text-white shadow-xs transition-opacity hover:opacity-95"
-          >
-            <span>Open Payout Calculator</span>
-            <svg
-              className="h-4 w-4"
-              fill="none"
-              viewBox="0 0 24 24"
-              strokeWidth={2}
-              stroke="currentColor"
-              aria-hidden="true"
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                d="M13.5 4.5L21 12m0 0l-7.5 7.5M21 12H3"
-              />
-            </svg>
-          </Link>
-        </div>
-      </section>
-
-      {/* ── Phase 2B Roadmap Card ── */}
-      <section className="passbook-card flex flex-col justify-between border-dashed p-5 sm:p-6">
-        <div>
-          <span className="inline-flex items-center rounded-full bg-[var(--semantic-amber-soft)] px-2.5 py-0.5 text-xs font-semibold text-[var(--semantic-amber)]">
-            Coming in Phase 2B
-          </span>
-          <h2 className="mt-3 text-lg font-semibold text-[var(--ink-primary)]">
-            Rolling PayoutPlan &amp; CC / BNPL Tracker
-          </h2>
-          <p className="mt-1.5 text-sm text-[var(--ink-secondary)]">
-            The rolling PayoutPlan schedule and credit-card / BNPL statement &amp; installment
-            tracker arrive in Phase 2B. You will be able to map recurring paycheck allocations
-            against upcoming due dates and statement balances right inside this tab.
+      {/* ── Legacy standalone calculator link ── */}
+      <section className="passbook-card flex flex-col gap-3 p-4 shadow-xs sm:flex-row sm:items-center sm:justify-between sm:p-5">
+        <div className="min-w-0">
+          <h3 className="text-sm font-semibold text-[var(--ink-primary)]">
+            Legacy Payout Calculator
+          </h3>
+          <p className="mt-0.5 text-xs text-[var(--ink-secondary)]">
+            Need a quick one-off percentage or fixed-amount splitter? The original calculator is still available at{' '}
+            <span className="tabular-money">/payout</span> without creating ledger transactions.
           </p>
         </div>
-
-        <div className="mt-6 rounded-lg bg-[var(--surface-subtle)] px-3 py-2.5 text-xs text-[var(--ink-muted)]">
-          Phase 1 keeps the existing Payout Calculator intact while unifying planning tools under Plan.
-        </div>
+        <Link
+          href="/payout"
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-2 text-xs font-semibold text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
+        >
+          Open Legacy Calculator
+        </Link>
       </section>
     </div>
+  );
+}
+
+// ============================================================
+// Bills & CC Tab
+// ============================================================
+
+function BillsTab() {
+  const { isScopeVerified, hideAmounts } = useTransactionContext();
+  const { accounts } = useAccounts();
+  const {
+    installmentBills,
+    summary,
+    isLoading,
+    error,
+    addInstallmentBill,
+    updateInstallmentBill,
+    deleteInstallmentBill,
+    markTermPaid,
+  } = useInstallmentBills();
+
+  return (
+    <InstallmentBillsPanel
+      accounts={accounts}
+      bills={installmentBills}
+      summary={summary}
+      isLoading={isLoading}
+      error={error}
+      hideAmounts={hideAmounts}
+      readOnly={!isScopeVerified}
+      onAddBill={addInstallmentBill}
+      onUpdateBill={updateInstallmentBill}
+      onDeleteBill={deleteInstallmentBill}
+      onMarkTermPaid={markTermPaid}
+    />
   );
 }
 

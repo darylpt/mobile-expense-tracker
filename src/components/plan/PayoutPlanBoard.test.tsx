@@ -1,0 +1,573 @@
+import React from 'react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import type { Account, InstallmentBill, PayoutPlan } from '@/types';
+import { summarizeInstallmentBills } from '@/lib/payout-plan';
+import { PayoutPlanBoard } from './PayoutPlanBoard';
+
+const mockOpenQuickAdd = jest.fn();
+
+jest.mock('@/context/QuickAddContext', () => ({
+  useQuickAdd: () => ({
+    isOpen: false,
+    prefill: null,
+    openQuickAdd: mockOpenQuickAdd,
+    closeQuickAdd: jest.fn(),
+  }),
+}));
+
+const ACCOUNTS: Account[] = [
+  {
+    id: 'cash',
+    name: 'Cash',
+    startingBalance: 0,
+    accountClass: 'asset',
+    accountType: 'cash',
+    sortOrder: 0,
+    createdAt: 1,
+    updatedAt: 1,
+  },
+  {
+    id: 'gcash',
+    name: 'GCash',
+    startingBalance: 0,
+    accountClass: 'asset',
+    accountType: 'ewallet',
+    sortOrder: 1,
+    createdAt: 1,
+    updatedAt: 1,
+  },
+  {
+    id: 'gotyme',
+    name: 'GoTyme',
+    startingBalance: 0,
+    accountClass: 'asset',
+    accountType: 'savings',
+    sortOrder: 2,
+    createdAt: 1,
+    updatedAt: 1,
+  },
+  {
+    id: 'bpi-cc',
+    name: 'BPI Credit Card',
+    startingBalance: 0,
+    accountClass: 'liability',
+    accountType: 'credit_card',
+    sortOrder: 3,
+    createdAt: 1,
+    updatedAt: 1,
+  },
+  {
+    id: 'bnpl',
+    name: 'BNPL',
+    startingBalance: 0,
+    accountClass: 'liability',
+    accountType: 'bnpl',
+    sortOrder: 4,
+    createdAt: 1,
+    updatedAt: 1,
+  },
+];
+
+const BILLS: InstallmentBill[] = [
+  {
+    id: 'bill-1',
+    accountId: 'bpi-cc',
+    billingDay: 5,
+    purchaseDate: '2026-11-01',
+    product: 'Laptop',
+    totalAmount: 4000,
+    paidTerms: 0,
+    totalTerms: 4,
+    monthlyBill: 4000,
+    sharedSplitRatio: 1,
+    active: true,
+    createdAt: 1,
+    updatedAt: 1,
+  },
+];
+
+const INSTALLMENT_SUMMARY = summarizeInstallmentBills(BILLS);
+
+function makePlan(overrides: Partial<PayoutPlan> = {}): PayoutPlan {
+  return {
+    id: 'p1',
+    payoutDate: '2026-12-15',
+    label: 'Dec 15 Payout',
+    incomeSources: [
+      { id: 'inc-1', label: 'Salary', amount: 25000 },
+      { id: 'inc-2', label: 'Bonus', amount: 5000 },
+    ],
+    allocations: [
+      {
+        id: 'a1',
+        label: 'Rent',
+        accountId: 'cash',
+        amount: 8000,
+        checked: false,
+        includeInTransferChecklist: true,
+      },
+      {
+        id: 'a2',
+        label: 'GCash Load',
+        accountId: 'gcash',
+        amount: 1000,
+        fractionLabel: '2/4',
+        dueDay: 15,
+        checked: true,
+        includeInTransferChecklist: true,
+      },
+      {
+        id: 'a3',
+        label: 'Groceries',
+        accountId: 'cash',
+        amount: 4000,
+        checked: false,
+      },
+      {
+        id: 'a4',
+        label: 'CC Weekly Sinking',
+        accountId: 'bpi-cc',
+        amount: 0,
+        linkedInstallmentAccountId: 'bpi-cc',
+        checked: false,
+      },
+    ],
+    savingsSplits: [
+      { id: 's1', accountId: 'gotyme', pct: 50, checked: false },
+      { id: 's2', accountId: null, label: 'Emergency Fund', pct: 25, checked: true },
+    ],
+    transferChecklistAccountId: 'gotyme',
+    notes: null,
+    createdAt: 1,
+    updatedAt: 1,
+    ...overrides,
+  };
+}
+
+const NEGATIVE_PLAN = makePlan({
+  id: 'p2',
+  payoutDate: '2026-12-22',
+  label: null,
+  incomeSources: [{ id: 'inc-neg', label: 'Allowance', amount: 1000 }],
+  allocations: [
+    {
+      id: 'a-neg',
+      label: 'Rent',
+      accountId: null,
+      amount: 5000,
+      checked: false,
+    },
+  ],
+  savingsSplits: [
+    { id: 's-neg-1', accountId: 'gotyme', pct: 50, checked: false },
+    { id: 's-neg-2', accountId: null, label: 'Buffer', pct: 60, checked: false },
+  ],
+  transferChecklistAccountId: null,
+});
+
+interface RenderBoardOptions {
+  plans?: PayoutPlan[];
+  readOnly?: boolean;
+  isLoading?: boolean;
+  error?: string | null;
+  onAddPlan?: jest.Mock;
+  onUpdatePlan?: jest.Mock;
+  onDeletePlan?: jest.Mock;
+  onClonePlan?: jest.Mock;
+}
+
+function renderBoard(options: RenderBoardOptions = {}) {
+  const onAddPlan = options.onAddPlan ?? jest.fn().mockResolvedValue(undefined);
+  const onUpdatePlan = options.onUpdatePlan ?? jest.fn().mockResolvedValue(undefined);
+  const onDeletePlan = options.onDeletePlan ?? jest.fn().mockResolvedValue(undefined);
+  const onClonePlan = options.onClonePlan ?? jest.fn().mockResolvedValue(undefined);
+
+  const utils = render(
+    <PayoutPlanBoard
+      plans={options.plans ?? [makePlan()]}
+      accounts={ACCOUNTS}
+      installmentSummary={INSTALLMENT_SUMMARY}
+      isLoading={options.isLoading}
+      error={options.error}
+      hideAmounts={false}
+      readOnly={options.readOnly}
+      onAddPlan={onAddPlan}
+      onUpdatePlan={onUpdatePlan}
+      onDeletePlan={onDeletePlan}
+      onClonePlan={onClonePlan}
+    />,
+  );
+
+  return { ...utils, onAddPlan, onUpdatePlan, onDeletePlan, onClonePlan };
+}
+
+beforeEach(() => {
+  mockOpenQuickAdd.mockClear();
+});
+
+describe('PayoutPlanBoard', () => {
+  it('renders multiple payout columns with grouped allocations, linked weekly sinking, savings splits and transfer checklist', () => {
+    renderBoard({ plans: [makePlan(), NEGATIVE_PLAN] });
+
+    expect(screen.getByTestId('payout-plan-board')).toBeTruthy();
+    expect(screen.getByTestId('payout-column-p1')).toBeTruthy();
+    expect(screen.getByTestId('payout-column-p2')).toBeTruthy();
+    expect(screen.getByTestId('payout-cycle-count').textContent).toContain('2 cycles');
+
+    const col1 = within(screen.getByTestId('payout-column-p1'));
+
+    // Header + income
+    expect(col1.getByText('Dec 15 Payout')).toBeTruthy();
+    expect(col1.getByText('2026-12-15')).toBeTruthy();
+    expect(col1.getByTestId('total-income-value').textContent).toBe('₱30,000.00');
+
+    // Grouped allocations by account name
+    expect(col1.getByText('Cash')).toBeTruthy();
+    expect(col1.getByText('GCash')).toBeTruthy();
+    expect(col1.getByText('BPI Credit Card')).toBeTruthy();
+    expect(col1.getByTestId('total-expenses-value').textContent).toBe('₱14,000.00');
+
+    // Linked CC/BNPL weekly sinking (monthlyTotal / 4 = 1000)
+    const linkedRow = col1
+      .getByTestId('allocation-check-a4')
+      .closest('li') as HTMLElement;
+    expect(within(linkedRow).getByText('Linked CC/BNPL (÷4)')).toBeTruthy();
+    expect(within(linkedRow).getByText('₱1,000.00')).toBeTruthy();
+
+    // Fraction and due-day pills
+    const gcashRow = col1
+      .getByTestId('allocation-check-a2')
+      .closest('li') as HTMLElement;
+    expect(within(gcashRow).getByText('2/4')).toBeTruthy();
+    expect(within(gcashRow).getByText('Due 15th')).toBeTruthy();
+    expect(within(gcashRow).getByText('/')).toBeTruthy();
+    expect((col1.getByTestId('allocation-check-a2') as HTMLInputElement).checked).toBe(true);
+
+    // Net savings + auto-split savings
+    expect(col1.getByTestId('net-savings-value').textContent).toBe('+₱16,000.00');
+    expect(col1.getByTestId('net-savings-value').className).toContain('text-semantic-jade');
+    expect(col1.getByText('GoTyme')).toBeTruthy();
+    expect(col1.getByText('50%')).toBeTruthy();
+    const savingsRow1 = col1
+      .getByTestId('savings-check-s1')
+      .closest('li') as HTMLElement;
+    expect(within(savingsRow1).getByText('GoTyme')).toBeTruthy();
+    expect(within(savingsRow1).getByText('50%')).toBeTruthy();
+    expect(within(savingsRow1).getByText('₱8,000.00')).toBeTruthy();
+    const savingsRow2 = col1
+      .getByTestId('savings-check-s2')
+      .closest('li') as HTMLElement;
+    expect(within(savingsRow2).getByText('Emergency Fund')).toBeTruthy();
+    expect(within(savingsRow2).getByText('25%')).toBeTruthy();
+    expect(within(savingsRow2).getByText('₱4,000.00')).toBeTruthy();
+
+    // Transfer checklist aggregation
+    expect(col1.getByText('Transfer to GoTyme')).toBeTruthy();
+    expect(col1.getByTestId('transfer-checklist-count').textContent).toBe('1 / 2');
+    expect(col1.getByTestId('transfer-checklist-total').textContent).toBe('₱9,000.00');
+  });
+
+  it('clamps negative net savings savings splits to ₱0.00 and warns when splits exceed 100%', () => {
+    renderBoard({ plans: [NEGATIVE_PLAN] });
+
+    const col = within(screen.getByTestId('payout-column-p2'));
+    const netValue = col.getByTestId('net-savings-value');
+    expect(netValue.textContent).toBe('-₱4,000.00');
+    expect(netValue.className).toContain('text-semantic-crimson');
+    expect(col.getByTestId('deficit-note').textContent).toBe(
+      'Deficit — savings splits clamped to ₱0.00',
+    );
+    expect(col.getByTestId('savings-over-100-warning')).toBeTruthy();
+    expect(col.getByText('Unassigned')).toBeTruthy();
+    expect(col.getAllByText('₱0.00').length).toBeGreaterThanOrEqual(2);
+
+    // No transfer checklist total -> prefill is disabled
+    const prefill = col.getByTestId('btn-prefill-transfer') as HTMLButtonElement;
+    expect(prefill.disabled).toBe(true);
+  });
+
+  it('toggles allocation and savings checkboxes inline via onUpdatePlan', async () => {
+    const onUpdatePlan = jest.fn().mockResolvedValue(undefined);
+    renderBoard({ plans: [makePlan()], onUpdatePlan });
+
+    const allocationCheckbox = screen.getByTestId('allocation-check-a1') as HTMLInputElement;
+    expect(allocationCheckbox.checked).toBe(false);
+    fireEvent.click(allocationCheckbox);
+
+    await waitFor(() => expect(onUpdatePlan).toHaveBeenCalledTimes(1));
+    const [planId, updates] = onUpdatePlan.mock.calls[0];
+    expect(planId).toBe('p1');
+    const flipped = updates.allocations.find(
+      (item: PayoutPlan['allocations'][number]) => item.id === 'a1',
+    );
+    expect(flipped.checked).toBe(true);
+    const untouched = updates.allocations.find(
+      (item: PayoutPlan['allocations'][number]) => item.id === 'a2',
+    );
+    expect(untouched.checked).toBe(true);
+
+    await waitFor(() => expect(allocationCheckbox.disabled).toBe(false));
+
+    const savingsCheckbox = screen.getByTestId('savings-check-s1') as HTMLInputElement;
+    expect(savingsCheckbox.checked).toBe(false);
+    fireEvent.click(savingsCheckbox);
+
+    await waitFor(() => expect(onUpdatePlan).toHaveBeenCalledTimes(2));
+    const [savingsPlanId, savingsUpdates] = onUpdatePlan.mock.calls[1];
+    expect(savingsPlanId).toBe('p1');
+    const split = savingsUpdates.savingsSplits.find(
+      (item: PayoutPlan['savingsSplits'][number]) => item.id === 's1',
+    );
+    expect(split.checked).toBe(true);
+  });
+
+  it('blocks sibling allocation toggles in the same plan while an update is in flight', async () => {
+    const deferred = { resolve: () => undefined as void };
+    const onUpdatePlan = jest.fn<
+      Promise<void>,
+      [string, Partial<Omit<PayoutPlan, 'id' | 'createdAt'>>]
+    >(
+      () =>
+        new Promise<void>((resolve) => {
+          deferred.resolve = resolve;
+        }),
+    );
+    renderBoard({ plans: [makePlan()], onUpdatePlan });
+
+    const checkboxA = screen.getByTestId('allocation-check-a1') as HTMLInputElement;
+    const checkboxB = screen.getByTestId('allocation-check-a3') as HTMLInputElement;
+    expect(checkboxA.disabled).toBe(false);
+    expect(checkboxB.disabled).toBe(false);
+
+    fireEvent.click(checkboxA);
+    await waitFor(() => expect(onUpdatePlan).toHaveBeenCalledTimes(1));
+    await waitFor(() => {
+      expect(checkboxA.disabled).toBe(true);
+      expect(checkboxB.disabled).toBe(true);
+    });
+
+    // Clicking sibling checkbox B while A's update is unresolved is ignored.
+    fireEvent.click(checkboxB);
+    expect(onUpdatePlan).toHaveBeenCalledTimes(1);
+
+    deferred.resolve();
+    await waitFor(() => {
+      expect(checkboxA.disabled).toBe(false);
+      expect(checkboxB.disabled).toBe(false);
+    });
+
+    fireEvent.click(checkboxB);
+    await waitFor(() => expect(onUpdatePlan).toHaveBeenCalledTimes(2));
+    const secondUpdates = onUpdatePlan.mock.calls[1][1];
+    const secondAllocations = secondUpdates.allocations ?? [];
+    const flippedB = secondAllocations.find(
+      (item) => item.id === 'a3',
+    );
+    expect(flippedB?.checked).toBe(true);
+  });
+
+  it('clones a plan +7 days via onClonePlan and deletes only after confirmation', async () => {
+    const onClonePlan = jest.fn().mockResolvedValue(undefined);
+    const onDeletePlan = jest.fn().mockResolvedValue(undefined);
+    renderBoard({ onClonePlan, onDeletePlan });
+
+    fireEvent.click(screen.getByTestId('btn-clone-payout'));
+    await waitFor(() => expect(onClonePlan).toHaveBeenCalledWith('p1', 7));
+
+    fireEvent.click(screen.getByTestId('btn-delete-payout'));
+    expect(onDeletePlan).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByTestId('btn-confirm-delete-payout'));
+    await waitFor(() => expect(onDeletePlan).toHaveBeenCalledWith('p1'));
+  });
+
+  it('prefills Quick Add transfer via openQuickAdd without posting silently', () => {
+    renderBoard({ plans: [makePlan()] });
+
+    const prefill = screen.getByTestId('btn-prefill-transfer') as HTMLButtonElement;
+    expect(prefill.disabled).toBe(false);
+    fireEvent.click(prefill);
+
+    expect(mockOpenQuickAdd).toHaveBeenCalledTimes(1);
+    expect(mockOpenQuickAdd).toHaveBeenCalledWith({
+      type: 'transaction',
+      amount: '9000.00',
+      toAccount: 'gotyme',
+      date: '2026-12-15',
+      description: expect.any(String),
+    });
+  });
+
+  it('respects readOnly by disabling actions and checkboxes', () => {
+    renderBoard({ plans: [makePlan()], readOnly: true });
+
+    expect((screen.getByTestId('btn-new-payout') as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId('btn-prefill-transfer') as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByTestId('allocation-check-a1') as HTMLInputElement).disabled).toBe(true);
+    expect(screen.queryByTestId('btn-clone-payout')).toBeNull();
+    expect(screen.queryByTestId('btn-edit-payout')).toBeNull();
+  });
+
+  it('shows an empty state with a CTA that opens the editor modal', () => {
+    renderBoard({ plans: [] });
+
+    expect(screen.getByText('No payout cycles yet')).toBeTruthy();
+    expect(screen.getByTestId('btn-create-first-payout').textContent).toBe(
+      'Create First Payout Plan',
+    );
+    fireEvent.click(screen.getByTestId('btn-new-payout'));
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    expect(screen.getByText('New Payout Plan')).toBeTruthy();
+  });
+
+  it('creates a new payout plan via PayoutPlanEditorModal', async () => {
+    const onAddPlan = jest.fn().mockResolvedValue(undefined);
+    renderBoard({ plans: [], onAddPlan });
+
+    fireEvent.click(screen.getByTestId('btn-new-payout'));
+    expect(screen.getByRole('dialog')).toBeTruthy();
+
+    fireEvent.change(screen.getByTestId('payout-date-input'), {
+      target: { value: '2026-12-20' },
+    });
+    fireEvent.change(screen.getByTestId('payout-label-input'), {
+      target: { value: 'Dec 20 Payout' },
+    });
+    fireEvent.change(screen.getByTestId('payout-notes-input'), {
+      target: { value: 'Holiday week' },
+    });
+    fireEvent.change(screen.getByTestId('payout-transfer-account-select'), {
+      target: { value: 'gotyme' },
+    });
+
+    fireEvent.change(screen.getByTestId('income-label-0'), {
+      target: { value: 'Salary' },
+    });
+    fireEvent.change(screen.getByTestId('income-amount-0'), {
+      target: { value: '20000' },
+    });
+
+    fireEvent.change(screen.getByTestId('allocation-label-0'), {
+      target: { value: 'Rent' },
+    });
+    fireEvent.change(screen.getByTestId('allocation-account-0'), {
+      target: { value: 'cash' },
+    });
+    fireEvent.change(screen.getByTestId('allocation-amount-0'), {
+      target: { value: '5000' },
+    });
+    fireEvent.change(screen.getByTestId('allocation-fraction-0'), {
+      target: { value: '1/4' },
+    });
+    fireEvent.change(screen.getByTestId('allocation-due-0'), {
+      target: { value: '15' },
+    });
+    fireEvent.click(screen.getByTestId('allocation-transfer-0'));
+
+    fireEvent.click(screen.getByTestId('btn-add-savings'));
+    fireEvent.change(screen.getByTestId('savings-account-0'), {
+      target: { value: 'gotyme' },
+    });
+    fireEvent.change(screen.getByTestId('savings-label-0'), {
+      target: { value: 'Emergency' },
+    });
+    fireEvent.change(screen.getByTestId('savings-pct-0'), {
+      target: { value: '20' },
+    });
+    expect(screen.getByTestId('savings-pct-total').textContent).toContain('20%');
+
+    fireEvent.click(screen.getByTestId('btn-save-payout'));
+
+    await waitFor(() => expect(onAddPlan).toHaveBeenCalledTimes(1));
+    const draft = onAddPlan.mock.calls[0][0];
+    expect(draft).toMatchObject({
+      payoutDate: '2026-12-20',
+      label: 'Dec 20 Payout',
+      notes: 'Holiday week',
+      transferChecklistAccountId: 'gotyme',
+      incomeSources: [
+        { id: expect.any(String), label: 'Salary', amount: 20000 },
+      ],
+      allocations: [
+        {
+          id: expect.any(String),
+          label: 'Rent',
+          accountId: 'cash',
+          amount: 5000,
+          fractionLabel: '1/4',
+          dueDay: 15,
+          checked: false,
+          includeInTransferChecklist: true,
+          linkedInstallmentAccountId: null,
+        },
+      ],
+      savingsSplits: [
+        {
+          id: expect.any(String),
+          accountId: 'gotyme',
+          label: 'Emergency',
+          pct: 20,
+          checked: false,
+        },
+      ],
+    });
+
+    await waitFor(() =>
+      expect(screen.queryByTestId('payout-editor-modal')).toBeNull(),
+    );
+  });
+
+  it('shows inline validation errors and does not submit invalid plans', async () => {
+    const onAddPlan = jest.fn().mockResolvedValue(undefined);
+    renderBoard({ plans: [], onAddPlan });
+
+    fireEvent.click(screen.getByTestId('btn-new-payout'));
+    fireEvent.change(screen.getByTestId('payout-date-input'), {
+      target: { value: '' },
+    });
+    fireEvent.change(screen.getByTestId('income-label-0'), {
+      target: { value: 'Salary' },
+    });
+    fireEvent.change(screen.getByTestId('income-amount-0'), {
+      target: { value: '-50' },
+    });
+    fireEvent.change(screen.getByTestId('allocation-label-0'), {
+      target: { value: 'Rent' },
+    });
+    fireEvent.change(screen.getByTestId('allocation-amount-0'), {
+      target: { value: '-100' },
+    });
+    fireEvent.change(screen.getByTestId('allocation-due-0'), {
+      target: { value: '31' },
+    });
+
+    fireEvent.click(screen.getByTestId('btn-add-savings'));
+    fireEvent.change(screen.getByTestId('savings-pct-0'), {
+      target: { value: '150' },
+    });
+
+    fireEvent.click(screen.getByTestId('btn-save-payout'));
+
+    const alert = await screen.findByTestId('payout-editor-errors');
+    expect(alert.textContent).toContain('Payout date is required.');
+    expect(alert.textContent).toContain(
+      'Income source amount must be a non-negative number.',
+    );
+    expect(alert.textContent).toContain(
+      'Allocation amount must be a non-negative number.',
+    );
+    expect(alert.textContent).toContain(
+      'Due day must be an integer between 1 and 28.',
+    );
+    expect(alert.textContent).toContain('Savings split percentages');
+    expect(onAddPlan).not.toHaveBeenCalled();
+    expect(screen.getByTestId('payout-editor-modal')).toBeTruthy();
+  });
+
+  it('closes the editor modal on Escape', () => {
+    renderBoard({ plans: [] });
+    fireEvent.click(screen.getByTestId('btn-new-payout'));
+    expect(screen.getByTestId('payout-editor-modal')).toBeTruthy();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByTestId('payout-editor-modal')).toBeNull();
+  });
+});
