@@ -1,20 +1,28 @@
-import type { Metadata } from "next";
-import { Geist, Geist_Mono } from "next/font/google";
+import type { Metadata, Viewport } from "next";
+import { Plus_Jakarta_Sans, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
 import { AuthProvider } from "@/context/AuthContext";
 import { AuthGuard } from "@/components/auth/AuthGuard";
 import { TransactionProvider } from "@/context/TransactionContext";
+import { QuickAddProvider } from "@/context/QuickAddContext";
+import { QuickAddSheet } from "@/components/forms/QuickAddSheet";
 import { LayoutWithError } from "@/components/layout/LayoutWithError";
 import { AutoBackup } from "@/components/layout/AutoBackup";
+import { ThemeSync } from "@/components/layout/ThemeSync";
+import { THEME_INIT_SCRIPT } from "@/lib/theme-script";
 
-const geistSans = Geist({
-  variable: "--font-geist-sans",
+const plusJakartaSans = Plus_Jakarta_Sans({
+  variable: "--font-jakarta",
   subsets: ["latin"],
+  weight: ["400", "500", "600", "700"],
+  display: "swap",
 });
 
-const geistMono = Geist_Mono({
-  variable: "--font-geist-mono",
+const jetbrainsMono = JetBrains_Mono({
+  variable: "--font-jetbrains",
   subsets: ["latin"],
+  weight: ["400", "500", "600", "700"],
+  display: "swap",
 });
 
 export const metadata: Metadata = {
@@ -24,9 +32,9 @@ export const metadata: Metadata = {
   manifest: "/manifest.json",
 };
 
-export const viewport = {
-  themeColor: "#2563eb",
-  width: "device-width",
+export const viewport: Viewport = {
+  themeColor: '#f7f6fb',
+  width: 'device-width',
   initialScale: 1,
   maximumScale: 5,
 };
@@ -39,7 +47,7 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
+      className={`${plusJakartaSans.variable} ${jetbrainsMono.variable} h-full antialiased`}
       suppressHydrationWarning
       data-scroll-behavior="smooth"
     >
@@ -53,12 +61,20 @@ export default function RootLayout({
         />
         <meta name="apple-mobile-web-app-title" content="Expense Tracker" />
         <link rel="apple-touch-icon" href="/icons/icon-192x192.png" />
+        <script
+          dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }}
+          suppressHydrationWarning
+        />
       </head>
       <body className="min-h-full flex flex-col" suppressHydrationWarning>
+        <ThemeSync />
         <AuthProvider>
           <AuthGuard>
             <TransactionProvider>
-              <LayoutWithError>{children}</LayoutWithError>
+              <QuickAddProvider>
+                <LayoutWithError>{children}</LayoutWithError>
+                <QuickAddSheet />
+              </QuickAddProvider>
               <AutoBackup />
             </TransactionProvider>
           </AuthGuard>

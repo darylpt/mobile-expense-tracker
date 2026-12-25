@@ -5,6 +5,9 @@
 /** The type of a financial transaction */
 export type TransactionType = 'income' | 'expense' | 'transaction';
 
+/** Ledger semantics for Phase 3 (refunds, reconciliation adjustments) */
+export type TransactionEntryKind = 'standard' | 'refund' | 'reconciliation_adjustment';
+
 /** Represents a single financial transaction record */
 export interface Transaction {
   id: string;             // UUID or unique identifier
@@ -12,12 +15,42 @@ export interface Transaction {
   date: string;           // ISO 8601 string, e.g., "YYYY-MM-DD"
   type: TransactionType;
   category: string;       // e.g., "Food", "Paycheck", "Savings Transfer"
-  fromAccount: string | null; // account id; null for pure income
-  toAccount: string | null;   // account id; null for pure expense
+  fromAccount: string | null; // account id; null for pure income/refund/adjustment income
+  toAccount: string | null;   // account id; null for pure expense/adjustment expense
   description?: string;   // Optional text description
   createdAt: number;      // Timestamp for creation (e.g., Date.now())
   updatedAt: number;      // Timestamp for last update
+  /** Defaults to 'standard' for legacy records. */
+  entryKind?: TransactionEntryKind;
+  /** Atomic transfer fee (>= 0, default 0); only > 0 on standard transfers. */
+  feeAmount?: number;
+  /** Fee category label, e.g. "Bank Fees", when feeAmount > 0. */
+  feeCategory?: string | null;
+  /** Stable UUID reference to Category.id. */
+  categoryId?: string | null;
+  /** Stable UUID reference to the expense fee Category.id when feeAmount > 0. */
+  feeCategoryId?: string | null;
 }
+
+/** Broad classification of an account: asset (owned/held) vs liability (owed). */
+export type AccountClass = 'asset' | 'liability';
+
+/** Specific account subtypes under the asset class. */
+export type AssetAccountType =
+  | 'cash'
+  | 'bank'
+  | 'ewallet'
+  | 'savings'
+  | 'investment'
+  | 'receivable'
+  | 'custodial'
+  | 'other';
+
+/** Specific account subtypes under the liability class. */
+export type LiabilityAccountType = 'credit_card' | 'bnpl' | 'loan';
+
+/** Union of all supported account types. */
+export type AccountType = AssetAccountType | LiabilityAccountType;
 
 /** Represents a user-defined account */
 export interface Account {
@@ -26,6 +59,18 @@ export interface Account {
   startingBalance: number;
   /** Controls display order (lower = first). Assigned during DB migration v6. */
   sortOrder?: number;
+  accountClass?: AccountClass;
+  accountType?: AccountType;
+  /** Whether this account counts toward Spendable Cash (default true for cash/bank/ewallet/other assets; false for savings/investment/receivable/custodial/liabilities). */
+  includeInSpendableTotal?: boolean;
+  /** Optional positive credit limit for credit_card / bnpl / loan accounts. */
+  creditLimit?: number | null;
+  /** Optional statement closing day of month (1-28). */
+  statementDay?: number | null;
+  /** Optional payment due day of month (1-28). */
+  paymentDueDay?: number | null;
+  /** Optional user-defined rollup group name (e.g. "BPI 1145 total", "Total savings"). */
+  rollupGroup?: string | null;
   createdAt: number;      // Timestamp for creation (e.g., Date.now())
   updatedAt: number;      // Timestamp for last update
 }
@@ -37,7 +82,7 @@ export interface Category {
   type: TransactionType;  // Associates category with a transaction type
   /** Controls display order (lower = first). Assigned during DB migration v6. */
   sortOrder?: number;
-  /** When true, expense transactions of this category show a "To Account" field. */
+  /** @deprecated Retired for new writes; kept readable for legacy imports/backups. */
   hasDestinationAccount?: boolean;
   createdAt: number;      // Timestamp for creation (e.g., Date.now())
   updatedAt: number;      // Timestamp for last update
@@ -129,6 +174,8 @@ export interface Payout {
 export interface BudgetTarget {
   id: string;
   category: string;      // references an Expense category name
+  /** Stable UUID reference to an Expense Category.id. */
+  categoryId?: string | null;
   month: string | null;  // "2026-06" format. null = global default
   amount: number;        // the "Planned" value
   createdAt: number;
@@ -195,6 +242,68 @@ export interface Dividend {
   fee: number;                    // withholding tax / deductions (PHP)
   dividendYield?: number | null;  // optional user-entered yield percentage
   sharesReceived?: number | null; // only for stock dividends
+  notes?: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** One income source contributing to a payout plan */
+export interface PayoutIncomeSource {
+  id: string;
+  label: string;
+  amount: number;
+}
+
+/** One allocation/bill line in a payout plan */
+export interface PayoutAllocationItem {
+  id: string;
+  label: string;
+  accountId: string | null; // target holding/payment account (e.g., Cash, GCash, GoTyme)
+  amount: number;
+  fractionLabel?: string | null; // e.g., "2/4"
+  dueDay?: number | null; // 1–28 optional due day
+  checked: boolean;
+  includeInTransferChecklist?: boolean;
+  /** Optional live link to a liability account's InstallmentBills weekly sinking share (monthlyTotal / 4). */
+  linkedInstallmentAccountId?: string | null;
+}
+
+/** One savings split destination in a payout plan */
+export interface PayoutSavingsSplit {
+  id: string;
+  accountId: string | null; // target savings account (e.g., Emergency Fund, MP2)
+  label?: string | null; // fallback label if accountId is null or deleted
+  pct: number; // 0..100
+  checked: boolean;
+}
+
+/** A rolling multi-payout paycheck allocation plan */
+export interface PayoutPlan {
+  id: string;
+  payoutDate: string; // YYYY-MM-DD
+  label?: string | null; // optional custom header e.g. "Dec 15 Payout"
+  incomeSources: PayoutIncomeSource[];
+  allocations: PayoutAllocationItem[];
+  savingsSplits: PayoutSavingsSplit[];
+  transferChecklistAccountId?: string | null;
+  notes?: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+/** A credit-card / BNPL / loan installment bill tied to a liability account */
+export interface InstallmentBill {
+  id: string;
+  accountId: string; // liability account id (credit_card / bnpl / loan)
+  billingDay: number; // 1–28 (e.g., 5, 10)
+  purchaseDate: string; // YYYY-MM-DD
+  product: string;
+  totalAmount?: number | null;
+  paidTerms: number; // >= 0
+  totalTerms?: number | null; // >= 1, nullable for open/recurring bill
+  monthlyBill: number; // >= 0
+  sharedSplitRatio: number; // > 0 && <= 1.0 (default 1.0; 0.5 = 50/50 household split)
+  active: boolean;
   notes?: string | null;
   createdAt: number;
   updatedAt: number;

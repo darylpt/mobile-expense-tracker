@@ -23,6 +23,8 @@ When Supabase is configured, changes sync across devices automatically.
 
 Everything is `'use client'` — no server components, API routes, or server actions.
 
+The separate [Expense Integration pilot](specs/expense-integration.md) runs on loopback against disposable PostgreSQL. A hardened WSL local-only writer profile keeps that loopback listener and connects only outbound to the separate synthetic Supabase staging database with pinned verified TLS and a project-reference check; `P3` synthetic staging passed `HS-01`–`HS-07`. The hosted synthetic staging `HS-09` writer was deployed on Host 1 on 2026-12-23 using the `deploy/` package (non-root systemd unit, loopback upstream, restricted-path Nginx TLS proxy, protected environment and production runtime packaging), passed hosted HTTPS route, auth-isolation, replay/conflict, stale-generation, foreign-resource, concurrency and path-boundary checks, and has a repeatable `npm run verify:hosted-writer` check; a 2026-12-24 simulated-Telegram bot path over the hosted writer passed confirm/duplicate/restart recovery. Live staging-bot HTTPS delivery and PWA re-sync remain follow-up checks. A scoped data-only restore drill into a new socket-only disposable local PostgreSQL cluster is shipped, and the synthetic `P3` run verified encrypted R2 backup/restore plus operation-key replay (`HS-07`); production recovery and personal ledgers remain separate gates. It does not change the PWA's static deployment or use the portfolio server.
+
 ---
 
 ## Architecture
@@ -44,7 +46,7 @@ src/
 ├── components/
 │   ├── auth/               # AuthGuard (route gate), PinScreen (PIN entry overlay)
 │   ├── common/             # Button, Input, Dropdown
-│   ├── forms/              # QuickAddForm, EditTransactionModal, TransactionFormFields
+│   ├── forms/              # QuickAddSheet, EditTransactionModal, TransactionFormFields
 │   ├── layout/             # Header (tab nav, user email, sign-out, version badge, sync status, mobile bottom nav)
 │   ├── summary/            # TransactionList, AddTransactionButton, MonthlySummaryCard, CategoryBreakdown
 │   └── available-balance/  # CashDenominationInput
@@ -178,7 +180,7 @@ Data on mobile). Choose Import from Google Sheets for a CSV export.
    NEXT_PUBLIC_SUPABASE_ANON_KEY=your-anon-key
    ```
 3. Run the migrations in `supabase/migrations/` via Supabase Dashboard →
-   SQL Editor (run every file in order: 001 through 007)
+   SQL Editor (run every file in order: 001 through 013)
    > **Cutover warning:** migration `007_dataset_generation.sql` revokes direct
    > INSERT/UPDATE/DELETE on the six CSV-managed tables (`accounts`,
    > `categories`, `transactions`, `cash_denominations`, `payouts`,
@@ -186,6 +188,21 @@ Data on mobile). Choose Import from Google Sheets for a CSV export.
    > `replace_user_dataset`. An older client build that still writes those
    > tables directly fails with an RLS error once 007 runs. Upgrade every
    > active client and run 007 during a coordinated maintenance window.
+   >
+   > Migration `011_revoke_public_managed_writes.sql` is forward-only: apply
+   > it to an existing project (including one already on 007/009) to remove
+   > `PUBLIC` execution of `apply_managed_write`, `replace_user_dataset` and
+   > `apply_revision_write` while keeping the `authenticated` grants.
+   >
+   > Migration `012_bind_revision_write_owner.sql` is forward-only too: if 009
+   > is already applied, apply 012 to bind revision-protocol creates to
+   > `auth.uid()` and repair replay receipt identity. It fails closed if 008/009
+   > are absent, and 011/012 must run as the documented `postgres`/function owner.
+   >
+   > Migration `013_revision_receipt_fingerprint.sql` adds a request fingerprint
+   > to revision receipts. Exact retries replay; legacy receipts without a
+   > fingerprint and changed payload/revision are flagged for manual
+   > reconciliation and are never replayed or applied.
 4. **Enable Google OAuth** (optional but recommended):
    - Dashboard → Authentication → Providers → Google → Enable
    - Configure OAuth credentials (Google Cloud Console → Credentials)
@@ -212,6 +229,8 @@ Data on mobile). Choose Import from Google Sheets for a CSV export.
 | `npm run test:e2e` | E2E tests (Playwright, `next dev`) |
 | `npm run test:e2e:prod` | Filter E2E suite against the built static export |
 | `npm run server` | Portfolio API Server (port 4000, requires Supabase service_role key) |
+| `npm run server:expenses` | Loopback Expense Integration writer (`127.0.0.1:43188`) |
+| `npm run start:expenses` | Production dependency entrypoint for the loopback Expense Integration writer |
 
 ---
 

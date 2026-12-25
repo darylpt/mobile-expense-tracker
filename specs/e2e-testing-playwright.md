@@ -1,7 +1,7 @@
 # Spec: E2E Testing with Playwright
 
 **For:** Architect agent → delegate to Coder / Critic
-**Status:** Implemented; coverage lives in [`e2e/`](../e2e/), with browser and viewport projects in [`playwright.config.ts`](../playwright.config.ts) and the static-export filter run in [`playwright.prod.config.ts`](../playwright.prod.config.ts).
+**Status:** Implemented; coverage lives in [`e2e/`](../e2e/), with browser and viewport projects in [`playwright.config.ts`](../playwright.config.ts), the static-export filter run in [`playwright.prod.config.ts`](../playwright.prod.config.ts), and the isolated manual-blocked UI run in [`playwright.manual-blocked.config.ts`](../playwright.manual-blocked.config.ts).
 **Scope:** Add Playwright for end-to-end coverage of cross-screen, stateful flows that Jest unit tests don't catch. This is additive — existing Jest unit tests stay as-is for pure functions/component logic. Playwright is not a replacement for Jest, it covers a different failure class (integration across IndexedDB write → context refresh → render).
 
 ---
@@ -40,6 +40,11 @@ Jest catches bugs in isolated functions (`computeAccountBalances`, validation lo
 - Select a type filter in the UI and verify the URL and localStorage mirror.
 - Navigate Settings → Transactions and confirm the selected controls restore.
 - Verify direct-URL clearing, removing the last search pill, and tab return with view-only parameters excluded; Jest covers explicit URL precedence against a saved mirror.
+
+### 2.7 Manual-blocked sync UI (implemented)
+- [`e2e/settings-manual-blocked.spec.ts`](../e2e/settings-manual-blocked.spec.ts) renders the authenticated Settings screen with a synthetic Supabase session and aborts every request to that synthetic origin. It seeds IndexedDB directly with one manual-blocked and one revision-blocked queue entry.
+- Asserts the manual count, both action paths and the Header badge at desktop and mobile widths; dismissing the discard confirmation retains the manual entry; accepting it discards only manual work, keeps the revision-blocked entry, and updates the badge.
+- Run: `npx playwright test --config=playwright.manual-blocked.config.ts`.
 
 
 ---

@@ -1,0 +1,616 @@
+'use client';
+
+// ============================================================
+// ReconcileDrawer — Single-account inline reconciliation panel
+//
+// Displays expected balance as of a chosen date, lets the user
+// enter their actual current balance (or Cash denominations
+// when isCashAccount(account) is true), persists to IndexedDB
+// balanceSnapshots, and shows signed Difference (surplus/shortage).
+//
+// Snapshots never auto-post adjustments; an explicit "Post
+// Adjustment" action (with inline Confirm/Cancel) posts one
+// reconciliation_adjustment row to converge expected to actual.
+// ============================================================
+
+import React, { useState, useMemo, useEffect, useCallback, useLayoutEffect, useRef } from 'react';
+import Link from 'next/link';
+import type { Account } from '@/types';
+import { useTransactionContext } from '@/context/TransactionContext';
+import { useAuth } from '@/context/AuthContext';
+import { getAuthGeneration } from '@/lib/auth-scope';
+import { getBalanceSnapshots, upsertBalanceSnapshot } from '@/lib/idb';
+import {
+  calculateExpectedBalances,
+  calculateReconciliationDiff,
+  isCashAccount,
+} from '@/lib/reconciliation';
+import { buildReconciliationAdjustmentDraft } from '@/lib/transaction-semantics';
+import { formatSignedPhp, toCentavos } from '@/lib/money';
+import { getToday } from '@/lib/utils';
+import { CashDenominationInput } from '@/components/available-balance/CashDenominationInput';
+
+export interface ReconcileDrawerProps {
+  /** Account being reconciled */
+  account: Account;
+  /** Optional initial as-of ISO date (defaults to today) */
+  initialDate?: string;
+  /** Optional callback to close the drawer/panel */
+  onClose?: () => void;
+  /** Optional callback notified when a snapshot is persisted */
+  onSaved?: (value: number) => void;
+}
+
+interface SnapshotScopeToken {
+  readonly kind: 'reconcile-drawer-scope';
+}
+
+interface SnapshotBucket {
+  readonly key: string;
+  readonly token: SnapshotScopeToken;
+  readonly value: number;
+  readonly inputText: string;
+  readonly updatedAt: number | null;
+  readonly useSubSplit?: boolean;
+  readonly subSplits?: { id: string; label: string; amount: number }[];
+  readonly loaded: boolean;
+}
+
+function isScopeCurrent(
+  token: SnapshotScopeToken,
+  generation: number,
+  liveToken: SnapshotScopeToken
+): boolean {
+  return getAuthGeneration() === generation && liveToken === token;
+}
+
+export function ReconcileDrawer({
+  account,
+  initialDate,
+  onClose,
+  onSaved,
+}: ReconcileDrawerProps) {
+  const { transactions, accounts, isScopeVerified, hideAmounts, addTransaction, refreshTransactions } =
+    useTransactionContext();
+  const { state: authState, user, authGeneration = 0 } = useAuth();
+
+  const userId = user?.id ?? '';
+  const canReadLocalData =
+    isScopeVerified &&
+    (authState === 'disabled' ||
+      (authState === 'authenticated' && userId !== ''));
+
+  const scopeKey = `${account.id}\u0000${authState}\u0000${userId}\u0000${authGeneration}\u0000${
+    isScopeVerified ? 'verified' : 'locked'
+  }`;
+
+  const [asOfDate, setAsOfDate] = useState<string>(() => initialDate || getToday());
+  const [cashUseDenominations, setCashUseDenominations] = useState(true);
+  const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
+
+  const [bucketState, setBucketState] = useState<SnapshotBucket>(() => ({
+    key: scopeKey,
+    token: { kind: 'reconcile-drawer-scope' },
+    value: 0,
+    inputText: '',
+    updatedAt: null,
+    loaded: false,
+  }));
+
+  let bucket = bucketState;
+  if (bucketState.key !== scopeKey) {
+    bucket = {
+      key: scopeKey,
+      token: { kind: 'reconcile-drawer-scope' },
+      value: 0,
+      inputText: '',
+      updatedAt: null,
+      loaded: false,
+    };
+    setBucketState(bucket);
+  }
+
+  const scopeToken = bucket.token;
+  const scopeTokenRef = useRef(scopeToken);
+  useLayoutEffect(() => {
+    scopeTokenRef.current = scopeToken;
+  }, [scopeToken]);
+
+  // Explicit post-adjustment flow state, reset on auth/scope transitions.
+  const [adjustState, setAdjustState] = useState<{
+    key: string;
+    step: 'idle' | 'confirm' | 'posting';
+    status: 'idle' | 'posted' | 'error';
+    message: string | null;
+  }>({ key: scopeKey, step: 'idle', status: 'idle', message: null });
+  let adjust = adjustState;
+  if (adjustState.key !== scopeKey) {
+    adjust = { key: scopeKey, step: 'idle', status: 'idle', message: null };
+    setAdjustState(adjust);
+  }
+  const adjustInFlightRef = useRef(false);
+
+  const cashAccount = isCashAccount(account);
+
+  // Load existing balance snapshot for this account within verified scope
+  useEffect(() => {
+    if (!canReadLocalData) return;
+
+    const token = scopeToken;
+    const generation = authGeneration;
+    let cancelled = false;
+    const isCurrent = () =>
+      !cancelled &&
+      canReadLocalData &&
+      isScopeCurrent(token, generation, scopeTokenRef.current);
+
+    getBalanceSnapshots()
+      .then((snapshots) => {
+        if (!isCurrent()) return;
+        const snap = snapshots[account.id];
+        setBucketState((prev) =>
+          prev.token === token
+            ? {
+                ...prev,
+                value: snap?.value ?? 0,
+                inputText: snap && snap.value !== 0 ? String(snap.value) : '',
+                updatedAt: snap?.updatedAt ?? null,
+                useSubSplit: snap?.useSubSplit,
+                subSplits: snap?.subSplits,
+                loaded: true,
+              }
+            : prev
+        );
+      })
+      .catch(() => {
+        if (!isCurrent()) return;
+        setBucketState((prev) =>
+          prev.token === token ? { ...prev, loaded: true } : prev
+        );
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [account.id, canReadLocalData, scopeToken, authGeneration]);
+
+  const persistValue = useCallback(
+    (nextValue: number, nextInputText: string) => {
+      if (!canReadLocalData || getAuthGeneration() !== authGeneration) return;
+      const token = scopeToken;
+      const generation = authGeneration;
+      const now = Date.now();
+
+      setBucketState((prev) =>
+        prev.token === token
+          ? {
+              ...prev,
+              value: nextValue,
+              inputText: nextInputText,
+              updatedAt: now,
+              loaded: true,
+            }
+          : prev
+      );
+
+      setSaveStatus('saving');
+      setAdjustState((prev) =>
+        prev.key === scopeKey
+          ? { ...prev, step: 'idle', status: 'idle', message: null }
+          : prev
+      );
+      upsertBalanceSnapshot(account.id, {
+        value: nextValue,
+        useSubSplit: bucket.useSubSplit,
+        subSplits: bucket.subSplits,
+      })
+        .then(() => {
+          if (isScopeCurrent(token, generation, scopeTokenRef.current)) {
+            setSaveStatus('saved');
+            onSaved?.(nextValue);
+          }
+        })
+        .catch(() => {
+          if (isScopeCurrent(token, generation, scopeTokenRef.current)) {
+            setSaveStatus('idle');
+          }
+        });
+    },
+    [account.id, canReadLocalData, authGeneration, scopeToken, scopeKey, onSaved, bucket.useSubSplit, bucket.subSplits]
+  );
+
+  const handleManualInputChange = useCallback(
+    (raw: string) => {
+      const parsed = parseFloat(raw);
+      const nextValue = Number.isFinite(parsed) ? parsed : 0;
+      persistValue(nextValue, raw);
+    },
+    [persistValue]
+  );
+
+  const handleCashTotalChange = useCallback(
+    (total: number, meta?: { source: 'load' | 'edit' }) => {
+      if (meta?.source === 'load') {
+        // Hydrate displayed value only when user hasn't entered one; never trigger an IDB write on mount.
+        setBucketState((prev) =>
+          prev.token === scopeToken && prev.value === 0
+            ? { ...prev, value: total, inputText: total !== 0 ? String(total) : '' }
+            : prev
+        );
+        return;
+      }
+      persistValue(total, total !== 0 ? String(total) : '');
+    },
+    [persistValue, scopeToken]
+  );
+
+  const expectedBalance = useMemo(() => {
+    if (!canReadLocalData) return 0;
+    const rows = calculateExpectedBalances(transactions, accounts, asOfDate);
+    const match = rows.find((r) => r.accountId === account.id);
+    return match ? match.expected : account.startingBalance;
+  }, [canReadLocalData, transactions, accounts, asOfDate, account.id, account.startingBalance]);
+
+  const { difference, status } = useMemo(
+    () => calculateReconciliationDiff(bucket.value, expectedBalance),
+    [bucket.value, expectedBalance]
+  );
+
+  const hasAdjustment =
+    canReadLocalData && isScopeVerified && bucket.loaded && toCentavos(difference) !== 0;
+
+  const handleConfirmAdjustment = useCallback(async () => {
+    if (!canReadLocalData || !isScopeVerified) return;
+    if (getAuthGeneration() !== authGeneration) return;
+    if (adjustInFlightRef.current) return;
+    if (toCentavos(difference) === 0) return;
+
+    const token = scopeToken;
+    const generation = authGeneration;
+    adjustInFlightRef.current = true;
+    setAdjustState((prev) =>
+      prev.key === scopeKey
+        ? { ...prev, step: 'posting', status: 'idle', message: null }
+        : prev
+    );
+
+    try {
+      if (typeof addTransaction !== 'function') {
+        throw new Error('Transaction service unavailable');
+      }
+      const draft = buildReconciliationAdjustmentDraft(
+        account.id,
+        difference,
+        asOfDate
+      );
+      await addTransaction(draft);
+      await refreshTransactions?.();
+      if (!isScopeCurrent(token, generation, scopeTokenRef.current)) return;
+      setAdjustState({
+        key: scopeKey,
+        step: 'idle',
+        status: 'posted',
+        message: 'Reconciliation adjustment posted. Expected balance now matches actual.',
+      });
+    } catch (err) {
+      if (!isScopeCurrent(token, generation, scopeTokenRef.current)) return;
+      const message =
+        err instanceof Error ? err.message : 'Failed to post reconciliation adjustment';
+      setAdjustState({
+        key: scopeKey,
+        step: 'idle',
+        status: 'error',
+        message,
+      });
+    } finally {
+      adjustInFlightRef.current = false;
+    }
+  }, [
+    canReadLocalData,
+    isScopeVerified,
+    authGeneration,
+    difference,
+    scopeToken,
+    scopeKey,
+    addTransaction,
+    refreshTransactions,
+    account.id,
+    asOfDate,
+  ]);
+
+  const diffColorClass =
+    status === 'surplus'
+      ? 'text-semantic-positive'
+      : status === 'shortage'
+        ? 'text-semantic-danger'
+        : 'text-[var(--ink-secondary)]';
+
+  const statusBadgeClass =
+    status === 'surplus'
+      ? 'bg-[var(--semantic-positive-soft)] text-semantic-positive'
+      : status === 'shortage'
+        ? 'bg-[var(--semantic-danger-soft)] text-semantic-danger'
+        : 'bg-[var(--surface-subtle)] text-[var(--ink-secondary)]';
+
+  const statusLabel =
+    status === 'surplus'
+      ? 'Surplus'
+      : status === 'shortage'
+        ? 'Shortage'
+        : 'Balanced';
+
+  if (!canReadLocalData) {
+    return (
+      <div className="passbook-card p-4 text-sm text-[var(--ink-muted)]">
+        Verifying account scope…
+      </div>
+    );
+  }
+
+  return (
+    <section
+      aria-label={`Reconcile ${account.name}`}
+      className="passbook-card animate-fade-in p-4 sm:p-5"
+    >
+      {/* Header */}
+      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--border-hairline)] pb-3">
+        <div>
+          <div className="flex items-center gap-2">
+            <h2 className="text-sm font-semibold text-[var(--ink-primary)]">
+              Reconcile {account.name}
+            </h2>
+            <span
+              className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold ${statusBadgeClass}`}
+            >
+              {statusLabel}
+            </span>
+          </div>
+          <p className="mt-0.5 text-xs text-[var(--ink-muted)]">
+            Compare your recorded ledger balance against your actual balance.
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <label className="flex items-center gap-1.5 text-xs text-[var(--ink-secondary)]">
+            <span>As of</span>
+            <input
+              type="date"
+              value={asOfDate}
+              onChange={(e) => setAsOfDate(e.target.value || getToday())}
+              aria-label={`Reconciliation date for ${account.name}`}
+              className="rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2 py-1 text-xs tabular-money text-[var(--ink-primary)] focus:border-[var(--accent-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)]"
+            />
+          </label>
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close reconcile panel"
+              className="rounded-lg p-1.5 text-[var(--ink-muted)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
+            >
+              <svg
+                xmlns="http://www.w3.org/2000/svg"
+                viewBox="0 0 20 20"
+                fill="currentColor"
+                className="h-4 w-4"
+              >
+                <path d="M6.28 5.22a.75.75 0 00-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 101.06 1.06L10 11.06l3.72 3.72a.75.75 0 101.06-1.06L11.06 10l3.72-3.72a.75.75 0 00-1.06-1.06L10 8.94 6.28 5.22z" />
+              </svg>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Metrics Summary */}
+      <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <div className="rounded-lg bg-[var(--surface-subtle)]/70 p-3">
+          <p className="text-[11px] font-medium uppercase tracking-wider text-[var(--ink-muted)]">
+            Expected Balance
+          </p>
+          <p
+            className={`mt-1 text-base font-bold tabular-money ${
+              expectedBalance < 0
+                ? 'text-semantic-danger'
+                : 'text-[var(--ink-primary)]'
+            }`}
+          >
+            {formatSignedPhp(expectedBalance, { hideAmounts })}
+          </p>
+        </div>
+
+        <div className="rounded-lg bg-[var(--surface-subtle)]/70 p-3">
+          <p className="text-[11px] font-medium uppercase tracking-wider text-[var(--ink-muted)]">
+            Actual / Current
+          </p>
+          <p className="mt-1 text-base font-bold tabular-money text-[var(--ink-primary)]">
+            {formatSignedPhp(bucket.value, { hideAmounts })}
+          </p>
+        </div>
+
+        <div className="rounded-lg bg-[var(--surface-subtle)]/70 p-3">
+          <p className="text-[11px] font-medium uppercase tracking-wider text-[var(--ink-muted)]">
+            Difference
+          </p>
+          <p className={`mt-1 text-base font-bold tabular-money ${diffColorClass}`}>
+            {formatSignedPhp(difference, { showPlus: true, hideAmounts })}
+          </p>
+        </div>
+      </div>
+
+      {/* Explicit Post Adjustment panel (opt-in, never auto-posts) */}
+      {hasAdjustment && (
+        <div className="mt-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-subtle)]/50 p-3">
+          <p className="text-xs text-[var(--ink-secondary)]">
+            Posts a reconciliation adjustment to match your actual balance. Excluded from monthly income, spending, and budgets.
+          </p>
+          <div className="mt-2.5">
+            {adjust.step === 'confirm' ? (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs text-[var(--ink-secondary)]">
+                  Post{' '}
+                  <span className="font-semibold tabular-money text-[var(--ink-primary)]">
+                    {formatSignedPhp(difference, { showPlus: true, hideAmounts })}
+                  </span>{' '}
+                  adjustment to {account.name}?
+                </p>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    data-testid="btn-confirm-adjustment"
+                    onClick={handleConfirmAdjustment}
+                    className="rounded-lg bg-[var(--accent-primary)] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-primary-hover)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)]"
+                  >
+                    Confirm
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setAdjustState((prev) =>
+                        prev.key === scopeKey
+                          ? { ...prev, step: 'idle', status: 'idle', message: null }
+                          : prev
+                      )
+                    }
+                    className="rounded-lg px-3 py-1.5 text-xs font-medium text-[var(--ink-secondary)] transition hover:bg-[var(--surface-card)] hover:text-[var(--ink-primary)]"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            ) : adjust.step === 'posting' ? (
+              <p className="text-xs font-medium text-[var(--ink-secondary)]">
+                Posting reconciliation adjustment…
+              </p>
+            ) : (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs text-[var(--ink-muted)]">
+                  Difference:{' '}
+                  <span className={`font-semibold tabular-money ${diffColorClass}`}>
+                    {formatSignedPhp(difference, { showPlus: true, hideAmounts })}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  data-testid="btn-post-adjustment"
+                  onClick={() =>
+                    setAdjustState((prev) =>
+                      prev.key === scopeKey
+                        ? { ...prev, step: 'confirm', status: 'idle', message: null }
+                        : prev
+                    )
+                  }
+                  className="rounded-lg border border-[var(--accent-primary)] px-3 py-1.5 text-xs font-semibold text-[var(--accent-text)] transition-colors hover:bg-[var(--accent-soft)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)]"
+                >
+                  Post Adjustment
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {adjust.status === 'posted' && adjust.message && (
+        <p
+          role="status"
+          data-testid="adjustment-status"
+          className="mt-3 rounded-lg bg-semantic-positive-soft px-3 py-2 text-xs font-medium text-semantic-positive"
+        >
+          {adjust.message}
+        </p>
+      )}
+
+      {adjust.status === 'error' && adjust.message && (
+        <p
+          role="alert"
+          className="mt-3 rounded-lg bg-semantic-danger-soft px-3 py-2 text-xs text-semantic-danger"
+        >
+          {adjust.message}
+        </p>
+      )}
+
+      {/* Input Area */}
+      <div className="mt-4 space-y-3">
+        {cashAccount && cashUseDenominations ? (
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium text-[var(--ink-secondary)]">
+                Cash Denomination Breakdown
+              </span>
+              <button
+                type="button"
+                onClick={() => setCashUseDenominations(false)}
+                className="text-xs font-medium text-[var(--accent-text)] hover:underline"
+              >
+                Enter total instead
+              </button>
+            </div>
+            <CashDenominationInput
+              key={scopeKey}
+              date={asOfDate}
+              accountId={account.id}
+              hideAmounts={hideAmounts}
+              onTotalChange={handleCashTotalChange}
+            />
+          </div>
+        ) : (
+          <div className="space-y-2">
+            <div className="flex items-center justify-between">
+              <label
+                htmlFor={`reconcile-input-${account.id}`}
+                className="text-xs font-medium text-[var(--ink-secondary)]"
+              >
+                Current Balance
+              </label>
+              {cashAccount && (
+                <button
+                  type="button"
+                  onClick={() => setCashUseDenominations(true)}
+                  className="text-xs font-medium text-[var(--accent-text)] hover:underline"
+                >
+                  Use cash denominations
+                </button>
+              )}
+            </div>
+            <div className="flex items-center rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] transition-colors focus-within:border-[var(--accent-primary)] focus-within:ring-2 focus-within:ring-[var(--accent-ring)]">
+              <span className="pl-3 text-sm text-[var(--ink-muted)]">₱</span>
+              <input
+                id={`reconcile-input-${account.id}`}
+                type="number"
+                step="any"
+                placeholder="0.00"
+                value={bucket.inputText}
+                onChange={(e) => handleManualInputChange(e.target.value)}
+                aria-label={`Current balance for ${account.name}`}
+                className="w-full bg-transparent px-3 py-2 text-right text-sm tabular-money text-[var(--ink-primary)] outline-none"
+              />
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Footer metadata & link */}
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-hairline)] pt-3 text-xs text-[var(--ink-muted)]">
+        <div className="flex items-center gap-2">
+          <span>
+            {saveStatus === 'saving'
+              ? 'Saving…'
+              : saveStatus === 'saved'
+                ? 'Saved to balance snapshot'
+                : bucket.updatedAt
+                  ? `Updated ${new Date(bucket.updatedAt).toLocaleDateString('en-US', {
+                      month: 'short',
+                      day: 'numeric',
+                    })}`
+                  : 'Snapshots are saved separately from posted adjustments.'}
+          </span>
+        </div>
+        <Link
+          href="/available-balance"
+          className="font-medium text-[var(--accent-text)] hover:underline"
+        >
+          Full reconciliation table →
+        </Link>
+      </div>
+    </section>
+  );
+}

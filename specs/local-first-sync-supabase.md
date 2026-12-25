@@ -203,8 +203,8 @@ cloud state is settled.
 - `STORES.SYNC_META` (DB v16) holds each record's last observed server revision
   (`baselineRevision`). Pulls record it; a mutation whose CAS matches nothing is
   moved to `blocked` with its payload, because retrying cannot fix it.
-- “Retry paused uploads” re-arms both `paused` and `blocked` entries; the
-  ownership and revision gates still apply on the next push.
+- “Retry paused uploads” re-arms `paused` entries only. Ownership, revision and
+  manual blocks require their own explicit resolution path.
 - `resyncAll()` no longer clears the queue. It enqueues only records that have no
   queued entry, so paused, blocked and delete operations survive a rebuild.
 
@@ -232,12 +232,41 @@ For the four non-managed stores, the client prefers a transactional RPC:
 p_record, p_operation_id)`.
 
 - The queue entry id is the operation id, so a retried request is recognisably
-  the same request. The server stores a receipt in the same transaction as the
-  mutation and replays the original result instead of applying twice; reusing an
-  id for a different request is an error.
-- The expected revision comes from `syncMeta`. A mismatch returns `conflict`,
-  which the client records as `blocked` with `blockReason: 'revision'` and keeps
-  the payload.
+  the same request. The server stores a receipt with a SHA-256 fingerprint of the
+  full request (store, operation, record id, expected revision and record
+  content) in the same transaction as the mutation. A replay returns the original
+  result only when the fingerprint matches exactly; reusing an id with changed
+  payload or expected revision returns `manual_reconciliation` and is never
+  replayed or applied. Receipts created before migration 013 have no fingerprint
+  and are likewise `manual_reconciliation` instead of being replayed.
+- Acceptance: an exact retry of a fingerprinted request returns `replayed` once;
+  changed content, a changed expected revision, or a legacy NULL-fingerprint
+  receipt returns `manual_reconciliation` with no ledger or receipt mutation;
+  the client blocks it with `blockReason: 'manual'`, keeps the payload and never
+  falls back to a direct write. Receipts remain isolated by `user_id`. Manual
+  entries are cleared only by the explicit “Discard manual” action, never by an
+  automatic cycle.
+- The RPC receives the server table name, not the IndexedDB store key
+  (`stockTransactions` → `stock_transactions`, `balanceSnapshots` →
+  `balance_snapshots`).
+- The expected revision comes from `syncMeta`. The client freezes that value on
+  the queue entry before the first RPC and reuses it on every retry. Within one
+  sync cycle, an applied revision is also carried in memory per
+  `store:record`, so a later queued write to the same record uses the previous
+  result instead of the stale baseline read at the start of the cycle. The new
+  baseline is written in the same final IndexedDB transaction that removes the
+  queue entry, so an interrupted cleanup retries with the original fingerprint
+  instead of producing a false `manual_reconciliation`. A mismatch returns
+  `conflict`, which the client records as `blocked` with
+  `blockReason: 'revision'` and keeps the payload.
+- A create that collides with an existing cloud row is acknowledged when the
+  remote row already matches the intended business values. If it differs, it
+  stays a revision block; the explicit Resolve action converts it to an update
+  pinned to the fetched remote revision, so it cannot loop on expected revision
+  0. A create whose id belongs to another account, or whose remote row is a
+  tombstone, is manual/open and never written. Resolve never resurrects a
+  tombstone; that requires a separate explicit decision, and the local payload
+  is retained until the operator discards it.
 - The capability is probed, not configured: the first call that answers
   `PGRST202` marks the protocol absent for the session and every later write uses
   the proven legacy path. No error other than "function does not exist" falls
@@ -246,20 +275,41 @@ p_record, p_operation_id)`.
   adopting them is a later gate.
 
 Activation order: this client (inert while the function is absent) → apply 008 →
-apply 009. Applying 009 activates the protocol for new writes; existing rows
-without a numeric revision keep using the legacy path until a pull records one.
+apply 009 → apply 013. Applying 009 activates the protocol for new writes;
+013 binds receipts to full request content and requires this client's
+`manual_reconciliation` handling. Existing rows without a numeric revision keep
+using the legacy path until a pull records one.
 
 ### Blocked work is resolved, not retried
 
-- `blocked` carries `blockReason`: `ownership` (another account produced it) or
-  `revision` (the cloud moved, or no baseline exists). Automatic cycles skip
-  revision conflicts; ownership-blocked entries become attemptable again only
-  when the owning account holds the verified scope.
-- Settings → Cloud Sync shows “Resolve N blocked” only when such entries exist.
-  It re-applies the local payload on top of the current remote row after an
-  explicit confirmation, and refuses entries whose remote row is gone.
-- The header badge is derived from queue state for the displayed account
-  (`paused` + `blocked`), not from an increment/reset counter.
+- `blocked` carries `blockReason`: `ownership` (another account produced it),
+  `revision` (the cloud moved, or no baseline exists), or `manual` (a legacy
+  receipt without a fingerprint or changed content for an already-used operation
+  id). Automatic cycles skip revision and manual conflicts; ownership-blocked
+  entries become attemptable again only when the owning account holds the
+  verified scope.
+- Settings → Cloud Sync shows “Resolve N blocked” only for revision conflicts
+  (`blockReason: 'revision'`); ownership and manual blocks are separate counts
+  and are not included in that button. Resolve applies the local payload on top
+  of the current remote row after an explicit confirmation. For a colliding
+  create it converts the entry to an update pinned to the fetched revision; for
+  other conflicts it rebases the entry. Entries whose remote row is gone stay
+  blocked.
+- Manual reconciliation entries keep their payload and are shown as a separate
+  count; the revision resolver never clears them. Settings offers an explicit
+  “Discard N manual” action with confirmation. It removes only local queue
+  payloads owned by the currently authenticated user and never writes to the
+  cloud, so manual blocks are not a dead end and are never dropped
+  automatically.
+- Summary, Resolve and Discard are scoped to the verified authenticated user
+  ID, not the `lastUserId` marker. Signing out leaves the marker, so a different
+  account on the same browser sees zero of the previous account's counts and
+  cannot discard its payloads.
+- `Retry paused uploads` re-arms only paused entries owned by the currently
+  authenticated account.
+- The header badge is derived from the current authenticated account's queue
+  state (`paused` + `revision blocked` + `manual` + `ownership`), not from an
+  increment/reset counter.
 
 ### Deletion archive
 
@@ -282,7 +332,7 @@ millisecond timestamp.
 
 CSV import writes a durable `datasetMarkers` snapshot and clears managed queue entries in one transaction. `backgroundSync` reads `dataset_generations.generation`; a non-applied marker is applied through `replace_user_dataset` before any managed push or pull. The RPC records the snapshot UUID for idempotent retry and returns `conflict` when another device advanced the generation.
 
-Managed single-record writes use `apply_managed_write(p_generation, p_store, p_operation, p_record_id, p_record)`. Direct INSERT/UPDATE/DELETE policies on the six managed tables are removed, so a legacy client that omits the generation cannot write at all. The trigger also requires `NEW.dataset_generation` to equal the current generation. `dataset_generations` is read-only to clients. Creates and updates carry the record's `updated_at`; the RPC writes that incoming timestamp (server time only when it is absent), so the LWW trigger still skips a queued change older than the stored row instead of overwriting newer data.
+Managed single-record writes use `apply_managed_write(p_generation, p_store, p_operation, p_record_id, p_record)`. `apply_managed_write`, `replace_user_dataset` and `apply_revision_write` are `SECURITY DEFINER` and authenticate through `auth.uid()`; their default `EXECUTE` to `PUBLIC` is revoked, and only `authenticated` is granted it, so another login cannot set `request.jwt.claim.sub` and write a different ledger. Direct INSERT/UPDATE/DELETE policies on the six managed tables are removed, so a legacy client that omits the generation cannot write at all. The trigger also requires `NEW.dataset_generation` to equal the current generation. `dataset_generations` is read-only to clients. Creates and updates carry the record's `updated_at`; the RPC writes that incoming timestamp (server time only when it is absent), so the LWW trigger still skips a queued change older than the stored row instead of overwriting newer data.
 
 When the remote generation advances, a client with no queued managed writes reconciles the authoritative remote snapshot with paginated reads and replaces the six local stores in one transaction that also rechecks the applied marker identity (user ID, generation, snapshot ID) and `syncQueue`. A client with no local marker starts at generation 0, so any remote generation above 0 triggers that reconcile instead of preserving stale local-only rows. If a concurrent import or replacement changed the marker while the remote pages were fetched, the stores, queue, and marker are left untouched and the current marker is returned so the next step handles its pending or conflict state. A client with queued managed edits receives a `conflict` marker containing a local snapshot; its queue and local rows are preserved until the user resolves it. Adoption of a pending `local` marker under the authenticated user ID checks, copies, and deletes the marker in one `datasetMarkers` readwrite transaction, so a concurrent import cannot overwrite the user marker or delete a newer local marker.
 
@@ -380,11 +430,20 @@ Ordering, when the gap is closed:
    `002_user_isolation.sql` — it truncates every table.
 2. Apply `008_record_revisions.sql` after that. It is safe on its own once the
    deployed client strips server metadata (0.19.11 or later).
-3. Apply `009_revision_write_rpc.sql` last; it activates the transactional
+3. Apply `009_revision_write_rpc.sql` after that; it activates the transactional
    revision protocol for stocks, stock transactions, dividends and balance
    snapshots. Managed stores are unaffected.
-4. Re-run `npm run check:schema` and confirm every line reads `ok`.
-4. Run the authenticated acceptance journeys before trusting sync again.
+4. Apply `011_revoke_public_managed_writes.sql` after 007, even if 009 is
+   deferred. It is forward-only: it removes `PUBLIC` execution of the installed
+   managed-write RPCs and keeps the `authenticated` grants.
+5. Apply `012_bind_revision_write_owner.sql` after 009. It is forward-only:
+   it binds revision-protocol creates to `auth.uid()` and repairs replay receipt
+   identity, and it fails closed if 008/009 are absent.
+6. Apply `013_revision_receipt_fingerprint.sql` after 012. It adds the
+   fingerprint column and enforces full request matching; legacy receipts are
+   flagged for manual reconciliation.
+7. Re-run `npm run check:schema` and confirm every line reads `ok`.
+8. Run the authenticated acceptance journeys before trusting sync again.
 
 ---
 
@@ -491,11 +550,17 @@ async function pullStore(storeName, userId):
 5. `005_balance_snapshots.sql` — balance snapshots
 6. `006_dividend_schema_compatibility.sql` — expanded dividend columns and backfill
 7. `007_dataset_generation.sql` — generation table, read-only generation RLS, managed-write RPC, row fence, replacement RPC, revoked direct managed writes
+8. `008_record_revisions.sql` — per-row revisions and LWW baseline
+9. `009_revision_write_rpc.sql` — transactional revision write RPC
+10. `010_expense_integration.sql` — private expense integration schema and dispatcher
+11. `011_revoke_public_managed_writes.sql` — forward-only revocation of PUBLIC execution on apply_managed_write, replace_user_dataset and apply_revision_write
+12. `012_bind_revision_write_owner.sql` — forward-only owner binding for apply_revision_write creates and replay receipt identity; fails closed if 008/009 are absent
+13. `013_revision_receipt_fingerprint.sql` — content fingerprint for revision receipts; exact replay only, legacy/changed requests become manual reconciliation
 
 After running migrations, `NOTIFY pgrst, 'reload schema'` or refresh the
 Supabase API schema cache in Dashboard → API.
 
-**Production status:** migration 007 is already applied in production following the user-confirmed successful pre-migration backup. Production postflight confirmed the generation table, six generation columns, both RPCs, and zero direct managed-write policies. Do not rerun migration 007 in production.
+**Production status:** migration 007 is already applied in production following the user-confirmed successful pre-migration backup. Production postflight confirmed the generation table, six generation columns, both RPCs, and zero direct managed-write policies. Do not rerun migration 007 in production. Apply `011_revoke_public_managed_writes.sql` forward to remove the `PUBLIC` execution default that the original 007/009 left on the managed-write RPCs; it retains the `authenticated` grants. If 009 is already applied, also apply `012_bind_revision_write_owner.sql` forward: it binds revision-protocol creates to `auth.uid()` and repairs replay receipt identity, and it fails closed if 008/009 are absent. Then apply `013_revision_receipt_fingerprint.sql`: new receipts bind to full request content, exact retries replay, and legacy or changed requests are flagged for manual reconciliation. Do not rerun 009. Run 011/012 as the documented `postgres`/migration owner: `CREATE OR REPLACE` preserves `proowner`, so a non-owner non-superuser fails loudly, while a superuser replacing a pre-existing attacker-owned function leaves that owner in place. Verify function ownership in preflight when pre-existing objects are possible.
 
 **Fresh deployments:** apply the migration sequence above, including 007, before enabling client sync. Without 007, `backgroundSync` stops before push/pull and leaves local data and the queue intact.
 

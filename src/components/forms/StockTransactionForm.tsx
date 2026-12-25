@@ -116,7 +116,7 @@ export function StockTransactionForm({ stocks, onSubmit }: StockTransactionFormP
   return (
     <form
       onSubmit={handleSubmit}
-      className="rounded-xl border border-zinc-200 bg-white p-4 shadow-sm dark:border-zinc-700 dark:bg-zinc-800/50 sm:p-6"
+      className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] p-4 shadow-sm sm:p-6"
     >
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         {/* Stock */}
@@ -140,7 +140,7 @@ export function StockTransactionForm({ stocks, onSubmit }: StockTransactionFormP
 
         {/* Type — radio toggle */}
         <div className="flex flex-col gap-1.5">
-          <span className="text-sm font-medium text-zinc-700 dark:text-zinc-300">Type</span>
+          <span className="text-sm font-medium ink-secondary">Type</span>
           <div className="flex gap-3">
             <label className="flex items-center gap-2 cursor-pointer">
               <input
@@ -149,9 +149,9 @@ export function StockTransactionForm({ stocks, onSubmit }: StockTransactionFormP
                 value="buy"
                 checked={type === 'buy'}
                 onChange={() => setType('buy')}
-                className="text-blue-600 focus:ring-blue-500"
+                className="text-[var(--accent-primary)] focus:ring-[var(--accent-ring)]"
               />
-              <span className="text-sm text-zinc-900 dark:text-zinc-100">Buy</span>
+              <span className="text-sm ink-primary">Buy</span>
             </label>
             <label className="flex items-center gap-2 cursor-pointer">
               <input
@@ -160,23 +160,23 @@ export function StockTransactionForm({ stocks, onSubmit }: StockTransactionFormP
                 value="sell"
                 checked={type === 'sell'}
                 onChange={() => setType('sell')}
-                className="text-blue-600 focus:ring-blue-500"
+                className="text-[var(--accent-primary)] focus:ring-[var(--accent-ring)]"
               />
-              <span className="text-sm text-zinc-900 dark:text-zinc-100">Sell</span>
+              <span className="text-sm ink-primary">Sell</span>
             </label>
           </div>
         </div>
 
         {/* Enter by total amount toggle */}
-        <label className={`flex items-center gap-2 cursor-pointer col-span-full ${selectedStock?.type === 'fund' ? 'opacity-60' : ''}`}>
+        <label className={`flex items-center gap-2 col-span-full ${selectedStock?.type === 'fund' ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'}`}>
           <input
             type="checkbox"
             checked={byAmount}
             disabled={selectedStock?.type === 'fund'}
             onChange={(e) => { setByAmount(e.target.checked); setAmount(''); setShares(''); }}
-            className="rounded text-blue-600 focus:ring-blue-500 disabled:cursor-not-allowed"
+            className="rounded text-[var(--accent-primary)] focus:ring-[var(--accent-ring)] disabled:cursor-not-allowed"
           />
-          <span className="text-sm text-zinc-600 dark:text-zinc-400">
+          <span className="text-sm ink-secondary">
             {selectedStock?.type === 'fund' ? 'Enter by total amount (funds only)' : 'Enter by total amount'}
           </span>
         </label>
@@ -204,7 +204,7 @@ export function StockTransactionForm({ stocks, onSubmit }: StockTransactionFormP
         />
 
         {byAmount && computedShares !== null && computedShares > 0 && (
-          <div className="col-span-full -mt-3 text-xs text-zinc-500 dark:text-zinc-400">
+          <div className="col-span-full -mt-3 text-xs ink-muted">
             ≈ {computedShares.toFixed(4)} shares
           </div>
         )}
@@ -223,12 +223,12 @@ export function StockTransactionForm({ stocks, onSubmit }: StockTransactionFormP
       </div>
 
       {/* Computed total */}
-      <div className="mt-4 rounded-lg bg-zinc-50 px-4 py-3 dark:bg-zinc-900">
+      <div className="mt-4 rounded-lg bg-[var(--surface-subtle)] px-4 py-3">
         <div className="flex items-center justify-between text-sm">
-          <span className="text-zinc-600 dark:text-zinc-400">
+          <span className="ink-secondary">
             Total ({byAmount ? 'amount ± fees' : type === 'buy' ? 'shares × price + fees' : 'shares × price − fees'})
           </span>
-          <span className="font-semibold tabular-nums text-zinc-900 dark:text-zinc-100">
+          <span className="font-semibold tabular-nums ink-primary">
             {formatCurrency(computedTotal)}
           </span>
         </div>
@@ -236,7 +236,7 @@ export function StockTransactionForm({ stocks, onSubmit }: StockTransactionFormP
 
       {/* Error */}
       {error && (
-        <div className="mt-3 rounded-lg bg-red-50 p-3 text-sm text-red-700 dark:bg-red-900/30 dark:text-red-400">
+        <div className="mt-3 rounded-lg bg-semantic-danger-soft p-3 text-sm text-semantic-danger">
           {error}
         </div>
       )}

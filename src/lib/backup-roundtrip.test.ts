@@ -21,11 +21,79 @@ import {
 } from './idb';
 
 const RECORDS: Record<string, Record<string, unknown>> = {
-  [STORES.ACCOUNTS]: { id: 'acct-1', name: 'Cash', startingBalance: 0, sortOrder: 0, createdAt: 1, updatedAt: 1 },
+  [STORES.ACCOUNTS]: {
+    id: 'acct-1',
+    name: 'BPI Visa',
+    startingBalance: 0,
+    sortOrder: 0,
+    accountClass: 'liability',
+    accountType: 'credit_card',
+    includeInSpendableTotal: false,
+    creditLimit: 50000,
+    statementDay: 15,
+    paymentDueDay: 5,
+    rollupGroup: 'BPI Cards',
+    createdAt: 1,
+    updatedAt: 1,
+  },
   [STORES.CATEGORIES]: { id: 'cat-1', name: 'Food', type: 'expense', color: '#f00', sortOrder: 0, createdAt: 1, updatedAt: 1 },
-  [STORES.TRANSACTIONS]: { id: 'tx-1', date: '2026-01-01', type: 'expense', category: 'Food', fromAccount: 'Cash', amount: 10, createdAt: 1, updatedAt: 1 },
+  [STORES.TRANSACTIONS]: {
+    id: 'tx-1',
+    date: '2026-01-01',
+    type: 'expense',
+    category: 'Food',
+    fromAccount: 'Cash',
+    amount: 10,
+    entryKind: 'standard',
+    feeAmount: 0,
+    feeCategory: null,
+    categoryId: 'cat-1',
+    feeCategoryId: null,
+    createdAt: 1,
+    updatedAt: 1,
+  },
   [STORES.CASH_DENOMINATIONS]: { id: 'cash-1', date: '2026-01-01', denomination: 100, count: 1, createdAt: 1 },
   [STORES.PAYOUTS]: { id: 'pay-1', date: '2026-01-01', grossAmount: 100, netAmount: 90, createdAt: 1, updatedAt: 1 },
+  [STORES.PAYOUT_PLANS]: {
+    id: 'plan-1',
+    payoutDate: '2026-12-15',
+    label: 'Dec 15 Payout',
+    incomeSources: [{ id: 'inc-1', label: 'Salary', amount: 20000 }],
+    allocations: [
+      {
+        id: 'alloc-1',
+        label: 'Rent',
+        accountId: 'acct-1',
+        amount: 10000,
+        fractionLabel: '1/4',
+        dueDay: 1,
+        checked: false,
+        includeInTransferChecklist: true,
+        linkedInstallmentAccountId: 'acct-1',
+      },
+    ],
+    savingsSplits: [{ id: 'split-1', accountId: 'acct-1', label: 'Emergency', pct: 50, checked: false }],
+    transferChecklistAccountId: 'acct-1',
+    notes: 'Backup notes',
+    createdAt: 1,
+    updatedAt: 1,
+  },
+  [STORES.INSTALLMENT_BILLS]: {
+    id: 'bill-1',
+    accountId: 'acct-1',
+    billingDay: 5,
+    purchaseDate: '2026-01-01',
+    product: 'Phone',
+    totalAmount: 12000,
+    paidTerms: 1,
+    totalTerms: 12,
+    monthlyBill: 1000,
+    sharedSplitRatio: 0.5,
+    active: true,
+    notes: null,
+    createdAt: 1,
+    updatedAt: 1,
+  },
   [STORES.BUDGET_TARGETS]: { id: 'bt-1', categoryId: 'cat-1', amount: 50, month: null, createdAt: 1, updatedAt: 1 },
   [STORES.BALANCE_SNAPSHOTS]: { id: 'snap-1', accountId: 'acct-1', date: '2026-01-31', actualBalance: 5, createdAt: 1, updatedAt: 1 },
   [STORES.STOCKS]: { id: 'stock-1', ticker: 'AAA', name: 'AAA Fund', type: 'fund', shares: 1, avgPrice: 1, sortOrder: 0, createdAt: 1, updatedAt: 1 },
@@ -87,11 +155,20 @@ test('a legacy six-store file replaces only the stores it carries', async () => 
   await db.put(STORES.SYNC_QUEUE, RECORDS[STORES.SYNC_QUEUE]);
   await db.put(STORES.SYNC_DELETIONS, RECORDS[STORES.SYNC_DELETIONS]);
 
+  const legacyAccount = {
+    id: 'acct-legacy',
+    name: 'Legacy Cash',
+    startingBalance: 250,
+    sortOrder: 0,
+    createdAt: 1,
+    updatedAt: 1,
+  };
+
   const legacy: LegacyBackupV1 = {
     version: 1,
     exportedAt: '2026-01-01T00:00:00.000Z',
     data: {
-      accounts: [RECORDS[STORES.ACCOUNTS] as unknown as never],
+      accounts: [legacyAccount as unknown as never],
       categories: [RECORDS[STORES.CATEGORIES] as unknown as never],
       transactions: [],
       cashDenominations: [],
@@ -102,7 +179,45 @@ test('a legacy six-store file replaces only the stores it carries', async () => 
 
   await importAllData(legacy as unknown as BackupData | LegacyBackupV1);
 
-  expect(await db.get(STORES.ACCOUNTS, 'acct-1')).toEqual(RECORDS[STORES.ACCOUNTS]);
+  expect(await db.get(STORES.ACCOUNTS, 'acct-legacy')).toEqual({
+    ...legacyAccount,
+    accountClass: 'asset',
+    accountType: 'other',
+    includeInSpendableTotal: true,
+    creditLimit: null,
+    statementDay: null,
+    paymentDueDay: null,
+    rollupGroup: null,
+  });
   expect(await db.get(STORES.SYNC_QUEUE, 'q-1')).toEqual(RECORDS[STORES.SYNC_QUEUE]);
   expect(await db.get(STORES.SYNC_DELETIONS, 'del-1')).toEqual(RECORDS[STORES.SYNC_DELETIONS]);
+});
+
+test('a pre-v18 v2 backup that omits payoutPlans and installmentBills imports cleanly as empty arrays', async () => {
+  const db = await getDB();
+  await db.put(STORES.PAYOUT_PLANS, RECORDS[STORES.PAYOUT_PLANS]);
+  await db.put(STORES.INSTALLMENT_BILLS, RECORDS[STORES.INSTALLMENT_BILLS]);
+
+  const oldV2Backup: BackupData = {
+    version: 2,
+    exportedAt: '2026-12-01T00:00:00.000Z',
+    data: {
+      [STORES.ACCOUNTS]: [RECORDS[STORES.ACCOUNTS]],
+      [STORES.CATEGORIES]: [RECORDS[STORES.CATEGORIES]],
+      [STORES.TRANSACTIONS]: [RECORDS[STORES.TRANSACTIONS]],
+      [STORES.CASH_DENOMINATIONS]: [RECORDS[STORES.CASH_DENOMINATIONS]],
+      [STORES.PAYOUTS]: [RECORDS[STORES.PAYOUTS]],
+      [STORES.BUDGET_TARGETS]: [RECORDS[STORES.BUDGET_TARGETS]],
+    },
+  };
+
+  await importAllData(oldV2Backup);
+
+  expect(await db.getAll(STORES.PAYOUT_PLANS)).toEqual([]);
+  expect(await db.getAll(STORES.INSTALLMENT_BILLS)).toEqual([]);
+  expect(await db.get(STORES.ACCOUNTS, 'acct-1')).toMatchObject({ name: 'BPI Visa' });
+
+  const exported = await exportAllData();
+  expect(exported.data[STORES.PAYOUT_PLANS]).toEqual([]);
+  expect(exported.data[STORES.INSTALLMENT_BILLS]).toEqual([]);
 });

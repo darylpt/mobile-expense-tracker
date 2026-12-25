@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useCallback, useLayoutEffect, useRef } from 'react';
+import Link from 'next/link';
 import { Header } from '@/components/layout/Header';
 import { Button } from '@/components/common/Button';
 import { HoldingsTable } from '@/components/stocks/HoldingsTable';
@@ -332,16 +333,28 @@ export default function StocksPage() {
 
 
   return (
-    <div className="flex min-h-screen flex-col bg-zinc-50 dark:bg-zinc-950">
+    <div className="flex min-h-screen flex-col surface-canvas">
       <Header title="Stocks" />
 
-      <main className="mx-auto w-full max-w-7xl flex-1 px-4 pb-20 pt-6 sm:px-6 sm:pb-0 sm:pt-8">
+      <main className="mx-auto w-full max-w-6xl flex-1 px-4 pb-24 pt-6 sm:px-6 sm:pb-10 sm:pt-8">
+        <div className="mb-5 flex items-center gap-2 text-xs font-medium text-[var(--ink-secondary)]">
+          <Link
+            href="/accounts"
+            className="inline-flex items-center gap-1 rounded-md px-2 py-1 transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
+          >
+            <span aria-hidden="true">←</span>
+            <span>Accounts</span>
+          </Link>
+          <span className="text-[var(--ink-muted)]">/</span>
+          <span className="text-[var(--ink-primary)]">Stocks</span>
+        </div>
+
         {isLoading || !canReadLocalData ? (
-          <div className="py-12 text-center text-sm text-zinc-600 dark:text-zinc-400">Loading…</div>
+          <div className="py-12 text-center text-sm text-[var(--ink-secondary)]">Loading…</div>
         ) : !hasStocks ? (
           /* Empty state — show manage tickers inline */
           <div className="space-y-6">
-            <p className="text-center text-sm text-zinc-500 dark:text-zinc-400">No stocks configured yet.</p>
+            <p className="text-center text-sm text-[var(--ink-muted)]">No stocks configured yet.</p>
             <ManageTickers stocks={stocks} onAdd={addStock} onUpdate={updateStock} onDelete={deleteStock} onMoveTo={moveStockTo} />
           </div>
         ) : (
@@ -400,13 +413,13 @@ export default function StocksPage() {
                     }
                   });
                 }}
-                className="rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 transition-colors hover:bg-zinc-100 dark:border-zinc-600 dark:bg-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-700"
+                className="rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-1.5 text-xs font-medium text-[var(--ink-primary)] transition-colors hover:bg-[var(--surface-subtle)]"
                 title="Copy portfolio summary as text for your AI assistant"
               >
                 📋 Copy Summary
               </button>
               {priceMsg && (
-                <p className="text-sm text-zinc-600 dark:text-zinc-400">{priceMsg}</p>
+                <p className="text-sm text-[var(--ink-secondary)]">{priceMsg}</p>
               )}
             </div>
 
@@ -424,15 +437,15 @@ export default function StocksPage() {
             <PortfolioSummaryCard holdings={holdings} />
 
             {/* ── Section tabs ── */}
-            <div className="flex gap-1 border-b border-zinc-200 dark:border-zinc-700">
+            <div className="flex gap-1 border-b border-[var(--border-hairline)]">
               {(['holdings', 'transactions', 'dividends'] as Section[]).map((s) => (
                 <button
                   key={s}
                   onClick={() => setActiveSection(s)}
                   className={`px-4 py-2 text-sm font-medium capitalize transition-colors ${
                     activeSection === s
-                      ? 'border-b-2 border-blue-600 text-blue-600 dark:border-blue-400 dark:text-blue-400'
-                      : 'text-zinc-500 hover:text-zinc-700 dark:text-zinc-400 dark:hover:text-zinc-200'
+                      ? 'border-b-2 border-[var(--accent-primary)] text-[var(--accent-text)]'
+                      : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
                   }`}
                 >
                   {s}
@@ -448,7 +461,7 @@ export default function StocksPage() {
             {activeSection === 'transactions' && (
               <div className="space-y-4">
                 <div className="flex items-center justify-between">
-                  <h2 className="text-base font-semibold text-zinc-900 dark:text-zinc-100">
+                  <h2 className="text-base font-semibold text-[var(--ink-primary)]">
                     Transactions
                   </h2>
                   <Button variant="primary" size="sm" onClick={() => setShowTxForm(!showTxForm)}>
@@ -470,7 +483,7 @@ export default function StocksPage() {
             {activeSection === 'dividends' && (
               <div className="space-y-4">
                 <div className="flex items-center justify-between">
-                  <h2 className="text-base font-semibold text-zinc-900 dark:text-zinc-100">
+                  <h2 className="text-base font-semibold text-[var(--ink-primary)]">
                     Dividends
                   </h2>
                   <Button variant="primary" size="sm" onClick={() => setShowDivForm(!showDivForm)}>

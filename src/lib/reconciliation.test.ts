@@ -2,7 +2,11 @@
 // reconciliation.test.ts — Tests for calculateExpectedBalances
 // ============================================================
 
-import { calculateExpectedBalances } from './reconciliation';
+import {
+  calculateExpectedBalances,
+  calculateReconciliationDiff,
+  isCashAccount,
+} from './reconciliation';
 import { tx } from './test-utils';
 import type { Account, Transaction } from '@/types';
 
@@ -160,5 +164,179 @@ describe('calculateExpectedBalances', () => {
     const ids = result.map((r) => r.accountId).sort();
     const expectedIds = ACCOUNTS.map((a) => a.id).sort();
     expect(ids).toEqual(expectedIds);
+  });
+
+  it('uses centavo rounding so fractional sums do not drift', () => {
+    const accts: Account[] = [
+      { id: 'gotyme', name: 'GoTyme', startingBalance: 0.1, createdAt: 0, updatedAt: 0 },
+    ];
+    const txs: Transaction[] = [
+      tx({ date: '2026-06-01', type: 'income', amount: 0.2, toAccount: 'gotyme' }),
+    ];
+    const result = calculateExpectedBalances(txs, accts, '2026-06-28');
+    expect(result[0].expected).toBe(0.3);
+  });
+});
+
+describe('calculateReconciliationDiff', () => {
+  it('returns balanced when current equals expected (even across float boundaries)', () => {
+    expect(calculateReconciliationDiff(0.3, 0.1 + 0.2)).toEqual({
+      difference: 0,
+      status: 'balanced',
+    });
+    expect(calculateReconciliationDiff(0, 0)).toEqual({
+      difference: 0,
+      status: 'balanced',
+    });
+  });
+
+  it('returns surplus with positive difference when current > expected', () => {
+    expect(calculateReconciliationDiff(1500.5, 1000.25)).toEqual({
+      difference: 500.25,
+      status: 'surplus',
+    });
+  });
+
+  it('returns shortage with negative difference when current < expected', () => {
+    expect(calculateReconciliationDiff(950.1, 1000.3)).toEqual({
+      difference: -50.2,
+      status: 'shortage',
+    });
+  });
+});
+
+describe('isCashAccount', () => {
+  it('matches legacy cash id slug regardless of case or display name', () => {
+    expect(isCashAccount({ id: 'cash', name: 'Wallet' })).toBe(true);
+    expect(isCashAccount({ id: 'CASH', name: 'Pocket' })).toBe(true);
+  });
+
+  it('matches UUID-migrated accounts named Cash (case- and whitespace-insensitive)', () => {
+    expect(
+      isCashAccount({ id: '550e8400-e29b-41d4-a716-446655440000', name: 'Cash' })
+    ).toBe(true);
+    expect(
+      isCashAccount({ id: '550e8400-e29b-41d4-a716-446655440000', name: '  cash  ' })
+    ).toBe(true);
+  });
+
+  it('returns false for non-cash accounts', () => {
+    expect(isCashAccount({ id: 'gcash', name: 'Gcash' })).toBe(false);
+    expect(isCashAccount({ id: 'uuid-1', name: 'Petty Cash' })).toBe(false);
+    expect(isCashAccount({ id: 'gotyme', name: 'GoTyme' })).toBe(false);
+  });
+
+  it('matches explicit accountType cash regardless of id or name', () => {
+    expect(
+      isCashAccount({ id: '550e8400-e29b-41d4-a716-446655440000', name: 'Wallet', accountType: 'cash' })
+    ).toBe(true);
+    expect(
+      isCashAccount({ id: 'uuid-2', name: 'Pocket Fund', accountType: 'cash' })
+    ).toBe(true);
+  });
+
+  it('does not match other explicit account types when id/name are not cash', () => {
+    expect(
+      isCashAccount({ id: 'uuid-3', name: 'Petty Cash', accountType: 'bank' })
+    ).toBe(false);
+    expect(
+      isCashAccount({ id: 'uuid-4', name: 'Main Wallet', accountType: 'ewallet' })
+    ).toBe(false);
+  });
+
+  it('still matches a normalized cash name even when another account type is set', () => {
+    expect(
+      isCashAccount({ id: 'uuid-5', name: '  cash ', accountType: 'ewallet' })
+    ).toBe(true);
+  });
+
+  it('trims and normalizes the legacy cash id slug', () => {
+    expect(isCashAccount({ id: '  CASH  ', name: 'Wallet' })).toBe(true);
+  });
+});
+
+describe('Phase 3 reconciliation semantics', () => {
+  const P3_ACCOUNTS: Account[] = [
+    { id: 'bank', name: 'Bank', startingBalance: 1000, createdAt: 0, updatedAt: 0 },
+    { id: 'savings', name: 'Savings', startingBalance: 0, createdAt: 0, updatedAt: 0 },
+  ];
+
+  it('deducts transfer fees from source and credits only principal to destination', () => {
+    const txs: Transaction[] = [
+      tx({
+        date: '2026-06-01',
+        type: 'transaction',
+        amount: 100,
+        fromAccount: 'bank',
+        toAccount: 'savings',
+        feeAmount: 10.5,
+      }),
+    ];
+    const result = calculateExpectedBalances(txs, P3_ACCOUNTS, '2026-06-28');
+    expect(result.find((r) => r.accountId === 'bank')!.expected).toBe(889.5);
+    expect(result.find((r) => r.accountId === 'savings')!.expected).toBe(100);
+  });
+
+  it('credits refunds to the destination asset account', () => {
+    const txs: Transaction[] = [
+      tx({
+        date: '2026-06-01',
+        type: 'expense',
+        entryKind: 'refund',
+        amount: 50,
+        fromAccount: null,
+        toAccount: 'bank',
+      }),
+    ];
+    const result = calculateExpectedBalances(txs, P3_ACCOUNTS, '2026-06-28');
+    expect(result.find((r) => r.accountId === 'bank')!.expected).toBe(1050);
+  });
+
+  it('converges expected to current after posting a positive or negative reconciliation adjustment', () => {
+    const base: Transaction[] = [
+      tx({ date: '2026-06-01', type: 'expense', amount: 200, fromAccount: 'bank' }),
+    ];
+    const before = calculateExpectedBalances(base, P3_ACCOUNTS, '2026-06-30');
+    expect(before.find((r) => r.accountId === 'bank')!.expected).toBe(800);
+
+    const surplusDraft = tx({
+      date: '2026-06-30',
+      type: 'income',
+      entryKind: 'reconciliation_adjustment',
+      amount: 50,
+      category: 'Reconciliation Adjustment',
+      fromAccount: null,
+      toAccount: 'bank',
+    });
+    const afterSurplus = calculateExpectedBalances(
+      [...base, surplusDraft],
+      P3_ACCOUNTS,
+      '2026-06-30'
+    );
+    expect(afterSurplus.find((r) => r.accountId === 'bank')!.expected).toBe(850);
+    expect(
+      calculateReconciliationDiff(850, afterSurplus.find((r) => r.accountId === 'bank')!.expected)
+        .difference
+    ).toBe(0);
+
+    const shortageDraft = tx({
+      date: '2026-06-30',
+      type: 'expense',
+      entryKind: 'reconciliation_adjustment',
+      amount: 50,
+      category: 'Reconciliation Adjustment',
+      fromAccount: 'bank',
+      toAccount: null,
+    });
+    const afterShortage = calculateExpectedBalances(
+      [...base, shortageDraft],
+      P3_ACCOUNTS,
+      '2026-06-30'
+    );
+    expect(afterShortage.find((r) => r.accountId === 'bank')!.expected).toBe(750);
+    expect(
+      calculateReconciliationDiff(750, afterShortage.find((r) => r.accountId === 'bank')!.expected)
+        .difference
+    ).toBe(0);
   });
 });

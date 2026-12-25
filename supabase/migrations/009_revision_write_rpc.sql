@@ -58,6 +58,10 @@ declare
   v_user uuid := auth.uid();
   v_table text;
   v_receipt jsonb;
+  v_receipt_store text;
+  v_receipt_record text;
+  v_receipt_operation text;
+  v_record jsonb;
   v_revision bigint;
   v_other bigint;
   v_set text;
@@ -85,26 +89,34 @@ begin
   end if;
 
   -- Replay: same operation id, same request, same answer.
-  select result into v_receipt
+  select result, store, record_id, operation
+    into v_receipt, v_receipt_store, v_receipt_record, v_receipt_operation
     from sync_operation_receipts
    where user_id = v_user and operation_id = p_operation_id;
   if found then
-    if (v_receipt->>'store') is distinct from p_store
-       or (v_receipt->>'record_id') is distinct from p_record_id
-       or (v_receipt->>'operation') is distinct from p_operation then
+    if v_receipt_store is distinct from p_store
+       or v_receipt_record is distinct from p_record_id
+       or v_receipt_operation is distinct from p_operation then
       raise exception 'operation id % was already used for a different request', p_operation_id;
     end if;
     return v_receipt || jsonb_build_object('status', 'replayed');
   end if;
 
   if p_operation = 'create' then
+    if jsonb_typeof(p_record) is distinct from 'object' then
+      raise exception 'apply_revision_write create requires a JSON object record';
+    end if;
+    -- The function owner bypasses RLS. Bind the inserted row to the caller's
+    -- auth.uid(); accepting p_record.user_id would let an authenticated caller
+    -- create a row in another principal's ledger.
+    v_record := p_record || jsonb_build_object('user_id', v_user);
     begin
       execute format(
         'insert into %I select * from jsonb_populate_record(null::%I, $1) returning revision',
         v_table, v_table
-      ) into v_revision using p_record;
+      ) into v_revision using v_record;
     exception when unique_violation then
-      execute format('select revision from %I where id = $1 and user_id = $2', v_table)
+      execute format('select revision from %I where id = $1::uuid and user_id = $2', v_table)
         into v_other using p_record_id, v_user;
       return jsonb_build_object('status', 'conflict', 'revision', v_other);
     end;
@@ -124,12 +136,12 @@ begin
     end if;
 
     execute format(
-      'update %I set %s, updated_at = now() where id = $2 and user_id = $3 and revision = $4 returning revision',
+      'update %I set %s, updated_at = now() where id = $2::uuid and user_id = $3 and revision = $4 returning revision',
       v_table, v_set
     ) into v_revision using p_record, p_record_id, v_user, p_expected_revision;
 
     if v_revision is null then
-      execute format('select revision from %I where id = $1 and user_id = $2', v_table)
+      execute format('select revision from %I where id = $1::uuid and user_id = $2', v_table)
         into v_other using p_record_id, v_user;
       return jsonb_build_object('status', 'conflict', 'revision', v_other);
     end if;
@@ -137,20 +149,20 @@ begin
   else -- delete: soft delete pinned to the expected revision
     execute format(
       'update %I set deleted_at = now(), updated_at = now()
-        where id = $1 and user_id = $2 and revision = $3 returning revision',
+        where id = $1::uuid and user_id = $2 and revision = $3 returning revision',
       v_table
     ) into v_revision using p_record_id, v_user, p_expected_revision;
 
     if v_revision is null then
       execute format(
-        'select revision from %I where id = $1 and user_id = $2 and deleted_at is not null',
+        'select revision from %I where id = $1::uuid and user_id = $2 and deleted_at is not null',
         v_table
       ) into v_other using p_record_id, v_user;
       if v_other is not null then
         -- Another client already deleted it: the request is satisfied.
         v_revision := v_other;
       else
-        execute format('select revision from %I where id = $1 and user_id = $2', v_table)
+        execute format('select revision from %I where id = $1::uuid and user_id = $2', v_table)
           into v_other using p_record_id, v_user;
         return jsonb_build_object('status', 'conflict', 'revision', v_other);
       end if;

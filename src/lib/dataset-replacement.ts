@@ -1,4 +1,5 @@
 import type { Account, BudgetTarget, CashDenomination, Category, Payout, Transaction } from '@/types';
+import { normalizeAccountMetadata } from './account-types';
 import type { ParsedCsv } from './csv-import';
 
 /** The six stores a CSV import replaces. */
@@ -56,6 +57,101 @@ export function normalizeAccountName(name: string): string {
 }
 
 /**
+ * Deterministic category-name identity rule, matching the account rule.
+ */
+export function normalizeCategoryName(name: string): string {
+  return name.normalize('NFKC').trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+/** Entity shape accepted by retainExistingCategoryIds (parsed CSV or snapshot). */
+export interface CategoryIdentityCarrier {
+  categories: Category[];
+  transactions: Transaction[];
+  budgetTargets?: BudgetTarget[];
+}
+
+/**
+ * Reuse existing local category IDs for imported categories whose
+ * `(normalizedName, type)` key is unambiguous on both sides, then remap
+ * transaction categoryId/feeCategoryId references (and optional budgetTarget
+ * categoryId references) to those retained IDs.
+ */
+export function retainExistingCategoryIds<T extends CategoryIdentityCarrier>(
+  parsed: T,
+  existingCategories: Category[],
+  budgetTargetsArg?: BudgetTarget[]
+): T & { budgetTargets?: BudgetTarget[] } {
+  const existingByKey = new Map<string, Category[]>();
+  for (const category of existingCategories) {
+    const key = `${normalizeCategoryName(category.name)}\u0000${category.type}`;
+    const matches = existingByKey.get(key) ?? [];
+    matches.push(category);
+    existingByKey.set(key, matches);
+  }
+
+  const parsedKeyCounts = new Map<string, number>();
+  for (const category of parsed.categories) {
+    const key = `${normalizeCategoryName(category.name)}\u0000${category.type}`;
+    parsedKeyCounts.set(key, (parsedKeyCounts.get(key) ?? 0) + 1);
+  }
+
+  const oldToNewId = new Map<string, string>();
+  const categories = parsed.categories.map((category) => {
+    const key = `${normalizeCategoryName(category.name)}\u0000${category.type}`;
+    const matches = existingByKey.get(key) ?? [];
+    const retained =
+      parsedKeyCounts.get(key) === 1 && matches.length === 1 ? matches[0] : null;
+    const id = retained?.id ?? category.id;
+    oldToNewId.set(category.id, id);
+    if (retained) {
+      return {
+        ...category,
+        id,
+        createdAt: retained.createdAt,
+      };
+    }
+    return { ...category };
+  });
+
+  const remapCategoryRef = (
+    id: string | null | undefined
+  ): string | null | undefined => {
+    if (id === undefined) return undefined;
+    if (id === null) return null;
+    return oldToNewId.get(id) ?? id;
+  };
+
+  const transactions = parsed.transactions.map((tx) => {
+    const next: Transaction = { ...tx };
+    if (tx.categoryId !== undefined) {
+      next.categoryId = remapCategoryRef(tx.categoryId) as string | null;
+    }
+    if (tx.feeCategoryId !== undefined) {
+      next.feeCategoryId = remapCategoryRef(tx.feeCategoryId) as string | null;
+    }
+    return next;
+  });
+
+  const sourceTargets = budgetTargetsArg ?? parsed.budgetTargets;
+  const budgetTargets = sourceTargets?.map((target) => {
+    if (target.categoryId === undefined || target.categoryId === null) {
+      return { ...target };
+    }
+    return {
+      ...target,
+      categoryId: (oldToNewId.get(target.categoryId) ?? target.categoryId),
+    };
+  });
+
+  return {
+    ...parsed,
+    categories,
+    transactions,
+    ...(budgetTargets !== undefined ? { budgetTargets } : {}),
+  } as T & { budgetTargets?: BudgetTarget[] };
+}
+
+/**
  * Reuse existing local account IDs for imported accounts whose normalized
  * names are unambiguous on both sides, then remap transaction account
  * references to those retained IDs. Unmatched accounts keep the
@@ -83,7 +179,19 @@ export function retainExistingAccountIds(parsed: ParsedCsv, existingAccounts: Ac
     const retained = parsedKeyCounts.get(key) === 1 && matches.length === 1 ? matches[0] : null;
     const id = retained?.id ?? account.id;
     oldToNewId.set(account.id, id);
-    return retained ? { ...account, id, createdAt: retained.createdAt } : account;
+    if (retained) {
+      const retainedMeta = normalizeAccountMetadata(retained);
+      return {
+        ...account,
+        ...retainedMeta,
+        id,
+        createdAt: retained.createdAt,
+      };
+    }
+    return {
+      ...account,
+      ...normalizeAccountMetadata(account),
+    };
   });
 
   const remap = (id: string | null): string | null => {

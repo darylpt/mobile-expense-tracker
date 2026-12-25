@@ -10,9 +10,10 @@ import Link from 'next/link';
 import { useTransactions } from '@/hooks/useTransactions';
 import { useCategories } from '@/hooks/useCategories';
 import { useAccounts } from '@/hooks/useAccounts';
-import { useTransactionContext, formatAmount } from '@/context/TransactionContext';
+import { useTransactionContext } from '@/context/TransactionContext';
+import { formatSignedPhp } from '@/lib/money';
 import { accountLabel } from '@/lib/orphans';
-import type { Account } from '@/types';
+import type { Account, TransactionType } from '@/types';
 
 type BreakdownTab = 'category' | 'account';
 
@@ -92,11 +93,11 @@ export function CategoryBreakdown() {
 
   if (isLoading) {
     return (
-      <div className="rounded-xl border border-zinc-200 bg-white p-4 shadow-sm dark:border-zinc-700 dark:bg-zinc-800/50 sm:p-6">
-        <div className="h-6 w-40 animate-pulse rounded bg-zinc-200 dark:bg-zinc-700" />
+      <div className="surface-card border-hairline rounded-xl border p-4 shadow-xs sm:p-6">
+        <div className="h-6 w-40 animate-pulse rounded bg-[var(--surface-subtle)]" />
         <div className="mt-4 space-y-3">
           {[...Array(4)].map((_, i) => (
-            <div key={i} className="h-10 animate-pulse rounded bg-zinc-100 dark:bg-zinc-800" />
+            <div key={i} className="h-10 animate-pulse rounded bg-[var(--surface-subtle)]" />
           ))}
         </div>
       </div>
@@ -104,29 +105,31 @@ export function CategoryBreakdown() {
   }
 
   return (
-    <div className="rounded-xl border border-zinc-200 bg-white p-4 shadow-sm dark:border-zinc-700 dark:bg-zinc-800/50 sm:p-6">
+    <div className="surface-card border-hairline rounded-xl border p-4 shadow-xs sm:p-6">
       <div className="mb-4 flex items-center justify-between">
-        <h2 className="text-base font-semibold text-zinc-900 dark:text-zinc-100">
+        <h2 className="text-base font-semibold ink-primary">
           Breakdown
         </h2>
         {/* Tabs */}
-        <div className="flex rounded-lg border border-zinc-200 p-0.5 dark:border-zinc-600">
+        <div className="border-hairline flex rounded-lg border p-0.5">
           <button
+            type="button"
             onClick={() => setActiveTab('category')}
             className={`rounded-md px-3 py-1 text-xs font-medium transition-colors ${
               activeTab === 'category'
-                ? 'bg-blue-600 text-white'
-                : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'
+                ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                : 'ink-secondary hover:text-[var(--ink-primary)]'
             }`}
           >
             Category
           </button>
           <button
+            type="button"
             onClick={() => setActiveTab('account')}
             className={`rounded-md px-3 py-1 text-xs font-medium transition-colors ${
               activeTab === 'account'
-                ? 'bg-blue-600 text-white'
-                : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100'
+                ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                : 'ink-secondary hover:text-[var(--ink-primary)]'
             }`}
           >
             Account
@@ -143,7 +146,7 @@ export function CategoryBreakdown() {
             <p className="mt-3 text-sm">
               <Link
                 href="/settings#orphan-review"
-                className="font-medium text-blue-600 hover:underline dark:text-blue-400"
+                className="font-medium text-accent hover:underline"
               >
                 Review deleted-account transactions
               </Link>
@@ -160,30 +163,53 @@ export function CategoryBreakdown() {
 // ============================================================
 
 interface BreakdownListProps {
-  items: { category: string; totalAmount: number; count: number; percentage: number; type: string }[];
+  items: { category: string; totalAmount: number; count: number; percentage: number; type: TransactionType }[];
   hideAmounts: boolean;
 }
 
-type GroupKey = 'income' | 'expense' | 'transfer';
-const GROUP_LABEL: Record<GroupKey, string> = { income: 'Income', expense: 'Expenses', transfer: 'Transfers' };
-const DOT_CLASS: Record<GroupKey, string> = { income: 'bg-emerald-500', expense: 'bg-red-500', transfer: 'bg-blue-500' };
-const BAR_CLASS: Record<GroupKey, string> = { income: 'bg-emerald-500', expense: 'bg-red-500', transfer: 'bg-blue-500' };
+type GroupKey = TransactionType; // 'income' | 'expense' | 'transaction'
+
+const GROUP_ORDER: readonly GroupKey[] = ['income', 'expense', 'transaction'];
+
+const GROUP_LABEL: Record<GroupKey, string> = {
+  income: 'Income',
+  expense: 'Expenses',
+  transaction: 'Transfers',
+};
+
+const DOT_CLASS: Record<GroupKey, string> = {
+  income: 'bg-[var(--semantic-positive)]',
+  expense: 'bg-[var(--ink-primary)]',
+  transaction: 'bg-[var(--ink-secondary)]',
+};
+
+const BAR_CLASS: Record<GroupKey, string> = {
+  income: 'bg-[var(--semantic-positive)]',
+  expense: 'bg-[var(--ink-primary)]',
+  transaction: 'bg-[var(--ink-secondary)]',
+};
+
+const AMOUNT_CLASS: Record<GroupKey, string> = {
+  income: 'text-semantic-positive',
+  expense: 'ink-primary',
+  transaction: 'ink-secondary',
+};
 
 function CategoryBreakdownList({ items, hideAmounts }: BreakdownListProps) {
-  // Group by type, preserve insert order within each group
-  // ponytail: moved useMemo before early return — hooks must be unconditional
+  // Group by TransactionType ('income' | 'expense' | 'transaction'), preserving order
   const groups = useMemo(() => {
-    const g: Record<GroupKey, typeof items> = { income: [], expense: [], transfer: [] };
+    const g: Record<GroupKey, typeof items> = { income: [], expense: [], transaction: [] };
     for (const item of items) {
-      const key = item.type as GroupKey;
-      if (g[key]) g[key].push(item);
+      if (g[item.type]) {
+        g[item.type].push(item);
+      }
     }
     return g;
   }, [items]);
 
   if (items.length === 0) {
     return (
-      <p className="py-4 text-center text-sm text-zinc-500 dark:text-zinc-400">
+      <p className="py-4 text-center text-sm ink-muted">
         No transactions this month.
       </p>
     );
@@ -191,41 +217,47 @@ function CategoryBreakdownList({ items, hideAmounts }: BreakdownListProps) {
 
   return (
     <div className="space-y-5">
-      {(['income', 'expense', 'transfer'] as const).map((type) => {
+      {GROUP_ORDER.map((type) => {
         const group = groups[type];
         if (group.length === 0) return null;
-        const maxAmount = Math.max(...group.map((i) => i.totalAmount));
+        const maxAmount = Math.max(0, ...group.map((i) => (Number.isFinite(i.totalAmount) ? i.totalAmount : 0)));
         return (
           <section key={type}>
-            <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+            <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider ink-muted">
               {GROUP_LABEL[type]}
             </h3>
             <div className="space-y-2.5">
               {group.map((item) => {
                 const isZero = item.totalAmount === 0;
+                const widthPct =
+                  maxAmount > 0 && Number.isFinite(item.totalAmount)
+                    ? Math.min(100, Math.max(0, (item.totalAmount / maxAmount) * 100))
+                    : 0;
+                const safePct = Number.isFinite(item.percentage) ? item.percentage : 0;
+
                 return (
-                  <div key={item.category} className={isZero ? 'opacity-40' : ''}>
+                  <div key={`${type}-${item.category}`} className={isZero ? 'opacity-45' : ''}>
                     <div className="mb-1 flex items-center justify-between text-sm">
-                      <div className="flex items-center gap-2">
-                        <span className={`inline-block h-2 w-2 rounded-full ${DOT_CLASS[type]}`} />
-                        <span className={`font-medium ${isZero ? 'text-zinc-500 dark:text-zinc-400' : 'text-zinc-800 dark:text-zinc-200'}`}>
+                      <div className="flex min-w-0 items-center gap-2">
+                        <span className={`inline-block h-2 w-2 shrink-0 rounded-full ${DOT_CLASS[type]}`} />
+                        <span className={`truncate font-medium ${isZero ? 'ink-muted' : 'ink-primary'}`}>
                           {item.category}
                         </span>
                       </div>
-                      <span className="text-zinc-600 dark:text-zinc-400">
-                        {formatAmount(item.totalAmount, hideAmounts)}
+                      <span className={`tabular-money shrink-0 font-medium ${isZero ? 'ink-muted' : AMOUNT_CLASS[type]}`}>
+                        {formatSignedPhp(item.totalAmount, { hideAmounts })}
                       </span>
                     </div>
                     {/* Progress bar */}
-                    <div className="h-2 w-full overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-700">
+                    <div className="surface-subtle h-2 w-full overflow-hidden rounded-full">
                       <div
                         className={`h-full rounded-full transition-all duration-300 ${BAR_CLASS[type]}`}
-                        style={{ width: `${(item.totalAmount / maxAmount) * 100}%` }}
+                        style={{ width: `${widthPct}%` }}
                       />
                     </div>
-                    <div className="mt-0.5 flex justify-between text-xs text-zinc-500 dark:text-zinc-400">
+                    <div className="mt-0.5 flex justify-between text-xs ink-muted">
                       <span>{item.count} {item.count === 1 ? 'entry' : 'entries'}</span>
-                      <span>{item.percentage.toFixed(1)}% of total</span>
+                      <span className="tabular-money">{safePct.toFixed(1)}% of total</span>
                     </div>
                   </div>
                 );
@@ -242,10 +274,18 @@ function CategoryBreakdownList({ items, hideAmounts }: BreakdownListProps) {
 // Account breakdown list
 // ============================================================
 
-function AccountBreakdownList({ items, hideAmounts, accounts }: { items: { account: string; totalIncome: number; totalExpenses: number; netFlow: number }[]; hideAmounts: boolean; accounts: Account[] }) {
+function AccountBreakdownList({
+  items,
+  hideAmounts,
+  accounts,
+}: {
+  items: { account: string; totalIncome: number; totalExpenses: number; netFlow: number }[];
+  hideAmounts: boolean;
+  accounts: Account[];
+}) {
   if (items.length === 0) {
     return (
-      <p className="py-4 text-center text-sm text-zinc-500 dark:text-zinc-400">
+      <p className="py-4 text-center text-sm ink-muted">
         No transactions this month.
       </p>
     );
@@ -256,25 +296,28 @@ function AccountBreakdownList({ items, hideAmounts, accounts }: { items: { accou
       {items.map((item) => (
         <div
           key={item.account}
-          className="rounded-lg border border-zinc-100 bg-zinc-50 p-3 dark:border-zinc-700 dark:bg-zinc-800/30"
+          className="surface-subtle border-hairline rounded-lg border p-3"
         >
           <div className="flex items-center justify-between">
-            <span className="font-medium text-zinc-800 dark:text-zinc-200">
+            <span className="font-medium ink-primary">
               {accountLabel(item.account, accounts)}
             </span>
             <span
-              className={`text-sm font-semibold ${
+              className={`tabular-money text-sm font-semibold ${
                 item.netFlow >= 0
-                  ? 'text-emerald-700 dark:text-emerald-400'
-                  : 'text-red-700 dark:text-red-400'
+                  ? 'text-semantic-positive'
+                  : 'text-semantic-danger'
               }`}
             >
-              {formatAmount(item.netFlow, hideAmounts)}
+              {formatSignedPhp(item.netFlow, {
+                showPlus: item.netFlow > 0,
+                hideAmounts,
+              })}
             </span>
           </div>
-          <div className="mt-1.5 flex gap-4 text-xs text-zinc-500 dark:text-zinc-400">
-            <span>In: {formatAmount(item.totalIncome, hideAmounts)}</span>
-            <span>Out: {formatAmount(item.totalExpenses, hideAmounts)}</span>
+          <div className="tabular-money mt-1.5 flex gap-4 text-xs ink-secondary">
+            <span>In: {formatSignedPhp(item.totalIncome, { hideAmounts })}</span>
+            <span>Out: {formatSignedPhp(item.totalExpenses, { hideAmounts })}</span>
           </div>
         </div>
       ))}

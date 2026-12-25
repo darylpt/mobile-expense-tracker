@@ -103,19 +103,19 @@ export function DividendLog({ dividends, stocks, onDelete, onUpdate }: DividendL
 
   if (sorted.length === 0) {
     return (
-      <div className="rounded-xl border border-zinc-200 bg-white p-6 text-center shadow-sm dark:border-zinc-700 dark:bg-zinc-800/50">
-        <p className="text-sm text-zinc-500 dark:text-zinc-400">No dividends recorded yet.</p>
+      <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] p-6 text-center shadow-sm">
+        <p className="text-sm text-[var(--ink-muted)]">No dividends recorded yet.</p>
       </div>
     );
   }
 
   return (
-    <div className="rounded-xl border border-zinc-200 bg-white shadow-sm dark:border-zinc-700 dark:bg-zinc-800/50">
+    <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] shadow-sm">
       {/* ── Desktop table ── */}
       <div className="hidden md:block overflow-x-auto">
         <table className="w-full text-sm">
           <thead>
-            <tr className="border-b border-zinc-200 text-left text-xs font-medium uppercase text-zinc-500 dark:border-zinc-700 dark:text-zinc-400">
+            <tr className="border-b border-[var(--border-hairline)] text-left text-xs font-medium uppercase text-[var(--ink-muted)]">
               <th scope="col" className="px-2 pb-3 pt-3">Stock</th>
               <th scope="col" className="px-2 pb-3 pt-3 text-right">Qty</th>
               <th scope="col" className="px-2 pb-3 pt-3 text-right">Rate</th>
@@ -136,9 +136,9 @@ export function DividendLog({ dividends, stocks, onDelete, onUpdate }: DividendL
               return editingId === d.id ? (
                 <tr
                   key={d.id}
-                  className="border-b border-zinc-100 bg-blue-50/40 dark:border-zinc-700 dark:bg-blue-900/10"
+                  className="border-b border-[var(--border-hairline)] bg-[var(--accent-soft)]"
                 >
-                  <td className="px-2 py-2 font-medium text-zinc-500 dark:text-zinc-400">
+                  <td className="px-2 py-2 font-medium text-[var(--ink-muted)]">
                     {stockMap.get(d.stockId)?.ticker ?? d.stockId}
                   </td>
                   <td className="px-2 py-2">
@@ -188,7 +188,7 @@ export function DividendLog({ dividends, stocks, onDelete, onUpdate }: DividendL
                       aria-label="Pay Date"
                     />
                   </td>
-                  <td className="px-2 py-2 text-right tabular-nums text-zinc-500 dark:text-zinc-400">
+                  <td className="px-2 py-2 text-right tabular-nums text-[var(--ink-muted)]">
                     {formatCurrency((parseFloat(editForm.qty) || 0) * (parseFloat(editForm.rate) || 0))}
                   </td>
                   <td className="px-2 py-2">
@@ -202,7 +202,7 @@ export function DividendLog({ dividends, stocks, onDelete, onUpdate }: DividendL
                       leading={<span>₱</span>}
                     />
                   </td>
-                  <td className="px-2 py-2 text-right tabular-nums text-zinc-500 dark:text-zinc-400">
+                  <td className="px-2 py-2 text-right tabular-nums text-[var(--ink-muted)]">
                     {formatCurrency((parseFloat(editForm.qty) || 0) * (parseFloat(editForm.rate) || 0) - (parseFloat(editForm.fee) || 0))}
                   </td>
                   <td className="px-2 py-2">
@@ -214,9 +214,9 @@ export function DividendLog({ dividends, stocks, onDelete, onUpdate }: DividendL
                           value="cash"
                           checked={editForm.type === 'cash'}
                           onChange={() => setEditForm({ ...editForm, type: 'cash', sharesReceived: '' })}
-                          className="text-blue-600 focus:ring-blue-500"
+                          className="text-[var(--accent-text)] focus:ring-[var(--accent-ring)]"
                         />
-                        <span className="text-xs text-zinc-900 dark:text-zinc-100">Cash</span>
+                        <span className="text-xs text-[var(--ink-primary)]">Cash</span>
                       </label>
                       <label className="flex items-center gap-1 cursor-pointer">
                         <input
@@ -225,9 +225,9 @@ export function DividendLog({ dividends, stocks, onDelete, onUpdate }: DividendL
                           value="stock"
                           checked={editForm.type === 'stock'}
                           onChange={() => setEditForm({ ...editForm, type: 'stock' })}
-                          className="text-blue-600 focus:ring-blue-500"
+                          className="text-[var(--accent-text)] focus:ring-[var(--accent-ring)]"
                         />
-                        <span className="text-xs text-zinc-900 dark:text-zinc-100">Stock</span>
+                        <span className="text-xs text-[var(--ink-primary)]">Stock</span>
                       </label>
                     </div>
                     {editForm.type === 'stock' && (
@@ -252,45 +252,45 @@ export function DividendLog({ dividends, stocks, onDelete, onUpdate }: DividendL
               ) : (
                 <tr
                   key={d.id}
-                  className="border-b border-zinc-100 transition-colors hover:bg-zinc-50 dark:border-zinc-700 dark:hover:bg-zinc-800/30"
+                  className="border-b border-[var(--border-hairline)] transition-colors hover:bg-[var(--surface-subtle)]"
                 >
-                  <td className="px-2 py-3 font-medium text-zinc-900 dark:text-zinc-100">
+                  <td className="px-2 py-3 font-medium text-[var(--ink-primary)]">
                     {stockMap.get(d.stockId)?.ticker ?? d.stockId}
                   </td>
-                  <td className="px-2 py-3 text-right tabular-nums text-zinc-700 dark:text-zinc-300">
+                  <td className="px-2 py-3 text-right tabular-nums text-[var(--ink-primary)]">
                     {d.qty > 0 ? d.qty.toLocaleString() : '—'}
                   </td>
-                  <td className="px-2 py-3 text-right tabular-nums text-zinc-700 dark:text-zinc-300">
+                  <td className="px-2 py-3 text-right tabular-nums text-[var(--ink-primary)]">
                     {d.rate > 0 ? formatCurrency(d.rate) : '—'}
                   </td>
-                  <td className="px-2 py-3 text-right tabular-nums text-zinc-700 dark:text-zinc-300">
+                  <td className="px-2 py-3 text-right tabular-nums text-[var(--ink-primary)]">
                     {d.dividendYield != null ? d.dividendYield.toFixed(2) + '%' : '—'}
                   </td>
-                  <td className="whitespace-nowrap px-2 py-3 text-zinc-500 dark:text-zinc-400">
+                  <td className="whitespace-nowrap px-2 py-3 text-[var(--ink-muted)]">
                     {new Date(d.exDate + 'T00:00:00').toLocaleDateString('en-US', {
                       month: 'short', day: 'numeric', year: 'numeric',
                     })}
                   </td>
-                  <td className="whitespace-nowrap px-2 py-3 text-zinc-500 dark:text-zinc-400">
+                  <td className="whitespace-nowrap px-2 py-3 text-[var(--ink-muted)]">
                     {new Date(d.payDate + 'T00:00:00').toLocaleDateString('en-US', {
                       month: 'short', day: 'numeric', year: 'numeric',
                     })}
                   </td>
-                  <td className="px-2 py-3 text-right tabular-nums text-zinc-700 dark:text-zinc-300">
+                  <td className="px-2 py-3 text-right tabular-nums text-[var(--ink-primary)]">
                     {formatCurrency(gross)}
                   </td>
-                  <td className="px-2 py-3 text-right tabular-nums text-zinc-700 dark:text-zinc-300">
+                  <td className="px-2 py-3 text-right tabular-nums text-[var(--ink-primary)]">
                     {d.fee > 0 ? formatCurrency(d.fee) : '—'}
                   </td>
-                  <td className={`px-2 py-3 text-right tabular-nums ${net < 0 ? 'text-red-600 dark:text-red-400' : 'text-zinc-700 dark:text-zinc-300'}`}>
+                  <td className={`px-2 py-3 text-right tabular-nums ${net < 0 ? 'text-[var(--semantic-danger)]' : 'text-[var(--ink-primary)]'}`}>
                     {formatCurrency(net)}
                   </td>
                   <td className="px-2 py-3">
                     <span
                       className={`inline-block rounded-full px-2 py-0.5 text-xs font-medium ${
                         d.type === 'cash'
-                          ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400'
-                          : 'bg-violet-100 text-violet-700 dark:bg-violet-900/30 dark:text-violet-400'
+                          ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                          : 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
                       }`}
                     >
                       {d.type === 'cash' ? 'Cash' : 'Stock'}
@@ -300,7 +300,7 @@ export function DividendLog({ dividends, stocks, onDelete, onUpdate }: DividendL
                     <div className="flex items-center justify-end gap-0.5">
                       <button
                         onClick={() => startEdit(d)}
-                        className="rounded p-1.5 text-zinc-400 hover:bg-zinc-100 hover:text-blue-600 dark:text-zinc-500 dark:hover:bg-zinc-700 dark:hover:text-blue-400"
+                        className="rounded p-1.5 text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--accent-text)]"
                         aria-label="Edit dividend record"
                       >
                         <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -309,7 +309,7 @@ export function DividendLog({ dividends, stocks, onDelete, onUpdate }: DividendL
                       </button>
                       <button
                         onClick={() => onDelete(d.id)}
-                        className="rounded p-1.5 text-zinc-400 hover:bg-zinc-100 hover:text-red-600 dark:text-zinc-500 dark:hover:bg-zinc-700 dark:hover:text-red-400"
+                        className="rounded p-1.5 text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--semantic-danger)]"
                         aria-label="Delete dividend record"
                       >
                         <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -324,14 +324,14 @@ export function DividendLog({ dividends, stocks, onDelete, onUpdate }: DividendL
           </tbody>
         </table>
         {editError && (
-          <div className="border-t border-zinc-200 px-4 py-2 text-sm text-red-600 dark:border-zinc-700 dark:text-red-400">
+          <div className="border-t border-[var(--border-hairline)] px-4 py-2 text-sm text-[var(--semantic-danger)]">
             {editError}
           </div>
         )}
       </div>
 
       {/* ── Mobile cards ── */}
-      <div className="divide-y divide-zinc-100 dark:divide-zinc-700 md:hidden">
+      <div className="divide-y divide-[var(--border-hairline)] md:hidden">
         {sorted.map((d) => {
           const ticker = stockMap.get(d.stockId)?.ticker ?? d.stockId;
           const gross = d.qty > 0 ? d.qty * d.rate : d.amount;
@@ -385,7 +385,7 @@ export function DividendLog({ dividends, stocks, onDelete, onUpdate }: DividendL
                 label="Yield % (optional)"
               />
               <div className="flex flex-col gap-1.5">
-                <span className="text-sm font-medium text-zinc-700 dark:text-zinc-300">Type</span>
+                <span className="text-sm font-medium text-[var(--ink-primary)]">Type</span>
                 <div className="flex gap-3">
                   <label className="flex items-center gap-2 cursor-pointer">
                     <input
@@ -394,9 +394,9 @@ export function DividendLog({ dividends, stocks, onDelete, onUpdate }: DividendL
                       value="cash"
                       checked={editForm.type === 'cash'}
                       onChange={() => setEditForm({ ...editForm, type: 'cash', sharesReceived: '' })}
-                      className="text-blue-600 focus:ring-blue-500"
+                      className="text-[var(--accent-text)] focus:ring-[var(--accent-ring)]"
                     />
-                    <span className="text-sm text-zinc-900 dark:text-zinc-100">Cash</span>
+                    <span className="text-sm text-[var(--ink-primary)]">Cash</span>
                   </label>
                   <label className="flex items-center gap-2 cursor-pointer">
                     <input
@@ -405,9 +405,9 @@ export function DividendLog({ dividends, stocks, onDelete, onUpdate }: DividendL
                       value="stock"
                       checked={editForm.type === 'stock'}
                       onChange={() => setEditForm({ ...editForm, type: 'stock' })}
-                      className="text-blue-600 focus:ring-blue-500"
+                      className="text-[var(--accent-text)] focus:ring-[var(--accent-ring)]"
                     />
-                    <span className="text-sm text-zinc-900 dark:text-zinc-100">Stock</span>
+                    <span className="text-sm text-[var(--ink-primary)]">Stock</span>
                   </label>
                 </div>
               </div>
@@ -428,7 +428,7 @@ export function DividendLog({ dividends, stocks, onDelete, onUpdate }: DividendL
                 label="Notes (optional)"
               />
               {editError && (
-                <div className="text-sm text-red-600 dark:text-red-400">{editError}</div>
+                <div className="text-sm text-[var(--semantic-danger)]">{editError}</div>
               )}
               <div className="flex justify-end gap-2">
                 <Button variant="primary" size="sm" onClick={() => handleSaveEdit(d.id)}>Save</Button>
@@ -439,12 +439,12 @@ export function DividendLog({ dividends, stocks, onDelete, onUpdate }: DividendL
             <div key={d.id} className="px-4 py-3">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  <span className="font-medium text-zinc-900 dark:text-zinc-100">{ticker}</span>
+                  <span className="font-medium text-[var(--ink-primary)]">{ticker}</span>
                   <span
                     className={`inline-block rounded-full px-2 py-0.5 text-xs font-medium ${
                       d.type === 'cash'
-                        ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400'
-                        : 'bg-violet-100 text-violet-700 dark:bg-violet-900/30 dark:text-violet-400'
+                        ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                        : 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
                     }`}
                   >
                     {d.type === 'cash' ? 'Cash' : 'Stock'}
@@ -453,7 +453,7 @@ export function DividendLog({ dividends, stocks, onDelete, onUpdate }: DividendL
                 <div className="flex items-center gap-0.5">
                   <button
                     onClick={() => startEdit(d)}
-                    className="rounded p-1.5 text-zinc-400 hover:bg-zinc-100 hover:text-blue-600 dark:text-zinc-500 dark:hover:bg-zinc-700 dark:hover:text-blue-400"
+                    className="rounded p-1.5 text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--accent-text)]"
                     aria-label="Edit dividend record"
                   >
                     <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -462,7 +462,7 @@ export function DividendLog({ dividends, stocks, onDelete, onUpdate }: DividendL
                   </button>
                   <button
                     onClick={() => onDelete(d.id)}
-                    className="rounded p-1.5 text-zinc-400 hover:bg-zinc-100 hover:text-red-600 dark:text-zinc-500 dark:hover:bg-zinc-700 dark:hover:text-red-400"
+                    className="rounded p-1.5 text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--semantic-danger)]"
                     aria-label="Delete dividend record"
                   >
                     <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -473,57 +473,57 @@ export function DividendLog({ dividends, stocks, onDelete, onUpdate }: DividendL
               </div>
               <div className="mt-1 grid grid-cols-2 gap-x-4 gap-y-0.5 text-xs">
                 <div>
-                  <span className="text-zinc-400 dark:text-zinc-500">Ex-Date </span>
-                  <span className="text-zinc-700 dark:text-zinc-300">
+                  <span className="text-[var(--ink-muted)]">Ex-Date </span>
+                  <span className="text-[var(--ink-primary)]">
                     {new Date(d.exDate + 'T00:00:00').toLocaleDateString('en-US', {
                       month: 'short', day: 'numeric', year: 'numeric',
                     })}
                   </span>
                 </div>
                 <div>
-                  <span className="text-zinc-400 dark:text-zinc-500">Pay Date </span>
-                  <span className="text-zinc-700 dark:text-zinc-300">
+                  <span className="text-[var(--ink-muted)]">Pay Date </span>
+                  <span className="text-[var(--ink-primary)]">
                     {new Date(d.payDate + 'T00:00:00').toLocaleDateString('en-US', {
                       month: 'short', day: 'numeric', year: 'numeric',
                     })}
                   </span>
                 </div>
                 <div>
-                  <span className="text-zinc-400 dark:text-zinc-500">Gross </span>
-                  <span className="tabular-nums text-zinc-700 dark:text-zinc-300">
+                  <span className="text-[var(--ink-muted)]">Gross </span>
+                  <span className="tabular-nums text-[var(--ink-primary)]">
                     {formatCurrency(gross)}
                   </span>
                 </div>
                 <div>
-                  <span className="text-zinc-400 dark:text-zinc-500">Fee </span>
-                  <span className="tabular-nums text-zinc-700 dark:text-zinc-300">
+                  <span className="text-[var(--ink-muted)]">Fee </span>
+                  <span className="tabular-nums text-[var(--ink-primary)]">
                     {d.fee > 0 ? formatCurrency(d.fee) : '—'}
                   </span>
                 </div>
                 <div>
-                  <span className="text-zinc-400 dark:text-zinc-500">Net </span>
-                  <span className={`tabular-nums ${net < 0 ? 'text-red-600 dark:text-red-400' : 'text-zinc-700 dark:text-zinc-300'}`}>
+                  <span className="text-[var(--ink-muted)]">Net </span>
+                  <span className={`tabular-nums ${net < 0 ? 'text-[var(--semantic-danger)]' : 'text-[var(--ink-primary)]'}`}>
                     {formatCurrency(net)}
                   </span>
                 </div>
               </div>
               {d.qty > 0 && (
-                <div className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
+                <div className="mt-0.5 text-xs text-[var(--ink-muted)]">
                   {d.qty.toLocaleString()} × {formatCurrency(d.rate)} = {formatCurrency(gross)}
                 </div>
               )}
               {d.dividendYield != null && (
-                <div className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
+                <div className="mt-0.5 text-xs text-[var(--ink-muted)]">
                   Yield: {d.dividendYield.toFixed(2)}%
                 </div>
               )}
               {d.type === 'stock' && d.sharesReceived != null && (
-                <div className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
+                <div className="mt-0.5 text-xs text-[var(--ink-muted)]">
                   Shares received: {d.sharesReceived.toFixed(4)}
                 </div>
               )}
               {d.notes && (
-                <div className="mt-0.5 text-xs text-zinc-400 dark:text-zinc-500">{d.notes}</div>
+                <div className="mt-0.5 text-xs text-[var(--ink-muted)]">{d.notes}</div>
               )}
             </div>
           );

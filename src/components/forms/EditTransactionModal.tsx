@@ -11,9 +11,16 @@ import { createPortal } from 'react-dom';
 import { useTransactions } from '@/hooks/useTransactions';
 import { useCategories } from '@/hooks/useCategories';
 import { useAccounts } from '@/hooks/useAccounts';
-import { TransactionFormFields, validateTransactionForm, type FormState } from './TransactionFormFields';
+import {
+  TransactionFormFields,
+  validateTransactionForm,
+  normalizeEntryKind,
+  type FormState,
+} from './TransactionFormFields';
 import { Button } from '@/components/common/Button';
-import type { Transaction } from '@/types';
+import { DEFAULT_TRANSFER_FEE_CATEGORY } from '@/lib/constants';
+import { fromCentavos, toCentavos } from '@/lib/money';
+import type { Category, Transaction, TransactionType } from '@/types';
 
 // ============================================================
 // Props
@@ -31,25 +38,66 @@ interface EditTransactionModalProps {
 
 const FOCUSABLE_SELECTOR = 'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])';
 
+/** Resolve a category UUID only when (name, type) matches exactly one category. */
+function resolveUnambiguousCategoryId(
+  categories: Pick<Category, 'id' | 'name' | 'type'>[],
+  name: string,
+  type: TransactionType
+): string | null {
+  const matches = categories.filter(
+    (category) => category.type === type && category.name === name
+  );
+  return matches.length === 1 ? matches[0].id : null;
+}
+
+function createEmptyForm(): FormState {
+  return {
+    amount: '',
+    date: '',
+    type: 'expense',
+    category: '',
+    fromAccount: '',
+    toAccount: '',
+    description: '',
+    entryKind: 'standard',
+    feeAmount: '',
+    feeCategory: DEFAULT_TRANSFER_FEE_CATEGORY,
+    feeEnabled: 'false',
+  };
+}
+
 export function EditTransactionModal({ transaction, onClose, mode = 'edit' }: EditTransactionModalProps) {
   const { updateTransaction, addTransaction } = useTransactions();
   const { categories } = useCategories();
   const { accounts } = useAccounts();
 
   // Derive form state from a Transaction object
-  const initForm = (tx: Transaction): FormState => ({
-    amount: String(tx.amount),
-    date: tx.date,
-    type: tx.type,
-    category: tx.category,
-    fromAccount: tx.fromAccount ?? '',
-    toAccount: tx.toAccount ?? '',
-    description: tx.description ?? '',
-  });
+  const initForm = useCallback((tx: Transaction): FormState => {
+    const entryKind =
+      tx.entryKind === 'refund' || tx.entryKind === 'reconciliation_adjustment'
+        ? tx.entryKind
+        : 'standard';
+    const hasFee = typeof tx.feeAmount === 'number' && tx.feeAmount > 0;
+    return {
+      amount: String(tx.amount),
+      date: tx.date,
+      type: tx.type,
+      category: tx.category,
+      fromAccount: tx.fromAccount ?? '',
+      toAccount: tx.toAccount ?? '',
+      description: tx.description ?? '',
+      entryKind,
+      feeAmount: hasFee ? String(tx.feeAmount) : '',
+      feeCategory: tx.feeCategory?.trim()
+        ? tx.feeCategory
+        : DEFAULT_TRANSFER_FEE_CATEGORY,
+      feeEnabled: hasFee ? 'true' : 'false',
+    };
+  }, []);
 
-  const [form, setForm] = useState<FormState>(() => transaction ? initForm(transaction) : {
-    amount: '', date: '', type: 'expense' as const, category: '', fromAccount: '', toAccount: '', description: '',
-  });
+  const [form, setForm] = useState<FormState>(() =>
+    transaction ? initForm(transaction) : createEmptyForm()
+  );
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const modalRef = useRef<HTMLDivElement>(null);
@@ -58,7 +106,7 @@ export function EditTransactionModal({ transaction, onClose, mode = 'edit' }: Ed
   // ponytail: intentional — modal stays mounted; key-based remount would be heavier
   useEffect(() => {
     if (transaction) setForm(initForm(transaction)); // eslint-disable-line react-hooks/set-state-in-effect
-  }, [transaction]);
+  }, [transaction, initForm]);
 
   // Focus trap + Escape key handler
   useEffect(() => {
@@ -100,22 +148,46 @@ export function EditTransactionModal({ transaction, onClose, mode = 'edit' }: Ed
 
     document.addEventListener('keydown', handleKeyDown);
     return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [transaction, onClose]);
+  }, [transaction, mode, onClose]);
 
-  // Update a single form field (same side effects as QuickAddForm)
+  // Update a single form field (aligned with QuickAddSheet semantics)
   const updateField = useCallback(
     (field: keyof FormState, value: string) => {
       setForm((prev) => {
-        const next = { ...prev, [field]: value };
+        const next: FormState = { ...prev, [field]: value };
 
-        // Reset category when type changes
+        // Reset category and Phase 3 semantics when type changes
         if (field === 'type') {
-          const filtered = categories.filter((c) => c.type === value);
+          const nextType = value as TransactionType;
+          const filtered = categories.filter((c) => c.type === nextType);
           next.category = filtered.length > 0 ? filtered[0].name : '';
-          if (value === 'income') {
+          next.entryKind = 'standard';
+          next.feeEnabled = 'false';
+          next.feeAmount = '';
+          next.feeCategory = DEFAULT_TRANSFER_FEE_CATEGORY;
+          if (nextType === 'income') {
             next.fromAccount = '';
-          } else if (value === 'expense') {
+          } else if (nextType === 'expense') {
             next.toAccount = '';
+          }
+        } else if (field === 'entryKind') {
+          if (value === 'refund') {
+            // Move the currently selected account to the Refund To Account slot.
+            next.toAccount = prev.toAccount || prev.fromAccount;
+            next.fromAccount = '';
+            next.feeEnabled = 'false';
+            next.feeAmount = '';
+          } else {
+            next.fromAccount = prev.fromAccount || prev.toAccount;
+            next.toAccount = '';
+          }
+        } else if (field === 'feeEnabled') {
+          if (value === 'true') {
+            if (!prev.feeCategory?.trim()) {
+              next.feeCategory = DEFAULT_TRANSFER_FEE_CATEGORY;
+            }
+          } else {
+            next.feeAmount = '';
           }
         }
 
@@ -124,6 +196,112 @@ export function EditTransactionModal({ transaction, onClose, mode = 'edit' }: Ed
     },
     [categories]
   );
+
+  const buildCreatePayload = (
+    amountNum: number
+  ): Omit<Transaction, 'id' | 'createdAt' | 'updatedAt'> => {
+    const entryKindOut = normalizeEntryKind(form.entryKind);
+    const isRefund = form.type === 'expense' && entryKindOut === 'refund';
+    const isTransfer = form.type === 'transaction';
+    const feeOn = isTransfer && entryKindOut === 'standard' && form.feeEnabled === 'true';
+    const feeAmountNum = feeOn
+      ? fromCentavos(toCentavos(parseFloat(form.feeAmount || '0')))
+      : 0;
+    const feeCategory =
+      feeAmountNum > 0
+        ? form.feeCategory?.trim() || DEFAULT_TRANSFER_FEE_CATEGORY
+        : null;
+    const categoryId = resolveUnambiguousCategoryId(
+      categories,
+      form.category,
+      form.type
+    );
+    const feeCategoryId =
+      feeAmountNum > 0 && feeCategory
+        ? resolveUnambiguousCategoryId(categories, feeCategory, 'expense')
+        : null;
+
+    return {
+      amount: amountNum,
+      date: form.date,
+      type: form.type,
+      entryKind: isRefund ? 'refund' : 'standard',
+      category: form.category,
+      categoryId,
+      fromAccount: isRefund || form.type === 'income' ? null : form.fromAccount || null,
+      toAccount: form.toAccount || null,
+      feeAmount: isRefund ? 0 : feeAmountNum,
+      feeCategory: isRefund ? null : feeCategory,
+      feeCategoryId,
+      description: form.description.trim() || undefined,
+    };
+  };
+
+  const buildUpdatePayload = (tx: Transaction, amountNum: number): Transaction => {
+    const entryKindOut = normalizeEntryKind(form.entryKind);
+
+    // Preserve reconciliation adjustment invariants — only amount/date/description change.
+    if (entryKindOut === 'reconciliation_adjustment') {
+      return {
+        ...tx,
+        amount: amountNum,
+        date: form.date,
+        entryKind: 'reconciliation_adjustment',
+        feeAmount: 0,
+        feeCategory: null,
+        feeCategoryId: null,
+        description: form.description.trim() || undefined,
+        updatedAt: Date.now(),
+      };
+    }
+
+    const isRefund = form.type === 'expense' && entryKindOut === 'refund';
+    const isTransfer = form.type === 'transaction';
+    const feeOn = isTransfer && form.feeEnabled === 'true';
+    const feeAmountNum = feeOn
+      ? fromCentavos(toCentavos(parseFloat(form.feeAmount || '0')))
+      : 0;
+    const feeCategory =
+      feeAmountNum > 0
+        ? form.feeCategory?.trim() || DEFAULT_TRANSFER_FEE_CATEGORY
+        : null;
+
+    const categoryChanged = form.type !== tx.type || form.category !== tx.category;
+    const resolvedCategoryId = resolveUnambiguousCategoryId(
+      categories,
+      form.category,
+      form.type
+    );
+    const categoryId =
+      resolvedCategoryId ?? (categoryChanged ? null : tx.categoryId ?? null);
+
+    const feeChanged = feeCategory !== (tx.feeCategory ?? null) || feeAmountNum <= 0;
+    const resolvedFeeCategoryId =
+      feeAmountNum > 0 && feeCategory
+        ? resolveUnambiguousCategoryId(categories, feeCategory, 'expense')
+        : null;
+    const feeCategoryId =
+      feeAmountNum > 0
+        ? resolvedFeeCategoryId ?? (feeChanged ? null : tx.feeCategoryId ?? null)
+        : null;
+
+    return {
+      ...tx,
+      amount: amountNum,
+      date: form.date,
+      type: form.type,
+      entryKind: isRefund ? 'refund' : 'standard',
+      category: form.category,
+      categoryId,
+      fromAccount: isRefund || form.type === 'income' ? null : form.fromAccount || null,
+      toAccount: form.toAccount || null,
+      feeAmount: isRefund ? 0 : feeAmountNum,
+      feeCategory: isRefund ? null : feeCategory,
+      feeCategoryId,
+      description: form.description.trim() || undefined,
+      updatedAt: Date.now(),
+    };
+  };
 
   // Validate and save
   const handleSave = async () => {
@@ -136,32 +314,14 @@ export function EditTransactionModal({ transaction, onClose, mode = 'edit' }: Ed
       return;
     }
 
-    const amountNum = parseFloat(form.amount);
+    const amountNum = fromCentavos(toCentavos(parseFloat(form.amount)));
     setIsSubmitting(true);
     try {
       if (mode === 'create') {
-        await addTransaction({
-          amount: amountNum,
-          date: form.date,
-          type: form.type,
-          category: form.category,
-          fromAccount: form.fromAccount || null,
-          toAccount: form.toAccount || null,
-          description: form.description.trim() || undefined,
-        });
+        await addTransaction(buildCreatePayload(amountNum));
       } else {
         if (!transaction) return; // TS safety — guarded above for edit mode
-        await updateTransaction({
-          ...transaction,
-          amount: amountNum,
-          date: form.date,
-          type: form.type,
-          category: form.category,
-          fromAccount: form.fromAccount || null,
-          toAccount: form.toAccount || null,
-          description: form.description.trim() || undefined,
-          updatedAt: Date.now(),
-        });
+        await updateTransaction(buildUpdatePayload(transaction, amountNum));
       }
       onClose();
     } catch (err) {
@@ -183,19 +343,11 @@ export function EditTransactionModal({ transaction, onClose, mode = 'edit' }: Ed
       return;
     }
 
-    const amountNum = parseFloat(form.amount);
+    const amountNum = fromCentavos(toCentavos(parseFloat(form.amount)));
     setIsSubmitting(true);
     try {
-      await addTransaction({
-        amount: amountNum,
-        date: form.date,
-        type: form.type,
-        category: form.category,
-        fromAccount: form.fromAccount || null,
-        toAccount: form.toAccount || null,
-        description: form.description.trim() || undefined,
-      });
-      setForm({ amount: '', date: '', type: 'expense' as const, category: '', fromAccount: '', toAccount: '', description: '' });
+      await addTransaction(buildCreatePayload(amountNum));
+      setForm(createEmptyForm());
       setError(null);
       // Focus the first input after reset
       requestAnimationFrame(() => {
@@ -232,14 +384,14 @@ export function EditTransactionModal({ transaction, onClose, mode = 'edit' }: Ed
         role="dialog"
         aria-modal="true"
         aria-labelledby="edit-transaction-heading"
-        className="relative mx-4 w-full max-w-lg rounded-xl bg-white p-6 shadow-xl dark:bg-zinc-800"
+        className="relative mx-4 w-full max-w-lg max-h-[92dvh] overflow-y-auto rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] p-6 shadow-xl"
       >
         {/* Close button (X) */}
         <button
           type="button"
           onClick={onClose}
           aria-label="Close"
-          className="absolute right-4 top-4 text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-300"
+          className="absolute right-4 top-4 ink-muted hover:text-[var(--ink-primary)]"
         >
           <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
@@ -249,7 +401,7 @@ export function EditTransactionModal({ transaction, onClose, mode = 'edit' }: Ed
         {/* Heading */}
         <h2
           id="edit-transaction-heading"
-          className="mb-4 text-lg font-semibold text-zinc-900 dark:text-zinc-100"
+          className="mb-4 text-lg font-semibold ink-primary"
         >
           {mode === 'create' ? 'Add Transaction' : 'Edit Transaction'}
         </h2>

@@ -10,64 +10,129 @@
 
 'use client';
 
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef, useId } from 'react';
+import { useAuth } from '@/context/AuthContext';
+import { useTransactionContext } from '@/context/TransactionContext';
 import { getAllCashDenominations, addCashDenomination, deleteCashDenominationsByDate } from '@/lib/idb';
-import { formatCurrency } from '@/lib/utils';
+import { getAuthGeneration } from '@/lib/auth-scope';
+import { formatSignedPhp } from '@/lib/money';
 import { Button } from '@/components/common/Button';
 
 /** Standard Philippine peso denominations */
 const DENOMINATIONS = [1000, 500, 200, 100, 50, 20, 10, 5, 1];
 
-interface CashDenominationInputProps {
+export interface CashDenominationInputProps {
   /** ISO date for the snapshot (the Date Check value) */
   date: string;
-  /** Called whenever the computed total changes */
-  onTotalChange?: (total: number) => void;
+  /** Optional account ID (supports both legacy 'cash' and UUID-migrated Cash accounts) */
+  accountId?: string;
+  /** Optional privacy flag to mask displayed total */
+  hideAmounts?: boolean;
+  /** Called whenever the computed total changes (source='load' on initial IDB hydration, 'edit' on user input) */
+  onTotalChange?: (total: number, meta?: { source: 'load' | 'edit' }) => void;
 }
 
-export function CashDenominationInput({ date, onTotalChange }: CashDenominationInputProps) {
-  const [counts, setCounts] = useState<Record<number, number>>({});
+export function CashDenominationInput({
+  date,
+  hideAmounts = false,
+  onTotalChange,
+}: CashDenominationInputProps) {
+  const instanceId = useId();
+  const { isScopeVerified } = useTransactionContext();
+  const { state: authState, user, authGeneration = 0 } = useAuth();
+  const userId = user?.id ?? '';
+  const canReadLocalData =
+    isScopeVerified &&
+    (authState === 'disabled' ||
+      (authState === 'authenticated' && userId !== ''));
+
+  const scopeKey = `${date}\u0000${authState}\u0000${userId}\u0000${authGeneration}\u0000${
+    isScopeVerified ? 'verified' : 'locked'
+  }`;
+
+  const [countsState, setCountsState] = useState<{
+    key: string;
+    counts: Record<number, number>;
+  }>(() => ({ key: scopeKey, counts: {} }));
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
 
-  // ponytail: ref keeps the callback fresh without triggering effect re-runs
+  let activeCounts = countsState.counts;
+  if (countsState.key !== scopeKey) {
+    activeCounts = {};
+    setCountsState({ key: scopeKey, counts: {} });
+  }
+  const counts = canReadLocalData ? activeCounts : {};
+
+  // Ref keeps the callback fresh without triggering effect re-runs
   const onTotalChangeRef = useRef(onTotalChange);
   useEffect(() => {
     onTotalChangeRef.current = onTotalChange;
   }, [onTotalChange]);
 
-  // Load existing denominations for this date on mount / date change
+  // Load existing denominations for this date only when auth scope is verified
   useEffect(() => {
-    getAllCashDenominations().then((records) => {
-      const filtered = records.filter((r) => r.date === date);
-      const loaded: Record<number, number> = {};
-      // Later saves overwrite earlier ones (most recent snapshot wins)
-      for (const r of filtered) {
-        loaded[r.denomination] = r.count;
-      }
-      setCounts({ ...loaded });
-    });
-  }, [date]);
+    if (!canReadLocalData) return;
+    const activeKey = scopeKey;
+    const generation = authGeneration;
+    let cancelled = false;
+    getAllCashDenominations()
+      .then((records) => {
+        if (cancelled || getAuthGeneration() !== generation) return;
+        const filtered = records.filter((r) => r.date === date);
+        const loaded: Record<number, number> = {};
+        // Later saves overwrite earlier ones (most recent snapshot wins)
+        for (const r of filtered) {
+          loaded[r.denomination] = r.count;
+        }
+        setCountsState((prev) =>
+          prev.key === activeKey ? { key: activeKey, counts: { ...loaded } } : prev
+        );
+        if (filtered.length > 0) {
+          const loadedTotal = DENOMINATIONS.reduce(
+            (sum, d) => sum + d * (loaded[d] ?? 0),
+            0
+          );
+          onTotalChangeRef.current?.(loadedTotal, { source: 'load' });
+        }
+      })
+      .catch(() => {
+        // Ignore IDB read errors; user can still enter counts manually
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [date, canReadLocalData, authGeneration, scopeKey]);
 
   const total = DENOMINATIONS.reduce((sum, d) => sum + d * (counts[d] ?? 0), 0);
 
-  // ponytail: onTotalChange intentionally omitted — ref keeps it current
-  useEffect(() => {
-    onTotalChangeRef.current?.(total);
-  }, [total]);
-
-  const handleCountChange = useCallback((denomination: number, value: string) => {
-    const count = Math.max(0, parseInt(value, 10) || 0);
-    setCounts((prev) => ({ ...prev, [denomination]: count }));
-    setSaved(false);
-  }, []);
+  const handleCountChange = useCallback(
+    (denomination: number, value: string) => {
+      const count = Math.max(0, parseInt(value, 10) || 0);
+      setCountsState((prev) => {
+        const base = prev.key === scopeKey ? prev.counts : {};
+        const next = { ...base, [denomination]: count };
+        const nextTotal = DENOMINATIONS.reduce(
+          (sum, d) => sum + d * (next[d] ?? 0),
+          0
+        );
+        onTotalChangeRef.current?.(nextTotal, { source: 'edit' });
+        return { key: scopeKey, counts: next };
+      });
+      setSaved(false);
+    },
+    [scopeKey]
+  );
 
   const handleSave = async () => {
+    if (!canReadLocalData || getAuthGeneration() !== authGeneration) return;
+    const generation = authGeneration;
     setSaving(true);
     try {
-      // ponytail: cleared existing records for this date before save to prevent duplicates
+      // Clear existing records for this date before save to prevent duplicates
       await deleteCashDenominationsByDate(date);
       for (const [denomination, count] of Object.entries(counts)) {
+        if (getAuthGeneration() !== generation) return;
         if (count > 0) {
           await addCashDenomination({
             date,
@@ -76,7 +141,9 @@ export function CashDenominationInput({ date, onTotalChange }: CashDenominationI
           });
         }
       }
-      setSaved(true);
+      if (getAuthGeneration() === generation) {
+        setSaved(true);
+      }
     } finally {
       setSaving(false);
     }
@@ -85,29 +152,35 @@ export function CashDenominationInput({ date, onTotalChange }: CashDenominationI
   return (
     <div className="space-y-3">
       <div className="space-y-1.5">
-        {DENOMINATIONS.map((denom) => (
-          <div key={denom} className="flex items-center justify-between gap-3">
-            <label htmlFor={`denom-${denom}`} className="w-20 text-sm font-medium text-zinc-700 dark:text-zinc-300">
-              ₱{denom.toLocaleString()}
-            </label>
-            <input
-              id={`denom-${denom}`}
-              type="number"
-              min={0}
-              step={1}
-              value={counts[denom] ?? 0}
-              onChange={(e) => handleCountChange(denom, e.target.value)}
-              className="w-24 rounded-lg border border-zinc-300 bg-white px-3 py-1.5 text-right text-sm text-zinc-900 transition-colors focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 dark:border-zinc-600 dark:bg-zinc-800 dark:text-zinc-100 dark:focus:border-blue-400 dark:focus:ring-blue-400/20"
-            />
-          </div>
-        ))}
+        {DENOMINATIONS.map((denom) => {
+          const inputId = `${instanceId}-denom-${denom}`;
+          return (
+            <div key={denom} className="flex items-center justify-between gap-3">
+              <label
+                htmlFor={inputId}
+                className="w-20 text-sm font-medium tabular-money text-[var(--ink-secondary)]"
+              >
+                ₱{denom.toLocaleString()}
+              </label>
+              <input
+                id={inputId}
+                type="number"
+                min={0}
+                step={1}
+                value={counts[denom] ?? 0}
+                onChange={(e) => handleCountChange(denom, e.target.value)}
+                className="w-24 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-1.5 text-right text-sm tabular-money text-[var(--ink-primary)] transition-colors focus:border-[var(--accent-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)]"
+              />
+            </div>
+          );
+        })}
       </div>
 
       {/* Running total */}
-      <div className="flex items-center justify-between rounded-lg bg-blue-50 px-3 py-2 dark:bg-blue-900/20">
-        <span className="text-sm font-medium text-blue-700 dark:text-blue-400">Total</span>
-        <span className="text-base font-bold text-blue-800 dark:text-blue-300">
-          {formatCurrency(total)}
+      <div className="flex items-center justify-between rounded-lg bg-[var(--surface-subtle)] px-3 py-2">
+        <span className="text-sm font-medium text-[var(--ink-secondary)]">Total</span>
+        <span className="text-base font-bold tabular-money text-[var(--ink-primary)]">
+          {formatSignedPhp(total, { hideAmounts })}
         </span>
       </div>
 

@@ -1,0 +1,1096 @@
+'use client';
+
+// ============================================================
+// Accounts Hub Page
+//
+// Unified destination for:
+//   - Accounts (default): Per-account monthly cards with links
+//     to static-export Passbook Detail (/accounts/detail/?id=...)
+//   - Reconcile: Inline reconciliation workspace & Cash
+//     denominations + link to /available-balance
+//   - Stocks: Embedded PortfolioSummaryCard + link to /stocks
+//
+// URL query `?tab=accounts|reconcile|stocks` is read inside
+// <Suspense> for Next.js static export compatibility.
+// ============================================================
+
+import React, {
+  Suspense,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import Link from 'next/link';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { Header } from '@/components/layout/Header';
+import { ReconcileDrawer } from '@/components/accounts/ReconcileDrawer';
+import { PortfolioSummaryCard } from '@/components/summary/PortfolioSummaryCard';
+import { useTransactions } from '@/hooks/useTransactions';
+import { useTransactionContext } from '@/context/TransactionContext';
+import { useAuth } from '@/context/AuthContext';
+import { useQuickAdd } from '@/context/QuickAddContext';
+import { useStocks } from '@/hooks/useStocks';
+import { getAuthGeneration } from '@/lib/auth-scope';
+import {
+  getAllDividends,
+  getAllStockTransactions,
+  getBalanceSnapshots,
+} from '@/lib/idb';
+import { computeHoldings, type HoldingsResult } from '@/lib/holdings';
+import {
+  calculateExpectedBalances,
+  calculateReconciliationDiff,
+  isCashAccount,
+} from '@/lib/reconciliation';
+import { formatSignedPhp } from '@/lib/money';
+import {
+  ACCOUNT_TYPE_LABELS,
+  isCustodialAccount,
+  isLiabilityAccount,
+  isSavingsOrGoalAccount,
+  normalizeAccountMetadata,
+} from '@/lib/account-types';
+import { toDisplayLiabilityBalance } from '@/lib/passbook';
+import {
+  formatMonthYear,
+  getNextMonthYear,
+  getPreviousMonthYear,
+  getToday,
+} from '@/lib/utils';
+import type { Account } from '@/types';
+
+type AccountsTab = 'accounts' | 'reconcile' | 'stocks';
+
+type SnapshotMap = Awaited<ReturnType<typeof getBalanceSnapshots>>;
+
+interface HubScopeToken {
+  readonly kind: 'accounts-hub-scope';
+}
+
+interface HubAuxiliaryBucket {
+  readonly key: string;
+  readonly token: HubScopeToken;
+  readonly snapshots: SnapshotMap;
+  readonly holdings: HoldingsResult | null;
+  readonly stocksLoaded: boolean;
+}
+
+function parseTabParam(raw: string | null): AccountsTab {
+  if (raw === 'reconcile' || raw === 'stocks') return raw;
+  return 'accounts';
+}
+
+function isScopeCurrent(
+  token: HubScopeToken,
+  generation: number,
+  liveToken: HubScopeToken
+): boolean {
+  return getAuthGeneration() === generation && liveToken === token;
+}
+
+function AccountsLoadingFallback() {
+  return (
+    <div className="space-y-4">
+      <div className="h-10 w-72 animate-pulse rounded-lg bg-[var(--surface-subtle)]" />
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+        {[1, 2, 3].map((n) => (
+          <div key={n} className="passbook-card h-44 animate-pulse p-5" />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+interface AccountCardRow {
+  accountId: string;
+  accountName: string;
+  startingBalance: number;
+  inflow: number;
+  outflow: number;
+  endingBalance: number;
+}
+
+function AccountCard({
+  account,
+  row,
+  hideAmounts,
+  onQuickAdd,
+  onPayCard,
+}: {
+  account: Account;
+  row: AccountCardRow;
+  hideAmounts: boolean;
+  onQuickAdd: (account: Account) => void;
+  onPayCard: (account: Account) => void;
+}) {
+  const meta = normalizeAccountMetadata(account);
+  const liability = isLiabilityAccount(meta);
+  const custodial = isCustodialAccount(meta);
+  const display = toDisplayLiabilityBalance(row.endingBalance);
+  const isCash = isCashAccount(account);
+  const typeLabel = account.accountType ? ACCOUNT_TYPE_LABELS[account.accountType] : null;
+  const detailHref = `/accounts/detail/?id=${encodeURIComponent(account.id)}`;
+  const reconcileHref = `/accounts/detail/?id=${encodeURIComponent(account.id)}&reconcile=1`;
+
+  const creditLimit = meta.creditLimit;
+  const utilizationPct =
+    liability && creditLimit !== null && creditLimit > 0
+      ? (display.amountOwed / creditLimit) * 100
+      : null;
+
+  return (
+    <article className="passbook-card flex flex-col justify-between transition-colors hover:border-[var(--accent-primary)]/40">
+      {/* Clickable Card Body -> Account Passbook Detail */}
+      <Link href={detailHref} className="block p-4 pb-3 focus:outline-none">
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <h3 className="truncate text-sm font-bold text-[var(--ink-primary)]">
+                {account.name}
+              </h3>
+              {(typeLabel || isCash) && (
+                <span className="rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-[10px] font-semibold text-[var(--ink-secondary)]">
+                  {typeLabel ?? 'Cash'}
+                </span>
+              )}
+              {custodial && (
+                <span className="rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-[10px] font-semibold text-[var(--ink-secondary)]">
+                  Excluded from Spendable
+                </span>
+              )}
+              {liability && meta.paymentDueDay !== null && (
+                <span className="rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-[10px] font-semibold text-[var(--ink-secondary)]">
+                  Due day {meta.paymentDueDay}
+                </span>
+              )}
+              {liability && meta.statementDay !== null && (
+                <span className="rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-[10px] font-medium text-[var(--ink-secondary)]">
+                  Statement day {meta.statementDay}
+                </span>
+              )}
+            </div>
+            <p className="mt-0.5 text-[11px] text-[var(--ink-muted)]">
+              {liability ? 'Amount Owed' : 'Ending balance'}
+            </p>
+          </div>
+          <span
+            className={`shrink-0 text-lg font-bold tabular-money ${
+              liability
+                ? 'text-[var(--ink-primary)]'
+                : row.endingBalance < 0
+                  ? 'text-[var(--semantic-danger)]'
+                  : 'text-[var(--ink-primary)]'
+            }`}
+          >
+            {liability
+              ? formatSignedPhp(display.amountOwed, { hideAmounts })
+              : formatSignedPhp(row.endingBalance, { hideAmounts })}
+          </span>
+        </div>
+
+        {liability && display.isOverpayment && (
+          <div className="mt-2">
+            <span className="inline-flex rounded-full bg-semantic-positive-soft px-2 py-0.5 text-[10px] font-semibold text-semantic-positive">
+              Credit balance {formatSignedPhp(display.overpaymentAmount, { hideAmounts })}
+            </span>
+          </div>
+        )}
+
+        {utilizationPct !== null && creditLimit !== null && (
+          <div className="mt-3">
+            <div className="mb-1 flex items-center justify-between text-[10px] text-[var(--ink-muted)]">
+              <span>Utilization</span>
+              <span
+                className={`tabular-money font-semibold ${
+                  utilizationPct >= 80
+                    ? 'text-[var(--semantic-danger)]'
+                    : utilizationPct >= 50
+                      ? 'text-[var(--semantic-warning)]'
+                      : 'text-[var(--ink-secondary)]'
+                }`}
+              >
+                {Math.round(utilizationPct)}% of {formatSignedPhp(creditLimit, { hideAmounts })}
+              </span>
+            </div>
+            <div
+              role="progressbar"
+              aria-label={`${account.name} credit utilization`}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.min(100, Math.max(0, Math.round(utilizationPct)))}
+              className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface-subtle)]"
+            >
+              <div
+                className={`h-full rounded-full ${
+                  utilizationPct >= 80
+                    ? 'bg-[var(--semantic-danger)]'
+                    : utilizationPct >= 50
+                      ? 'bg-[var(--semantic-warning)]'
+                      : 'bg-[var(--ink-secondary)]'
+                }`}
+                style={{ width: `${Math.min(100, Math.max(0, utilizationPct))}%` }}
+              />
+            </div>
+          </div>
+        )}
+
+        {/* Starting / Inflow / Outflow grid */}
+        <dl className="mt-4 grid grid-cols-3 gap-2 border-t border-[var(--border-hairline)] pt-3 text-xs">
+          {liability ? (
+            <>
+              <div>
+                <dt className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">
+                  Starting Owed
+                </dt>
+                <dd className="mt-0.5 font-semibold tabular-money text-[var(--ink-primary)]">
+                  {formatSignedPhp(
+                    toDisplayLiabilityBalance(row.startingBalance).amountOwed,
+                    { hideAmounts }
+                  )}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">
+                  Payments
+                </dt>
+                <dd className="mt-0.5 font-semibold tabular-money text-semantic-positive">
+                  {formatSignedPhp(row.inflow, {
+                    showPlus: row.inflow > 0,
+                    hideAmounts,
+                  })}
+                </dd>
+              </div>
+              <div className="text-right">
+                <dt className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">
+                  Charges
+                </dt>
+                <dd className="mt-0.5 font-semibold tabular-money text-[var(--ink-primary)]">
+                  {formatSignedPhp(row.outflow, { hideAmounts })}
+                </dd>
+              </div>
+            </>
+          ) : (
+            <>
+              <div>
+                <dt className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">
+                  Starting
+                </dt>
+                <dd
+                  className={`mt-0.5 font-semibold tabular-money ${
+                    row.startingBalance < 0
+                      ? 'text-semantic-danger'
+                      : 'text-[var(--ink-secondary)]'
+                  }`}
+                >
+                  {formatSignedPhp(row.startingBalance, { hideAmounts })}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">
+                  Inflow
+                </dt>
+                <dd className="mt-0.5 font-semibold tabular-money text-semantic-positive">
+                  {formatSignedPhp(row.inflow, {
+                    showPlus: row.inflow > 0,
+                    hideAmounts,
+                  })}
+                </dd>
+              </div>
+              <div className="text-right">
+                <dt className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">
+                  Outflow
+                </dt>
+                <dd className="mt-0.5 font-semibold tabular-money text-[var(--ink-primary)]">
+                  {formatSignedPhp(row.outflow, { hideAmounts })}
+                </dd>
+              </div>
+            </>
+          )}
+        </dl>
+      </Link>
+
+      {/* Quick Action Footer */}
+      <div className="flex items-center justify-between gap-2 border-t border-[var(--border-hairline)] bg-[var(--surface-subtle)]/40 px-4 py-2.5 text-xs">
+        <div className="flex items-center gap-3">
+          <Link
+            href={detailHref}
+            className="font-semibold text-[var(--accent-text)] hover:underline"
+          >
+            Statement
+          </Link>
+          <Link
+            href={reconcileHref}
+            className="font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:underline"
+          >
+            Reconcile
+          </Link>
+        </div>
+        <div className="flex items-center gap-1.5">
+          {liability && (
+            <button
+              type="button"
+              onClick={() => onPayCard(account)}
+              className="inline-flex items-center gap-1 rounded-md bg-[var(--accent-primary)] px-2.5 py-1 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-primary-hover)]"
+            >
+              Pay Card
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => onQuickAdd(account)}
+            className="inline-flex items-center gap-1 rounded-md bg-[var(--surface-card)] px-2.5 py-1 text-xs font-semibold text-[var(--ink-primary)] ring-1 ring-[var(--border-hairline)] transition-colors hover:bg-[var(--surface-subtle)]"
+          >
+            + Add
+          </button>
+        </div>
+      </div>
+    </article>
+  );
+}
+
+function AccountGroupSection({
+  title,
+  accounts,
+  balanceByAccountId,
+  hideAmounts,
+  onQuickAdd,
+  onPayCard,
+}: {
+  title: string;
+  accounts: Account[];
+  balanceByAccountId: Map<string, AccountCardRow>;
+  hideAmounts: boolean;
+  onQuickAdd: (account: Account) => void;
+  onPayCard: (account: Account) => void;
+}) {
+  if (accounts.length === 0) return null;
+  return (
+    <section aria-label={title} className="space-y-3">
+      <h2 className="text-sm font-semibold text-[var(--ink-primary)]">{title}</h2>
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+        {accounts.map((account) => {
+          const row = balanceByAccountId.get(account.id) ?? {
+            accountId: account.id,
+            accountName: account.name,
+            startingBalance: account.startingBalance,
+            inflow: 0,
+            outflow: 0,
+            endingBalance: account.startingBalance,
+          };
+          return (
+            <AccountCard
+              key={account.id}
+              account={account}
+              row={row}
+              hideAmounts={hideAmounts}
+              onQuickAdd={onQuickAdd}
+              onPayCard={onPayCard}
+            />
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+function AccountsHubContent() {
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const tabParam = parseTabParam(searchParams.get('tab'));
+
+  const [tabSelection, setTabSelection] = useState<{
+    sourceParam: AccountsTab;
+    tab: AccountsTab;
+  }>({ sourceParam: tabParam, tab: tabParam });
+
+  const activeTab =
+    tabSelection.sourceParam === tabParam ? tabSelection.tab : tabParam;
+
+  const handleTabChange = useCallback(
+    (nextTab: AccountsTab) => {
+      setTabSelection({ sourceParam: tabParam, tab: nextTab });
+      const href = nextTab === 'accounts' ? '/accounts' : `/accounts?tab=${nextTab}`;
+      router.replace(href, { scroll: false });
+    },
+    [router, tabParam]
+  );
+
+  const {
+    accountBalances,
+    monthYear,
+    setMonthYear,
+    isLoading,
+    balanceSheet,
+  } = useTransactions();
+  const {
+    accounts,
+    transactions,
+    categories,
+    isScopeVerified,
+    hideAmounts = false,
+  } = useTransactionContext();
+  const { state: authState, user, authGeneration = 0 } = useAuth();
+  const { openQuickAdd } = useQuickAdd();
+  const { stocks, isLoading: stocksLoading } = useStocks();
+
+  const userId = user?.id ?? '';
+  const canReadLocalData =
+    isScopeVerified &&
+    (authState === 'disabled' ||
+      (authState === 'authenticated' && userId !== ''));
+
+  const scopeKey = `${authState}\u0000${userId}\u0000${authGeneration}\u0000${
+    isScopeVerified ? 'verified' : 'locked'
+  }`;
+
+  const [auxState, setAuxState] = useState<HubAuxiliaryBucket>(() => ({
+    key: scopeKey,
+    token: { kind: 'accounts-hub-scope' },
+    snapshots: {},
+    holdings: null,
+    stocksLoaded: false,
+  }));
+
+  let aux = auxState;
+  if (auxState.key !== scopeKey) {
+    aux = {
+      key: scopeKey,
+      token: { kind: 'accounts-hub-scope' },
+      snapshots: {},
+      holdings: null,
+      stocksLoaded: false,
+    };
+    setAuxState(aux);
+  }
+
+  const scopeToken = aux.token;
+  const scopeTokenRef = useRef(scopeToken);
+  useLayoutEffect(() => {
+    scopeTokenRef.current = scopeToken;
+  }, [scopeToken]);
+
+  const [reconcileDate, setReconcileDate] = useState<string>(() => getToday());
+  const [selectedReconcileId, setSelectedReconcileId] = useState<string | null>(null);
+
+  // Load saved balance snapshots when Reconcile tab is active (fenced by scope)
+  const refreshSnapshots = useCallback(() => {
+    if (!canReadLocalData) return;
+    const token = scopeToken;
+    const generation = authGeneration;
+
+    getBalanceSnapshots()
+      .then((snaps) => {
+        if (!isScopeCurrent(token, generation, scopeTokenRef.current)) return;
+        setAuxState((prev) =>
+          prev.token === token ? { ...prev, snapshots: snaps } : prev
+        );
+      })
+      .catch(() => {});
+  }, [canReadLocalData, scopeToken, authGeneration]);
+
+  useEffect(() => {
+    if (!canReadLocalData || activeTab !== 'reconcile') return;
+    refreshSnapshots();
+  }, [canReadLocalData, activeTab, refreshSnapshots]);
+
+  // Load stock holdings summary when Stocks tab is active (fenced by scope)
+  useEffect(() => {
+    if (!canReadLocalData || activeTab !== 'stocks' || stocksLoading) return;
+
+    const token = scopeToken;
+    const generation = authGeneration;
+    let cancelled = false;
+    const isCurrent = () =>
+      !cancelled &&
+      canReadLocalData &&
+      isScopeCurrent(token, generation, scopeTokenRef.current);
+
+    Promise.all([getAllStockTransactions(), getAllDividends()])
+      .then(([stockTxs, dividends]) => {
+        if (!isCurrent()) return;
+        const computed = computeHoldings(stocks, stockTxs, dividends);
+        setAuxState((prev) =>
+          prev.token === token
+            ? { ...prev, holdings: computed, stocksLoaded: true }
+            : prev
+        );
+      })
+      .catch(() => {
+        if (!isCurrent()) return;
+        setAuxState((prev) =>
+          prev.token === token ? { ...prev, stocksLoaded: true } : prev
+        );
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [canReadLocalData, activeTab, stocksLoading, stocks, scopeToken, authGeneration]);
+
+  // Expected balances for Reconcile tab
+  const expectedRows = useMemo(
+    () =>
+      canReadLocalData
+        ? calculateExpectedBalances(transactions, accounts, reconcileDate)
+        : [],
+    [canReadLocalData, transactions, accounts, reconcileDate]
+  );
+
+  // Map account balances by accountId for quick lookup
+  const balanceByAccountId = useMemo(() => {
+    const map = new Map<string, (typeof accountBalances)[number]>();
+    for (const row of accountBalances) {
+      map.set(row.accountId, row);
+    }
+    return map;
+  }, [accountBalances]);
+
+  const transferCategory = useMemo(
+    () => (categories ?? []).find((c) => c.type === 'transaction')?.name ?? 'Transfer',
+    [categories]
+  );
+
+  const accountGroups = useMemo(() => {
+    const groups = {
+      spendable: [] as Account[],
+      liabilities: [] as Account[],
+      savings: [] as Account[],
+      custodial: [] as Account[],
+      otherAssets: [] as Account[],
+    };
+    for (const account of accounts) {
+      const meta = normalizeAccountMetadata(account);
+      if (isLiabilityAccount(meta)) {
+        groups.liabilities.push(account);
+      } else if (isCustodialAccount(meta)) {
+        groups.custodial.push(account);
+      } else if (isSavingsOrGoalAccount(meta)) {
+        groups.savings.push(account);
+      } else if (meta.includeInSpendableTotal) {
+        groups.spendable.push(account);
+      } else {
+        groups.otherAssets.push(account);
+      }
+    }
+    return groups;
+  }, [accounts]);
+
+  const handleQuickAddAccount = useCallback(
+    (account: Account) => {
+      openQuickAdd({ fromAccount: account.id });
+    },
+    [openQuickAdd]
+  );
+
+  const handlePayCard = useCallback(
+    (account: Account) => {
+      openQuickAdd({
+        type: 'transaction',
+        toAccount: account.id,
+        category: transferCategory,
+        description: `Pay ${account.name}`,
+      });
+    },
+    [openQuickAdd, transferCategory]
+  );
+
+  const activeReconcileAccount = useMemo(() => {
+    if (accounts.length === 0) return null;
+    if (selectedReconcileId) {
+      const found = accounts.find((a) => a.id === selectedReconcileId);
+      if (found) return found;
+    }
+    return accounts[0];
+  }, [accounts, selectedReconcileId]);
+
+  const creditOwedWithLimitProp = (
+    balanceSheet as typeof balanceSheet & { creditOwedWithLimit?: number }
+  ).creditOwedWithLimit;
+  const creditOwedForUtilization =
+    typeof creditOwedWithLimitProp === 'number'
+      ? creditOwedWithLimitProp
+      : balanceSheet.creditOwed;
+  const creditUtilizationPct =
+    balanceSheet.creditLimitTotal > 0
+      ? (creditOwedForUtilization / balanceSheet.creditLimitTotal) * 100
+      : null;
+  const creditOwedColorClass =
+    balanceSheet.creditOverpayment > 0
+      ? 'text-[var(--semantic-positive)]'
+      : creditUtilizationPct !== null && creditUtilizationPct >= 80
+        ? 'text-[var(--semantic-danger)]'
+        : creditUtilizationPct !== null && creditUtilizationPct >= 50
+          ? 'text-[var(--semantic-warning)]'
+          : 'text-[var(--ink-primary)]';
+
+  if (isLoading || !canReadLocalData) {
+    return <AccountsLoadingFallback />;
+  }
+
+  return (
+    <div className="space-y-6">
+      {/* Top Segmented Tabs */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div
+          role="tablist"
+          aria-label="Accounts workspace sections"
+          className="inline-flex w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)] p-1 sm:w-auto"
+        >
+          {(
+            [
+              { id: 'accounts', label: 'Accounts' },
+              { id: 'reconcile', label: 'Reconcile' },
+              { id: 'stocks', label: 'Stocks' },
+            ] as const
+          ).map((tab) => {
+            const selected = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                onClick={() => handleTabChange(tab.id)}
+                className={`flex-1 rounded-lg px-4 py-2 text-xs font-semibold transition-colors sm:flex-none sm:text-sm ${
+                  selected
+                    ? 'bg-[var(--accent-soft)] text-[var(--accent-text)] shadow-xs'
+                    : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+                }`}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Context-aware right action */}
+        {activeTab === 'accounts' && (
+          <div className="flex items-center justify-between gap-2 sm:justify-end">
+            <div className="inline-flex items-center gap-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-1.5 py-1">
+              <button
+                type="button"
+                onClick={() => setMonthYear(getPreviousMonthYear(monthYear))}
+                aria-label="Previous month"
+                className="rounded p-1 text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
+              >
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  viewBox="0 0 20 20"
+                  fill="currentColor"
+                  className="h-4 w-4"
+                >
+                  <path
+                    fillRule="evenodd"
+                    d="M12.79 5.23a.75.75 0 01-.02 1.06L8.832 10l3.938 3.71a.75.75 0 11-1.04 1.08l-4.5-4.25a.75.75 0 010-1.08l4.5-4.25a.75.75 0 011.06.02z"
+                    clipRule="evenodd"
+                  />
+                </svg>
+              </button>
+              <span className="min-w-[110px] text-center text-xs font-semibold text-[var(--ink-primary)]">
+                {formatMonthYear(monthYear)}
+              </span>
+              <button
+                type="button"
+                onClick={() => setMonthYear(getNextMonthYear(monthYear))}
+                aria-label="Next month"
+                className="rounded p-1 text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
+              >
+                <svg
+                  xmlns="http://www.w3.org/2000/svg"
+                  viewBox="0 0 20 20"
+                  fill="currentColor"
+                  className="h-4 w-4"
+                >
+                  <path
+                    fillRule="evenodd"
+                    d="M7.21 14.77a.75.75 0 01.02-1.06L11.168 10 7.23 6.29a.75.75 0 111.04-1.08l4.5 4.25a.75.75 0 010 1.08l-4.5 4.25a.75.75 0 01-1.06-.02z"
+                    clipRule="evenodd"
+                  />
+                </svg>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {activeTab === 'reconcile' && (
+          <Link
+            href="/available-balance"
+            className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3.5 py-2 text-xs font-semibold text-[var(--accent-text)] transition-colors hover:bg-[var(--accent-soft)]"
+          >
+            <span>Open Full Reconciliation Table</span>
+            <span aria-hidden="true">→</span>
+          </Link>
+        )}
+
+        {activeTab === 'stocks' && (
+          <Link
+            href="/stocks"
+            className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[var(--accent-primary)] px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[var(--accent-primary-hover)]"
+          >
+            <span>Open Full Stocks Portfolio</span>
+            <span aria-hidden="true">→</span>
+          </Link>
+        )}
+      </div>
+
+      {/* ── TAB 1: ACCOUNTS ──────────────────────────────── */}
+      {activeTab === 'accounts' && (
+        <div role="tabpanel" aria-label="Accounts" className="space-y-5">
+          {accounts.length === 0 ? (
+            <div className="passbook-card mx-auto max-w-lg px-6 py-12 text-center">
+              <p className="text-base font-semibold text-[var(--ink-primary)]">
+                No accounts yet
+              </p>
+              <p className="mt-2 text-sm text-[var(--ink-secondary)]">
+                Add your bank, e-wallet, or Cash accounts in Settings to track
+                balances and view passbook statements.
+              </p>
+              <Link
+                href="/settings"
+                className="mt-5 inline-flex rounded-lg bg-[var(--accent-primary)] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[var(--accent-primary-hover)]"
+              >
+                Manage Accounts in Settings
+              </Link>
+            </div>
+          ) : (
+            <>
+              {/* Balance Sheet Summary Bar */}
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+                <div className="passbook-card p-3.5">
+                  <p className="text-[11px] font-medium uppercase tracking-wider text-[var(--ink-muted)]">
+                    Spendable Cash
+                  </p>
+                  <p className="mt-1 text-base font-bold tabular-money text-[var(--ink-primary)]">
+                    {formatSignedPhp(balanceSheet.spendableCash, { hideAmounts })}
+                  </p>
+                </div>
+
+                <div className="passbook-card p-3.5">
+                  <p className="text-[11px] font-medium uppercase tracking-wider text-[var(--ink-muted)]">
+                    Credit Owed
+                  </p>
+                  <p className={`mt-1 text-base font-bold tabular-money ${creditOwedColorClass}`}>
+                    {formatSignedPhp(balanceSheet.creditOwed, { hideAmounts })}
+                  </p>
+                  {creditUtilizationPct !== null && (
+                    <p className="mt-0.5 text-[11px] text-[var(--ink-muted)]">
+                      {Math.round(creditUtilizationPct)}%{' '}utilized
+                    </p>
+                  )}
+                </div>
+
+                <div className="passbook-card p-3.5">
+                  <p className="text-[11px] font-medium uppercase tracking-wider text-[var(--ink-muted)]">
+                    Savings &amp; Goals
+                  </p>
+                  <p className="mt-1 text-base font-bold tabular-money text-[var(--ink-primary)]">
+                    {formatSignedPhp(balanceSheet.savingsAndGoals, { hideAmounts })}
+                  </p>
+                </div>
+
+                <div className="passbook-card p-3.5">
+                  <p className="text-[11px] font-medium uppercase tracking-wider text-[var(--ink-muted)]">
+                    Net Worth
+                  </p>
+                  <p
+                    className={`mt-1 text-base font-bold tabular-money ${
+                      balanceSheet.netWorth < 0
+                        ? 'text-semantic-danger'
+                        : 'text-[var(--ink-primary)]'
+                    }`}
+                  >
+                    {formatSignedPhp(balanceSheet.netWorth, {
+                      showPlus: balanceSheet.netWorth > 0,
+                      hideAmounts,
+                    })}
+                  </p>
+                </div>
+              </div>
+
+              {/* Custom Rollup Groups */}
+              {balanceSheet.rollups.length > 0 && (
+                <section aria-label="Custom Rollup Groups" className="passbook-card p-4">
+                  <h2 className="text-sm font-semibold text-[var(--ink-primary)]">
+                    Custom Rollup Groups
+                  </h2>
+                  <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
+                    {balanceSheet.rollups.map((rollup) => (
+                      <div
+                        key={rollup.groupName}
+                        className="rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-subtle)]/50 p-3"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <p className="text-sm font-semibold text-[var(--ink-primary)]">
+                            {rollup.groupName}
+                          </p>
+                          <span className="shrink-0 text-base font-bold tabular-money text-[var(--ink-primary)]">
+                            {formatSignedPhp(rollup.endingBalance, { hideAmounts })}
+                          </span>
+                        </div>
+                        <dl className="mt-2 grid grid-cols-3 gap-2 text-xs">
+                          <div>
+                            <dt className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">
+                              Starting
+                            </dt>
+                            <dd className="mt-0.5 font-semibold tabular-money text-[var(--ink-secondary)]">
+                              {formatSignedPhp(rollup.startingBalance, { hideAmounts })}
+                            </dd>
+                          </div>
+                          <div>
+                            <dt className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">
+                              Inflow
+                            </dt>
+                            <dd className="mt-0.5 font-semibold tabular-money text-semantic-positive">
+                              {formatSignedPhp(rollup.inflow, {
+                                showPlus: rollup.inflow > 0,
+                                hideAmounts,
+                              })}
+                            </dd>
+                          </div>
+                          <div className="text-right">
+                            <dt className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">
+                              Outflow
+                            </dt>
+                            <dd className="mt-0.5 font-semibold tabular-money text-[var(--ink-primary)]">
+                              {formatSignedPhp(rollup.outflow, { hideAmounts })}
+                            </dd>
+                          </div>
+                        </dl>
+                        <p className="mt-2 text-[10px] text-[var(--ink-muted)]">
+                          {rollup.accountIds.length}{' '}
+                          {rollup.accountIds.length === 1 ? 'account' : 'accounts'}
+                        </p>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              )}
+
+              {/* Grouped Account Cards */}
+              <AccountGroupSection
+                title="Spendable Cash, Banks & E-Wallets"
+                accounts={accountGroups.spendable}
+                balanceByAccountId={balanceByAccountId}
+                hideAmounts={hideAmounts}
+                onQuickAdd={handleQuickAddAccount}
+                onPayCard={handlePayCard}
+              />
+              <AccountGroupSection
+                title="Credit Cards & Payables"
+                accounts={accountGroups.liabilities}
+                balanceByAccountId={balanceByAccountId}
+                hideAmounts={hideAmounts}
+                onQuickAdd={handleQuickAddAccount}
+                onPayCard={handlePayCard}
+              />
+              <AccountGroupSection
+                title="Savings & Goals"
+                accounts={accountGroups.savings}
+                balanceByAccountId={balanceByAccountId}
+                hideAmounts={hideAmounts}
+                onQuickAdd={handleQuickAddAccount}
+                onPayCard={handlePayCard}
+              />
+              <AccountGroupSection
+                title="Custodial / Shared"
+                accounts={accountGroups.custodial}
+                balanceByAccountId={balanceByAccountId}
+                hideAmounts={hideAmounts}
+                onQuickAdd={handleQuickAddAccount}
+                onPayCard={handlePayCard}
+              />
+              <AccountGroupSection
+                title="Other Assets"
+                accounts={accountGroups.otherAssets}
+                balanceByAccountId={balanceByAccountId}
+                hideAmounts={hideAmounts}
+                onQuickAdd={handleQuickAddAccount}
+                onPayCard={handlePayCard}
+              />
+            </>
+          )}
+        </div>
+      )}
+
+      {/* ── TAB 2: RECONCILE ─────────────────────────────── */}
+      {activeTab === 'reconcile' && (
+        <div role="tabpanel" aria-label="Reconcile" className="space-y-5">
+          {accounts.length === 0 ? (
+            <div className="passbook-card px-6 py-10 text-center text-sm text-[var(--ink-secondary)]">
+              Add at least one account in{' '}
+              <Link href="/settings" className="font-semibold text-[var(--accent-text)] hover:underline">
+                Settings
+              </Link>{' '}
+              to reconcile balances.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
+              {/* Left: Account Reconciliation Overview List */}
+              <div className="space-y-3 lg:col-span-7">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-sm font-semibold text-[var(--ink-primary)]">
+                    Select an account to reconcile
+                  </h2>
+                  <label className="flex items-center gap-1.5 text-xs text-[var(--ink-secondary)]">
+                    <span>As of</span>
+                    <input
+                      type="date"
+                      value={reconcileDate}
+                      onChange={(e) => setReconcileDate(e.target.value || getToday())}
+                      aria-label="Reconciliation overview date"
+                      className="rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2 py-1 text-xs tabular-money text-[var(--ink-primary)] focus:border-[var(--accent-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)]"
+                    />
+                  </label>
+                </div>
+
+                <div className="passbook-card divide-y divide-[var(--border-hairline)] overflow-hidden">
+                  {expectedRows.map((row) => {
+                    const savedCurrent = aux.snapshots[row.accountId]?.value ?? 0;
+                    const { difference, status } = calculateReconciliationDiff(
+                      savedCurrent,
+                      row.expected
+                    );
+                    const isSelected = activeReconcileAccount?.id === row.accountId;
+                    const isCash = isCashAccount({
+                      id: row.accountId,
+                      name: row.accountName,
+                    });
+                    const diffClass =
+                      status === 'surplus'
+                        ? 'text-semantic-positive'
+                        : status === 'shortage'
+                          ? 'text-semantic-danger'
+                          : 'text-[var(--ink-muted)]';
+
+                    return (
+                      <button
+                        key={row.accountId}
+                        type="button"
+                        onClick={() => setSelectedReconcileId(row.accountId)}
+                        className={`flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors ${
+                          isSelected
+                            ? 'bg-[var(--accent-soft)]/70'
+                            : 'hover:bg-[var(--surface-subtle)]/60'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2">
+                            <span className="truncate text-sm font-semibold text-[var(--ink-primary)]">
+                              {row.accountName}
+                            </span>
+                            {isCash && (
+                              <span className="rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-[10px] font-medium text-[var(--ink-secondary)]">
+                                Cash Denominations
+                              </span>
+                            )}
+                          </div>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-x-3 text-xs text-[var(--ink-muted)]">
+                            <span className="tabular-money">
+                              Expected: {formatSignedPhp(row.expected, { hideAmounts })}
+                            </span>
+                            <span className="tabular-money">
+                              Current: {formatSignedPhp(savedCurrent, { hideAmounts })}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="shrink-0 text-right">
+                          <div className={`text-sm font-bold tabular-money ${diffClass}`}>
+                            {formatSignedPhp(difference, {
+                              showPlus: true,
+                              hideAmounts,
+                            })}
+                          </div>
+                          <div className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">
+                            {status}
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Right: Inline ReconcileDrawer for the Selected Account */}
+              <div className="lg:col-span-5">
+                {activeReconcileAccount && (
+                  <ReconcileDrawer
+                    key={`${activeReconcileAccount.id}-${reconcileDate}`}
+                    account={activeReconcileAccount}
+                    initialDate={reconcileDate}
+                    onSaved={refreshSnapshots}
+                  />
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ── TAB 3: STOCKS ────────────────────────────────── */}
+      {activeTab === 'stocks' && (
+        <div role="tabpanel" aria-label="Stocks" className="space-y-5">
+          {stocksLoading || !aux.stocksLoaded ? (
+            <div className="passbook-card h-36 animate-pulse p-5" />
+          ) : aux.holdings && aux.holdings.holdings.length > 0 ? (
+            <div className="space-y-4">
+              <PortfolioSummaryCard holdings={aux.holdings} />
+
+              <div className="passbook-card flex flex-wrap items-center justify-between gap-3 p-4">
+                <div>
+                  <h2 className="text-sm font-semibold text-[var(--ink-primary)]">
+                    Holdings, Stock Transactions &amp; Dividends
+                  </h2>
+                  <p className="mt-0.5 text-xs text-[var(--ink-secondary)]">
+                    Tracking {stocks.length} ticker{stocks.length === 1 ? '' : 's'}. Open the full Stocks workspace to refresh prices, record buys/sells, or log dividends.
+                  </p>
+                </div>
+                <Link
+                  href="/stocks"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3.5 py-2 text-xs font-semibold text-[var(--ink-primary)] transition-colors hover:bg-[var(--surface-subtle)]"
+                >
+                  <span>Go to Stocks</span>
+                  <span aria-hidden="true">→</span>
+                </Link>
+              </div>
+            </div>
+          ) : (
+            <div className="passbook-card mx-auto max-w-lg px-6 py-12 text-center">
+              <h2 className="text-base font-semibold text-[var(--ink-primary)]">
+                Track your Stocks &amp; Funds
+              </h2>
+              <p className="mt-2 text-sm text-[var(--ink-secondary)]">
+                Monitor PSE holdings, UITF/mutual funds, unrealized gains, and
+                dividends in one place.
+              </p>
+              <Link
+                href="/stocks"
+                className="mt-5 inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-primary)] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[var(--accent-primary-hover)]"
+              >
+                <span>Open Stocks Portfolio</span>
+                <span aria-hidden="true">→</span>
+              </Link>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default function AccountsPage() {
+  return (
+    <div className="flex min-h-screen flex-col surface-canvas">
+      <Header title="Accounts" />
+
+      <main className="mx-auto w-full max-w-6xl flex-1 px-4 pb-24 pt-6 sm:px-6 sm:pb-10">
+        <Suspense fallback={<AccountsLoadingFallback />}>
+          <AccountsHubContent />
+        </Suspense>
+      </main>
+    </div>
+  );
+}

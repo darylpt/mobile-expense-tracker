@@ -22,16 +22,29 @@ A **local-first personal finance PWA** that replaces a Google Sheets budget trac
 | Auth | Supabase Auth (Google OAuth + magic link, invite-only) + local PIN app lock |
 | Language | TypeScript strict |
 | Unit Tests | Jest 30 + ts-jest + jsdom + fake-indexeddb |
-| E2E Tests | Playwright 1.61 (6 dev projects: 3 cross-browser desktop runs plus Chromium mobile/tablet/desktop; separate production-static-export Chromium config) |
+| E2E Tests | Playwright 1.61 (6 dev projects: 3 cross-browser desktop runs plus Chromium mobile/tablet/desktop; separate production-static-export Chromium config; isolated synthetic-auth manual-blocked Chromium config) |
 | Linting | ESLint 9 + eslint-config-next |
 
-**No Next.js server-side code.** Every component is `'use client'`. The app ships no API routes, server components, or server actions. Managed writes and CSV-import dataset replacement are enforced inside the Supabase database instead: authenticated `SECURITY DEFINER` RPCs (`apply_managed_write`, `replace_user_dataset`) own all writes to the six managed tables, and migration 007 removes their direct INSERT/UPDATE/DELETE policies.
+**No Next.js server-side code.** The static PWA ships no API routes, server components, or server actions. Authenticated browser writes to the six managed tables go through `apply_managed_write` or `replace_user_dataset`, not direct browser table writes. The separately launched [Expense Integration pilot](expense-integration.md) uses its own restricted database role and transaction; it preserves the same generation fence without changing the PWA's Next.js runtime. Migration 010 creates that role restricted when absent and fails closed on an unsafe pre-existing role, including memberships in either direction, direct grants, schema/database `CREATE`, ownership and default privileges, and refuses to reuse a pre-existing `expense_integration` schema. Migration 007 revokes `PUBLIC`'s default `EXECUTE` on the managed-write RPCs so only `authenticated` can reach them; migration 011 repeats that revoke forward-only for databases where 007/009 were already applied. Migration 012 forward-binds `apply_revision_write` creates to `auth.uid()` and repairs replay receipt identity.
+
+Migration 014 adds a read-only `/summary?month=YYYY-MM` action to the same dispatcher: one MVCC snapshot for generation, current expense categories, month expenses and effective budget targets; authenticated current-generation and soft-delete filtering; last-key duplicate target resolution matching the actual `MonthlySummaryCard` map load; a current-expense-category-only plan with historical labels counted as spending only; duplicate current category names counted per category row; exact PHP decimal strings; and `422 domain_error` for non-finite, sub-cent or high-magnitude source money rather than zero or a rounded total.
+
+Migration 015 adds a read-only `/transactions` action to the same dispatcher for bounded ledger history (`date DESC, id DESC`, default `limit=5` up to `20`, `type` in `expense|income|transaction|all`): one MVCC snapshot for generation, rows and account names (`name: null` when missing, deleted or superseded), principal- and filter-scoped opaque hex cursors, `409 dataset_changed` on stale cursors without silently switching datasets, 500-character bounded descriptions and the same exact PHP centavo validation.
+
+The WSL local-only staging profile in [expense-integration.md](expense-integration.md#wsl-local-only-staging-profile) keeps the writer on the developer host's loopback listener and permits only an outbound verified-TLS session to the separate synthetic Supabase staging database. It pins the project CA fingerprint, verifies the project reference and DNS answer, refuses query-string connection overrides, builds the pool only from the parsed values, and runs a full writer-boundary check before listening. A scoped local restore drill is shipped for data-only validation into a new socket-only disposable cluster; synthetic `P3` staging recovery via encrypted R2 backup/restore and operation-key replay (`HS-07`) passed, while production hosted/off-machine recovery remains a separate gate. In the synthetic staging pilot, `P3` passed `HS-01`–`HS-07` under this WSL profile; the separate hosted HTTPS writer (`HS-09`) was deployed on Host 1 on 2026-12-23 as a non-root systemd service behind a loopback-upstream, restricted-path Nginx TLS proxy and passed the hosted HTTPS acceptance checks from the staging network (`HS-09`); `npm run verify:hosted-writer` provides repeatable read-only/synthetic-write checks, and on 2026-12-24 simulated-Telegram, live 1-sender staging-bot HTTPS delivery, and staging PWA cloud-to-device re-sync all passed over the hosted writer. Migrations `014`–`015` remain unapplied on frozen staging; production credentials and personal ledgers remain out of scope.
+
+**Precision Passbook Revamp — Phases 1 (`v0.24.0`), 2A (`v0.25.0`), 2B (`v0.26.0`), & 3 (`v0.27.0`, 2026-12-24–25):**
+- **Phase 1 (`v0.24.0`):** Implemented on IndexedDB v16 (zero schema/sync/bot API change). Adds unified `max-w-6xl` client-side `<Link>` navigation (`Overview`, `Accounts`, `[+]` `QuickAddSheet`, `Ledger`, `Plan`, header gear `Settings`), static-export-safe `/accounts/detail/?id=<uuid>` derived passbook statements (`OUT (-)/IN (+)/Balance` default + `Debit/Credit/Balance` toggle), shared mobile+desktop month-keyed `BudgetWatchlist`, signed `current - expected` reconciliation with UUID-safe Cash denominations, TZ-safe month filtering, and raised `20,000`-row CSV import with earliest-date mid-year carry-over retention.
+- **Phase 2A (`v0.25.0`):** Upgrades IndexedDB to **v17** and adds reviewable local migration `016_typed_accounts_and_rollups.sql` (**not** applied to frozen `homelog-expense-staging`). Adds typed `Account` metadata (`accountClass`, `accountType`, `includeInSpendableTotal`, `creditLimit`, `statementDay`, `paymentDueDay`, `rollupGroup`), enforces custodial & liability spendable exclusion, separates Spendable Cash / Savings & Goals / Custodial / Credit Owed (`creditOwedWithLimit` utilization) / Net Worth, adds 1-tap `Pay Card` transfers and liability passbook headers (`Charge | Payment | Owed`), excludes internal transfers from aggregate `TOTAL` inflow/outflow, retires `hasDestinationAccount` writes, and migrates legacy `expense` + `toAccount` rows to `transaction` with sync-queue enqueue and a one-time `scopeKey`-safe notice.
+- **Phase 2B (`v0.26.0`):** Upgrades IndexedDB to **v18** (16 stores) and adds reviewable local migration `017_payout_plans_and_installments.sql` (**not** applied to frozen staging; zero changes to the 6 CSV-managed tables or bot API). Adds `payoutPlans` and `installmentBills` stores synced via `apply_revision_write` CAS, centavo-exact `payout-plan.ts` engine, fail-closed `usePayoutPlans` / `useInstallmentBills` hooks, rolling `/plan?tab=payout` multi-payout board (account-grouped bills, live `÷4` linked installment sinking, clamped `max(0, net)` savings splits, `+7d` cycle clone, transfer checklist + 1-tap `Prefill Transfer`), and `/plan?tab=bills` CC/BNPL installment tracker (`+1 Paid`, half/shared totals), preserving legacy `/payout`.
+- **Phase 3 (`v0.27.0`):** Upgrades IndexedDB to **v19** and adds reviewable local migration `018_phase3_ledger_semantics.sql` (**not** applied to frozen staging) alongside the Household Assistant `contract-change` for `/summary` & `/ledger`. Adds contra-expense refunds (`entryKind: 'refund'`), atomic transfer fees (`feeAmount`, `feeCategory`, `feeCategoryId`), explicit inline-confirmed reconciliation adjustments (`entryKind: 'reconciliation_adjustment'`), category UUID identity (`categoryId` on transactions & budget targets with atomic rename propagation and UUID-safe delete guard), and aligned SQL/PWA budget target precedence. See [credit-debit-revamp.md](credit-debit-revamp.md).
+
 
 ---
 
 ## 3. Data Model
 
-### 3.1 IndexedDB Stores (12 total)
+### 3.1 IndexedDB Stores (16 total)
 
 | Store | Key | Purpose |
 |---|---|---|
@@ -39,7 +52,9 @@ A **local-first personal finance PWA** that replaces a Google Sheets budget trac
 | `accounts` | UUID | Named accounts with starting balance + sort order |
 | `categories` | UUID | Categorized by type (income/expense/transaction) + sort order |
 | `cashDenominations` | UUID | Per-date snapshots of cash on hand by denomination |
-| `payouts` | UUID | Saved payout calculations |
+| `payouts` | UUID | Legacy saved payout calculations |
+| `payoutPlans` | UUID | Rolling multi-payout cashflow allocation plans (v18, revision-synced) |
+| `installmentBills` | UUID | CC/BNPL installment bills linked to liability accounts (v18, revision-synced) |
 | `budgetTargets` | UUID | Per-category planned amounts (global default or per-month override) |
 | `balanceSnapshots` | accountId | Per-account current balance snapshot (synced across devices) |
 | `stocks` | UUID | Stock tickers tracked in portfolio |
@@ -50,7 +65,7 @@ A **local-first personal finance PWA** that replaces a Google Sheets budget trac
 | `syncMeta` | `storeName:recordId` | Last observed server revision per record, used as the compare-and-set token |
 | `datasetMarkers` | userId | Durable CSV replacement snapshot/state (`local` when cloud is disabled) |
 
-**DB version:** 16 (current). Migrations v2→v16 handled in `idb.ts` upgrade callback.
+**DB version:** 19 (current). Migrations v2→v19 handled in `idb.ts` upgrade callback (v17 backfills typed `Account` defaults and migrates legacy `expense` + `toAccount` rows to `transaction` with sync enqueue; v18 creates `payoutPlans` and `installmentBills`; v19 backfills Phase 3 `entryKind`/`feeAmount` defaults and unambiguous `categoryId` links on transactions and budget targets without flooding `syncQueue`).
 
 ### 3.2 Transaction Record
 
@@ -61,25 +76,40 @@ A **local-first personal finance PWA** that replaces a Google Sheets budget trac
 | amount | number (decimal-safe) | |
 | description | string | |
 | type | `'income' \| 'expense' \| 'transaction'` | Renamed from legacy 'Transfer' |
+| entryKind | `'standard' \| 'refund' \| 'reconciliation_adjustment'` | Default `'standard'` (v19 / migration `018`) |
 | category | string | References income/expense/transfer list |
-| fromAccount | string \| null | Account id; null for pure income |
-| toAccount | string \| null | Account id; null for pure expense |
+| categoryId | string \| null | UUID reference to `Category.id` (v19 / migration `018`) |
+| fromAccount | string \| null | Account id; null for pure income & refunds |
+| toAccount | string \| null | Account id; null for pure standard expenses |
+| feeAmount | number | `>= 0`, default `0`; positive only on standard transfers (`type = 'transaction'`) |
+| feeCategory | string \| null | Expense category label for transfer fee (e.g., `'Bank Fees'`) |
+| feeCategoryId | string \| null | UUID reference to expense `Category.id` when `feeAmount > 0` |
 | createdAt, updatedAt | number | Timestamps |
 
 **Validation rules:**
-- `type = income` → `toAccount` required, `fromAccount` null, `category` from income list
-- `type = expense` → `fromAccount` required, `toAccount` optional (set for Savings/Investment categories)
-- `type = transaction` → both `fromAccount` and `toAccount` required, must differ
+- `entryKind = standard`:
+  - `type = income` → `toAccount` required, `fromAccount` null, `feeAmount = 0`
+  - `type = expense` → `fromAccount` required, `toAccount` null for new entries, `feeAmount = 0`
+  - `type = transaction` → both `fromAccount` and `toAccount` required and distinct, `feeAmount >= 0`
+- `entryKind = refund` → `type = expense`, `fromAccount` null, `toAccount` required, `feeAmount = 0` (contra-expense netting category spend without inflating income)
+- `entryKind = reconciliation_adjustment` → `feeAmount = 0`, either (`type = income`, `toAccount` required, `fromAccount` null) or (`type = expense`, `fromAccount` required, `toAccount` null); excluded from monthly income, spending, and budgets
 
 ### 3.3 Account Record
 
-| Field | Type |
-|---|---|
-| id | string |
-| name | string |
-| startingBalance | number |
-| sortOrder | integer |
-| createdAt, updatedAt | number |
+| Field | Type | Notes |
+|---|---|---|
+| id | string | |
+| name | string | |
+| startingBalance | number | Signed asset-perspective (`< 0` = amount owed for liabilities) |
+| sortOrder | integer | |
+| accountClass | `'asset' \| 'liability'` | Default `'asset'` (v17 / migration `016`) |
+| accountType | `'cash' \| 'bank' \| 'ewallet' \| 'savings' \| 'investment' \| 'receivable' \| 'custodial' \| 'other' \| 'credit_card' \| 'bnpl' \| 'loan'` | Default `'other'` for asset, `'credit_card'` for liability |
+| includeInSpendableTotal | boolean | Forced `false` for liabilities & `custodial` |
+| creditLimit | number \| null | Optional finite `> 0` limit (liabilities only) |
+| statementDay | integer \| null | Optional `1–28` billing day (liabilities only) |
+| paymentDueDay | integer \| null | Optional `1–28` due day (liabilities only) |
+| rollupGroup | string \| null | Optional custom rollup label (`<= 64` chars) |
+| createdAt, updatedAt | number | |
 
 ### 3.4 Category Record
 
@@ -156,6 +186,17 @@ $$;
 5. `005_balance_snapshots.sql` — balance snapshots table
 6. `006_dividend_expansion.sql` — expanded dividend columns and legacy backfill
 7. `007_dataset_generation.sql` — dataset generation, read-only generation RLS, managed-write RPC, write fence, replacement RPC
+8. `008_record_revisions.sql` — per-row revisions and LWW baseline
+9. `009_revision_write_rpc.sql` — transactional revision write RPC
+10. `010_expense_integration.sql` — private expense integration schema, credentials, receipts and dispatcher
+11. `011_revoke_public_managed_writes.sql` — forward-only revocation of PUBLIC execution on the managed-write RPCs
+12. `012_bind_revision_write_owner.sql` — forward-only owner binding for apply_revision_write creates and replay receipt identity; fails closed if 008/009 are absent
+13. `013_revision_receipt_fingerprint.sql` — content fingerprint for revision receipts; exact replay only, legacy/changed requests become manual reconciliation
+14. `014_integration_summary.sql` — scoped summary read action with one-statement snapshot, exact centavo handling and private helpers
+15. `015_integration_ledger.sql` — scoped ledger history read action with keyset pagination, principal-bound cursors, generation checks and exact centavo validation
+16. `016_typed_accounts_and_rollups.sql` — typed asset/liability/custodial account columns, CHECK constraints (including custodial spendable exclusion, finite positive credit limit, 64-char rollup group), backward-compatible `apply_managed_write` (preserving omitted columns on update) and `replace_user_dataset` updates, and re-enforced `REVOKE ALL FROM PUBLIC` / `GRANT EXECUTE TO authenticated` (reviewable local migration; **not** applied to frozen staging)
+17. `017_payout_plans_and_installments.sql` — non-managed `payout_plans` and `installment_bills` tables with per-user RLS, CHECK constraints, revision/LWW triggers, hardened `apply_revision_write` (whitelist extension, monotonic `updated_at`, forced server-owned create fields, tombstone non-resurrection, native JSONB updates, SHA-256 fingerprint replay), and strict `authenticated`-only grants (reviewable local migration; **not** applied to frozen staging)
+18. `018_phase3_ledger_semantics.sql` — Phase 3 `entry_kind`, `fee_amount`, `fee_category`, `category_id`, `fee_category_id` on `transactions` and `category_id` on `budget_targets`, strict consistency CHECKs, backward-compatible `apply_managed_write` & `replace_user_dataset`, and updated `expense_integration.summary_snapshot` & `dispatch` (refund netting, fee inclusion, adjustment exclusion, aligned `category_id` budget precedence, `category_id` create persistence, and `entry_kind`/`fee_amount`/`fee_category` ledger fields) with zero new writer privileges (reviewable local migration; **not** applied to frozen staging)
 ---
 
 ## 5. Sync Architecture (Outbox Pattern)
@@ -172,13 +213,14 @@ $$;
 10. Durable `datasetMarkers` snapshot gates managed push/pull until `replace_user_dataset` applies it
 11. Managed single-record writes use `apply_managed_write`; direct managed INSERT/UPDATE/DELETE policies are removed
 12. Exact generation match is enforced by the server fence; `dataset_generations` is client read-only
-13. A newer remote generation reconciles the full managed snapshot with paginated reads; queued managed edits produce a visible conflict
-14. A managed push fenced by `conflict` keeps its queue entry, stops the cycle, and records a conflict marker instead of retrying or pulling
-15. Conflict resolution re-reads and validates the marker inside its snapshot transaction and derives the next generation there
-16. A pending `local` marker is adopted under the authenticated user ID in one `datasetMarkers` transaction; an authenticated import deletes the obsolete local marker
-17. On first open, `getDB()` shares one initialization promise and resolves it only after `datasetMarkers` hydrates the active generation; a failed open or hydration clears the promise so a later call retries without exposing a partially initialized singleton
-18. A rejected auth lookup cannot retain the `syncInFlight` guard; the auth check and sync lifecycle share one `try/finally` cleanup path
-19. An authenticated online PWA syncs when its document becomes visible; `sync-complete` carries `userId`, `TransactionProvider` refreshes matching local data, and pulls reject stale cache ownership before applying rows
+13. Non-managed revision receipts bind to full request content; exact retries replay with a frozen expected revision, same-cycle writes chain the prior applied revision, colliding creates are acknowledged or explicitly resolved to an update (never a tombstone resurrection), resolved deletes may use the safe legacy soft-delete fallback when the RPC is absent while resolved updates become manual (including when no numeric revision exists), deleted-row deletes are satisfied and updates stay manual, legacy/changed requests block for manual reconciliation with an explicit verified-owner discard path, same-record follow-up edits wait in FIFO order when an earlier mutation blocks or fails, and the queue payload is retained
+14. A newer remote generation reconciles the full managed snapshot with paginated reads; queued managed edits produce a visible conflict
+15. A managed push fenced by `conflict` keeps its queue entry, stops the cycle, and records a conflict marker instead of retrying or pulling
+16. Conflict resolution re-reads and validates the marker inside its snapshot transaction and derives the next generation there
+17. A pending `local` marker is adopted under the authenticated user ID in one `datasetMarkers` transaction; an authenticated import deletes the obsolete local marker
+18. On first open, `getDB()` shares one initialization promise and resolves it only after `datasetMarkers` hydrates the active generation; a failed open or hydration clears the promise so a later call retries without exposing a partially initialized singleton
+19. A rejected auth lookup cannot retain the `syncInFlight` guard; the auth check and sync lifecycle share one `try/finally` cleanup path
+20. An authenticated online PWA syncs when its document becomes visible; `sync-complete` carries `userId`, `TransactionProvider` refreshes matching local data, and pulls reject stale cache ownership before applying rows
 
 ---
 
@@ -225,7 +267,7 @@ Invite-only model — no sign-up form. Users invited via Supabase dashboard.
 
 ### Responsive Layout
 
-- **Mobile (<768px):** Single column, fixed bottom tab bar (5 tabs, z-20, safe-area-inset), card layouts for Settings, collapsible Quick Add; Summary details are owned by [Summary usage](../README.md)
+- **Mobile (<768px):** Single column, fixed bottom tab bar (5 tabs + center `[+]` Quick Add FAB, z-20, safe-area-inset), card layouts for Settings, unified `QuickAddSheet` drawer; Summary details are owned by [Summary usage](../README.md)
 - **Tablet (md: 768px+):** Light adjustments (side-by-side fields)
 - **Desktop (lg: 1024px+):** Multi-column grids, wider max-width container (`max-w-7xl mx-auto`)
 
@@ -239,13 +281,13 @@ Invite-only model — no sign-up form. Users invited via Supabase dashboard.
 Date,Amount,Description,Type,Category,From Account,To Account
 ```
 
-- Date: `M/D/YYYY` (US format, auto-detected EU if day > 12)
-- Amount: `₱1,234.56` or plain number
+- Date: `M/D/YYYY` (US format, auto-detected EU if day > 12) or ISO `YYYY-MM-DD`
+- Amount: `₱1,234.56` or plain number (centavo-quantized; signed/zero allowed on `Carry over` rows, strictly positive centavos on regular rows)
 - Type: `Income`, `Expense`, `Transfer` (for transaction-type rows)
 
 ### Mapping Logic
 
-- **Carry Over rows** → account starting balances (one-time, first month only)
+- **Carry Over rows** → account starting balances (earliest carry-over per account only when no regular transaction precedes its date, preventing double-counting mid-year transfer-funded accounts)
 - **Regular rows** → transactions (type mapped from CSV Type column)
 - **Account creation** from unique names; an unambiguous normalized-name match on both sides retains the existing ID, otherwise a new UUID is generated. Transaction references are remapped
 - **Category creation** with auto-detected type from CSV Type values
@@ -295,7 +337,11 @@ Date,Amount,Description,Type,Category,From Account,To Account
 
 | File | Focus |
 |---|---|
-| `src/lib/aggregations.test.ts` | Account balance computation, income/expense breakdowns |
+| `server/staging/database.test.ts` | Staging query-override, CA-pin, project-reference, IPv6/alias and DNS resolution checks |
+| `server/staging/database.integration.test.ts` | Live writer-boundary checks on disposable verified-TLS PostgreSQL, including superuser and column-granted refusal |
+| `server/staging/drill.integration.test.ts` | Local TLS source snapshot dump, data-only restore into a new socket-only local cluster, count comparison, write-capable-source refusal and artifact permissions |
+| `server/staging/non-superuser.integration.test.ts` | Non-superuser CREATEROLE migration creator membership and real writer startup |
+| `src/lib/aggregations.test.ts` | Account balance computation, income/expense breakdowns, and duplicate current category-name planned totals |
 | `src/lib/idb.test.ts` | IDB CRUD operations, sync queue, migrations |
 | `src/lib/idb-import.test.ts` | Atomic replacement, marker snapshot, obsolete local-marker removal, re-import convergence, failure rollback, explicit relinking |
 | `src/lib/idb-first-open-generation.test.ts` | First-open hydration barrier: a queue entry started during initialization carries the persisted generation |
@@ -323,12 +369,14 @@ Date,Amount,Description,Type,Category,From Account,To Account
 
 | File | Focus |
 |---|---|
-| `e2e/quick-add-summary.spec.ts` | Quick Add → Summary sync with seeded category/account option waits, mobile accounts summary visibility and seeded Cash balances, mobile disclosure keyboard/focus behavior, and empty-state setup guidance |
+| `e2e/quick-add-summary.spec.ts` | Unified `QuickAddSheet` → Summary sync (desktop `+ Add` & mobile `[+]` FAB), Overview `RecentTransactionsStrip` Phase 3 Refund rendering, sheet accessibility/dismissal, mobile accounts summary, and empty-state setup guidance |
+| `e2e/cursor-affordance.spec.ts` | App-wide Tailwind v4 `@layer base` cursor policy (`pointer`, `not-allowed`, `text`, `default`) and clickable vs static row affordances across desktop and mobile |
 | `e2e/settings-delete-blocked.spec.ts` | Delete-blocked-if-in-use |
 | `e2e/payout-calculator.spec.ts` | Payout calculator flows |
 | `e2e/budget-target-persistence.spec.ts` | Budget target reload persistence |
 | `e2e/transaction-filter-persistence.spec.ts` | Filter selection, direct-URL selection/clearing, tab restore, and full-load/reload restore against dev and the static export |
 | `e2e/settings-orphan-review-deeplink.spec.ts` | Orphan-review deep link hydration and scroll |
+| `e2e/settings-manual-blocked.spec.ts` | Manual-blocked sync review, verified discard confirmation, revision-block preservation, and Header badge (`playwright.manual-blocked.config.ts`) |
 
 `e2e/fixtures.ts` seeds through the running app: `seedIndexedDB` opens `/`, waits for the empty state so IndexedDB initializes at the current version, then writes fixtures without pinning an older version.
 

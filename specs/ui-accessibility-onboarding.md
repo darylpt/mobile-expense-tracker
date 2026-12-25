@@ -67,13 +67,13 @@ Disabled controls and placeholder text keep their existing styling. Inactive con
 
 ## Behavior contract
 
-### Quick Add disclosure (mobile, `<768px`)
+### Quick Add accessibility (updated v0.28.1 — superseded mobile inline disclosure)
 
-- Closed: the disclosure is the only Quick Add control in the tab order. It has `aria-expanded="false"` and `aria-controls="quick-add-panel"`. The panel has the `inert` attribute and its fields reject focus.
-- Open: `aria-expanded="true"`, `inert` is removed, and the fields and submit button are usable.
-- Submit success: the panel collapses, `aria-expanded` returns to `false`, and focus moves to the disclosure.
-- Desktop (`>=768px`): no disclosure button and no collapse. A static `+ Add Transaction` heading is shown and the form stays expanded, matching the previous desktop view.
-- The mobile height transition is unchanged.
+> **v0.28.1 update:** The legacy inline `QuickAddForm` (`#quick-add-panel`) on Overview has been retired and deleted. All transaction entry now routes through the globally mounted `QuickAddSheet` modal/sheet (`Header` `+ Add` on desktop `>=768px`, `BottomNav` `[+]` FAB on mobile `<768px`, empty-month CTA, and contextual prefill triggers).
+
+- Closed: no inline `#quick-add-panel` exists on Overview; no hidden Quick Add fields remain in the DOM or tab order.
+- Open: renders an accessible dialog (`role="dialog"`, `aria-modal="true"`) supporting `Escape` and backdrop dismissal, `Ctrl/Cmd+Enter` submit, and `isScopeVerified` fail-closed dismissal.
+- Verification lives in `e2e/quick-add-summary.spec.ts` (`Quick Add sheet accessibility & focus behavior`).
 
 ### Empty states
 
@@ -97,7 +97,7 @@ Payout `Output` is `h2`, matching the `h1` page title and removing the skipped l
 
 ## Acceptance criteria
 
-1. At mobile width, a closed Quick Add exposes only its disclosure control. Its fields cannot receive keyboard focus, and `aria-expanded` tracks the panel state. Opening restores usable controls; successful submit collapses the panel and moves focus to the disclosure.
+1. *(Superseded in `v0.28.1` by global `QuickAddSheet` modal/sheet — no inline `#quick-add-panel` remains on `/`.)* At mobile width, a closed Quick Add exposes only its disclosure control. Its fields cannot receive keyboard focus, and `aria-expanded` tracks the panel state. Opening restores usable controls; successful submit collapses the panel and moves focus to the disclosure.
 2. Every no-data screen gives accurate, actionable manual setup guidance. The Settings link is labelled `Open Settings` and does not claim to open Import directly. Import guidance still names the in-app path.
 3. The color-contrast failures from the review no longer appear in axe on `/`, `/transactions`, `/available-balance`, `/settings`, `/payout`, and `/stocks`, in light and dark mode. This includes the Settings empty-accounts and no-categories messages, Input-owned leading/trailing adornments in Quick Add, Settings, and Payout (peso prefixes and the percent suffix), the Stocks empty-state message in both themes, and the selected Payout split-mode control and warning text.
 4. Settings navigation renders with consistent SVG icons and no emoji glyphs.
@@ -110,7 +110,7 @@ Payout `Output` is `h2`, matching the `h1` page title and removing the skipped l
 
 | File | Change |
 |---|---|
-| `src/components/forms/QuickAddForm.tsx` | Mobile disclosure button, `aria-controls`, `inert` panel, focus return after submit, static desktop heading |
+| `src/components/forms/QuickAddForm.tsx` *(retired & deleted in `v0.28.1` — unified on `QuickAddSheet.tsx`)* | Mobile disclosure button, `aria-controls`, `inert` panel, focus return after submit, static desktop heading |
 | `src/components/summary/MonthlySummaryCard.tsx` | Empty-state setup guidance; stat-card sublabel contrast |
 | `src/components/summary/TransactionList.tsx` | Empty-state setup guidance; inactive chips, toggles, count, meta, and description contrast |
 | `src/app/available-balance/page.tsx` | Empty-state setup guidance; timestamp and peso-prefix contrast |

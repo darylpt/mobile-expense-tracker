@@ -24,8 +24,8 @@ export function HoldingsTable({ holdings, stocks }: HoldingsTableProps) {
 
   if (rows.length === 0) {
     return (
-      <div className="rounded-xl border border-zinc-200 bg-white p-6 text-center shadow-sm dark:border-zinc-700 dark:bg-zinc-800/50">
-        <p className="text-sm text-zinc-500 dark:text-zinc-400">No holdings yet. Add buy transactions to get started.</p>
+      <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] p-6 text-center shadow-sm">
+        <p className="text-sm text-[var(--ink-muted)]">No holdings yet. Add buy transactions to get started.</p>
       </div>
     );
   }
@@ -34,14 +34,14 @@ export function HoldingsTable({ holdings, stocks }: HoldingsTableProps) {
     <div className="space-y-6">
       {/* ── Stocks card ── */}
       {stockRows.length > 0 && (
-        <div className="rounded-xl border border-zinc-200 bg-white shadow-sm dark:border-zinc-700 dark:bg-zinc-800/50">
+        <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] shadow-sm">
           <div className="px-4 pt-4 pb-1">
-            <h3 className="text-sm font-semibold text-zinc-700 dark:text-zinc-300">Stocks ({stockRows.length})</h3>
+            <h3 className="text-sm font-semibold text-[var(--ink-primary)]">Stocks ({stockRows.length})</h3>
           </div>
           <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
-                <tr className="border-b border-zinc-200 text-left text-xs font-medium uppercase text-zinc-500 dark:border-zinc-700 dark:text-zinc-400">
+                <tr className="border-b border-[var(--border-hairline)] text-left text-xs font-medium uppercase text-[var(--ink-muted)]">
                   <th scope="col" className="px-4 pb-3 pt-3">Ticker</th>
                   <th scope="col" className="px-4 pb-3 pt-3 text-right">Shares</th>
                   <th scope="col" className="px-4 pb-3 pt-3 text-right">Avg Cost</th>
@@ -60,7 +60,7 @@ export function HoldingsTable({ holdings, stocks }: HoldingsTableProps) {
           </div>
 
           {/* ── Mobile cards (stock rows) ── */}
-          <div className="divide-y divide-zinc-100 dark:divide-zinc-700 md:hidden">
+          <div className="divide-y divide-[var(--border-hairline)] md:hidden">
             {stockRows.map((r) => (
               <HoldingCard key={r.stockId} row={r} />
             ))}
@@ -70,14 +70,14 @@ export function HoldingsTable({ holdings, stocks }: HoldingsTableProps) {
 
       {/* ── Funds card ── */}
       {fundRows.length > 0 && (
-        <div className="rounded-xl border border-zinc-200 bg-white shadow-sm dark:border-zinc-700 dark:bg-zinc-800/50">
+        <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] shadow-sm">
           <div className="px-4 pt-4 pb-1">
-            <h3 className="text-sm font-semibold text-zinc-700 dark:text-zinc-300">Funds ({fundRows.length})</h3>
+            <h3 className="text-sm font-semibold text-[var(--ink-primary)]">Funds ({fundRows.length})</h3>
           </div>
           <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-sm">
               <thead>
-                <tr className="border-b border-zinc-200 text-left text-xs font-medium uppercase text-zinc-500 dark:border-zinc-700 dark:text-zinc-400">
+                <tr className="border-b border-[var(--border-hairline)] text-left text-xs font-medium uppercase text-[var(--ink-muted)]">
                   <th scope="col" className="px-4 pb-3 pt-3">Ticker</th>
                   <th scope="col" className="px-4 pb-3 pt-3 text-right">Shares</th>
                   <th scope="col" className="px-4 pb-3 pt-3 text-right">Avg Cost</th>
@@ -95,7 +95,7 @@ export function HoldingsTable({ holdings, stocks }: HoldingsTableProps) {
           </div>
 
           {/* ── Mobile cards (fund rows) ── */}
-          <div className="divide-y divide-zinc-100 dark:divide-zinc-700 md:hidden">
+          <div className="divide-y divide-[var(--border-hairline)] md:hidden">
             {fundRows.map((r) => (
               <FundCard key={r.stockId} row={r} />
             ))}
@@ -110,24 +110,24 @@ export function HoldingsTable({ holdings, stocks }: HoldingsTableProps) {
 
 function FundRowDesktop({ row }: { row: HoldingRow }) {
   return (
-    <tr className="border-b border-zinc-100 transition-colors hover:bg-zinc-50 dark:border-zinc-700 dark:hover:bg-zinc-800/30">
-      <td className="px-4 py-3 font-medium text-zinc-900 dark:text-zinc-100">
+    <tr className="border-b border-[var(--border-hairline)] transition-colors hover:bg-[var(--surface-subtle)]">
+      <td className="px-4 py-3 font-medium text-[var(--ink-primary)]">
         {row.ticker}
-        <span className="ml-1.5 text-xs font-normal text-zinc-400 dark:text-zinc-500">{row.name}</span>
+        <span className="ml-1.5 text-xs font-normal text-[var(--ink-muted)]">{row.name}</span>
       </td>
-      <td className="px-4 py-3 text-right tabular-nums text-zinc-700 dark:text-zinc-300">
+      <td className="px-4 py-3 text-right tabular-nums text-[var(--ink-primary)]">
         {row.shares.toFixed(4)}
       </td>
-      <td className="px-4 py-3 text-right tabular-nums text-zinc-700 dark:text-zinc-300">
+      <td className="px-4 py-3 text-right tabular-nums text-[var(--ink-primary)]">
         {formatCurrency(row.avgCostPerShare)}
       </td>
-      <td className="px-4 py-3 text-right tabular-nums text-zinc-700 dark:text-zinc-300">
+      <td className="px-4 py-3 text-right tabular-nums text-[var(--ink-primary)]">
         {row.currentPrice !== null ? formatCurrency(row.currentPrice) : '—'}
       </td>
-      <td className="px-4 py-3 text-right tabular-nums text-zinc-700 dark:text-zinc-300">
+      <td className="px-4 py-3 text-right tabular-nums text-[var(--ink-primary)]">
         {row.marketValue !== null ? formatCurrency(row.marketValue) : '—'}
       </td>
-      <td className="px-4 py-3 text-right tabular-nums text-zinc-700 dark:text-zinc-300">
+      <td className="px-4 py-3 text-right tabular-nums text-[var(--ink-primary)]">
         {formatCurrency(row.totalCost)}
       </td>
     </tr>
@@ -140,35 +140,35 @@ function FundCard({ row }: { row: HoldingRow }) {
   return (
     <div className="px-4 py-3">
       <div className="mb-1 flex items-center justify-between">
-        <span className="font-medium text-zinc-900 dark:text-zinc-100">{row.ticker}</span>
-        <span className="text-xs text-zinc-400 dark:text-zinc-500">{row.name}</span>
+        <span className="font-medium text-[var(--ink-primary)]">{row.ticker}</span>
+        <span className="text-xs text-[var(--ink-muted)]">{row.name}</span>
       </div>
       <div className="grid grid-cols-3 gap-2 text-xs">
         <div>
-          <span className="text-zinc-400 dark:text-zinc-500">Shares </span>
-          <span className="tabular-nums text-zinc-700 dark:text-zinc-300">{row.shares.toFixed(4)}</span>
+          <span className="text-[var(--ink-muted)]">Shares </span>
+          <span className="tabular-nums text-[var(--ink-primary)]">{row.shares.toFixed(4)}</span>
         </div>
         <div>
-          <span className="text-zinc-400 dark:text-zinc-500">Avg </span>
-          <span className="tabular-nums text-zinc-700 dark:text-zinc-300">{formatCurrency(row.avgCostPerShare)}</span>
+          <span className="text-[var(--ink-muted)]">Avg </span>
+          <span className="tabular-nums text-[var(--ink-primary)]">{formatCurrency(row.avgCostPerShare)}</span>
         </div>
         <div>
-          <span className="text-zinc-400 dark:text-zinc-500">Price </span>
-          <span className="tabular-nums text-zinc-700 dark:text-zinc-300">
+          <span className="text-[var(--ink-muted)]">Price </span>
+          <span className="tabular-nums text-[var(--ink-primary)]">
             {row.currentPrice !== null ? formatCurrency(row.currentPrice) : '—'}
           </span>
         </div>
       </div>
       <div className="mt-1 grid grid-cols-2 gap-2 text-xs">
         <div>
-          <span className="text-zinc-400 dark:text-zinc-500">Value </span>
-          <span className="tabular-nums text-zinc-700 dark:text-zinc-300">
+          <span className="text-[var(--ink-muted)]">Value </span>
+          <span className="tabular-nums text-[var(--ink-primary)]">
             {row.marketValue !== null ? formatCurrency(row.marketValue) : '—'}
           </span>
         </div>
         <div>
-          <span className="text-zinc-400 dark:text-zinc-500">Cost </span>
-          <span className="tabular-nums text-zinc-700 dark:text-zinc-300">{formatCurrency(row.totalCost)}</span>
+          <span className="text-[var(--ink-muted)]">Cost </span>
+          <span className="tabular-nums text-[var(--ink-primary)]">{formatCurrency(row.totalCost)}</span>
         </div>
       </div>
     </div>
@@ -181,21 +181,21 @@ function HoldingRowDesktop({ row }: { row: HoldingRow }) {
   const gl = row.unrealizedGainLoss;
   const glPct = row.unrealizedGainLossPct;
   return (
-    <tr className="border-b border-zinc-100 transition-colors hover:bg-zinc-50 dark:border-zinc-700 dark:hover:bg-zinc-800/30">
-      <td className="px-4 py-3 font-medium text-zinc-900 dark:text-zinc-100">
+    <tr className="border-b border-[var(--border-hairline)] transition-colors hover:bg-[var(--surface-subtle)]">
+      <td className="px-4 py-3 font-medium text-[var(--ink-primary)]">
         {row.ticker}
-        <span className="ml-1.5 text-xs font-normal text-zinc-400 dark:text-zinc-500">{row.name}</span>
+        <span className="ml-1.5 text-xs font-normal text-[var(--ink-muted)]">{row.name}</span>
       </td>
-      <td className="px-4 py-3 text-right tabular-nums text-zinc-700 dark:text-zinc-300">
+      <td className="px-4 py-3 text-right tabular-nums text-[var(--ink-primary)]">
         {row.shares.toFixed(4)}
       </td>
-      <td className="px-4 py-3 text-right tabular-nums text-zinc-700 dark:text-zinc-300">
+      <td className="px-4 py-3 text-right tabular-nums text-[var(--ink-primary)]">
         {formatCurrency(row.avgCostPerShare)}
       </td>
-      <td className="px-4 py-3 text-right tabular-nums text-zinc-700 dark:text-zinc-300">
+      <td className="px-4 py-3 text-right tabular-nums text-[var(--ink-primary)]">
         {row.currentPrice !== null ? formatCurrency(row.currentPrice) : '—'}
       </td>
-      <td className="px-4 py-3 text-right tabular-nums text-zinc-700 dark:text-zinc-300">
+      <td className="px-4 py-3 text-right tabular-nums text-[var(--ink-primary)]">
         {row.marketValue !== null ? formatCurrency(row.marketValue) : '—'}
       </td>
       <td className={`px-4 py-3 text-right tabular-nums ${gainLossClass(gl)}`}>
@@ -216,40 +216,40 @@ function HoldingCard({ row }: { row: HoldingRow }) {
   return (
     <div className="px-4 py-3">
       <div className="mb-1 flex items-center justify-between">
-        <span className="font-medium text-zinc-900 dark:text-zinc-100">{row.ticker}</span>
-        <span className="text-xs text-zinc-400 dark:text-zinc-500">{row.name}</span>
+        <span className="font-medium text-[var(--ink-primary)]">{row.ticker}</span>
+        <span className="text-xs text-[var(--ink-muted)]">{row.name}</span>
       </div>
       <div className="grid grid-cols-3 gap-2 text-xs">
         <div>
-          <span className="text-zinc-400 dark:text-zinc-500">Shares </span>
-          <span className="tabular-nums text-zinc-700 dark:text-zinc-300">{row.shares.toFixed(4)}</span>
+          <span className="text-[var(--ink-muted)]">Shares </span>
+          <span className="tabular-nums text-[var(--ink-primary)]">{row.shares.toFixed(4)}</span>
         </div>
         <div>
-          <span className="text-zinc-400 dark:text-zinc-500">Avg </span>
-          <span className="tabular-nums text-zinc-700 dark:text-zinc-300">{formatCurrency(row.avgCostPerShare)}</span>
+          <span className="text-[var(--ink-muted)]">Avg </span>
+          <span className="tabular-nums text-[var(--ink-primary)]">{formatCurrency(row.avgCostPerShare)}</span>
         </div>
         <div>
-          <span className="text-zinc-400 dark:text-zinc-500">Price </span>
-          <span className="tabular-nums text-zinc-700 dark:text-zinc-300">
+          <span className="text-[var(--ink-muted)]">Price </span>
+          <span className="tabular-nums text-[var(--ink-primary)]">
             {row.currentPrice !== null ? formatCurrency(row.currentPrice) : '—'}
           </span>
         </div>
       </div>
       <div className="mt-1 grid grid-cols-3 gap-2 text-xs">
         <div>
-          <span className="text-zinc-400 dark:text-zinc-500">Value </span>
-          <span className="tabular-nums text-zinc-700 dark:text-zinc-300">
+          <span className="text-[var(--ink-muted)]">Value </span>
+          <span className="tabular-nums text-[var(--ink-primary)]">
             {row.marketValue !== null ? formatCurrency(row.marketValue) : '—'}
           </span>
         </div>
         <div className={`${gainLossClass(gl)}`}>
-          <span className="text-zinc-400 dark:text-zinc-500">G/L </span>
+          <span className="text-[var(--ink-muted)]">G/L </span>
           <span className="tabular-nums">
             {gl !== null ? formatCurrency(gl) : '—'}
           </span>
         </div>
         <div className={`${gainLossClass(gl)}`}>
-          <span className="text-zinc-400 dark:text-zinc-500">Return </span>
+          <span className="text-[var(--ink-muted)]">Return </span>
           <span className="tabular-nums">
             {glPct !== null ? `${glPct >= 0 ? '+' : ''}${glPct.toFixed(2)}%` : '—'}
           </span>
@@ -263,7 +263,7 @@ function HoldingCard({ row }: { row: HoldingRow }) {
 
 function gainLossClass(value: number | null): string {
   if (value === null) return '';
-  if (value > 0) return 'text-emerald-700 dark:text-emerald-400';
-  if (value < 0) return 'text-red-700 dark:text-red-400';
-  return 'text-zinc-700 dark:text-zinc-300';
+  if (value > 0) return 'text-[var(--semantic-positive)]';
+  if (value < 0) return 'text-[var(--semantic-danger)]';
+  return 'text-[var(--ink-primary)]';
 }

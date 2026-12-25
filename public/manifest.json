@@ -4,8 +4,8 @@
   "description": "A personal expense tracker PWA that stores data locally in your browser.",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#ffffff",
-  "theme_color": "#2563eb",
+  "background_color": "#f7f6fb",
+  "theme_color": "#6d5ce7",
   "orientation": "portrait-primary",
   "icons": [
     {

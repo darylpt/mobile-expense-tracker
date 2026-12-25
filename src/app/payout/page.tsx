@@ -11,6 +11,7 @@
 'use client';
 
 import { useState, useRef, Fragment } from 'react';
+import Link from 'next/link';
 import { Header } from '@/components/layout/Header';
 import { Button } from '@/components/common/Button';
 import { Input } from '@/components/common/Input';
@@ -188,15 +189,52 @@ export default function PayoutPage() {
   // ── Render ───────────────────────────────────────────────
 
   return (
-    <div className="flex min-h-screen flex-col bg-zinc-50 dark:bg-zinc-950">
+    <div className="flex min-h-screen flex-col surface-canvas">
       <Header title="Payout" />
 
-      <main className="mx-auto w-full max-w-7xl flex-1 px-4 pb-20 pt-6 sm:px-6 sm:pb-0 sm:pt-8">
+      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6">
+        <nav
+          aria-label="Breadcrumb"
+          className="mb-4 flex items-center gap-1.5 text-sm text-[var(--ink-muted)]"
+        >
+          <Link
+            href="/plan"
+            className="inline-flex items-center gap-1 font-medium text-[var(--accent-text)] hover:underline"
+          >
+            <svg
+              className="h-4 w-4"
+              fill="none"
+              viewBox="0 0 24 24"
+              strokeWidth={2}
+              stroke="currentColor"
+              aria-hidden="true"
+            >
+              <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 19.5L8.25 12l7.5-7.5" />
+            </svg>
+            Plan
+          </Link>
+          <span aria-hidden="true">/</span>
+          <span className="text-[var(--ink-primary)]">Payout Calculator</span>
+        </nav>
+
+        <div className="mb-4 flex flex-col gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--accent-soft)] px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+          <p className="text-xs font-medium text-[var(--ink-secondary)] sm:text-sm">
+            Looking for the new Rolling Payout Plan &amp; Bill Sinking board? Open{' '}
+            <span className="font-semibold text-[var(--accent-text)]">Plan → Payout</span>.
+          </p>
+          <Link
+            href="/plan?tab=payout"
+            className="inline-flex shrink-0 items-center justify-center rounded-lg bg-[var(--accent-primary)] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-primary-hover)]"
+          >
+            Open Plan → Payout
+          </Link>
+        </div>
+
         <div className="space-y-6 lg:grid lg:grid-cols-2 lg:gap-6 lg:space-y-0">
           {/* ── Left column: inputs ── */}
           <div className="space-y-6">
             {/* ── Total Amount ─────────────────────────────── */}
-            <section className="rounded-xl border border-zinc-200 bg-white p-4 shadow-sm dark:border-zinc-700 dark:bg-zinc-800/50 sm:p-6">
+            <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] p-4 shadow-sm sm:p-6">
               <Input
                 label="Total Amount"
                 leading={<span>₱</span>}
@@ -210,11 +248,11 @@ export default function PayoutPage() {
             </section>
 
             {/* ── Split Mode Toggle ────────────────────────── */}
-            <section className="rounded-xl border border-zinc-200 bg-white p-4 shadow-sm dark:border-zinc-700 dark:bg-zinc-800/50 sm:p-6">
-              <label className="mb-2 block text-sm font-medium text-zinc-700 dark:text-zinc-300">
+            <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] p-4 shadow-sm sm:p-6">
+              <label className="mb-2 block text-sm font-medium text-[var(--ink-secondary)]">
                 Split Mode
               </label>
-              <div className="inline-flex rounded-lg border border-zinc-300 bg-zinc-100 p-0.5 dark:border-zinc-600 dark:bg-zinc-800">
+              <div className="inline-flex rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-subtle)] p-0.5">
                 {(['percentage', 'amount'] as const).map((mode) => (
                   <button
                     key={mode}
@@ -222,8 +260,8 @@ export default function PayoutPage() {
                     onClick={() => setSplitMode(mode)}
                     className={`rounded-md px-4 py-1.5 text-sm font-medium transition-colors ${
                       splitMode === mode
-                        ? 'bg-white text-blue-700 shadow-sm dark:bg-zinc-700 dark:text-blue-300'
-                        : 'text-zinc-600 hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-200'
+                        ? 'bg-[var(--accent-soft)] text-[var(--accent-text)] shadow-sm'
+                        : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
                     }`}
                   >
                     {mode === 'percentage' ? 'By Percentage' : 'By Amount'}
@@ -233,8 +271,8 @@ export default function PayoutPage() {
             </section>
 
             {/* ── Person Rows ──────────────────────────────── */}
-            <section className="rounded-xl border border-zinc-200 bg-white shadow-sm dark:border-zinc-700 dark:bg-zinc-800/50">
-              <div className="divide-y divide-zinc-100 dark:divide-zinc-700">
+            <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] shadow-sm">
+              <div className="divide-y divide-[var(--border-hairline)]">
                 {splits.map((split, idx) => (
                   <Fragment key={split.id}>
                     <div className="flex items-end gap-3 p-4 sm:px-6">
@@ -269,8 +307,8 @@ export default function PayoutPage() {
                         }
                         className={`mb-1.5 flex h-9 w-9 items-center justify-center rounded-md transition-colors ${
                           split.subSplit
-                            ? 'bg-blue-100 text-blue-600 dark:bg-blue-900/30 dark:text-blue-400'
-                            : 'text-zinc-400 hover:bg-zinc-100 hover:text-zinc-600 dark:hover:bg-zinc-700 dark:hover:text-zinc-300'
+                            ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                            : 'text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-secondary)]'
                         }`}
                         aria-label={split.subSplit ? 'Disable sub-split' : 'Enable sub-split'}
                       >
@@ -283,7 +321,7 @@ export default function PayoutPage() {
                       <button
                         type="button"
                         onClick={() => removeSplit(split.id)}
-                        className="mb-1.5 flex h-9 w-9 items-center justify-center rounded-md text-zinc-400 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-900/20 dark:hover:text-red-400"
+                        className="mb-1.5 flex h-9 w-9 items-center justify-center rounded-md text-[var(--ink-muted)] transition-colors hover:bg-[var(--semantic-danger-soft)] hover:text-[var(--semantic-danger)]"
                         aria-label={`Remove ${split.person || 'person'}`}
                       >
                         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="h-5 w-5">
@@ -294,7 +332,7 @@ export default function PayoutPage() {
 
                     {/* ── Sub-Split (per-person) ──────────────────── */}
                     {split.subSplit && (
-                      <div className="border-t border-zinc-100 bg-zinc-50/50 px-4 pb-4 dark:border-zinc-700 dark:bg-zinc-900/30 sm:px-6">
+                      <div className="border-t border-[var(--border-hairline)] bg-[var(--surface-subtle)]/50 px-4 pb-4 sm:px-6">
                         <button
                           type="button"
                           onClick={() =>
@@ -304,7 +342,7 @@ export default function PayoutPage() {
                               )
                             )
                           }
-                          className="flex w-full items-center gap-2 py-3 text-sm font-medium text-zinc-600 dark:text-zinc-400"
+                          className="flex w-full items-center gap-2 py-3 text-sm font-medium text-[var(--ink-secondary)]"
                         >
                           <svg
                             xmlns="http://www.w3.org/2000/svg"
@@ -321,7 +359,7 @@ export default function PayoutPage() {
                             {(Object.keys(DEFAULT_SAVINGS_SPLIT) as (keyof SavingsSubSplit)[]).map(
                               (key) => (
                                 <div key={key}>
-                                  <label htmlFor={`savings-split-${split.id}-${key}`} className="mb-1 block text-xs font-medium text-zinc-500 dark:text-zinc-400">
+                                  <label htmlFor={`savings-split-${split.id}-${key}`} className="mb-1 block text-xs font-medium text-[var(--ink-muted)]">
                                     {LABELS[key]}
                                   </label>
                                   <div className="relative">
@@ -333,9 +371,9 @@ export default function PayoutPage() {
                                       max={100}
                                       value={split.savingsSplit[key] || ''}
                                       onChange={(e) => handleSubSplitChange(split.id, key, e.target.value)}
-                                      className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-1.5 pr-7 text-sm text-zinc-900 transition-colors focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 dark:border-zinc-600 dark:bg-zinc-800 dark:text-zinc-100 dark:focus:border-blue-400"
+                                      className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-1.5 pr-7 text-sm text-[var(--ink-primary)] transition-colors focus:border-[var(--accent-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)]"
                                     />
-                                    <span className="pointer-events-none absolute inset-y-0 right-2 flex items-center text-xs text-zinc-500 dark:text-zinc-400">
+                                    <span className="pointer-events-none absolute inset-y-0 right-2 flex items-center text-xs text-[var(--ink-muted)]">
                                       %
                                     </span>
                                   </div>
@@ -351,7 +389,7 @@ export default function PayoutPage() {
                 ))}
               </div>
 
-              <div className="border-t border-zinc-100 px-4 py-3 dark:border-zinc-700 sm:px-6">
+              <div className="border-t border-[var(--border-hairline)] px-4 py-3 sm:px-6">
                 <Button variant="ghost" size="sm" onClick={addSplit}>
                   + Add Person
                 </Button>
@@ -362,25 +400,25 @@ export default function PayoutPage() {
             <section
               className={`rounded-xl border p-4 shadow-sm sm:p-6 ${
                 warnings.length > 0
-                  ? 'border-amber-300 bg-amber-50 dark:border-amber-800 dark:bg-amber-900/20'
-                  : 'border-emerald-200 bg-emerald-50 dark:border-emerald-800 dark:bg-emerald-900/20'
+                  ? 'border-[var(--semantic-warning)]/30 bg-[var(--semantic-warning-soft)]'
+                  : 'border-[var(--semantic-positive)]/30 bg-[var(--semantic-positive-soft)]'
               }`}
             >
               <div className="flex flex-wrap items-baseline justify-between gap-2">
-                <span className="text-sm font-medium text-zinc-700 dark:text-zinc-300">
+                <span className="text-sm font-medium text-[var(--ink-secondary)]">
                   Total:{' '}
-                  <span className="text-zinc-900 dark:text-zinc-100">
+                  <span className="tabular-money text-[var(--ink-primary)]">
                     {formatCurrency(totalAmount)}
                   </span>
                 </span>
-                <span className="text-sm font-medium text-zinc-700 dark:text-zinc-300">
+                <span className="text-sm font-medium text-[var(--ink-secondary)]">
                   Allocated:{' '}
                   <span
-                    className={
+                    className={`tabular-money ${
                       warnings.length > 0
-                        ? 'text-amber-800 dark:text-amber-400'
-                        : 'text-emerald-700 dark:text-emerald-400'
-                    }
+                        ? 'text-[var(--semantic-warning)]'
+                        : 'text-[var(--semantic-positive)]'
+                    }`}
                   >
                     {splitMode === 'percentage'
                       ? `${((allocated / (totalAmount || 1)) * 100).toFixed(1)}%`
@@ -389,7 +427,7 @@ export default function PayoutPage() {
                 </span>
               </div>
               {warnings.map((w, i) => (
-                <p key={i} className="mt-2 text-xs text-amber-800 dark:text-amber-400">
+                <p key={i} className="mt-2 text-xs text-[var(--semantic-warning)]">
                   ⚠ {w}
                 </p>
               ))}
@@ -399,9 +437,9 @@ export default function PayoutPage() {
           {/* ── Right column: output ── */}
           <div className="space-y-6">
             {/* ── Output Display ──────────────────────────── */}
-            <section className="rounded-xl border border-zinc-200 bg-white shadow-sm dark:border-zinc-700 dark:bg-zinc-800/50">
+            <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] shadow-sm">
               <div className="px-4 py-3 sm:px-6">
-                <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+                <h2 className="text-sm font-semibold text-[var(--ink-primary)]">
                   Output
                 </h2>
               </div>
@@ -410,7 +448,7 @@ export default function PayoutPage() {
               <div className="hidden overflow-x-auto lg:block">
                 <table className="w-full text-left text-sm">
                   <thead>
-                    <tr className="border-y border-zinc-200 text-xs uppercase text-zinc-500 dark:border-zinc-700 dark:text-zinc-400">
+                    <tr className="border-y border-[var(--border-hairline)] text-xs uppercase text-[var(--ink-muted)]">
                       <th className="py-2 pl-4 pr-4 font-medium sm:pl-6">Person</th>
                       <th className="py-2 px-2 text-right font-medium">Amount</th>
                     </tr>
@@ -421,11 +459,11 @@ export default function PayoutPage() {
                       const ssa = split.subSplit ? subSplitAmounts(amount, split.savingsSplit) : null;
                       return (
                         <Fragment key={split.id}>
-                          <tr className="border-b border-zinc-100 text-zinc-800 last:border-0 dark:border-zinc-800 dark:text-zinc-200">
+                          <tr className="border-b border-[var(--border-hairline)] text-[var(--ink-primary)] last:border-0">
                             <td className="py-2 pl-4 pr-4 font-medium sm:pl-6">
                               {split.person || '(unnamed)'}
                             </td>
-                            <td className="py-2 px-2 text-right tabular-nums">
+                            <td className="py-2 px-2 text-right tabular-money tabular-nums">
                               {formatCurrency(amount)}
                             </td>
                           </tr>
@@ -434,12 +472,12 @@ export default function PayoutPage() {
                               {(Object.keys(LABELS) as (keyof SavingsSubSplit)[]).map((key) => (
                                 <tr
                                   key={key}
-                                  className="border-b border-zinc-100 text-zinc-600 last:border-0 dark:border-zinc-800 dark:text-zinc-400"
+                                  className="border-b border-[var(--border-hairline)] text-[var(--ink-secondary)] last:border-0"
                                 >
                                   <td className="py-1.5 pl-8 pr-4 text-xs sm:pl-10">
                                     └ {LABELS[key]}
                                   </td>
-                                  <td className="py-1.5 px-2 text-right text-xs tabular-nums">
+                                  <td className="py-1.5 px-2 text-right text-xs tabular-money tabular-nums">
                                     {formatCurrency(ssa[key])}
                                   </td>
                                 </tr>
@@ -451,9 +489,9 @@ export default function PayoutPage() {
                     })}
                   </tbody>
                   <tfoot>
-                    <tr className="border-t border-zinc-200 font-semibold text-zinc-900 dark:border-zinc-700 dark:text-zinc-100">
+                    <tr className="border-t border-[var(--border-hairline)] font-semibold text-[var(--ink-primary)]">
                       <td className="py-2 pl-4 pr-4 sm:pl-6">Total</td>
-                      <td className="py-2 px-2 text-right tabular-nums">
+                      <td className="py-2 px-2 text-right tabular-money tabular-nums">
                         {formatCurrency(allocated)}
                       </td>
                     </tr>
@@ -462,28 +500,28 @@ export default function PayoutPage() {
               </div>
 
               {/* Mobile cards */}
-              <div className="divide-y divide-zinc-100 dark:divide-zinc-700 lg:hidden">
+              <div className="divide-y divide-[var(--border-hairline)] lg:hidden">
                 {splits.map((split, idx) => {
                   const amount = amounts[idx] ?? 0;
                   const ssa = split.subSplit ? subSplitAmounts(amount, split.savingsSplit) : null;
                   return (
                     <div key={split.id} className="px-4 py-3 sm:px-6">
                       <div className="flex items-center justify-between">
-                        <span className="text-sm font-medium text-zinc-900 dark:text-zinc-100">
+                        <span className="text-sm font-medium text-[var(--ink-primary)]">
                           {split.person || '(unnamed)'}
                         </span>
-                        <span className="text-sm font-semibold tabular-nums text-zinc-800 dark:text-zinc-200">
+                        <span className="text-sm font-semibold tabular-money tabular-nums text-[var(--ink-primary)]">
                           {formatCurrency(amount)}
                         </span>
                       </div>
                       {ssa && amount > 0 && (
-                        <div className="mt-2 space-y-1 border-t border-zinc-100 pt-2 dark:border-zinc-700">
+                        <div className="mt-2 space-y-1 border-t border-[var(--border-hairline)] pt-2">
                           {(Object.keys(LABELS) as (keyof SavingsSubSplit)[]).map((key) => (
                             <div key={key} className="flex items-center justify-between text-xs">
-                              <span className="text-zinc-500 dark:text-zinc-400">
+                              <span className="text-[var(--ink-muted)]">
                                 └ {LABELS[key]}
                               </span>
-                              <span className="tabular-nums text-zinc-600 dark:text-zinc-400">
+                              <span className="tabular-money tabular-nums text-[var(--ink-secondary)]">
                                 {formatCurrency(ssa[key])}
                               </span>
                             </div>
@@ -496,15 +534,15 @@ export default function PayoutPage() {
               </div>
 
               {/* Mobile total */}
-              <div className="border-t border-zinc-200 px-4 py-3 lg:hidden dark:border-zinc-700">
-                <div className="flex items-center justify-between text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+              <div className="border-t border-[var(--border-hairline)] px-4 py-3 lg:hidden">
+                <div className="flex items-center justify-between text-sm font-semibold text-[var(--ink-primary)]">
                   <span>Total</span>
-                  <span className="tabular-nums">{formatCurrency(allocated)}</span>
+                  <span className="tabular-money tabular-nums">{formatCurrency(allocated)}</span>
                 </div>
               </div>
 
               {splits.length === 0 && (
-                <p className="py-8 text-center text-sm text-zinc-500 dark:text-zinc-400">
+                <p className="py-8 text-center text-sm text-[var(--ink-muted)]">
                   No rows. Add a person to start.
                 </p>
               )}
@@ -516,14 +554,14 @@ export default function PayoutPage() {
                 {saving ? 'Saving…' : saved ? '✓ Saved!' : 'Save Payout'}
               </Button>
               {saveError && (
-                <p className="text-sm text-red-600 dark:text-red-400">{saveError}</p>
+                <p role="alert" className="text-sm text-[var(--semantic-danger)]">{saveError}</p>
               )}
             </div>
           </div>
         </div>
 
         {/* Footer note */}
-        <p className="mt-6 text-center text-xs text-zinc-500 dark:text-zinc-400">
+        <p className="mt-6 text-center text-xs text-[var(--ink-muted)]">
           Payout Calculator — no transactions are created from this screen.
         </p>
       </main>

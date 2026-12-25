@@ -1,10 +1,10 @@
 project: "mobile-expense-tracker"
-version: "0.19.13"
+version: "0.28.1"
 phase: "build"
-current_epic: "auth-and-security"
-current_story: "ui-accessibility-onboarding"
-last_action: "2026-11-04 — Fixed PWA sync lifecycle: visible online authenticated resumes trigger sync, matching-user completion refreshes IDB-backed state, rejected auth lookups release the sync guard, and stale pulls cannot write after cache ownership changes. Verified 235/235 tests in 23 suites, TypeScript, zero lint errors with five existing warnings, and mobile/desktop Chromium viewport smoke with no console errors. Live Supabase and iOS-device verification unavailable. Mobile Summary accounts table; see specs/summary-accounts-mobile.md for the AccountBalanceRow contract and mobile inclusion."
-story_end: "2026-10-31T00:00:00Z"
+current_epic: "credit-debit-revamp"
+current_story: "ux-polish-quickadd-payout-cursor"
+last_action: "2026-12-25 — UX Polish (v0.28.1): retired legacy Overview QuickAddForm in favor of global QuickAddSheet (+ Ctrl/Cmd+Enter & isTxLoading guard, RecentTransactionsStrip Phase 3 parity), moved PayoutColumnCard actions into an accessible ⋯ overflow menu with non-truncating labels & inline delete confirmation sub-bar (+ InstallmentBillsPanel wrapping headers), and restored app-wide Tailwind v4 @layer base cursor policy & hover affordances."
+story_end: "2026-12-25T10:15:00Z"
 stories:
   - "stock-schema"
   - "stock-crud"
@@ -17,11 +17,17 @@ stories:
   - "oauth-and-app-lock"
   - "transaction-filter-persistence"
   - "ui-accessibility-onboarding"
+  - "phase-1-precision-passbook"
+  - "phase-2a-typed-accounts"
+  - "phase-2b-payout-plan-installments"
+  - "phase-3-ledger-semantics-and-category-identity"
+  - "lavender-passbook-theme-consolidation"
+  - "ux-polish-quickadd-payout-cursor"
 metrics:
-  total_skills_simulated: 94
+  total_skills_simulated: 97
   lifecycle_strictness: "maximum"
-  tests_passing: "235/235 unit tests in 23 suites; existing dev E2E 96 passed with 4 expected Quick Add mobile skips across Chromium, Firefox, mobile, tablet, and desktop; existing production static-export E2E 6/6"
+  tests_passing: "835/835 Jest tests in 56 suites; 6/6 production static-export E2E; 46/46 Chromium E2E (1 skipped); 78/78 staging-db tests; expense-integration (incl. 018 SQL/HTTP) & migration-roles passed; Household Assistant 107/107 OK"
   eslint_errors: 0
-  eslint_warnings: 5 # pre-existing warnings
+  eslint_warnings: 0
   ts_errors: 0
   build_clean: true

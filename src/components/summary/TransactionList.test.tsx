@@ -1,7 +1,10 @@
 import React from 'react';
-import { fireEvent, render, screen, waitFor, type RenderResult } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within, type RenderResult } from '@testing-library/react';
 import { TransactionList } from './TransactionList';
+import { QuickAddProvider } from '@/context/QuickAddContext';
+import { QuickAddSheet } from '@/components/forms/QuickAddSheet';
 import { FILTERS_STORAGE_KEY } from '@/lib/transaction-filters';
+import { PASSBOOK_MODE_STORAGE_KEY } from '@/hooks/usePassbookMode';
 import { getCurrentMonthYear } from '@/lib/utils';
 import type { Transaction } from '@/types';
 
@@ -33,6 +36,11 @@ jest.mock('@/context/AuthContext', () => ({
   useAuth: () => mockUseAuth(),
 }));
 
+jest.mock('next/link', () => ({
+  __esModule: true,
+  default: 'a',
+}));
+
 jest.mock('next/navigation', () => ({
   useSearchParams: () => mockSearchFromLocation
     ? new URLSearchParams(window.location.search)
@@ -44,7 +52,7 @@ jest.mock('@/hooks/useTransactions', () => ({
 }));
 
 jest.mock('@/hooks/useCategories', () => ({
-  useCategories: () => ({ categories: [] }),
+  useCategories: () => ({ categories: [], getCategoriesByType: () => [] }),
 }));
 
 jest.mock('@/hooks/useAccounts', () => ({
@@ -81,6 +89,7 @@ function contextValue(transactions: Transaction[]) {
     accounts: [{ id: 'acc-1', name: 'Cash', startingBalance: 0, createdAt: 0, updatedAt: 0 }],
     categories: [],
     isLoading: false,
+    isScopeVerified: true,
     error: null,
     monthYear: getCurrentMonthYear(),
     setMonthYear: jest.fn(),
@@ -94,24 +103,35 @@ function contextValue(transactions: Transaction[]) {
 }
 
 describe('TransactionList Add controls', () => {
-  test('opening and closing both Add controls does not re-invoke useTransactionContext', () => {
+  test('opening and closing both Add controls opens QuickAddSheet without re-rendering TransactionList', () => {
     mockUseTransactionContext.mockReturnValue(contextValue(makeTransactions(50)));
-    render(<TransactionList />);
+    let listRenderCount = 0;
+    const onListRender = () => {
+      listRenderCount += 1;
+    };
+    render(
+      <QuickAddProvider>
+        <React.Profiler id="TransactionList" onRender={onListRender}>
+          <TransactionList />
+        </React.Profiler>
+        <QuickAddSheet />
+      </QuickAddProvider>
+    );
 
     expect(screen.getByText('Showing 50 of 50 transactions')).toBeTruthy();
-    expect(mockUseTransactionContext).toHaveBeenCalledTimes(1);
+    expect(listRenderCount).toBe(1);
 
     const addButtons = screen.getAllByRole('button', { name: '+ Add' });
     expect(addButtons).toHaveLength(2);
 
     for (const addButton of addButtons) {
       fireEvent.click(addButton);
-      expect(screen.getByRole('dialog')).toBeTruthy();
+      expect(screen.getByRole('dialog', { name: 'Quick Add Transaction' })).toBeTruthy();
       fireEvent.click(screen.getByRole('button', { name: 'Close' }));
       expect(screen.queryByRole('dialog')).toBeNull();
     }
 
-    expect(mockUseTransactionContext).toHaveBeenCalledTimes(1);
+    expect(listRenderCount).toBe(1);
   });
 });
 
@@ -622,5 +642,450 @@ describe('TransactionList filter restore settlement', () => {
     expect(window.location.search).toBe(`?${saved}`);
     expect(searchValues()).toEqual(['row', 'row']);
     expect(localStorage.getItem(FILTERS_STORAGE_KEY)).toBe(saved);
+  });
+});
+
+describe('TransactionList KPI signed net and calm semantics', () => {
+  test('preserves leading minus sign on negative Net summary and avoids alarm red on Expenses KPI', () => {
+    const txs: Transaction[] = [
+      {
+        id: 'inc-1',
+        amount: 500,
+        date: currentMonthDate(10),
+        type: 'income',
+        category: 'Salary',
+        fromAccount: null,
+        toAccount: 'acc-1',
+        description: 'Part-time',
+        createdAt: 1,
+        updatedAt: 1,
+      },
+      {
+        id: 'exp-1',
+        amount: 1250.5,
+        date: currentMonthDate(12),
+        type: 'expense',
+        category: 'Groceries',
+        fromAccount: 'acc-1',
+        toAccount: null,
+        description: 'Weekly market',
+        createdAt: 2,
+        updatedAt: 2,
+      },
+    ];
+    mockUseTransactionContext.mockReturnValue(contextValue(txs));
+    render(<TransactionList />);
+
+    const netLabel = screen.getByText('Net');
+    const netValue = netLabel.nextElementSibling;
+    expect(netValue?.textContent).toBe('-₱750.50');
+    expect(netValue?.className).toContain('text-semantic-danger');
+    expect(netValue?.className).toContain('tabular-money');
+
+    const expensesLabel = screen.getByText('Expenses');
+    const expensesValue = expensesLabel.nextElementSibling;
+    expect(expensesValue?.textContent).toBe('₱1,250.50');
+    expect(expensesValue?.className).toContain('ink-primary');
+    expect(expensesValue?.className).not.toContain('text-red-');
+  });
+
+  test('prefixes positive Net summary with plus sign and positive color', () => {
+    const txs: Transaction[] = [
+      {
+        id: 'inc-1',
+        amount: 2000,
+        date: currentMonthDate(5),
+        type: 'income',
+        category: 'Salary',
+        fromAccount: null,
+        toAccount: 'acc-1',
+        description: 'Paycheck',
+        createdAt: 1,
+        updatedAt: 1,
+      },
+      {
+        id: 'exp-1',
+        amount: 450.25,
+        date: currentMonthDate(6),
+        type: 'expense',
+        category: 'Food',
+        fromAccount: 'acc-1',
+        toAccount: null,
+        description: 'Lunch',
+        createdAt: 2,
+        updatedAt: 2,
+      },
+    ];
+    mockUseTransactionContext.mockReturnValue(contextValue(txs));
+    render(<TransactionList />);
+
+    const netValue = screen.getByText('Net').nextElementSibling;
+    expect(netValue?.textContent).toBe('+₱1,549.75');
+    expect(netValue?.className).toContain('text-semantic-positive');
+  });
+});
+
+describe('TransactionList mobile headline fix', () => {
+  test('renders Category as primary headline when description is empty or whitespace and never renders "No description"', () => {
+    const txs: Transaction[] = [
+      {
+        id: 'tx-empty',
+        amount: 120,
+        date: currentMonthDate(15),
+        type: 'expense',
+        category: 'Transport',
+        fromAccount: 'acc-1',
+        toAccount: null,
+        description: '',
+        createdAt: 1,
+        updatedAt: 1,
+      },
+      {
+        id: 'tx-spaces',
+        amount: 85,
+        date: currentMonthDate(14),
+        type: 'expense',
+        category: 'Coffee',
+        fromAccount: 'acc-1',
+        toAccount: null,
+        description: '   ',
+        createdAt: 2,
+        updatedAt: 2,
+      },
+      {
+        id: 'tx-undef',
+        amount: 500,
+        date: currentMonthDate(13),
+        type: 'income',
+        category: 'Bonus',
+        fromAccount: null,
+        toAccount: 'acc-1',
+        createdAt: 3,
+        updatedAt: 3,
+      },
+    ];
+    mockUseTransactionContext.mockReturnValue(contextValue(txs));
+    const { container } = render(<TransactionList />);
+
+    expect(screen.queryByText(/No description/i)).toBeNull();
+
+    // Mobile list is rendered inside the lg:hidden container before the desktop table
+    const mobileList = container.querySelector('.lg\\:hidden.divide-y');
+    expect(mobileList).not.toBeNull();
+    const mobileScope = within(mobileList as HTMLElement);
+
+    // Each category appears ONCE inside the mobile list (as primary headline, not duplicated below)
+    expect(mobileScope.getAllByText('Transport')).toHaveLength(1);
+    expect(mobileScope.getAllByText('Coffee')).toHaveLength(1);
+    expect(mobileScope.getAllByText('Bonus')).toHaveLength(1);
+    expect(mobileScope.getByText('Transport').className).toContain('font-semibold');
+  });
+
+  test('grouped mobile view also omits "No description" and duplicate category', () => {
+    window.history.replaceState(null, '', '/transactions?group=date');
+    mockSearchParams = new URLSearchParams('group=date');
+    const txs: Transaction[] = [
+      {
+        id: 'tx-empty',
+        amount: 300,
+        date: currentMonthDate(15),
+        type: 'expense',
+        category: 'Utilities',
+        fromAccount: 'acc-1',
+        toAccount: null,
+        description: '   ',
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ];
+    mockUseTransactionContext.mockReturnValue(contextValue(txs));
+    const { container } = render(<TransactionList />);
+
+    expect(screen.queryByText(/No description/i)).toBeNull();
+    const mobileGroupedList = container.querySelector('.lg\\:hidden .divide-y');
+    expect(mobileGroupedList).not.toBeNull();
+    expect(within(mobileGroupedList as HTMLElement).getAllByText('Utilities')).toHaveLength(1);
+  });
+});
+
+describe('TransactionList desktop passbook columns and accounting mode toggle', () => {
+  function passbookContext() {
+    const txs: Transaction[] = [
+      {
+        id: 'tx-exp',
+        amount: 250,
+        date: currentMonthDate(15),
+        type: 'expense',
+        category: 'Food',
+        fromAccount: 'acc-1',
+        toAccount: null,
+        description: 'Dinner',
+        createdAt: 3,
+        updatedAt: 3,
+      },
+      {
+        id: 'tx-inc',
+        amount: 1500,
+        date: currentMonthDate(14),
+        type: 'income',
+        category: 'Salary',
+        fromAccount: null,
+        toAccount: 'acc-2',
+        description: 'Payout',
+        createdAt: 2,
+        updatedAt: 2,
+      },
+      {
+        id: 'tx-trf',
+        amount: 400,
+        date: currentMonthDate(13),
+        type: 'transaction',
+        category: 'Transfer',
+        fromAccount: 'acc-2',
+        toAccount: 'acc-1',
+        description: 'ATM Withdrawal',
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ];
+    return {
+      ...contextValue(txs),
+      accounts: [
+        { id: 'acc-1', name: 'Cash Wallet', startingBalance: 0, createdAt: 0, updatedAt: 0 },
+        { id: 'acc-2', name: 'BPI Savings', startingBalance: 0, createdAt: 0, updatedAt: 0 },
+      ],
+    };
+  }
+
+  test('splits OUT (-) and IN (+) columns, styles expense calmly, avoids transfer double-count, and links accounts', () => {
+    mockUseTransactionContext.mockReturnValue(passbookContext());
+    render(<TransactionList />);
+
+    const table = screen.getByRole('table');
+    const tableScope = within(table);
+
+    // Consumer mode headers by default
+    expect(tableScope.getByRole('columnheader', { name: 'OUT (-)' })).toBeTruthy();
+    expect(tableScope.getByRole('columnheader', { name: 'IN (+)' })).toBeTruthy();
+    expect(screen.queryByRole('note')).toBeNull();
+
+    const rows = tableScope.getAllByRole('row');
+    // Row 0 is header, Row 1 = expense (day 15), Row 2 = income (day 14), Row 3 = transfer (day 13)
+    const expCells = within(rows[1]).getAllByRole('cell');
+    expect(expCells[5].textContent).toBe('₱250.00');
+    expect(expCells[5].className).toContain('ink-primary');
+    expect(expCells[5].className).not.toContain('text-red-');
+    expect(expCells[6].textContent).toBe('—');
+
+    const incCells = within(rows[2]).getAllByRole('cell');
+    expect(incCells[5].textContent).toBe('—');
+    expect(incCells[6].textContent).toBe('₱1,500.00');
+    expect(incCells[6].className).toContain('text-semantic-positive');
+
+    // Transfer row shows From → To clickable links and single colSpan=2 neutral transfer amount
+    const trfRow = rows[3];
+    const trfLinks = within(trfRow).getAllByRole('link');
+    expect(trfLinks.map(l => l.getAttribute('href'))).toEqual([
+      '/accounts/detail/?id=acc-2',
+      '/accounts/detail/?id=acc-1',
+    ]);
+    expect(within(trfRow).getAllByText('₱400.00')).toHaveLength(1);
+    expect(within(trfRow).getAllByText('Transfer').length).toBeGreaterThanOrEqual(1);
+  });
+
+  test('toggles between OUT (-) / IN (+) and Credit (Out) / Debit (In) with accounting legend', () => {
+    mockUseTransactionContext.mockReturnValue(passbookContext());
+    render(<TransactionList />);
+
+    const table = screen.getByRole('table');
+    const tableScope = within(table);
+
+    expect(tableScope.getByRole('columnheader', { name: 'OUT (-)' })).toBeTruthy();
+    expect(tableScope.getByRole('columnheader', { name: 'IN (+)' })).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Accounting' }));
+
+    expect(tableScope.getByRole('columnheader', { name: 'Credit (Out)' })).toBeTruthy();
+    expect(tableScope.getByRole('columnheader', { name: 'Debit (In)' })).toBeTruthy();
+    expect(screen.getByRole('note').textContent).toContain('Debit increases balance');
+    expect(localStorage.getItem(PASSBOOK_MODE_STORAGE_KEY)).toBe('accounting');
+
+    fireEvent.click(screen.getByRole('button', { name: 'OUT / IN' }));
+
+    expect(tableScope.getByRole('columnheader', { name: 'OUT (-)' })).toBeTruthy();
+    expect(tableScope.getByRole('columnheader', { name: 'IN (+)' })).toBeTruthy();
+    expect(screen.queryByRole('note')).toBeNull();
+    expect(localStorage.getItem(PASSBOOK_MODE_STORAGE_KEY)).toBe('consumer');
+  });
+});
+
+describe('TransactionList shared month sync', () => {
+  test('syncs with TransactionContext.monthYear when no explicit month param is set without polluting URL', () => {
+    const txs: Transaction[] = [
+      {
+        id: 'may-tx',
+        amount: 320,
+        date: '2026-05-10',
+        type: 'expense',
+        category: 'Food',
+        fromAccount: 'acc-1',
+        toAccount: null,
+        description: 'May lunch',
+        createdAt: 1,
+        updatedAt: 1,
+      },
+      {
+        id: 'jun-tx',
+        amount: 450,
+        date: '2026-06-10',
+        type: 'expense',
+        category: 'Food',
+        fromAccount: 'acc-1',
+        toAccount: null,
+        description: 'June lunch',
+        createdAt: 2,
+        updatedAt: 2,
+      },
+    ];
+    mockUseTransactionContext.mockReturnValue({
+      ...contextValue(txs),
+      monthYear: { year: 2026, month: 4 }, // May 2026
+    });
+    render(<TransactionList />);
+
+    expect(window.location.search).toBe('');
+    expect(localStorage.getItem(FILTERS_STORAGE_KEY)).toBeNull();
+    expect(screen.getAllByText('May 2026').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('May lunch').length).toBeGreaterThan(0);
+    expect(screen.queryByText('June lunch')).toBeNull();
+    expect(screen.getByText('Synced')).toBeTruthy();
+  });
+
+  test('offers a quick-sync button when URL month overrides shared monthYear', () => {
+    window.history.replaceState(null, '', '/transactions?month=2026-06');
+    mockSearchParams = new URLSearchParams('month=2026-06');
+    mockUseTransactionContext.mockReturnValue({
+      ...contextValue([
+        {
+          id: 'may-tx',
+          amount: 100,
+          date: '2026-05-10',
+          type: 'expense',
+          category: 'Food',
+          fromAccount: 'acc-1',
+          toAccount: null,
+          description: 'May lunch',
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      ]),
+      monthYear: { year: 2026, month: 4 }, // May 2026
+    });
+    render(<TransactionList />);
+
+    const [syncBtn] = screen.getAllByRole('button', { name: 'Sync to May 2026' });
+    fireEvent.click(syncBtn);
+
+    expect(window.location.search).toBe('');
+    expect(screen.getAllByText('May lunch').length).toBeGreaterThan(0);
+  });
+});
+
+describe('TransactionList Phase 3 badges and KPI semantics', () => {
+  test('renders Refund, Adjustment, and + fee labels and nets/excludes them in KPIs', () => {
+    const txs: Transaction[] = [
+      {
+        id: 'inc-1',
+        amount: 1000,
+        date: currentMonthDate(10),
+        type: 'income',
+        category: 'Salary',
+        fromAccount: null,
+        toAccount: 'acc-1',
+        description: 'Paycheck',
+        createdAt: 1,
+        updatedAt: 1,
+      },
+      {
+        id: 'exp-1',
+        amount: 300,
+        date: currentMonthDate(11),
+        type: 'expense',
+        category: 'Food',
+        fromAccount: 'acc-1',
+        toAccount: null,
+        description: 'Groceries',
+        createdAt: 2,
+        updatedAt: 2,
+      },
+      {
+        id: 'ref-1',
+        amount: 100,
+        date: currentMonthDate(12),
+        type: 'expense',
+        entryKind: 'refund',
+        category: 'Food',
+        fromAccount: null,
+        toAccount: 'acc-1',
+        description: 'Returned item',
+        createdAt: 3,
+        updatedAt: 3,
+      },
+      {
+        id: 'adj-1',
+        amount: 500,
+        date: currentMonthDate(13),
+        type: 'income',
+        entryKind: 'reconciliation_adjustment',
+        category: 'Reconciliation Adjustment',
+        fromAccount: null,
+        toAccount: 'acc-1',
+        description: 'Balance fix',
+        createdAt: 4,
+        updatedAt: 4,
+      },
+      {
+        id: 'trf-1',
+        amount: 200,
+        date: currentMonthDate(14),
+        type: 'transaction',
+        entryKind: 'standard',
+        category: 'Transfer',
+        fromAccount: 'acc-1',
+        toAccount: 'acc-2',
+        feeAmount: 15,
+        feeCategory: 'Bank Fees',
+        description: 'Send money',
+        createdAt: 5,
+        updatedAt: 5,
+      },
+    ];
+    mockUseTransactionContext.mockReturnValue({
+      ...contextValue(txs),
+      accounts: [
+        { id: 'acc-1', name: 'Cash Wallet', startingBalance: 0, createdAt: 0, updatedAt: 0 },
+        { id: 'acc-2', name: 'BPI Savings', startingBalance: 0, createdAt: 0, updatedAt: 0 },
+      ],
+    });
+    render(<TransactionList />);
+
+    expect(screen.getAllByText('Refund').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Adjustment').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('+ ₱15.00 fee').length).toBeGreaterThan(0);
+
+    const refundAmounts = screen.getAllByText('+₱100.00');
+    expect(refundAmounts.length).toBeGreaterThan(0);
+    expect(
+      refundAmounts.some((el) => el.className.includes('text-semantic-positive'))
+    ).toBe(true);
+
+    expect(
+      screen
+        .getAllByText('Income')
+        .some((el) => el.nextElementSibling?.textContent === '₱1,000.00')
+    ).toBe(true);
+    expect(screen.getByText('Expenses').nextElementSibling?.textContent).toBe('₱215.00');
+    expect(screen.getByText('Net').nextElementSibling?.textContent).toBe('+₱785.00');
+    expect(screen.getByText('Transfers').nextElementSibling?.textContent).toBe('₱200.00');
   });
 });

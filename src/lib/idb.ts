@@ -5,8 +5,15 @@
 // ============================================================
 
 import { openDB, type IDBPDatabase, type IDBPObjectStore } from 'idb';
-import type { Transaction, Account, Category, CashDenomination, Payout, BudgetTarget, Stock, StockTransaction, Dividend, BalanceSnapshot } from '@/types';
-import { DB_NAME, DB_VERSION, STORES, LAST_USER_STORAGE_KEY } from './constants';
+import type { Transaction, Account, Category, CashDenomination, Payout, PayoutPlan, InstallmentBill, BudgetTarget, Stock, StockTransaction, Dividend, BalanceSnapshot } from '@/types';
+import { DB_NAME, DB_VERSION, STORES, LAST_USER_STORAGE_KEY, SAVINGS_MIGRATION_NOTICE_KEY } from './constants';
+import { validateInstallmentBill, validatePayoutPlan } from './payout-plan';
+import {
+  getAccountClassForType,
+  getDefaultIncludeInSpendable,
+  normalizeAccountMetadata,
+  validateAccountMetadata,
+} from './account-types';
 import { generateId } from './utils';
 import { parseCsv, type ParsedCsv } from './csv-import';
 import {
@@ -15,9 +22,14 @@ import {
   isManagedStore,
   nextDatasetGeneration,
   retainExistingAccountIds,
+  retainExistingCategoryIds,
   type DatasetReplacementMarker,
   type DatasetSnapshot,
 } from './dataset-replacement';
+import {
+  normalizeTransactionSemantics,
+  validateTransactionSemantics,
+} from './transaction-semantics';
 import {
   affectedTransactionIds,
   findSelfTransferConflicts,
@@ -44,6 +56,18 @@ export interface SyncQueueEntry {
   /** Applied dataset generation when the entry was enqueued. */
   datasetGeneration?: number;
   /**
+   * Expected revision captured before the first revision-RPC attempt. Retries
+   * reuse this exact value so an interrupted cleanup cannot change the request
+   * fingerprint and force a false manual reconciliation.
+   */
+  expectedRevision?: number;
+  /**
+   * Set when a revision conflict was explicitly resolved. If the revision RPC
+   * is absent on retry, the entry must become manual/discardable instead of
+   * falling back to legacy compare-and-set with a stale timestamp.
+   */
+  requiresRevisionRpc?: boolean;
+  /**
    * Account that produced this mutation. `null`/absent means ownership is
    * unproven: the entry is never replayed for a different account.
    */
@@ -52,11 +76,15 @@ export interface SyncQueueEntry {
    * `paused` means automatic retries stopped after repeated failures. The entry
    * and its payload stay on disk until the user retries it; it is never deleted
    * for failing. `blocked` means it must not be attempted under the current
-   * account (ownership mismatch or a server revision it cannot prove).
+   * account (ownership mismatch, a server revision it cannot prove, or a
+   * receipt requiring manual reconciliation).
    */
   state?: 'pending' | 'paused' | 'blocked';
-  /** Why automatic replay is refused: another account's work, or a conflict. */
-  blockReason?: 'ownership' | 'revision';
+  /**
+   * Why automatic replay is refused: another account's work, a revision
+   * conflict, or a receipt whose content cannot be verified.
+   */
+  blockReason?: 'ownership' | 'revision' | 'manual';
   /** Last failure message, kept for the paused/retry UI and export. */
   lastError?: string | null;
 }
@@ -135,6 +163,21 @@ export interface ExpenseTrackerDB {
     value: Payout;
     indexes: {
       date: string;
+    };
+  };
+  [STORES.PAYOUT_PLANS]: {
+    key: string;
+    value: PayoutPlan;
+    indexes: {
+      'by-payout-date': string;
+    };
+  };
+  [STORES.INSTALLMENT_BILLS]: {
+    key: string;
+    value: InstallmentBill;
+    indexes: {
+      'by-account': string;
+      'by-billing-day': number;
     };
   };
   [STORES.BUDGET_TARGETS]: {
@@ -310,10 +353,23 @@ async function openHydratedDB(): Promise<IDBPDatabase<ExpenseTrackerDB>> {
         dStore.createIndex('type', 'type', { unique: false });
       }
 
-      // ── New store added in v12 (balance snapshots for sync) ──
+      // ── New stores added in v12 (balance snapshots for sync) ──
       if (!db.objectStoreNames.contains(STORES.BALANCE_SNAPSHOTS)) {
         const bsStore = db.createObjectStore(STORES.BALANCE_SNAPSHOTS, { keyPath: 'id' });
         bsStore.createIndex('accountId', 'accountId', { unique: false });
+      }
+
+      // ── New stores added in v18 (rolling payout plans + installment bills) ──
+      if (oldVersion < 18) {
+        if (!db.objectStoreNames.contains(STORES.PAYOUT_PLANS)) {
+          const planStore = db.createObjectStore(STORES.PAYOUT_PLANS, { keyPath: 'id' });
+          planStore.createIndex('by-payout-date', 'payoutDate', { unique: false });
+        }
+        if (!db.objectStoreNames.contains(STORES.INSTALLMENT_BILLS)) {
+          const billStore = db.createObjectStore(STORES.INSTALLMENT_BILLS, { keyPath: 'id' });
+          billStore.createIndex('by-account', 'accountId', { unique: false });
+          billStore.createIndex('by-billing-day', 'billingDay', { unique: false });
+        }
       }
 
       // ── Migration: v5 → v6 (category + account sortOrder) ──
@@ -476,6 +532,228 @@ async function openHydratedDB(): Promise<IDBPDatabase<ExpenseTrackerDB>> {
         }
       }
 
+      // ── Migration: v16 → v17 (typed accounts metadata backfill + savings transfer migration) ──
+      if (oldVersion < 17) {
+        if (db.objectStoreNames.contains(STORES.ACCOUNTS)) {
+          const acctStore = transaction.objectStore(STORES.ACCOUNTS);
+          let cursor = await acctStore.openCursor();
+          while (cursor) {
+            const existing = cursor.value;
+            const meta = normalizeAccountMetadata(existing);
+            await cursor.update({
+              ...existing,
+              ...meta,
+            });
+            cursor = await cursor.continue();
+          }
+        }
+
+        if (db.objectStoreNames.contains(STORES.TRANSACTIONS)) {
+          const txStore = transaction.objectStore(STORES.TRANSACTIONS);
+          const queueStore = db.objectStoreNames.contains(STORES.SYNC_QUEUE)
+            ? transaction.objectStore(STORES.SYNC_QUEUE)
+            : null;
+          const ownerId = readOwnerMarker();
+          let datasetGeneration = 0;
+          if (ownerId && db.objectStoreNames.contains(STORES.DATASET_MARKERS)) {
+            const markerStore = transaction.objectStore(STORES.DATASET_MARKERS);
+            const marker = await markerStore.get(ownerId);
+            if (
+              marker &&
+              typeof marker.generation === 'number' &&
+              Number.isFinite(marker.generation)
+            ) {
+              datasetGeneration = marker.generation;
+            }
+          }
+          let migrationTimestamp = Date.now();
+          if (queueStore) {
+            const existingEntries = await queueStore.getAll();
+            for (const entry of existingEntries) {
+              if (
+                typeof entry.timestamp === 'number' &&
+                entry.timestamp > migrationTimestamp
+              ) {
+                migrationTimestamp = entry.timestamp;
+              }
+            }
+          }
+
+          let cursor = await txStore.openCursor();
+          let migratedCount = 0;
+          const migratedAt = Date.now();
+          while (cursor) {
+            const tx = cursor.value;
+            if (tx.type === 'expense' && tx.toAccount !== null && tx.toAccount !== undefined && tx.toAccount !== '') {
+              const migratedTx: Transaction = {
+                ...tx,
+                type: 'transaction',
+                updatedAt: Math.max(migratedAt, (tx.updatedAt ?? 0) + 1),
+              };
+              await cursor.update(migratedTx);
+              if (queueStore) {
+                const entry: SyncQueueEntry = {
+                  id: generateId(),
+                  storeName: STORES.TRANSACTIONS,
+                  recordId: migratedTx.id,
+                  operation: 'update',
+                  payload: migratedTx,
+                  timestamp: ++migrationTimestamp,
+                  retryCount: 0,
+                  datasetGeneration,
+                  ownerId,
+                  state: 'pending',
+                };
+                await queueStore.add(entry);
+              }
+              migratedCount += 1;
+            }
+            cursor = await cursor.continue();
+          }
+          if (migratedCount > 0 && typeof localStorage !== 'undefined') {
+            try {
+              localStorage.setItem(SAVINGS_MIGRATION_NOTICE_KEY, String(migratedCount));
+            } catch {
+              // localStorage unavailable — ignore
+            }
+          }
+        }
+      }
+
+      // ── Migration: v18 → v19 (Phase 3 ledger semantics + category identity) ──
+      if (oldVersion < 19) {
+        const categories: Category[] = db.objectStoreNames.contains(STORES.CATEGORIES)
+          ? await transaction.objectStore(STORES.CATEGORIES).getAll()
+          : [];
+        const updatedTransactions = new Map<string, Transaction>();
+        const updatedBudgetTargets = new Map<string, BudgetTarget>();
+
+        if (db.objectStoreNames.contains(STORES.TRANSACTIONS)) {
+          const txStore = transaction.objectStore(STORES.TRANSACTIONS);
+          let cursor = await txStore.openCursor();
+          while (cursor) {
+            const legacy = cursor.value as Transaction;
+            const normalized = normalizeTransactionSemantics(legacy);
+            const next: Transaction = {
+              ...normalized,
+              categoryId:
+                legacy.categoryId === undefined
+                  ? resolveUnambiguousCategoryId(
+                      categories,
+                      legacy.category,
+                      legacy.type
+                    )
+                  : normalized.categoryId,
+            };
+            await cursor.update(next);
+            updatedTransactions.set(next.id, next);
+            cursor = await cursor.continue();
+          }
+        }
+
+        if (db.objectStoreNames.contains(STORES.BUDGET_TARGETS)) {
+          const btStore = transaction.objectStore(STORES.BUDGET_TARGETS);
+          let cursor = await btStore.openCursor();
+          while (cursor) {
+            const legacy = cursor.value as BudgetTarget;
+            const next: BudgetTarget = {
+              ...legacy,
+              categoryId:
+                legacy.categoryId === undefined
+                  ? resolveUnambiguousCategoryId(
+                      categories,
+                      legacy.category,
+                      'expense'
+                    )
+                  : legacy.categoryId ?? null,
+            };
+            await cursor.update(next);
+            updatedBudgetTargets.set(next.id, next);
+            cursor = await cursor.continue();
+          }
+        }
+
+        // Keep any existing queued payloads consistent with the backfilled
+        // fields without enqueueing new sync entries.
+        if (db.objectStoreNames.contains(STORES.SYNC_QUEUE)) {
+          const queueStore = transaction.objectStore(STORES.SYNC_QUEUE);
+          let cursor = await queueStore.openCursor();
+          while (cursor) {
+            const entry = cursor.value as SyncQueueEntry;
+            const payload = entry.payload as unknown;
+            if (
+              payload &&
+              typeof payload === 'object' &&
+              !Array.isArray(payload)
+            ) {
+              const record = payload as Record<string, unknown>;
+              let nextPayload: Record<string, unknown> | null = null;
+
+              if (entry.storeName === STORES.TRANSACTIONS) {
+                const row = updatedTransactions.get(entry.recordId);
+                if (row) {
+                  nextPayload = {
+                    ...record,
+                    entryKind: row.entryKind,
+                    feeAmount: row.feeAmount,
+                    feeCategory: row.feeCategory,
+                    categoryId: row.categoryId,
+                    feeCategoryId: row.feeCategoryId,
+                  };
+                } else if (
+                  record.entryKind === undefined ||
+                  record.feeAmount === undefined ||
+                  record.categoryId === undefined
+                ) {
+                  const normalized = normalizeTransactionSemantics(
+                    record as Partial<Transaction>
+                  );
+                  nextPayload = {
+                    ...record,
+                    entryKind: normalized.entryKind,
+                    feeAmount: normalized.feeAmount,
+                    feeCategory: normalized.feeCategory,
+                    categoryId:
+                      record.categoryId === undefined &&
+                      typeof record.category === 'string' &&
+                      typeof record.type === 'string'
+                        ? resolveUnambiguousCategoryId(
+                            categories,
+                            record.category,
+                            record.type as Transaction['type']
+                          )
+                        : normalized.categoryId,
+                    feeCategoryId: normalized.feeCategoryId,
+                  };
+                }
+              } else if (entry.storeName === STORES.BUDGET_TARGETS) {
+                const row = updatedBudgetTargets.get(entry.recordId);
+                if (row) {
+                  nextPayload = { ...record, categoryId: row.categoryId };
+                } else if (record.categoryId === undefined) {
+                  nextPayload = {
+                    ...record,
+                    categoryId:
+                      typeof record.category === 'string'
+                        ? resolveUnambiguousCategoryId(
+                            categories,
+                            record.category,
+                            'expense'
+                          )
+                        : null,
+                  };
+                }
+              }
+
+              if (nextPayload) {
+                await cursor.update({ ...entry, payload: nextPayload });
+              }
+            }
+            cursor = await cursor.continue();
+          }
+        }
+      }
+
     },
   });
 
@@ -506,6 +784,13 @@ export async function clearAllLocalData(): Promise<void> {
     await tx.done;
   }
   setActiveDatasetGeneration(0);
+  if (typeof localStorage !== 'undefined') {
+    try {
+      localStorage.removeItem(SAVINGS_MIGRATION_NOTICE_KEY);
+    } catch {
+      // localStorage unavailable — ignore
+    }
+  }
 }
 
 // ============================================================
@@ -688,34 +973,47 @@ export async function getAllTransactions(): Promise<Transaction[]> {
 }
 
 /**
- * Validate a transaction record against spec §3.2 rules.
+ * Resolve an unambiguous category UUID by exact `(name, type)` match.
+ * Returns null when absent or ambiguous.
+ */
+function resolveUnambiguousCategoryId(
+  categories: Pick<Category, 'id' | 'name' | 'type'>[],
+  name: string,
+  type: Category['type']
+): string | null {
+  const matches = categories.filter(
+    (category) => category.type === type && category.name === name
+  );
+  return matches.length === 1 ? matches[0].id : null;
+}
+
+/**
+ * Validate a transaction record against spec §3.2 + Phase 3 semantic rules.
  * Throws on invalid data — callers should catch and surface to user.
  */
-function validateTransaction(tx: Pick<Transaction, 'type' | 'amount' | 'category' | 'date' | 'fromAccount' | 'toAccount'>): void {
-  if (typeof tx.amount !== 'number' || !isFinite(tx.amount) || tx.amount <= 0) {
-    throw new Error('Transaction amount must be a positive number');
-  }
+function validateTransaction(
+  tx: Pick<
+    Transaction,
+    | 'type'
+    | 'amount'
+    | 'category'
+    | 'date'
+    | 'fromAccount'
+    | 'toAccount'
+    | 'entryKind'
+    | 'feeAmount'
+    | 'feeCategory'
+  >
+): void {
   if (!tx.date || !/^\d{4}-\d{2}-\d{2}$/.test(tx.date)) {
     throw new Error('Transaction date must be in YYYY-MM-DD format');
   }
   if (!tx.category || tx.category.trim() === '') {
     throw new Error('Transaction category is required');
   }
-  switch (tx.type) {
-    case 'income':
-      if (!tx.toAccount) throw new Error('Income transactions require a destination account');
-      if (tx.fromAccount) throw new Error('Income transactions must not have a source account');
-      break;
-    case 'expense':
-      if (!tx.fromAccount) throw new Error('Expense transactions require a source account');
-      break;
-    case 'transaction':
-      if (!tx.fromAccount) throw new Error('Transfer transactions require a source account');
-      if (!tx.toAccount) throw new Error('Transfer transactions require a destination account');
-      if (tx.fromAccount === tx.toAccount) throw new Error('Transfer source and destination accounts must differ');
-      break;
-    default:
-      throw new Error(`Invalid transaction type: ${tx.type}`);
+  const semanticsError = validateTransactionSemantics(tx);
+  if (semanticsError) {
+    throw new Error(semanticsError);
   }
 }
 
@@ -726,10 +1024,32 @@ export async function addTransaction(
   tx: Omit<Transaction, 'id' | 'createdAt' | 'updatedAt'>
 ): Promise<string> {
   validateTransaction(tx);
+  const normalized = normalizeTransactionSemantics(tx);
   const db = await getDB();
+  const categories = await db.getAll(STORES.CATEGORIES);
+
+  let categoryId = normalized.categoryId;
+  if (!categoryId) {
+    categoryId = resolveUnambiguousCategoryId(
+      categories,
+      normalized.category,
+      normalized.type
+    );
+  }
+  let feeCategoryId = normalized.feeCategoryId;
+  if (normalized.feeAmount > 0 && !feeCategoryId && normalized.feeCategory) {
+    feeCategoryId = resolveUnambiguousCategoryId(
+      categories,
+      normalized.feeCategory,
+      'expense'
+    );
+  }
+
   const now = Date.now();
   const newTx: Transaction = {
-    ...tx,
+    ...normalized,
+    categoryId,
+    feeCategoryId,
     id: generateId(),
     createdAt: now,
     updatedAt: now,
@@ -747,17 +1067,84 @@ export async function addTransaction(
  */
 export async function updateTransaction(tx: Transaction): Promise<void> {
   validateTransaction(tx);
+  const normalized = normalizeTransactionSemantics(tx);
   const db = await getDB();
   const existing = await db.get(STORES.TRANSACTIONS, tx.id);
   if (!existing) {
     throw new Error(`Transaction with id "${tx.id}" not found`);
   }
-  const updated = { ...tx, updatedAt: Date.now() };
+  const categories = await db.getAll(STORES.CATEGORIES);
+
+  let categoryId = normalized.categoryId;
+  if (!categoryId) {
+    categoryId = resolveUnambiguousCategoryId(
+      categories,
+      normalized.category,
+      normalized.type
+    );
+    if (
+      !categoryId &&
+      existing.categoryId &&
+      existing.category === normalized.category &&
+      existing.type === normalized.type
+    ) {
+      categoryId = existing.categoryId;
+    }
+  }
+  let feeCategoryId = normalized.feeCategoryId;
+  if (normalized.feeAmount > 0 && !feeCategoryId && normalized.feeCategory) {
+    feeCategoryId = resolveUnambiguousCategoryId(
+      categories,
+      normalized.feeCategory,
+      'expense'
+    );
+    if (
+      !feeCategoryId &&
+      existing.feeCategoryId &&
+      existing.feeCategory === normalized.feeCategory
+    ) {
+      feeCategoryId = existing.feeCategoryId;
+    }
+  }
+
+  const updated: Transaction = {
+    ...normalized,
+    categoryId,
+    feeCategoryId,
+    updatedAt: Date.now(),
+  };
   const idbTx = db.transaction([STORES.TRANSACTIONS, STORES.SYNC_QUEUE], 'readwrite');
   await idbTx.objectStore(STORES.TRANSACTIONS).put(updated);
   enqueueSyncEntryInTx(idbTx.objectStore(STORES.SYNC_QUEUE), STORES.TRANSACTIONS, tx.id, 'update', updated);
   await idbTx.done;
   requestSync();
+}
+
+/**
+ * Count transactions that reference a category by stable UUID or legacy
+ * `(name, type)` fallback, including transfer fee category references.
+ * Used by the Settings delete guard.
+ */
+export function countTransactionsForCategory(
+  category: Pick<Category, 'id' | 'name' | 'type'>,
+  transactions: Transaction[]
+): number {
+  let count = 0;
+  for (const tx of transactions) {
+    const matchesCategory =
+      tx.categoryId === category.id ||
+      (!tx.categoryId &&
+        tx.category === category.name &&
+        tx.type === category.type);
+    const matchesFeeCategory =
+      tx.feeCategoryId === category.id ||
+      (category.type === 'expense' &&
+        !tx.feeCategoryId &&
+        (tx.feeAmount ?? 0) > 0 &&
+        tx.feeCategory === category.name);
+    if (matchesCategory || matchesFeeCategory) count += 1;
+  }
+  return count;
 }
 
 /**
@@ -795,12 +1182,18 @@ export async function getAllAccounts(): Promise<Account[]> {
 export async function addAccount(
   account: Omit<Account, 'id' | 'createdAt' | 'updatedAt'>
 ): Promise<string> {
+  const validationError = validateAccountMetadata(account);
+  if (validationError) {
+    throw new Error(validationError);
+  }
+  const meta = normalizeAccountMetadata(account);
   const db = await getDB();
   const now = Date.now();
   const all = await db.getAll(STORES.ACCOUNTS);
   const maxOrder = all.reduce((max, a) => Math.max(max, a.sortOrder ?? 0), 0);
   const record: Account = {
     ...account,
+    ...meta,
     id: generateId(),
     createdAt: now,
     updatedAt: now,
@@ -820,12 +1213,44 @@ export async function addAccount(
 export async function updateAccount(
   account: Partial<Account> & Pick<Account, 'id'>
 ): Promise<void> {
+  const validationError = validateAccountMetadata(account);
+  if (validationError) {
+    throw new Error(validationError);
+  }
   const db = await getDB();
   const existing = await db.get(STORES.ACCOUNTS, account.id);
   if (!existing) {
     throw new Error(`Account with id "${account.id}" not found`);
   }
-  const updated = { ...existing, ...account, updatedAt: Date.now() };
+  const existingMeta = normalizeAccountMetadata(existing);
+  const mergedInput: Partial<Account> = {
+    ...existing,
+    ...existingMeta,
+    ...account,
+  };
+  if (account.accountType !== undefined && account.accountClass === undefined) {
+    mergedInput.accountClass = getAccountClassForType(account.accountType);
+  }
+  if (account.accountClass !== undefined && account.accountType === undefined) {
+    if (getAccountClassForType(existingMeta.accountType) !== account.accountClass) {
+      mergedInput.accountType = account.accountClass === 'liability' ? 'credit_card' : 'other';
+    }
+  }
+  if (
+    account.accountType !== undefined &&
+    account.accountType !== existingMeta.accountType &&
+    account.includeInSpendableTotal === undefined
+  ) {
+    const nextClass = mergedInput.accountClass ?? getAccountClassForType(account.accountType);
+    mergedInput.includeInSpendableTotal = getDefaultIncludeInSpendable(nextClass, account.accountType);
+  }
+  const meta = normalizeAccountMetadata(mergedInput);
+  const updated: Account = {
+    ...existing,
+    ...account,
+    ...meta,
+    updatedAt: Date.now(),
+  };
   const idbTx = db.transaction([STORES.ACCOUNTS, STORES.SYNC_QUEUE], 'readwrite');
   await idbTx.objectStore(STORES.ACCOUNTS).put(updated);
   enqueueSyncEntryInTx(idbTx.objectStore(STORES.SYNC_QUEUE), STORES.ACCOUNTS, account.id, 'update', updated);
@@ -913,8 +1338,10 @@ export async function addCategory(
   const maxOrder = all
     .filter((c) => c.type === category.type)
     .reduce((max, c) => Math.max(max, c.sortOrder ?? 0), 0);
+  const { hasDestinationAccount: _retired, ...categoryRest } = category;
+  void _retired;
   const record: Category = {
-    ...category,
+    ...categoryRest,
     id: generateId(),
     createdAt: now,
     updatedAt: now,
@@ -939,10 +1366,115 @@ export async function updateCategory(
   if (!existing) {
     throw new Error(`Category with id "${category.id}" not found`);
   }
-  const updated = { ...existing, ...category, updatedAt: Date.now() };
-  const idbTx = db.transaction([STORES.CATEGORIES, STORES.SYNC_QUEUE], 'readwrite');
-  await idbTx.objectStore(STORES.CATEGORIES).put(updated);
-  enqueueSyncEntryInTx(idbTx.objectStore(STORES.SYNC_QUEUE), STORES.CATEGORIES, category.id, 'update', updated);
+  const { hasDestinationAccount: _existingRetired, ...existingRest } = existing;
+  const { hasDestinationAccount: _incomingRetired, ...incomingRest } = category;
+  void _existingRetired;
+  void _incomingRetired;
+
+  const now = Date.now();
+  const updatedAt = Math.max(now, (existing.updatedAt ?? 0) + 1);
+  const updated: Category = { ...existingRest, ...incomingRest, updatedAt };
+  const idbTx = db.transaction(
+    [
+      STORES.CATEGORIES,
+      STORES.TRANSACTIONS,
+      STORES.BUDGET_TARGETS,
+      STORES.SYNC_QUEUE,
+    ],
+    'readwrite'
+  );
+  const catStore = idbTx.objectStore(STORES.CATEGORIES);
+  const syncStore = idbTx.objectStore(STORES.SYNC_QUEUE);
+  await catStore.put(updated);
+  enqueueSyncEntryInTx(syncStore, STORES.CATEGORIES, category.id, 'update', updated);
+
+  if (updated.name !== existing.name) {
+    const oldName = existing.name;
+    const newName = updated.name;
+    const categoryId = existing.id;
+    const categoryType = existing.type;
+    const bumpUpdatedAt = (previous: number | undefined): number =>
+      Math.max(updated.updatedAt, (previous ?? 0) + 1);
+
+    // Rebind legacy name-only rows only when the old name is unambiguous
+    // among same-type categories, so a duplicate sibling keeps its own rows.
+    const sameTypeCategories = await catStore.getAll();
+    const legacyOldNameAmbiguous = sameTypeCategories.some(
+      (candidate) =>
+        candidate.id !== categoryId &&
+        candidate.type === categoryType &&
+        candidate.name === oldName
+    );
+
+    // Propagate the rename to category/fee-category-linked transactions and
+    // legacy name-only rows, queueing one update per affected row.
+    const txStore = idbTx.objectStore(STORES.TRANSACTIONS);
+    const transactions = await txStore.getAll();
+    for (const tx of transactions) {
+      const matchesCategory =
+        tx.categoryId === categoryId ||
+        (!legacyOldNameAmbiguous &&
+          !tx.categoryId &&
+          tx.category === oldName &&
+          tx.type === categoryType);
+      const matchesFeeCategory =
+        tx.feeCategoryId === categoryId ||
+        (!legacyOldNameAmbiguous &&
+          categoryType === 'expense' &&
+          !tx.feeCategoryId &&
+          (tx.feeAmount ?? 0) > 0 &&
+          tx.feeCategory === oldName);
+
+      if (!matchesCategory && !matchesFeeCategory) continue;
+
+      const nextTx: Transaction = {
+        ...tx,
+        ...(matchesCategory
+          ? { category: newName, categoryId }
+          : {}),
+        ...(matchesFeeCategory
+          ? { feeCategory: newName, feeCategoryId: categoryId }
+          : {}),
+        updatedAt: bumpUpdatedAt(tx.updatedAt),
+      };
+      await txStore.put(nextTx);
+      enqueueSyncEntryInTx(
+        syncStore,
+        STORES.TRANSACTIONS,
+        nextTx.id,
+        'update',
+        nextTx
+      );
+    }
+
+    if (categoryType === 'expense') {
+      const btStore = idbTx.objectStore(STORES.BUDGET_TARGETS);
+      const targets = await btStore.getAll();
+      for (const target of targets) {
+        const matches =
+          target.categoryId === categoryId ||
+          (!legacyOldNameAmbiguous &&
+            !target.categoryId &&
+            target.category === oldName);
+        if (!matches) continue;
+        const nextTarget: BudgetTarget = {
+          ...target,
+          category: newName,
+          categoryId,
+          updatedAt: bumpUpdatedAt(target.updatedAt),
+        };
+        await btStore.put(nextTarget);
+        enqueueSyncEntryInTx(
+          syncStore,
+          STORES.BUDGET_TARGETS,
+          nextTarget.id,
+          'update',
+          nextTarget
+        );
+      }
+    }
+  }
+
   await idbTx.done;
   requestSync();
 }
@@ -1168,6 +1700,178 @@ export async function deletePayout(id: string): Promise<void> {
 }
 
 // ============================================================
+// Payout Plan CRUD (IDB v18)
+// ============================================================
+
+/** Get all payout plans sorted by payoutDate ASC, createdAt ASC. */
+export async function getAllPayoutPlans(): Promise<PayoutPlan[]> {
+  const db = await getDB();
+  const plans = await db.getAll(STORES.PAYOUT_PLANS);
+  return plans.sort((a, b) => {
+    const dateCmp = String(a.payoutDate ?? '').localeCompare(String(b.payoutDate ?? ''));
+    if (dateCmp !== 0) return dateCmp;
+    const createdCmp = (a.createdAt ?? 0) - (b.createdAt ?? 0);
+    if (createdCmp !== 0) return createdCmp;
+    return String(a.id).localeCompare(String(b.id));
+  });
+}
+
+/** Add a payout plan, validating input and atomically enqueueing sync. */
+export async function addPayoutPlan(
+  plan: Omit<PayoutPlan, 'id' | 'createdAt' | 'updatedAt'>,
+): Promise<PayoutPlan> {
+  const normalized = {
+    ...plan,
+    incomeSources: plan.incomeSources ?? [],
+    allocations: plan.allocations ?? [],
+    savingsSplits: plan.savingsSplits ?? [],
+  };
+  const validationError = validatePayoutPlan({
+    ...normalized,
+    payoutDate: typeof normalized.payoutDate === 'string' ? normalized.payoutDate : '',
+  });
+  if (validationError) throw new Error(validationError);
+  const db = await getDB();
+  const now = Date.now();
+  const record: PayoutPlan = {
+    ...normalized,
+    id: generateId(),
+    createdAt: now,
+    updatedAt: now,
+  };
+  const idbTx = db.transaction([STORES.PAYOUT_PLANS, STORES.SYNC_QUEUE], 'readwrite');
+  await idbTx.objectStore(STORES.PAYOUT_PLANS).add(record);
+  enqueueSyncEntryInTx(idbTx.objectStore(STORES.SYNC_QUEUE), STORES.PAYOUT_PLANS, record.id, 'create', record);
+  await idbTx.done;
+  requestSync();
+  return record;
+}
+
+/** Update an existing payout plan. */
+export async function updatePayoutPlan(
+  id: string,
+  updates: Partial<Omit<PayoutPlan, 'id' | 'createdAt'>>,
+): Promise<PayoutPlan> {
+  const db = await getDB();
+  const existing = await db.get(STORES.PAYOUT_PLANS, id);
+  if (!existing) throw new Error(`Payout plan with id "${id}" not found`);
+  const updated: PayoutPlan = {
+    ...existing,
+    ...updates,
+    id: existing.id,
+    createdAt: existing.createdAt,
+    updatedAt: Date.now(),
+  };
+  const validationError = validatePayoutPlan(updated);
+  if (validationError) throw new Error(validationError);
+  const idbTx = db.transaction([STORES.PAYOUT_PLANS, STORES.SYNC_QUEUE], 'readwrite');
+  await idbTx.objectStore(STORES.PAYOUT_PLANS).put(updated);
+  enqueueSyncEntryInTx(idbTx.objectStore(STORES.SYNC_QUEUE), STORES.PAYOUT_PLANS, id, 'update', updated);
+  await idbTx.done;
+  requestSync();
+  return updated;
+}
+
+/** Delete a payout plan by ID. */
+export async function deletePayoutPlan(id: string): Promise<void> {
+  const db = await getDB();
+  const idbTx = db.transaction([STORES.PAYOUT_PLANS, STORES.SYNC_QUEUE], 'readwrite');
+  await idbTx.objectStore(STORES.PAYOUT_PLANS).delete(id);
+  enqueueSyncEntryInTx(idbTx.objectStore(STORES.SYNC_QUEUE), STORES.PAYOUT_PLANS, id, 'delete', null);
+  await idbTx.done;
+  requestSync();
+}
+
+// ============================================================
+// Installment Bill CRUD (IDB v18)
+// ============================================================
+
+/** Get all installment bills sorted by billingDay ASC, purchaseDate ASC, createdAt ASC. */
+export async function getAllInstallmentBills(): Promise<InstallmentBill[]> {
+  const db = await getDB();
+  const bills = await db.getAll(STORES.INSTALLMENT_BILLS);
+  return bills.sort((a, b) => {
+    const dayCmp = (a.billingDay ?? 0) - (b.billingDay ?? 0);
+    if (dayCmp !== 0) return dayCmp;
+    const purchaseCmp = String(a.purchaseDate ?? '').localeCompare(String(b.purchaseDate ?? ''));
+    if (purchaseCmp !== 0) return purchaseCmp;
+    const createdCmp = (a.createdAt ?? 0) - (b.createdAt ?? 0);
+    if (createdCmp !== 0) return createdCmp;
+    return String(a.id).localeCompare(String(b.id));
+  });
+}
+
+/** Add an installment bill, validating input and atomically enqueueing sync. */
+export async function addInstallmentBill(
+  bill: Omit<InstallmentBill, 'id' | 'createdAt' | 'updatedAt'>,
+): Promise<InstallmentBill> {
+  const normalized = {
+    ...bill,
+    paidTerms: bill.paidTerms ?? 0,
+    sharedSplitRatio: bill.sharedSplitRatio ?? 1,
+    active: bill.active ?? true,
+  };
+  const validationError = validateInstallmentBill({
+    ...normalized,
+    accountId: typeof normalized.accountId === 'string' ? normalized.accountId : '',
+    product: typeof normalized.product === 'string' ? normalized.product : '',
+    billingDay: typeof normalized.billingDay === 'number' ? normalized.billingDay : -1,
+    purchaseDate: typeof normalized.purchaseDate === 'string' ? normalized.purchaseDate : '',
+    monthlyBill: typeof normalized.monthlyBill === 'number' ? normalized.monthlyBill : Number.NaN,
+  });
+  if (validationError) throw new Error(validationError);
+  const db = await getDB();
+  const now = Date.now();
+  const record: InstallmentBill = {
+    ...normalized,
+    id: generateId(),
+    createdAt: now,
+    updatedAt: now,
+  };
+  const idbTx = db.transaction([STORES.INSTALLMENT_BILLS, STORES.SYNC_QUEUE], 'readwrite');
+  await idbTx.objectStore(STORES.INSTALLMENT_BILLS).add(record);
+  enqueueSyncEntryInTx(idbTx.objectStore(STORES.SYNC_QUEUE), STORES.INSTALLMENT_BILLS, record.id, 'create', record);
+  await idbTx.done;
+  requestSync();
+  return record;
+}
+
+/** Update an existing installment bill. */
+export async function updateInstallmentBill(
+  id: string,
+  updates: Partial<Omit<InstallmentBill, 'id' | 'createdAt'>>,
+): Promise<InstallmentBill> {
+  const db = await getDB();
+  const existing = await db.get(STORES.INSTALLMENT_BILLS, id);
+  if (!existing) throw new Error(`Installment bill with id "${id}" not found`);
+  const updated: InstallmentBill = {
+    ...existing,
+    ...updates,
+    id: existing.id,
+    createdAt: existing.createdAt,
+    updatedAt: Date.now(),
+  };
+  const validationError = validateInstallmentBill(updated);
+  if (validationError) throw new Error(validationError);
+  const idbTx = db.transaction([STORES.INSTALLMENT_BILLS, STORES.SYNC_QUEUE], 'readwrite');
+  await idbTx.objectStore(STORES.INSTALLMENT_BILLS).put(updated);
+  enqueueSyncEntryInTx(idbTx.objectStore(STORES.SYNC_QUEUE), STORES.INSTALLMENT_BILLS, id, 'update', updated);
+  await idbTx.done;
+  requestSync();
+  return updated;
+}
+
+/** Delete an installment bill by ID. */
+export async function deleteInstallmentBill(id: string): Promise<void> {
+  const db = await getDB();
+  const idbTx = db.transaction([STORES.INSTALLMENT_BILLS, STORES.SYNC_QUEUE], 'readwrite');
+  await idbTx.objectStore(STORES.INSTALLMENT_BILLS).delete(id);
+  enqueueSyncEntryInTx(idbTx.objectStore(STORES.SYNC_QUEUE), STORES.INSTALLMENT_BILLS, id, 'delete', null);
+  await idbTx.done;
+  requestSync();
+}
+
+// ============================================================
 // Budget Target CRUD
 // ============================================================
 
@@ -1220,37 +1924,52 @@ export async function setBudgetTarget(
   month?: string
 ): Promise<void> {
   const db = await getDB();
-  const tx = db.transaction([STORES.BUDGET_TARGETS, STORES.SYNC_QUEUE], 'readwrite');
+  const tx = db.transaction(
+    [STORES.CATEGORIES, STORES.BUDGET_TARGETS, STORES.SYNC_QUEUE],
+    'readwrite'
+  );
   const store = tx.objectStore(STORES.BUDGET_TARGETS);
   const syncStore = tx.objectStore(STORES.SYNC_QUEUE);
-  const index = store.index('category');
 
   const targetMonth = month ?? null;
   const now = Date.now();
+  const categories = await tx.objectStore(STORES.CATEGORIES).getAll();
+  const resolvedCategoryId = resolveUnambiguousCategoryId(
+    categories,
+    category,
+    'expense'
+  );
 
-  // Try to find existing record
-  let cursor = await index.openCursor(category);
-  while (cursor) {
-    if (cursor.value.month === targetMonth) {
-      // Update existing
-      const updated = {
-        ...cursor.value,
-        amount,
-        updatedAt: now,
-      };
-      await cursor.update(updated);
-      enqueueSyncEntryInTx(syncStore, STORES.BUDGET_TARGETS, updated.id, 'update', updated);
-      await tx.done;
-      requestSync();
-      return;
-    }
-    cursor = await cursor.continue();
+  // Look up existing target by resolved categoryId first, then legacy name.
+  const targets = await store.getAll();
+  const existing = targets.find(
+    (target) =>
+      target.month === targetMonth &&
+      ((resolvedCategoryId !== null &&
+        target.categoryId === resolvedCategoryId) ||
+        target.category === category)
+  );
+
+  if (existing) {
+    const updated: BudgetTarget = {
+      ...existing,
+      category,
+      amount,
+      categoryId: resolvedCategoryId ?? existing.categoryId ?? null,
+      updatedAt: now,
+    };
+    await store.put(updated);
+    enqueueSyncEntryInTx(syncStore, STORES.BUDGET_TARGETS, updated.id, 'update', updated);
+    await tx.done;
+    requestSync();
+    return;
   }
 
   // Insert new
   const newTarget: BudgetTarget = {
     id: generateId(),
     category,
+    categoryId: resolvedCategoryId,
     month: targetMonth,
     amount,
     createdAt: now,
@@ -1514,6 +2233,8 @@ const LEGACY_STORE_FIELDS: Record<keyof LegacyBackupV1['data'], string> = {
 /** Financial stores whose restored records must be pushed to the cloud. */
 const REENQUEUE_ORDER = [
   STORES.ACCOUNTS,
+  STORES.PAYOUT_PLANS,
+  STORES.INSTALLMENT_BILLS,
   STORES.CATEGORIES,
   STORES.CASH_DENOMINATIONS,
   STORES.PAYOUTS,
@@ -1527,7 +2248,13 @@ const REENQUEUE_ORDER = [
 
 /** Map any supported file to records keyed by store name. */
 export function normalizeBackup(input: BackupData | LegacyBackupV1): Record<string, unknown[]> {
-  if (input.version === 2) return input.data;
+  if (input.version === 2) {
+    const data: Record<string, unknown[]> = { ...input.data };
+    // v16/v17 backups predate these stores; restoring them resets them to empty.
+    if (!Array.isArray(data[STORES.PAYOUT_PLANS])) data[STORES.PAYOUT_PLANS] = [];
+    if (!Array.isArray(data[STORES.INSTALLMENT_BILLS])) data[STORES.INSTALLMENT_BILLS] = [];
+    return data;
+  }
   const data: Record<string, unknown[]> = {};
   for (const [field, store] of Object.entries(LEGACY_STORE_FIELDS)) {
     const records = (input.data as Record<string, unknown[] | undefined>)[field];
@@ -1554,19 +2281,46 @@ export async function exportAllData(): Promise<BackupData> {
 export async function importAllData(backup: BackupData | LegacyBackupV1): Promise<void> {
   const data = normalizeBackup(backup);
   const provided = BACKUP_STORES.filter((store) => Array.isArray(data[store]));
+  const preparedData: Record<string, unknown[]> = {};
+  for (const store of provided) {
+    if (store === STORES.ACCOUNTS) {
+      preparedData[store] = data[store].map((record) => {
+        const account = record as Account;
+        return {
+          ...account,
+          ...normalizeAccountMetadata(account),
+        };
+      });
+    } else if (store === STORES.TRANSACTIONS) {
+      preparedData[store] = data[store].map((record) =>
+        normalizeTransactionSemantics(record as Transaction)
+      );
+    } else if (store === STORES.BUDGET_TARGETS) {
+      preparedData[store] = data[store].map((record) => {
+        const target = record as BudgetTarget;
+        return {
+          ...target,
+          categoryId: target.categoryId ?? null,
+        };
+      });
+    } else {
+      preparedData[store] = data[store];
+    }
+  }
+
   const db = await getDB();
   const tx = db.transaction(provided, 'readwrite');
   for (const store of provided) {
     const objectStore = tx.objectStore(store);
     await objectStore.clear();
-    for (const record of data[store]) await objectStore.add(record as never);
+    for (const record of preparedData[store]) await objectStore.add(record as never);
   }
   await tx.done;
 
   // Re-enqueue restored financial records so they reach Supabase.
   for (const store of REENQUEUE_ORDER) {
     if (!provided.includes(store)) continue;
-    for (const record of data[store]) {
+    for (const record of preparedData[store]) {
       const id = (record as { id?: unknown }).id;
       if (typeof id !== 'string') continue;
       await enqueueSyncEntry(store, id, 'create', record);
@@ -1627,6 +2381,15 @@ function remapAccountRef(id: string | null, acctMap: Map<string, string>): strin
   return acctMap.get(id) ?? id;
 }
 
+function remapCategoryRef(
+  id: string | null | undefined,
+  catMap: Map<string, string>
+): string | null | undefined {
+  if (id === undefined) return undefined;
+  if (id === null) return null;
+  return catMap.get(id) ?? id;
+}
+
 /**
  * Rewrite only the identity fields of a replacement snapshot. Everything else
  * in the snapshot stays byte-for-byte what the import committed.
@@ -1650,7 +2413,23 @@ function remapSnapshot(
       ...transaction,
       fromAccount: remapAccountRef(transaction.fromAccount, acctMap),
       toAccount: remapAccountRef(transaction.toAccount, acctMap),
+      ...(transaction.categoryId !== undefined
+        ? { categoryId: remapCategoryRef(transaction.categoryId, catMap) ?? null }
+        : {}),
+      ...(transaction.feeCategoryId !== undefined
+        ? { feeCategoryId: remapCategoryRef(transaction.feeCategoryId, catMap) ?? null }
+        : {}),
     })),
+    ...(snapshot.budgetTargets !== undefined
+      ? {
+          budgetTargets: snapshot.budgetTargets.map((target) => ({
+            ...target,
+            ...(target.categoryId !== undefined
+              ? { categoryId: remapCategoryRef(target.categoryId, catMap) ?? null }
+              : {}),
+          })),
+        }
+      : {}),
   };
 }
 
@@ -1709,7 +2488,10 @@ export async function ensureUuids(): Promise<void> {
       STORES.ACCOUNTS,
       STORES.CATEGORIES,
       STORES.TRANSACTIONS,
+      STORES.BUDGET_TARGETS,
       STORES.BALANCE_SNAPSHOTS,
+      STORES.PAYOUT_PLANS,
+      STORES.INSTALLMENT_BILLS,
       STORES.SYNC_QUEUE,
       STORES.DATASET_MARKERS,
     ],
@@ -1759,8 +2541,32 @@ export async function ensureUuids(): Promise<void> {
     for (const transaction of await txStore.getAll()) {
       const fromAccount = remapAccountRef(transaction.fromAccount, acctMap);
       const toAccount = remapAccountRef(transaction.toAccount, acctMap);
-      if (fromAccount !== transaction.fromAccount || toAccount !== transaction.toAccount) {
-        await txStore.put({ ...transaction, fromAccount, toAccount });
+      const categoryId = remapCategoryRef(transaction.categoryId, catMap);
+      const feeCategoryId = remapCategoryRef(transaction.feeCategoryId, catMap);
+      if (
+        fromAccount !== transaction.fromAccount ||
+        toAccount !== transaction.toAccount ||
+        categoryId !== transaction.categoryId ||
+        feeCategoryId !== transaction.feeCategoryId
+      ) {
+        await txStore.put({
+          ...transaction,
+          fromAccount,
+          toAccount,
+          categoryId: categoryId ?? null,
+          feeCategoryId: feeCategoryId ?? null,
+        });
+      }
+    }
+
+    const budgetStore = tx.objectStore(STORES.BUDGET_TARGETS);
+    for (const target of await budgetStore.getAll()) {
+      const categoryId = remapCategoryRef(target.categoryId, catMap);
+      if (categoryId !== target.categoryId) {
+        await budgetStore.put({
+          ...target,
+          categoryId: categoryId ?? null,
+        });
       }
     }
 
@@ -1771,6 +2577,61 @@ export async function ensureUuids(): Promise<void> {
       await snapshotStore.delete(snapshot.id);
       if (snapshot.accountId !== snapshot.id) await snapshotStore.delete(snapshot.accountId);
       await snapshotStore.put({ ...snapshot, id: accountId, accountId });
+    }
+
+    const billStore = tx.objectStore(STORES.INSTALLMENT_BILLS);
+    for (const bill of await billStore.getAll()) {
+      const accountId = acctMap.get(bill.accountId);
+      if (accountId) await billStore.put({ ...bill, accountId });
+    }
+
+    const planStore = tx.objectStore(STORES.PAYOUT_PLANS);
+    for (const plan of await planStore.getAll()) {
+      let changed = false;
+      const remapOptional = (
+        value: string | null | undefined,
+      ): string | null | undefined => {
+        if (value === undefined || value === null || value === '') return value;
+        const mapped = acctMap.get(value);
+        if (!mapped) return value;
+        changed = true;
+        return mapped;
+      };
+
+      const allocations = plan.allocations.map(
+        (item: PayoutPlan['allocations'][number]) => {
+          const accountId = remapOptional(item.accountId) ?? null;
+          const linkedInstallmentAccountId =
+            item.linkedInstallmentAccountId === undefined
+              ? undefined
+              : (remapOptional(item.linkedInstallmentAccountId) ?? null);
+          return {
+            ...item,
+            accountId,
+            ...(item.linkedInstallmentAccountId !== undefined
+              ? { linkedInstallmentAccountId }
+              : {}),
+          };
+        },
+      );
+      const savingsSplits = plan.savingsSplits.map(
+        (split: PayoutPlan['savingsSplits'][number]) => ({
+          ...split,
+          accountId: remapOptional(split.accountId) ?? null,
+        }),
+      );
+      const transferChecklistAccountId = remapOptional(plan.transferChecklistAccountId);
+
+      if (changed) {
+        await planStore.put({
+          ...plan,
+          allocations,
+          savingsSplits,
+          ...(plan.transferChecklistAccountId !== undefined
+            ? { transferChecklistAccountId: transferChecklistAccountId ?? null }
+            : {}),
+        });
+      }
     }
 
     const queueStore = tx.objectStore(STORES.SYNC_QUEUE);
@@ -1803,6 +2664,48 @@ export async function ensureUuids(): Promise<void> {
         if (typeof p.toAccount === 'string') {
           const toAccount = remapAccountRef(p.toAccount, acctMap);
           if (toAccount !== p.toAccount) { p.toAccount = toAccount; changed = true; }
+        }
+        if (typeof p.categoryId === 'string' && catMap.has(p.categoryId)) {
+          p.categoryId = catMap.get(p.categoryId)!;
+          changed = true;
+        }
+        if (typeof p.feeCategoryId === 'string' && catMap.has(p.feeCategoryId)) {
+          p.feeCategoryId = catMap.get(p.feeCategoryId)!;
+          changed = true;
+        }
+        if (
+          typeof p.transferChecklistAccountId === 'string' &&
+          acctMap.has(p.transferChecklistAccountId)
+        ) {
+          p.transferChecklistAccountId = acctMap.get(p.transferChecklistAccountId)!;
+          changed = true;
+        }
+        if (Array.isArray(p.allocations)) {
+          for (const raw of p.allocations) {
+            if (!raw || typeof raw !== 'object') continue;
+            const item = raw as Record<string, unknown>;
+            if (typeof item.accountId === 'string' && acctMap.has(item.accountId)) {
+              item.accountId = acctMap.get(item.accountId)!;
+              changed = true;
+            }
+            if (
+              typeof item.linkedInstallmentAccountId === 'string' &&
+              acctMap.has(item.linkedInstallmentAccountId)
+            ) {
+              item.linkedInstallmentAccountId = acctMap.get(item.linkedInstallmentAccountId)!;
+              changed = true;
+            }
+          }
+        }
+        if (Array.isArray(p.savingsSplits)) {
+          for (const raw of p.savingsSplits) {
+            if (!raw || typeof raw !== 'object') continue;
+            const split = raw as Record<string, unknown>;
+            if (typeof split.accountId === 'string' && acctMap.has(split.accountId)) {
+              split.accountId = acctMap.get(split.accountId)!;
+              changed = true;
+            }
+          }
         }
       }
 
@@ -1847,6 +2750,8 @@ export async function resyncAll(): Promise<{ enqueued: number; skipped: number }
   // Dependency order: parents before the records that reference them.
   const ordered: Array<[string, Array<{ id: string }>]> = [
     [STORES.ACCOUNTS, await db.getAll(STORES.ACCOUNTS)],
+    [STORES.PAYOUT_PLANS, await db.getAll(STORES.PAYOUT_PLANS)],
+    [STORES.INSTALLMENT_BILLS, await db.getAll(STORES.INSTALLMENT_BILLS)],
     [STORES.CATEGORIES, await db.getAll(STORES.CATEGORIES)],
     [STORES.CASH_DENOMINATIONS, await db.getAll(STORES.CASH_DENOMINATIONS)],
     [STORES.PAYOUTS, await db.getAll(STORES.PAYOUTS)],
@@ -1909,7 +2814,12 @@ export async function importFromCsv(
 
   try {
     const existingAccounts = await acctStore.getAll();
-    const retained = retainExistingAccountIds(parsed, existingAccounts);
+    const existingCategories = await catStore.getAll();
+    const withRetainedAccounts = retainExistingAccountIds(parsed, existingAccounts);
+    const retained = retainExistingCategoryIds(
+      withRetainedAccounts,
+      existingCategories
+    );
 
     await acctStore.clear();
     await catStore.clear();

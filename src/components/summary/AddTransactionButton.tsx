@@ -1,28 +1,29 @@
 'use client';
 
-import { useState } from 'react';
 import { Button } from '@/components/common/Button';
-import { EditTransactionModal } from '@/components/forms/EditTransactionModal';
+import { useQuickAdd, type QuickAddPrefill } from '@/context/QuickAddContext';
 
-interface AddTransactionButtonProps {
+export interface AddTransactionButtonProps {
   className?: string;
+  prefill?: QuickAddPrefill;
+  label?: string;
 }
 
-export function AddTransactionButton({ className }: AddTransactionButtonProps) {
-  const [isOpen, setIsOpen] = useState(false);
+export function AddTransactionButton({
+  className = '',
+  prefill,
+  label = '+ Add',
+}: AddTransactionButtonProps) {
+  const { openQuickAdd } = useQuickAdd();
 
   return (
-    <>
-      <Button variant="primary" size="sm" onClick={() => setIsOpen(true)} className={className}>
-        + Add
-      </Button>
-      {isOpen && (
-        <EditTransactionModal
-          transaction={null}
-          mode="create"
-          onClose={() => setIsOpen(false)}
-        />
-      )}
-    </>
+    <Button
+      variant="primary"
+      size="sm"
+      onClick={() => openQuickAdd(prefill)}
+      className={`!bg-[var(--accent-primary)] hover:!bg-[var(--accent-primary-hover)] focus:ring-[var(--accent-ring)] ${className}`.trim()}
+    >
+      {label}
+    </Button>
   );
 }

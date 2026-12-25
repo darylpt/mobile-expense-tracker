@@ -1,26 +1,150 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 /* ============================================================
    Global styles for the Expense Tracker PWA
+   "Lavender Passbook" — light-first lavender surfaces & ink
    ============================================================ */
 
 /* Tailwind v4 custom theme variables */
 @theme {
-  --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, sans-serif;
-  --font-mono: var(--font-geist-mono), ui-monospace, monospace;
+  --font-sans: var(--font-jakarta), 'Plus Jakarta Sans', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-jetbrains), 'JetBrains Mono', ui-monospace, monospace;
 
-  --color-background: #ffffff;
-  --color-foreground: #171717;
+  --color-background: var(--surface-canvas);
+  --color-foreground: var(--ink-primary);
 
   /* Custom spacing for the app layout */
   --spacing-app: 1.5rem;
 }
 
-/* Dark mode (uses Tailwind v4 media-based dark mode) */
-@media (prefers-color-scheme: dark) {
-  :root {
-    --color-background: #0a0a0a;
-    --color-foreground: #ededed;
+/* Lavender Passbook tokens — Light mode (default) */
+:root {
+  --surface-canvas: #f7f6fb;
+  --surface-card: #ffffff;
+  --surface-subtle: #f1eff9;
+  --border-hairline: #e4e0f2;
+
+  --ink-primary: #1b1829;
+  --ink-secondary: #524d6b;
+  --ink-muted: #787391;
+
+  --accent-primary: #6d5ce7;
+  --accent-primary-hover: #5b49d6;
+  --accent-text: #5541d8;
+  --accent-soft: #eeecfd;
+  --accent-ring: #8b7cf0;
+
+  --semantic-positive: #0f766e;
+  --semantic-positive-soft: #eefaf7;
+  --semantic-warning: #b45309;
+  --semantic-warning-soft: #fef9eb;
+  --semantic-danger: #be123c;
+  --semantic-danger-soft: #fff1f3;
+  --semantic-danger-fill: #be123c;
+
+  /* Transition-safe aliases for existing semantic helper classes */
+  --semantic-jade: var(--semantic-positive);
+  --semantic-jade-soft: var(--semantic-positive-soft);
+  --semantic-plum: var(--accent-text);
+  --semantic-plum-soft: var(--accent-soft);
+  --semantic-amber: var(--semantic-warning);
+  --semantic-amber-soft: var(--semantic-warning-soft);
+  --semantic-crimson: var(--semantic-danger);
+  --semantic-crimson-soft: var(--semantic-danger-soft);
+
+  --color-background: var(--surface-canvas);
+  --color-foreground: var(--ink-primary);
+}
+
+/* Lavender Passbook tokens — Twilight mode (.dark class driven) */
+.dark {
+  --surface-canvas: #161522;
+  --surface-card: #1f1d2e;
+  --surface-subtle: #29263c;
+  --border-hairline: #35324d;
+
+  --ink-primary: #f3f1fb;
+  --ink-secondary: #b5b0cc;
+  --ink-muted: #8b85a6;
+
+  --accent-primary: #6d5ce7;
+  --accent-primary-hover: #5b49d6;
+  --accent-text: #b4a6ff;
+  --accent-soft: rgba(157, 141, 248, 0.16);
+  --accent-ring: #a596ff;
+
+  --semantic-positive: #34d399;
+  --semantic-positive-soft: rgba(52, 211, 153, 0.14);
+  --semantic-warning: #fbbf24;
+  --semantic-warning-soft: rgba(251, 191, 36, 0.14);
+  --semantic-danger: #fb7185;
+  --semantic-danger-soft: rgba(251, 113, 133, 0.14);
+  --semantic-danger-fill: #dc2626;
+
+  /* Transition-safe aliases for existing semantic helper classes */
+  --semantic-jade: var(--semantic-positive);
+  --semantic-jade-soft: var(--semantic-positive-soft);
+  --semantic-plum: var(--accent-text);
+  --semantic-plum-soft: var(--accent-soft);
+  --semantic-amber: var(--semantic-warning);
+  --semantic-amber-soft: var(--semantic-warning-soft);
+  --semantic-crimson: var(--semantic-danger);
+  --semantic-crimson-soft: var(--semantic-danger-soft);
+
+  --color-background: var(--surface-canvas);
+  --color-foreground: var(--ink-primary);
+}
+
+/* Canonical cursor policy — lives in the base layer so Tailwind v4
+   @layer utilities classes (e.g. cursor-default, disabled:cursor-not-allowed)
+   always win. */
+@layer base {
+  a[href]:not([aria-disabled='true']),
+  button:not(:disabled):not([aria-disabled='true']),
+  [role='button']:not([aria-disabled='true']),
+  [role='tab']:not([aria-disabled='true']),
+  [role='radio']:not([aria-disabled='true']),
+  [role='switch']:not([aria-disabled='true']),
+  [role='menuitem']:not(:disabled):not([aria-disabled='true']),
+  [role='option']:not([aria-disabled='true']),
+  summary,
+  select:not(:disabled):not([aria-disabled='true']),
+  input[type='checkbox']:not(:disabled),
+  input[type='radio']:not(:disabled),
+  input[type='submit']:not(:disabled),
+  input[type='reset']:not(:disabled),
+  input[type='button']:not(:disabled),
+  input[type='file']:not(:disabled),
+  label:has(> input[type='checkbox']:not(:disabled)),
+  label:has(> input[type='radio']:not(:disabled)),
+  label:has(> input[type='file']:not(:disabled)) {
+    cursor: pointer;
+  }
+
+  a[href][aria-disabled='true'],
+  button:disabled,
+  button[aria-disabled='true'],
+  [role='button'][aria-disabled='true'],
+  [role='tab'][aria-disabled='true'],
+  [role='radio'][aria-disabled='true'],
+  [role='switch'][aria-disabled='true'],
+  [role='menuitem']:disabled,
+  [role='menuitem'][aria-disabled='true'],
+  [role='option'][aria-disabled='true'],
+  select:disabled,
+  select[aria-disabled='true'],
+  input[type='checkbox']:disabled,
+  input[type='radio']:disabled,
+  input[type='submit']:disabled,
+  input[type='reset']:disabled,
+  input[type='button']:disabled,
+  input[type='file']:disabled,
+  label:has(> input[type='checkbox']:disabled),
+  label:has(> input[type='radio']:disabled),
+  label:has(> input[type='file']:disabled) {
+    cursor: not-allowed;
   }
 }
 
@@ -32,8 +156,8 @@ html {
 
 body {
   font-family: var(--font-sans);
-  color: var(--color-foreground);
-  background: var(--color-background);
+  color: var(--ink-primary);
+  background: var(--surface-canvas);
 }
 
 /* Ensure full-height layout on mobile */
@@ -56,6 +180,110 @@ button {
   transition-timing-function: ease-out;
 }
 
+/* Lavender Passbook utility classes */
+.tabular-money {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.surface-canvas {
+  background-color: var(--surface-canvas);
+}
+
+.surface-card {
+  background-color: var(--surface-card);
+}
+
+.surface-subtle {
+  background-color: var(--surface-subtle);
+}
+
+.border-hairline {
+  border-color: var(--border-hairline);
+}
+
+.passbook-card {
+  background-color: var(--surface-card);
+  border: 1px solid var(--border-hairline);
+  border-radius: 0.75rem;
+}
+
+.ink-primary {
+  color: var(--ink-primary);
+}
+
+.ink-secondary {
+  color: var(--ink-secondary);
+}
+
+.ink-muted {
+  color: var(--ink-muted);
+}
+
+.text-accent {
+  color: var(--accent-text);
+}
+
+.bg-accent-soft {
+  background-color: var(--accent-soft);
+}
+
+.text-semantic-positive {
+  color: var(--semantic-positive);
+}
+
+.bg-semantic-positive-soft {
+  background-color: var(--semantic-positive-soft);
+}
+
+.text-semantic-warning {
+  color: var(--semantic-warning);
+}
+
+.bg-semantic-warning-soft {
+  background-color: var(--semantic-warning-soft);
+}
+
+.text-semantic-danger {
+  color: var(--semantic-danger);
+}
+
+.bg-semantic-danger-soft {
+  background-color: var(--semantic-danger-soft);
+}
+
+.text-semantic-jade {
+  color: var(--semantic-jade);
+}
+
+.bg-semantic-jade-soft {
+  background-color: var(--semantic-jade-soft);
+}
+
+.text-semantic-plum {
+  color: var(--semantic-plum);
+}
+
+.bg-semantic-plum-soft {
+  background-color: var(--semantic-plum-soft);
+}
+
+.text-semantic-amber {
+  color: var(--semantic-amber);
+}
+
+.bg-semantic-amber-soft {
+  background-color: var(--semantic-amber-soft);
+}
+
+.text-semantic-crimson {
+  color: var(--semantic-crimson);
+}
+
+.bg-semantic-crimson-soft {
+  background-color: var(--semantic-crimson-soft);
+}
+
 /* Scrollbar styling */
 ::-webkit-scrollbar {
   width: 6px;
@@ -67,12 +295,12 @@ button {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #d4d4d4;
+  background: #cfc8e8;
   border-radius: 999px;
 }
 
 .dark ::-webkit-scrollbar-thumb {
-  background: #525252;
+  background: #433e63;
 }
 
 /* Remove spinner from number inputs */

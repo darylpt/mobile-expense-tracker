@@ -319,6 +319,14 @@ BEGIN
 END;
 $$;
 
+-- PostgreSQL grants EXECUTE to PUBLIC by default. This SECURITY DEFINER
+-- write path authenticates only through auth.uid(), so leaving the default
+-- would let any login (including the restricted Expense Integration writer)
+-- spoof the session GUC and write another user's ledger.
+REVOKE ALL ON FUNCTION apply_managed_write(
+  BIGINT, TEXT, TEXT, UUID, JSONB
+) FROM PUBLIC;
+
 GRANT EXECUTE ON FUNCTION apply_managed_write(
   BIGINT, TEXT, TEXT, UUID, JSONB
 ) TO authenticated;
@@ -559,6 +567,10 @@ BEGIN
   RETURN jsonb_build_object('status', 'applied', 'generation', p_generation);
 END;
 $$;
+
+REVOKE ALL ON FUNCTION replace_user_dataset(
+  UUID, BIGINT, JSONB, JSONB, JSONB, JSONB, JSONB, JSONB
+) FROM PUBLIC;
 
 GRANT EXECUTE ON FUNCTION replace_user_dataset(
   UUID, BIGINT, JSONB, JSONB, JSONB, JSONB, JSONB, JSONB

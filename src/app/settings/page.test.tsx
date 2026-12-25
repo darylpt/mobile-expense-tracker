@@ -1,23 +1,69 @@
 import React from 'react';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import SettingsPage from './page';
+import { CsvImportPreview } from '@/components/forms/CsvImportPreview';
 import type { DatasetReplacementMarker } from '@/lib/dataset-replacement';
+import type { ParsedCsv } from '@/lib/csv-import';
+import type { Account, Category, Transaction } from '@/types';
+import { THEME_STORAGE_KEY } from '@/lib/theme';
 
 let mockMarker: DatasetReplacementMarker | null;
 const mockRefresh = jest.fn(async () => {});
 const mockRecords: never[] = [];
+let mockTransactions: Transaction[] = [];
+let mockAccounts: Account[] = [];
+let mockCategories: Category[] = [];
+const mockAddAccount = jest.fn(async (account: Omit<Account, 'id' | 'createdAt' | 'updatedAt'>) => {
+  const id = `acct-${mockAccounts.length + 1}`;
+  mockAccounts = [...mockAccounts, { ...account, id, createdAt: 1, updatedAt: 1 }];
+  return id;
+});
+const mockUpdateAccount = jest.fn(async (account: Partial<Account> & Pick<Account, 'id'>) => {
+  mockAccounts = mockAccounts.map((a) => (a.id === account.id ? { ...a, ...account } : a));
+});
+const mockDeleteAccount = jest.fn(async () => {});
+const mockMoveAccountTo = jest.fn(async () => {});
+const mockAddCategory = jest.fn(
+  async (category: Omit<Category, 'id' | 'createdAt' | 'updatedAt'>) => {
+    const id = `cat-${mockCategories.length + 1}`;
+    mockCategories = [...mockCategories, { ...category, id, createdAt: 1, updatedAt: 1 }];
+    return id;
+  }
+);
+const mockUpdateCategory = jest.fn(async () => {});
+const mockDeleteCategory = jest.fn(async () => {});
+const mockMoveCategoryTo = jest.fn(async () => {});
 
 jest.mock('@/context/AuthContext', () => ({
   useAuth: () => ({ state: 'authenticated', user: { id: 'user-1' } }),
 }));
 jest.mock('@/context/TransactionContext', () => ({
-  useTransactionContext: () => ({ transactions: mockRecords, refreshTransactions: mockRefresh }),
+  useTransactionContext: () => ({
+    transactions: mockTransactions,
+    refreshTransactions: mockRefresh,
+  }),
 }));
 jest.mock('@/hooks/useAccounts', () => ({
-  useAccounts: () => ({ accounts: mockRecords, isLoading: false, refreshAccounts: mockRefresh }),
+  useAccounts: () => ({
+    accounts: mockAccounts,
+    isLoading: false,
+    refreshAccounts: mockRefresh,
+    addAccount: mockAddAccount,
+    updateAccount: mockUpdateAccount,
+    deleteAccount: mockDeleteAccount,
+    moveAccountTo: mockMoveAccountTo,
+  }),
 }));
 jest.mock('@/hooks/useCategories', () => ({
-  useCategories: () => ({ categories: mockRecords, isLoading: false, refreshCategories: mockRefresh }),
+  useCategories: () => ({
+    categories: mockCategories,
+    isLoading: false,
+    refreshCategories: mockRefresh,
+    addCategory: mockAddCategory,
+    updateCategory: mockUpdateCategory,
+    deleteCategory: mockDeleteCategory,
+    moveCategoryTo: mockMoveCategoryTo,
+  }),
 }));
 jest.mock('@/hooks/useStocks', () => ({
   useStocks: () => ({ stocks: mockRecords, isLoading: false }),
@@ -33,17 +79,56 @@ jest.mock('@/lib/idb', () => ({
   getOrphanAccountGroups: async () => [],
   getAutoBackup: () => null,
   getSyncQueueCount: async () => 0,
+  getAllTransactions: async () => mockTransactions,
+  countTransactionsForCategory: (
+    category: Pick<Category, 'id' | 'name' | 'type'>,
+    transactions: Transaction[]
+  ) => {
+    let count = 0;
+    for (const tx of transactions) {
+      const matchesCategory =
+        tx.categoryId === category.id ||
+        (!tx.categoryId &&
+          tx.category === category.name &&
+          tx.type === category.type);
+      const matchesFeeCategory =
+        tx.feeCategoryId === category.id ||
+        (category.type === 'expense' &&
+          !tx.feeCategoryId &&
+          (tx.feeAmount ?? 0) > 0 &&
+          tx.feeCategory === category.name);
+      if (matchesCategory || matchesFeeCategory) count += 1;
+    }
+    return count;
+  },
 }));
 jest.mock('@/lib/sync', () => ({
   backgroundSync: jest.fn(),
   resolveReplacementConflict: jest.fn(),
   retryPausedEntries: jest.fn(async () => 2),
-  getSyncFailureSummary: jest.fn(async () => ({ paused: 0, blocked: 0 })),
+  getSyncFailureSummary: jest.fn(async () => ({ paused: 0, blocked: 0, manual: 0, ownership: 0 })),
   resolveRevisionBlockedUploads: jest.fn(async () => 0),
 }));
 
 beforeEach(() => {
   window.history.replaceState(null, '', '/settings');
+  localStorage.removeItem('passbook_label_mode');
+  localStorage.removeItem('last_sync_time');
+  localStorage.removeItem(THEME_STORAGE_KEY);
+  document.documentElement.classList.remove('dark');
+  document.documentElement.removeAttribute('data-theme');
+  mockRefresh.mockClear();
+  mockAccounts = [];
+  mockCategories = [];
+  mockTransactions = [];
+  mockAddAccount.mockClear();
+  mockUpdateAccount.mockClear();
+  mockDeleteAccount.mockClear();
+  mockMoveAccountTo.mockClear();
+  mockAddCategory.mockClear();
+  mockUpdateCategory.mockClear();
+  mockDeleteCategory.mockClear();
+  mockMoveCategoryTo.mockClear();
   mockMarker = {
     userId: 'user-1', generation: 2, snapshotId: 'snapshot', status: 'applied', snapshot: null,
     remoteGeneration: null, attempts: 0, lastError: null, updatedAt: 1,
@@ -131,4 +216,499 @@ it('does not claim a completed sync while a replacement conflict is unresolved',
   await screen.findByText('Cloud replacement conflict — review it below.');
   expect(screen.queryByText('Synced!')).toBeNull();
   expect(localStorage.getItem('last_sync_time')).toBeNull();
+});
+
+it('defaults the Appearance selector to Light without the dark class', async () => {
+  render(<SettingsPage />);
+  fireEvent.click(screen.getAllByRole('button', { name: /Preferences/ })[0]);
+
+  const group = await screen.findByRole('radiogroup', { name: 'Appearance theme' });
+  const light = within(group).getByTestId('theme-option-light');
+  const twilight = within(group).getByTestId('theme-option-twilight');
+  const system = within(group).getByTestId('theme-option-system');
+
+  expect(light.getAttribute('aria-checked')).toBe('true');
+  expect(twilight.getAttribute('aria-checked')).toBe('false');
+  expect(system.getAttribute('aria-checked')).toBe('false');
+  expect(document.documentElement.classList.contains('dark')).toBe(false);
+  expect(localStorage.getItem(THEME_STORAGE_KEY)).toBeNull();
+  expect(screen.getByTestId('theme-active-description').textContent).toBe(
+    'Whisper Lavender & white cards (default)'
+  );
+});
+
+it('switches to Twilight, persists it, and adds the dark class to <html>', async () => {
+  render(<SettingsPage />);
+  fireEvent.click(screen.getAllByRole('button', { name: /Preferences/ })[0]);
+
+  const group = await screen.findByRole('radiogroup', { name: 'Appearance theme' });
+  const twilight = within(group).getByTestId('theme-option-twilight');
+  fireEvent.click(twilight);
+
+  expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('twilight');
+  expect(document.documentElement.classList.contains('dark')).toBe(true);
+  expect(twilight.getAttribute('aria-checked')).toBe('true');
+  expect(within(group).getByTestId('theme-option-light').getAttribute('aria-checked')).toBe(
+    'false'
+  );
+  expect(screen.getByTestId('theme-active-description').textContent).toBe(
+    'Soft Deep Twilight Slate'
+  );
+});
+
+it('switches back to Light, persists it, and removes the dark class', async () => {
+  localStorage.setItem(THEME_STORAGE_KEY, 'twilight');
+  document.documentElement.classList.add('dark');
+  render(<SettingsPage />);
+  fireEvent.click(screen.getAllByRole('button', { name: /Preferences/ })[0]);
+
+  const group = await screen.findByRole('radiogroup', { name: 'Appearance theme' });
+  const light = within(group).getByTestId('theme-option-light');
+  fireEvent.click(light);
+
+  expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('light');
+  expect(document.documentElement.classList.contains('dark')).toBe(false);
+  expect(light.getAttribute('aria-checked')).toBe('true');
+  expect(screen.getByTestId('theme-active-description').textContent).toBe(
+    'Whisper Lavender & white cards (default)'
+  );
+});
+
+it('persists System preference from the Appearance selector', async () => {
+  render(<SettingsPage />);
+  fireEvent.click(screen.getAllByRole('button', { name: /Preferences/ })[0]);
+
+  const group = await screen.findByRole('radiogroup', { name: 'Appearance theme' });
+  const system = within(group).getByTestId('theme-option-system');
+  fireEvent.click(system);
+
+  expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('system');
+  expect(system.getAttribute('aria-checked')).toBe('true');
+  expect(screen.getByTestId('theme-active-description').textContent).toBe(
+    'Match device Light / Dark setting'
+  );
+});
+
+it('supports ArrowRight/ArrowLeft navigation in the Appearance radiogroup', async () => {
+  render(<SettingsPage />);
+  fireEvent.click(screen.getAllByRole('button', { name: /Preferences/ })[0]);
+
+  const group = await screen.findByRole('radiogroup', { name: 'Appearance theme' });
+  const light = within(group).getByTestId('theme-option-light');
+  const twilight = within(group).getByTestId('theme-option-twilight');
+
+  expect(light.getAttribute('tabindex')).toBe('0');
+  expect(twilight.getAttribute('tabindex')).toBe('-1');
+
+  light.focus();
+  fireEvent.keyDown(light, { key: 'ArrowRight' });
+
+  expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('twilight');
+  expect(twilight.getAttribute('aria-checked')).toBe('true');
+  expect(twilight.getAttribute('tabindex')).toBe('0');
+  expect(light.getAttribute('tabindex')).toBe('-1');
+  expect(document.activeElement).toBe(twilight);
+
+  fireEvent.keyDown(twilight, { key: 'ArrowLeft' });
+
+  expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('light');
+  expect(light.getAttribute('aria-checked')).toBe('true');
+  expect(document.activeElement).toBe(light);
+  expect(document.documentElement.classList.contains('dark')).toBe(false);
+});
+
+it('updates localStorage passbook_label_mode cleanly from Passbook Statement Headers', async () => {
+  render(<SettingsPage />);
+  fireEvent.click(screen.getAllByRole('button', { name: /Preferences/ })[0]);
+
+  expect(screen.queryByRole('heading', { name: 'Tab Visibility' })).toBeNull();
+
+  const heading = await screen.findByRole('heading', { name: 'Passbook Statement Headers' });
+  const section = within(heading.closest('section')!);
+
+  const consumerRadio = section.getByRole('radio', {
+    name: /Consumer: OUT \(-\) \/ IN \(\+\) \/ Balance/i,
+  }) as HTMLInputElement;
+  const accountingRadio = section.getByRole('radio', {
+    name: /Accounting: Debit \/ Credit \/ Balance/i,
+  }) as HTMLInputElement;
+
+  expect(consumerRadio.checked).toBe(true);
+  expect(accountingRadio.checked).toBe(false);
+
+  fireEvent.click(accountingRadio);
+  expect(localStorage.getItem('passbook_label_mode')).toBe('accounting');
+  expect(accountingRadio.checked).toBe(true);
+  expect(consumerRadio.checked).toBe(false);
+
+  fireEvent.click(consumerRadio);
+  expect(localStorage.getItem('passbook_label_mode')).toBe('consumer');
+  expect(consumerRadio.checked).toBe(true);
+  expect(accountingRadio.checked).toBe(false);
+});
+
+it('shows the 20,000-row cap and detected opening Carry over balances in CsvImportPreview', () => {
+  const parsed: ParsedCsv = {
+    accounts: [
+      { id: 'a1', name: 'GoTyme', startingBalance: 5000, createdAt: 1, updatedAt: 1 },
+      { id: 'a2', name: 'Maya', startingBalance: 1200, createdAt: 1, updatedAt: 1 },
+      { id: 'a3', name: 'Cash', startingBalance: 0, createdAt: 1, updatedAt: 1 },
+    ],
+    categories: [
+      { id: 'c1', name: 'Food', type: 'expense', createdAt: 1, updatedAt: 1 },
+    ],
+    transactions: [
+      {
+        id: 't1',
+        date: '2026-04-02',
+        amount: 250,
+        type: 'expense',
+        category: 'Food',
+        fromAccount: 'a2',
+        toAccount: null,
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ],
+    errors: [],
+    summary: {
+      totalRows: 20000,
+      validRows: 19995,
+      errorRows: 0,
+      accountCount: 3,
+      categoryCount: 1,
+      incomeCount: 0,
+      expenseCount: 19995,
+      transferCount: 0,
+      carryOverCount: 5,
+      totalAmount: 100000,
+      truncated: true,
+    },
+  };
+
+  render(
+    <CsvImportPreview
+      parsed={parsed}
+      onImport={jest.fn()}
+      onCancel={jest.fn()}
+      isImporting={false}
+    />
+  );
+
+  expect(screen.getByText(/max 20,000/)).toBeTruthy();
+  expect(screen.queryByText(/max 2,000/)).toBeNull();
+  expect(screen.getByText(/Opening Carry Overs/)).toBeTruthy();
+  expect(screen.getByText(/including mid-year accounts/i)).toBeTruthy();
+  expect(screen.getByText(/GoTyme:/)).toBeTruthy();
+  expect(screen.getByText(/Maya:/)).toBeTruthy();
+});
+
+it('creates a Credit Card with liability metadata and negated starting owed, then a Custodial account with rollup', async () => {
+  const { rerender } = render(<SettingsPage />);
+
+  fireEvent.click(screen.getByRole('button', { name: '+ Add Account' }));
+  const table = screen.getByRole('table');
+  let addRow = within(table).getByRole('button', { name: 'Save' }).closest('tr')!;
+
+  fireEvent.change(within(addRow).getByLabelText('Account name'), {
+    target: { value: 'BPI Visa' },
+  });
+  fireEvent.change(within(addRow).getByLabelText('Account Type'), {
+    target: { value: 'credit_card' },
+  });
+  expect(within(addRow).queryByLabelText('Include in Spendable Cash')).toBeNull();
+  expect(within(addRow).getByLabelText('Starting Amount Owed (₱)')).toBeTruthy();
+
+  fireEvent.change(within(addRow).getByLabelText('Starting Amount Owed (₱)'), {
+    target: { value: '5000' },
+  });
+  fireEvent.change(within(addRow).getByLabelText('Credit Limit (₱)'), {
+    target: { value: '50000' },
+  });
+  fireEvent.change(within(addRow).getByLabelText('Statement Day (1–28)'), {
+    target: { value: '14' },
+  });
+  fireEvent.change(within(addRow).getByLabelText('Payment Due Day (1–28)'), {
+    target: { value: '4' },
+  });
+  fireEvent.change(within(addRow).getByLabelText('Rollup Group'), {
+    target: { value: 'BPI Cards' },
+  });
+  fireEvent.click(within(addRow).getByRole('button', { name: 'Save' }));
+
+  await waitFor(() => {
+    expect(mockAddAccount).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: 'BPI Visa',
+        startingBalance: -5000,
+        accountClass: 'liability',
+        accountType: 'credit_card',
+        includeInSpendableTotal: false,
+        creditLimit: 50000,
+        statementDay: 14,
+        paymentDueDay: 4,
+        rollupGroup: 'BPI Cards',
+      })
+    );
+  });
+
+  fireEvent.click(screen.getByRole('button', { name: '+ Add Account' }));
+  addRow = within(screen.getByRole('table')).getByRole('button', { name: 'Save' }).closest('tr')!;
+  fireEvent.change(within(addRow).getByLabelText('Account name'), {
+    target: { value: 'Shared Pool' },
+  });
+  fireEvent.change(within(addRow).getByLabelText('Account Type'), {
+    target: { value: 'custodial' },
+  });
+  fireEvent.change(within(addRow).getByLabelText('Starting balance'), {
+    target: { value: '1200' },
+  });
+  expect(within(addRow).queryByLabelText('Include in Spendable Cash')).toBeNull();
+  expect(
+    within(addRow).getByText(
+      'Custodial / shared accounts are always excluded from Spendable Cash and Net Worth'
+    )
+  ).toBeTruthy();
+  fireEvent.change(within(addRow).getByLabelText('Rollup Group'), {
+    target: { value: 'Family Pool' },
+  });
+  fireEvent.click(within(addRow).getByRole('button', { name: 'Save' }));
+
+  await waitFor(() => {
+    expect(mockAddAccount).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: 'Shared Pool',
+        startingBalance: 1200,
+        accountClass: 'asset',
+        accountType: 'custodial',
+        includeInSpendableTotal: false,
+        creditLimit: null,
+        statementDay: null,
+        paymentDueDay: null,
+        rollupGroup: 'Family Pool',
+      })
+    );
+  });
+
+  rerender(<SettingsPage />);
+  await waitFor(() => {
+    expect(screen.getAllByText('BPI Visa').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Credit Card').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('BPI Cards').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Custodial / Shared').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Family Pool').length).toBeGreaterThan(0);
+  });
+});
+
+it('round-trips an overpaid liability starting balance without flipping its sign', async () => {
+  mockAccounts = [
+    {
+      id: 'card-1',
+      name: 'BPI Card',
+      startingBalance: 500,
+      sortOrder: 0,
+      accountClass: 'liability',
+      accountType: 'credit_card',
+      includeInSpendableTotal: false,
+      creditLimit: 10000,
+      statementDay: null,
+      paymentDueDay: null,
+      rollupGroup: null,
+      createdAt: 1,
+      updatedAt: 1,
+    },
+  ];
+
+  render(<SettingsPage />);
+  const table = screen.getByRole('table');
+  expect(within(table).getByText('Credit: ₱500.00')).toBeTruthy();
+
+  fireEvent.click(within(table).getByRole('button', { name: 'Edit' }));
+  const editRow = within(table).getByRole('button', { name: 'Save' }).closest('tr')!;
+  const startingInput = within(editRow).getByLabelText(
+    'Starting Amount Owed (₱)'
+  ) as HTMLInputElement;
+  expect(startingInput.value).toBe('-500');
+
+  fireEvent.click(within(editRow).getByRole('button', { name: 'Save' }));
+
+  await waitFor(() => {
+    expect(mockUpdateAccount).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 'card-1',
+        startingBalance: 500,
+        accountClass: 'liability',
+        accountType: 'credit_card',
+      })
+    );
+  });
+});
+
+it('passes creditLimit <= 0 through validation and surfaces the error', async () => {
+  mockAddAccount.mockRejectedValueOnce(new Error('Credit limit must be a positive number.'));
+  render(<SettingsPage />);
+
+  fireEvent.click(screen.getByRole('button', { name: '+ Add Account' }));
+  const addRow = within(screen.getByRole('table')).getByRole('button', { name: 'Save' }).closest('tr')!;
+  fireEvent.change(within(addRow).getByLabelText('Account name'), {
+    target: { value: 'Zero Limit Card' },
+  });
+  fireEvent.change(within(addRow).getByLabelText('Account Type'), {
+    target: { value: 'credit_card' },
+  });
+  fireEvent.change(within(addRow).getByLabelText('Starting Amount Owed (₱)'), {
+    target: { value: '100' },
+  });
+  fireEvent.change(within(addRow).getByLabelText('Credit Limit (₱)'), {
+    target: { value: '0' },
+  });
+  fireEvent.click(within(addRow).getByRole('button', { name: 'Save' }));
+
+  await waitFor(() => {
+    expect(mockAddAccount).toHaveBeenCalledWith(
+      expect.objectContaining({ creditLimit: 0 })
+    );
+  });
+  await screen.findByText('Credit limit must be a positive number.');
+});
+
+it('forces custodial accounts out of Spendable Cash when editing', async () => {
+  mockAccounts = [
+    {
+      id: 'cust-1',
+      name: 'Family Pool',
+      startingBalance: 1000,
+      sortOrder: 0,
+      accountClass: 'asset',
+      accountType: 'custodial',
+      includeInSpendableTotal: true,
+      createdAt: 1,
+      updatedAt: 1,
+    },
+  ];
+  render(<SettingsPage />);
+  const table = screen.getByRole('table');
+
+  fireEvent.click(within(table).getByRole('button', { name: 'Edit' }));
+  const editRow = within(table).getByRole('button', { name: 'Save' }).closest('tr')!;
+  expect(within(editRow).queryByLabelText('Include in Spendable Cash')).toBeNull();
+  expect(
+    within(editRow).getByText(
+      'Custodial / shared accounts are always excluded from Spendable Cash and Net Worth'
+    )
+  ).toBeTruthy();
+
+  fireEvent.click(within(editRow).getByRole('button', { name: 'Save' }));
+  await waitFor(() => {
+    expect(mockUpdateAccount).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'cust-1', includeInSpendableTotal: false })
+    );
+  });
+});
+
+it('retires the legacy Requires To Account control when adding an expense category', async () => {
+  render(<SettingsPage />);
+  fireEvent.click(screen.getByRole('button', { name: 'Categories' }));
+  fireEvent.click(screen.getByRole('button', { name: '+ Add Expense Category' }));
+
+  expect(screen.queryByText('Requires To Account')).toBeNull();
+
+  const expenseGroup = screen.getByRole('heading', { name: 'Expense' }).parentElement!;
+  const table = within(expenseGroup).getByRole('table');
+  const addRow = within(table).getByRole('button', { name: 'Save' }).closest('tr')!;
+  fireEvent.change(within(addRow).getByLabelText('Category name'), {
+    target: { value: 'Coffee' },
+  });
+  fireEvent.click(within(addRow).getByRole('button', { name: 'Save' }));
+
+  await waitFor(() => {
+    expect(mockAddCategory).toHaveBeenCalledWith({ name: 'Coffee', type: 'expense' });
+  });
+  expect(mockAddCategory.mock.calls[0][0]).not.toHaveProperty('hasDestinationAccount');
+});
+
+it('blocks deleting a category referenced by categoryId even when the stored name is stale', async () => {
+  mockCategories = [
+    { id: 'cat-food', name: 'Food', type: 'expense', createdAt: 1, updatedAt: 1 },
+  ];
+  mockTransactions = [
+    {
+      id: 'tx-1',
+      amount: 120,
+      date: '2026-12-01',
+      type: 'expense',
+      category: 'Old Food Label',
+      categoryId: 'cat-food',
+      fromAccount: 'acct-1',
+      toAccount: null,
+      createdAt: 1,
+      updatedAt: 1,
+    },
+  ];
+
+  render(<SettingsPage />);
+  fireEvent.click(screen.getByRole('button', { name: 'Categories' }));
+  const expenseGroup = screen.getByRole('heading', { name: 'Expense' }).parentElement!;
+  const table = within(expenseGroup).getByRole('table');
+  fireEvent.click(within(table).getByRole('button', { name: 'Del' }));
+
+  expect(await screen.findByText(/Cannot delete "Food"/)).toBeTruthy();
+  expect(mockDeleteCategory).not.toHaveBeenCalled();
+});
+
+it('blocks deleting a category referenced by feeCategoryId on a transfer fee', async () => {
+  mockCategories = [
+    { id: 'cat-fees', name: 'Bank Fees', type: 'expense', createdAt: 1, updatedAt: 1 },
+  ];
+  mockTransactions = [
+    {
+      id: 'tx-fee',
+      amount: 500,
+      date: '2026-12-02',
+      type: 'transaction',
+      category: 'Transfer',
+      fromAccount: 'acct-1',
+      toAccount: 'acct-2',
+      feeAmount: 15,
+      feeCategory: 'Old Fee Label',
+      feeCategoryId: 'cat-fees',
+      createdAt: 2,
+      updatedAt: 2,
+    },
+  ];
+
+  render(<SettingsPage />);
+  fireEvent.click(screen.getByRole('button', { name: 'Categories' }));
+  const expenseGroup = screen.getByRole('heading', { name: 'Expense' }).parentElement!;
+  const table = within(expenseGroup).getByRole('table');
+  fireEvent.click(within(table).getByRole('button', { name: 'Del' }));
+
+  expect(await screen.findByText(/Cannot delete "Bank Fees"/)).toBeTruthy();
+  expect(mockDeleteCategory).not.toHaveBeenCalled();
+});
+
+it('surfaces rename confirmation feedback and refreshes transactions/categories', async () => {
+  mockCategories = [
+    { id: 'cat-food', name: 'Food', type: 'expense', createdAt: 1, updatedAt: 1 },
+  ];
+  mockRefresh.mockClear();
+
+  render(<SettingsPage />);
+  fireEvent.click(screen.getByRole('button', { name: 'Categories' }));
+  const expenseGroup = screen.getByRole('heading', { name: 'Expense' }).parentElement!;
+  fireEvent.click(within(expenseGroup).getByRole('button', { name: 'Edit' }));
+
+  const nameInput = within(expenseGroup).getAllByLabelText('Category name')[0];
+  fireEvent.change(nameInput, { target: { value: 'Dining' } });
+  fireEvent.click(within(expenseGroup).getAllByRole('button', { name: 'Save' })[0]);
+
+  await waitFor(() => {
+    expect(mockUpdateCategory).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'cat-food', name: 'Dining', type: 'expense' })
+    );
+  });
+  expect(
+    await screen.findByText('Renamed category and updated linked transactions & budgets.')
+  ).toBeTruthy();
+  await waitFor(() => expect(mockRefresh).toHaveBeenCalled());
 });

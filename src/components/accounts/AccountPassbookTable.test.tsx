@@ -1,0 +1,467 @@
+import React from 'react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import type { Account, MonthYear, Transaction } from '@/types';
+import { PASSBOOK_MODE_STORAGE_KEY } from '@/hooks/usePassbookMode';
+import { AccountPassbookTable } from './AccountPassbookTable';
+
+// ---------------------------------------------------------------------------
+// Boundary doubles
+// ---------------------------------------------------------------------------
+
+const mockSetMonthYear = jest.fn();
+let mockContextTransactions: Transaction[] = [];
+let mockContextAccounts: Account[] = [];
+let mockContextMonthYear: MonthYear = { month: 11, year: 2026 }; // Dec 2026
+let mockHideAmounts = false;
+
+jest.mock('@/hooks/useTransactions', () => ({
+  useTransactions: () => ({
+    transactions: mockContextTransactions,
+    monthYear: mockContextMonthYear,
+    setMonthYear: mockSetMonthYear,
+  }),
+}));
+
+jest.mock('@/context/TransactionContext', () => ({
+  useTransactionContext: () => ({
+    transactions: mockContextTransactions,
+    accounts: mockContextAccounts,
+    hideAmounts: mockHideAmounts,
+  }),
+}));
+
+jest.mock('next/link', () => ({
+  __esModule: true,
+  default: ({
+    children,
+    href,
+    ...rest
+  }: React.AnchorHTMLAttributes<HTMLAnchorElement> & { href: string }) => (
+    <a href={href} {...rest}>
+      {children}
+    </a>
+  ),
+}));
+
+// ---------------------------------------------------------------------------
+// Fixtures
+// ---------------------------------------------------------------------------
+
+const BPI_ACCOUNT: Account = {
+  id: 'acct-bpi',
+  name: 'BPI Savings',
+  startingBalance: 1000,
+  sortOrder: 0,
+  createdAt: 1_700_000_000_000,
+  updatedAt: 1_700_000_000_000,
+};
+
+const GCASH_ACCOUNT: Account = {
+  id: 'acct-gcash',
+  name: 'GCash',
+  startingBalance: 500,
+  sortOrder: 1,
+  createdAt: 1_700_000_000_000,
+  updatedAt: 1_700_000_000_000,
+};
+
+const CREDIT_CARD_ACCOUNT: Account = {
+  id: 'acct-card',
+  name: 'BPI Credit Card',
+  startingBalance: -1000,
+  sortOrder: 2,
+  accountClass: 'liability',
+  accountType: 'credit_card',
+  includeInSpendableTotal: false,
+  creditLimit: 10000,
+  statementDay: 14,
+  paymentDueDay: 4,
+  rollupGroup: null,
+  createdAt: 1_700_000_000_000,
+  updatedAt: 1_700_000_000_000,
+};
+
+const SAMPLE_TRANSACTIONS: Transaction[] = [
+  // Out of chronological order intentionally to prove chronological running balance sort
+  {
+    id: 'tx-dec-10-b',
+    amount: 100,
+    date: '2026-12-10',
+    type: 'transaction',
+    category: 'Transfer',
+    fromAccount: BPI_ACCOUNT.id,
+    toAccount: GCASH_ACCOUNT.id,
+    description: 'Top up wallet',
+    createdAt: 2000,
+    updatedAt: 2000,
+  },
+  {
+    id: 'tx-dec-10-a',
+    amount: 300,
+    date: '2026-12-10',
+    type: 'expense',
+    category: 'Groceries',
+    fromAccount: BPI_ACCOUNT.id,
+    toAccount: null,
+    description: '', // empty description -> must display category "Groceries"
+    createdAt: 1000,
+    updatedAt: 1000,
+  },
+  {
+    id: 'tx-nov-20',
+    amount: 500,
+    date: '2026-11-20',
+    type: 'income',
+    category: 'Paycheck',
+    fromAccount: null,
+    toAccount: BPI_ACCOUNT.id,
+    description: 'November bonus',
+    createdAt: 500,
+    updatedAt: 500,
+  },
+  {
+    id: 'tx-dec-05',
+    amount: 200,
+    date: '2026-12-05',
+    type: 'income',
+    category: 'Side Hustle',
+    fromAccount: null,
+    toAccount: BPI_ACCOUNT.id,
+    description: '   ', // whitespace-only -> must display category "Side Hustle"
+    createdAt: 800,
+    updatedAt: 800,
+  },
+];
+
+describe('AccountPassbookTable', () => {
+  beforeEach(() => {
+    window.localStorage.removeItem(PASSBOOK_MODE_STORAGE_KEY);
+    mockSetMonthYear.mockReset();
+    mockContextTransactions = SAMPLE_TRANSACTIONS;
+    mockContextAccounts = [BPI_ACCOUNT, GCASH_ACCOUNT];
+    mockContextMonthYear = { month: 11, year: 2026 }; // December 2026
+    mockHideAmounts = false;
+  });
+
+  afterEach(() => {
+    cleanup();
+    window.localStorage.removeItem(PASSBOOK_MODE_STORAGE_KEY);
+  });
+
+  it('renders opening balance and chronological running balances for Selected Month and All Time', () => {
+    render(<AccountPassbookTable account={BPI_ACCOUNT} />);
+
+    // Selected Month (Dec 2026):
+    // Opening = 1000 + 500 (Nov income) = 1500
+    // Inflow = 200, Outflow = 300 + 100 = 400, Closing = 1300
+    const table = screen.getByRole('table');
+    const tbody = table.querySelector('tbody')!;
+    const tfoot = table.querySelector('tfoot')!;
+    const dataRows = within(tbody).getAllByRole('row');
+
+    // 3 December rows rendered newest-first
+    expect(dataRows).toHaveLength(3);
+
+    // Row 0 (newest): 2026-12-10 createdAt 2000 -> Top up wallet (-100) -> running bal ₱1,300.00
+    expect(dataRows[0].textContent).toContain('Top up wallet');
+    expect(dataRows[0].textContent).toContain('→ GCash');
+    expect(dataRows[0].textContent).toContain('₱1,300.00');
+
+    // Row 1: 2026-12-10 createdAt 1000 -> Groceries (-300) -> running bal ₱1,400.00
+    expect(dataRows[1].textContent).toContain('Groceries');
+    expect(dataRows[1].textContent).toContain('₱1,400.00');
+
+    // Row 2 (oldest in Dec): 2026-12-05 -> Side Hustle (+200) -> running bal ₱1,700.00
+    expect(dataRows[2].textContent).toContain('Side Hustle');
+    expect(dataRows[2].textContent).toContain('+₱200.00');
+    expect(dataRows[2].textContent).toContain('₱1,700.00');
+
+    // Explicit Opening Balance footer row at chronological start
+    expect(tfoot.textContent).toContain('Opening Balance');
+    expect(tfoot.textContent).toContain('₱1,500.00');
+
+    // Switch to All Time -> includes Nov 20 row and Opening Balance resets to startingBalance (₱1,000.00)
+    fireEvent.click(screen.getByRole('button', { name: 'All Time' }));
+
+    const allTimeRows = within(table.querySelector('tbody')!).getAllByRole('row');
+    expect(allTimeRows).toHaveLength(4);
+    expect(allTimeRows[3].textContent).toContain('November bonus');
+    expect(allTimeRows[3].textContent).toContain('₱1,500.00');
+    expect(table.querySelector('tfoot')!.textContent).toContain('₱1,000.00');
+  });
+
+  it('toggles OUT (-) / IN (+) <-> Debit (In) / Credit (Out) with explicit legend', () => {
+    render(<AccountPassbookTable account={BPI_ACCOUNT} />);
+
+    const table = screen.getByRole('table');
+    // Default consumer mode
+    expect(within(table).getByRole('columnheader', { name: 'OUT (-)' })).toBeTruthy();
+    expect(within(table).getByRole('columnheader', { name: 'IN (+)' })).toBeTruthy();
+    expect(within(table).getByRole('columnheader', { name: 'Balance' })).toBeTruthy();
+    expect(screen.queryByRole('note')).toBeNull();
+
+    // Switch to accounting mode
+    fireEvent.click(screen.getByRole('button', { name: 'Debit / Credit' }));
+
+    expect(within(table).getByRole('columnheader', { name: 'Credit (Out)' })).toBeTruthy();
+    expect(within(table).getByRole('columnheader', { name: 'Debit (In)' })).toBeTruthy();
+    expect(screen.getByRole('note').textContent).toContain(
+      'Asset account: Debit increases balance, Credit decreases balance.'
+    );
+    expect(window.localStorage.getItem(PASSBOOK_MODE_STORAGE_KEY)).toBe('accounting');
+
+    // Toggle back to consumer mode
+    fireEvent.click(screen.getByRole('button', { name: 'OUT / IN' }));
+    expect(within(table).getByRole('columnheader', { name: 'OUT (-)' })).toBeTruthy();
+    expect(within(table).getByRole('columnheader', { name: 'IN (+)' })).toBeTruthy();
+    expect(screen.queryByRole('note')).toBeNull();
+  });
+
+  it('renders liability accounting headers and legend when isLiability is true', () => {
+    window.localStorage.setItem(PASSBOOK_MODE_STORAGE_KEY, 'accounting');
+    render(<AccountPassbookTable account={BPI_ACCOUNT} isLiability />);
+
+    const table = screen.getByRole('table');
+    expect(within(table).getByRole('columnheader', { name: 'Credit (Charge)' })).toBeTruthy();
+    expect(within(table).getByRole('columnheader', { name: 'Debit (Pay)' })).toBeTruthy();
+    expect(within(table).getByRole('columnheader', { name: 'Owed' })).toBeTruthy();
+    expect(screen.getByRole('note').textContent).toContain(
+      'Liability account: Credit increases amount owed, Debit decreases amount owed.'
+    );
+  });
+
+  it('renders Charge | Payment | Owed headers and positive Amount Owed for liability accounts', () => {
+    mockContextAccounts = [BPI_ACCOUNT, GCASH_ACCOUNT, CREDIT_CARD_ACCOUNT];
+    mockContextTransactions = [
+      {
+        id: 'tx-charge',
+        amount: 500,
+        date: '2026-12-05',
+        type: 'expense',
+        category: 'Dining',
+        fromAccount: CREDIT_CARD_ACCOUNT.id,
+        toAccount: null,
+        description: 'Dinner',
+        createdAt: 100,
+        updatedAt: 100,
+      },
+      {
+        id: 'tx-pay',
+        amount: 200,
+        date: '2026-12-10',
+        type: 'transaction',
+        category: 'Transfer',
+        fromAccount: BPI_ACCOUNT.id,
+        toAccount: CREDIT_CARD_ACCOUNT.id,
+        description: 'Pay card',
+        createdAt: 200,
+        updatedAt: 200,
+      },
+    ];
+
+    render(<AccountPassbookTable account={CREDIT_CARD_ACCOUNT} />);
+
+    const table = screen.getByRole('table');
+    expect(within(table).getByRole('columnheader', { name: 'Charge' })).toBeTruthy();
+    expect(within(table).getByRole('columnheader', { name: 'Payment' })).toBeTruthy();
+    expect(within(table).getByRole('columnheader', { name: 'Owed' })).toBeTruthy();
+    expect(within(table).queryByRole('columnheader', { name: 'OUT (-)' })).toBeNull();
+
+    // Starting owed 1000 -> +500 charge = 1500 owed -> -200 payment = 1300 owed
+    expect(screen.getAllByText('₱1,500.00').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('₱1,300.00').length).toBeGreaterThan(0);
+    expect(screen.queryByText('-₱1,300.00')).toBeNull();
+
+    // Accounting mode uses the liability-specific combined headers + legend
+    fireEvent.click(screen.getByRole('button', { name: 'Debit / Credit' }));
+    expect(within(table).getByRole('columnheader', { name: 'Credit (Charge)' })).toBeTruthy();
+    expect(within(table).getByRole('columnheader', { name: 'Debit (Pay)' })).toBeTruthy();
+    expect(screen.getByRole('note').textContent).toContain('Liability account');
+  });
+
+  it('shows a Credit pill when a liability account is overpaid', () => {
+    mockContextAccounts = [BPI_ACCOUNT, GCASH_ACCOUNT, CREDIT_CARD_ACCOUNT];
+    mockContextTransactions = [
+      {
+        id: 'tx-overpay',
+        amount: 1500,
+        date: '2026-12-10',
+        type: 'transaction',
+        category: 'Transfer',
+        fromAccount: BPI_ACCOUNT.id,
+        toAccount: CREDIT_CARD_ACCOUNT.id,
+        description: 'Overpay card',
+        createdAt: 200,
+        updatedAt: 200,
+      },
+    ];
+
+    render(<AccountPassbookTable account={CREDIT_CARD_ACCOUNT} />);
+
+    // Starting owed 1000, paid 1500 -> overpaid 500 -> owed 0 with inline Credit badge
+    expect(screen.getAllByText('Credit ₱500.00').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('₱0.00').length).toBeGreaterThan(0);
+  });
+
+  it('renders Category name for empty, whitespace, or undefined descriptions and never "No description"', () => {
+    mockContextTransactions = [
+      {
+        id: 'tx-empty',
+        amount: 120,
+        date: '2026-12-01',
+        type: 'expense',
+        category: 'Groceries',
+        fromAccount: BPI_ACCOUNT.id,
+        toAccount: null,
+        description: '',
+        createdAt: 100,
+        updatedAt: 100,
+      },
+      {
+        id: 'tx-spaces',
+        amount: 80,
+        date: '2026-12-02',
+        type: 'expense',
+        category: 'Transport',
+        fromAccount: BPI_ACCOUNT.id,
+        toAccount: null,
+        description: '   ',
+        createdAt: 200,
+        updatedAt: 200,
+      },
+      {
+        id: 'tx-undef',
+        amount: 250,
+        date: '2026-12-03',
+        type: 'expense',
+        category: 'Utilities',
+        fromAccount: BPI_ACCOUNT.id,
+        toAccount: null,
+        createdAt: 300,
+        updatedAt: 300,
+      },
+    ];
+
+    render(<AccountPassbookTable account={BPI_ACCOUNT} />);
+
+    expect(screen.getAllByText('Groceries').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Transport').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Utilities').length).toBeGreaterThan(0);
+    expect(screen.queryByText(/no description/i)).toBeNull();
+  });
+
+  it('preserves negative sign on overdrawn balances and invokes onRowClick cleanly', () => {
+    const onRowClick = jest.fn();
+    mockContextTransactions = [
+      {
+        id: 'tx-overdraft',
+        amount: 1500,
+        date: '2026-12-04',
+        type: 'expense',
+        category: 'Emergency',
+        fromAccount: BPI_ACCOUNT.id,
+        toAccount: null,
+        description: 'Car repair',
+        createdAt: 400,
+        updatedAt: 400,
+      },
+    ];
+
+    render(<AccountPassbookTable account={BPI_ACCOUNT} onRowClick={onRowClick} />);
+
+    // Starting 1000 - 1500 = -500 -> must preserve '-₱500.00'
+    expect(screen.getAllByText('-₱500.00').length).toBeGreaterThan(0);
+
+    const table = screen.getByRole('table');
+    const row = within(table.querySelector('tbody')!).getAllByRole('row')[0];
+    fireEvent.click(row);
+
+    expect(onRowClick).toHaveBeenCalledTimes(1);
+    expect(onRowClick.mock.calls[0][0].id).toBe('tx-overdraft');
+    expect(screen.getAllByText('View in Ledger →').length).toBeGreaterThan(0);
+  });
+
+  it('renders Refund, Adjustment, and transfer fee pills on passbook rows', () => {
+    mockContextAccounts = [BPI_ACCOUNT, GCASH_ACCOUNT];
+    mockContextTransactions = [
+      {
+        id: 'tx-refund',
+        amount: 150,
+        date: '2026-12-06',
+        type: 'expense',
+        entryKind: 'refund',
+        category: 'Groceries',
+        fromAccount: null,
+        toAccount: BPI_ACCOUNT.id,
+        description: 'Returned item',
+        createdAt: 600,
+        updatedAt: 600,
+      },
+      {
+        id: 'tx-adjust',
+        amount: 50,
+        date: '2026-12-07',
+        type: 'income',
+        entryKind: 'reconciliation_adjustment',
+        category: 'Reconciliation Adjustment',
+        fromAccount: null,
+        toAccount: BPI_ACCOUNT.id,
+        description: 'Balance fix',
+        createdAt: 700,
+        updatedAt: 700,
+      },
+      {
+        id: 'tx-fee',
+        amount: 200,
+        date: '2026-12-08',
+        type: 'transaction',
+        entryKind: 'standard',
+        category: 'Transfer',
+        fromAccount: BPI_ACCOUNT.id,
+        toAccount: GCASH_ACCOUNT.id,
+        feeAmount: 15,
+        feeCategory: 'Bank Fees',
+        description: 'Send money',
+        createdAt: 800,
+        updatedAt: 800,
+      },
+    ];
+
+    render(<AccountPassbookTable account={BPI_ACCOUNT} />);
+
+    expect(screen.getAllByText('Refund').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('Adjustment').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('incl. ₱15.00 fee').length).toBeGreaterThan(0);
+    // Refund credits the account (inflow +₱150.00, positive)
+    const refundAmount = screen.getAllByText('+₱150.00');
+    expect(refundAmount.length).toBeGreaterThan(0);
+    expect(refundAmount.some((el) => el.className.includes('text-semantic-positive'))).toBe(true);
+  });
+
+  it('resolves renamed category labels by UUID when categories are passed', () => {
+    mockContextTransactions = [
+      {
+        id: 'tx-renamed',
+        amount: 120,
+        date: '2026-12-03',
+        type: 'expense',
+        category: 'Food',
+        categoryId: 'cat-food',
+        fromAccount: BPI_ACCOUNT.id,
+        toAccount: null,
+        description: 'Lunch',
+        createdAt: 300,
+        updatedAt: 300,
+      },
+    ];
+
+    render(
+      <AccountPassbookTable
+        account={BPI_ACCOUNT}
+        categories={[{ id: 'cat-food', name: 'Food & Dining' }]}
+      />
+    );
+
+    expect(screen.getAllByText('Food & Dining').length).toBeGreaterThan(0);
+  });
+});
