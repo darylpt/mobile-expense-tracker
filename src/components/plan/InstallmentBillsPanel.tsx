@@ -514,9 +514,9 @@ export function InstallmentBillsPanel({
                 className="passbook-card overflow-hidden"
               >
                 {/* Account header */}
-                <div className="flex flex-col gap-3 border-b border-[var(--border-hairline)] bg-[var(--surface-subtle)] px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex flex-wrap items-start justify-between gap-2 border-b border-[var(--border-hairline)] bg-[var(--surface-subtle)] px-4 py-3">
                   <div className="flex min-w-0 flex-wrap items-center gap-2">
-                    <h3 className="truncate text-sm font-semibold ink-primary sm:text-base">
+                    <h3 className="break-words text-sm font-semibold leading-snug ink-primary sm:text-base">
                       {accountName}
                     </h3>
                     {typeLabel && (
@@ -536,7 +536,7 @@ export function InstallmentBillsPanel({
                   <div
                     data-testid={`account-weekly-sinking-${group.accountId}`}
                     title="PayoutPlan allocation lines can link to this weekly sinking share (monthlyTotal ÷ 4)"
-                    className="inline-flex shrink-0 items-center gap-1.5 self-start rounded-full bg-[var(--semantic-positive-soft)] px-3 py-1 text-[11px] font-semibold text-semantic-positive sm:self-auto"
+                    className="inline-flex shrink-0 items-center gap-1.5 self-start rounded-full bg-[var(--semantic-positive-soft)] px-3 py-1 text-[11px] font-semibold text-semantic-positive"
                   >
                     <span>Weekly Sinking (÷4)</span>
                     <span className="tabular-money">
@@ -562,7 +562,7 @@ export function InstallmentBillsPanel({
                         >
                           <div className="flex items-start justify-between gap-2">
                             <div className="min-w-0">
-                              <h4 className="truncate text-sm font-semibold ink-primary">
+                              <h4 className="break-words text-sm font-semibold leading-snug ink-primary">
                                 {bill.product}
                               </h4>
                               <p className="tabular-money mt-0.5 text-[11px] ink-muted">

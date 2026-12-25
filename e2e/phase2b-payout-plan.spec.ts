@@ -63,9 +63,35 @@ interface StoredPayoutPlan {
   payoutDate: string;
 }
 
+interface SeedPayoutPlan {
+  id: string;
+  payoutDate: string;
+  label: string | null;
+  incomeSources: Array<{ id: string; label: string; amount: number }>;
+  allocations: Array<{
+    id: string;
+    label: string;
+    accountId: string | null;
+    amount: number;
+    checked: boolean;
+  }>;
+  savingsSplits: Array<{
+    id: string;
+    accountId: string | null;
+    label: string | null;
+    pct: number;
+    checked: boolean;
+  }>;
+  transferChecklistAccountId: string | null;
+  notes: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
 /**
- * Seed fixture data, then patch typed account metadata and optional
- * installment bills into IndexedDB, and reload so app contexts read them.
+ * Seed fixture data, then patch typed account metadata, optional
+ * installment bills, and optional payout plans into IndexedDB, and reload
+ * so app contexts read them.
  */
 async function seedPhase2BIndexedDB(
   page: Page,
@@ -74,6 +100,7 @@ async function seedPhase2BIndexedDB(
     categories: SeedCategory[];
     transactions: SeedTransaction[];
     bills?: SeedInstallmentBill[];
+    payoutPlans?: SeedPayoutPlan[];
   }
 ): Promise<void> {
   const base: SeedData = {
@@ -88,7 +115,7 @@ async function seedPhase2BIndexedDB(
   await seedIndexedDB(page, base);
 
   await page.evaluate(
-    async ({ typedAccounts, bills }) => {
+    async ({ typedAccounts, bills, payoutPlans }) => {
       const db = await new Promise<IDBDatabase>((resolve, reject) => {
         const request = indexedDB.open('expense-tracker-db');
         request.onsuccess = () => resolve(request.result);
@@ -103,7 +130,10 @@ async function seedPhase2BIndexedDB(
       });
 
       await new Promise<void>((resolve, reject) => {
-        const tx = db.transaction(['accounts', 'installmentBills'], 'readwrite');
+        const tx = db.transaction(
+          ['accounts', 'installmentBills', 'payoutPlans'],
+          'readwrite'
+        );
         const accountStore = tx.objectStore('accounts');
         for (const account of typedAccounts) {
           const baseRecord = existing.find((row) => row.id === account.id) ?? {};
@@ -113,13 +143,21 @@ async function seedPhase2BIndexedDB(
         for (const bill of bills) {
           billStore.put(bill);
         }
+        const planStore = tx.objectStore('payoutPlans');
+        for (const plan of payoutPlans) {
+          planStore.put(plan);
+        }
         tx.oncomplete = () => resolve();
         tx.onerror = () => reject(tx.error);
       });
 
       db.close();
     },
-    { typedAccounts: data.accounts, bills: data.bills ?? [] }
+    {
+      typedAccounts: data.accounts,
+      bills: data.bills ?? [],
+      payoutPlans: data.payoutPlans ?? [],
+    }
   );
 
   // Reload so the app's transaction/account/plan contexts read the patched rows.
@@ -217,12 +255,17 @@ const ACTIVE_INSTALLMENT_BILL: SeedInstallmentBill = {
   updatedAt: Date.UTC(2026, 10, 15),
 };
 
-async function seedBaseAccounts(page: Page, bills?: SeedInstallmentBill[]): Promise<void> {
+async function seedBaseAccounts(
+  page: Page,
+  bills?: SeedInstallmentBill[],
+  payoutPlans?: SeedPayoutPlan[]
+): Promise<void> {
   await seedPhase2BIndexedDB(page, {
     accounts: SEED_ACCOUNTS,
     categories: SEED_CATEGORIES,
     transactions: [],
     bills,
+    payoutPlans,
   });
 }
 
@@ -428,6 +471,7 @@ for (const viewport of VIEWPORTS) {
     ).toContainText('₱5,000.00');
 
     // Clone +7d -> 2026-12-22, fraction 2/4 -> 3/4, checkboxes reset.
+    await reloadedOriginal.getByTestId('btn-payout-actions').click();
     await reloadedOriginal.getByTestId('btn-clone-payout').click();
     await expect
       .poll(async () => {
@@ -492,6 +536,112 @@ for (const viewport of VIEWPORTS) {
     expect(storedTransactions).toHaveLength(0);
   });
 }
+
+// ============================================================
+// Journey 2B — 4-column desktop titles & payout overflow menu
+// ============================================================
+
+test('desktop 4-cycle board keeps payout titles untruncated and uses accessible overflow menu actions', async ({
+  page,
+}) => {
+  await page.setViewportSize(DESKTOP);
+  const confirmDialogs: string[] = [];
+  page.on('dialog', async (dialog) => {
+    confirmDialogs.push(dialog.message());
+    await dialog.dismiss();
+  });
+
+  const longLabels = [
+    '1st Cutoff — Dec 15 Payout',
+    '2nd Cutoff — Dec 22 Payout',
+    '3rd Cutoff — Dec 29 Payout',
+    '4th Cutoff — Jan 5 Payout',
+  ];
+  const payoutDates = [
+    '2026-12-15',
+    '2026-12-22',
+    '2026-12-29',
+    '2027-01-05',
+  ];
+  const seededPlans: SeedPayoutPlan[] = payoutDates.map((payoutDate, index) => ({
+    id: `plan-long-${index + 1}`,
+    payoutDate,
+    label: longLabels[index],
+    incomeSources: [
+      { id: `inc-long-${index + 1}`, label: 'Salary', amount: 20000 },
+    ],
+    allocations: [],
+    savingsSplits: [],
+    transferChecklistAccountId: null,
+    notes: null,
+    createdAt: Date.UTC(2026, 11, 1, 0, index),
+    updatedAt: Date.UTC(2026, 11, 1, 0, index),
+  }));
+
+  await seedBaseAccounts(page, undefined, seededPlans);
+  await page.goto('/plan?tab=payout');
+  await expect(page.getByTestId('payout-plan-board')).toBeVisible();
+
+  const columns = page.locator('article[data-testid^="payout-column-"]');
+  await expect(columns).toHaveCount(4);
+  const titles = page.getByTestId('payout-card-title');
+  await expect(titles).toHaveCount(4);
+
+  for (let index = 0; index < longLabels.length; index++) {
+    const title = titles.nth(index);
+    await expect(title).toHaveText(longLabels[index]);
+    await expect(title).toBeVisible();
+    const layout = await title.evaluate((element) => {
+      const style = window.getComputedStyle(element);
+      return {
+        textOverflow: style.textOverflow,
+        scrollWidth: element.scrollWidth,
+        clientWidth: element.clientWidth,
+      };
+    });
+    expect(layout.textOverflow).not.toBe('ellipsis');
+    expect(layout.scrollWidth).toBeLessThanOrEqual(layout.clientWidth + 1);
+  }
+
+  const targetColumn = columns.first();
+  const trigger = targetColumn.getByTestId('btn-payout-actions');
+  await trigger.click();
+  const menu = targetColumn.getByRole('menu');
+  await expect(menu).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(menu).toBeHidden();
+  await expect(trigger).toBeFocused();
+
+  await trigger.click();
+  await expect(menu).toBeVisible();
+  await targetColumn.getByTestId('btn-delete-payout').click();
+  await expect(targetColumn.getByTestId('btn-confirm-delete-payout')).toBeVisible();
+  await expect(
+    targetColumn.getByTestId('btn-cancel-delete-payout')
+  ).toBeFocused();
+  await targetColumn.getByTestId('btn-cancel-delete-payout').click();
+  await expect(
+    targetColumn.getByTestId('btn-cancel-delete-payout')
+  ).toBeHidden();
+  await expect(columns).toHaveCount(4);
+  await expect(trigger).toBeFocused();
+
+  await trigger.click();
+  await expect(menu).toBeVisible();
+  await targetColumn.getByTestId('btn-delete-payout').click();
+  await targetColumn.getByTestId('btn-confirm-delete-payout').click();
+  await expect(columns).toHaveCount(3);
+  await expect(
+    page.locator('article[data-testid="payout-column-plan-long-1"]')
+  ).toHaveCount(0);
+  await expect
+    .poll(async () => {
+      const plans = await getStoredRecords<StoredPayoutPlan>(page, 'payoutPlans');
+      return plans.length;
+    })
+    .toBe(3);
+  expect(confirmDialogs).toEqual([]);
+});
 
 // ============================================================
 // Journey 3 — Legacy /payout compatibility (desktop)

@@ -168,7 +168,7 @@ export function StockTransactionForm({ stocks, onSubmit }: StockTransactionFormP
         </div>
 
         {/* Enter by total amount toggle */}
-        <label className={`flex items-center gap-2 cursor-pointer col-span-full ${selectedStock?.type === 'fund' ? 'opacity-60' : ''}`}>
+        <label className={`flex items-center gap-2 col-span-full ${selectedStock?.type === 'fund' ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'}`}>
           <input
             type="checkbox"
             checked={byAmount}

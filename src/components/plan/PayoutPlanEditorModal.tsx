@@ -769,7 +769,13 @@ export function PayoutPlanEditorModal({
                         className={`${FIELD_CLASS} tabular-money`}
                       />
                     </div>
-                    <label className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--ink-secondary)]">
+                    <label
+                      className={`inline-flex items-center gap-1.5 text-xs font-medium text-[var(--ink-secondary)] transition-colors ${
+                        readOnly || saving
+                          ? 'cursor-not-allowed opacity-50'
+                          : 'cursor-pointer hover:text-[var(--ink-primary)]'
+                      }`}
+                    >
                       <input
                         type="checkbox"
                         data-testid={`allocation-transfer-${index}`}
@@ -781,7 +787,7 @@ export function PayoutPlanEditorModal({
                           })
                         }
                         disabled={readOnly || saving}
-                        className="h-4 w-4 rounded border-[var(--border-hairline)] accent-[var(--accent-primary)]"
+                        className="h-4 w-4 rounded border-[var(--border-hairline)] accent-[var(--accent-primary)] disabled:cursor-not-allowed disabled:opacity-50"
                       />
                       Transfer Checklist
                     </label>

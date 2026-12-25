@@ -46,7 +46,7 @@ src/
 ├── components/
 │   ├── auth/               # AuthGuard (route gate), PinScreen (PIN entry overlay)
 │   ├── common/             # Button, Input, Dropdown
-│   ├── forms/              # QuickAddForm, EditTransactionModal, TransactionFormFields
+│   ├── forms/              # QuickAddSheet, EditTransactionModal, TransactionFormFields
 │   ├── layout/             # Header (tab nav, user email, sign-out, version badge, sync status, mobile bottom nav)
 │   ├── summary/            # TransactionList, AddTransactionButton, MonthlySummaryCard, CategoryBreakdown
 │   └── available-balance/  # CashDenominationInput

@@ -674,7 +674,7 @@ export function AccountPassbookTable({
                   }
                 }}
                 aria-expanded={isExpanded}
-                className="passbook-card p-3.5 transition-colors active:bg-[var(--surface-subtle)]/70"
+                className="passbook-card cursor-pointer p-3.5 transition-colors hover:border-[var(--accent-ring)]/40 hover:bg-[var(--surface-subtle)]/70 active:bg-[var(--surface-subtle)]/70"
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0 flex-1">

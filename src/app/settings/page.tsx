@@ -183,7 +183,7 @@ export default function SettingsPage() {
 
         <button
           onClick={() => setMobilePage(null)}
-          className="flex items-center gap-1 px-4 pt-3 pb-1 text-sm font-medium text-[var(--accent-text)] md:hidden"
+          className="mx-3 mt-3 flex items-center gap-1 rounded-md px-1.5 py-1 text-sm font-medium text-[var(--accent-text)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] md:hidden"
         >
           <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
             <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 19.5L8.25 12l7.5-7.5" />
@@ -555,7 +555,7 @@ function AccountFormFields({
         leading={<span>₱</span>}
       />
       {!liability && !custodial && (
-        <label className="flex items-center gap-2 self-end pb-2 text-sm text-[var(--ink-primary)]">
+        <label className="flex items-center gap-2 self-end pb-2 text-sm text-[var(--ink-secondary)] transition-colors hover:text-[var(--ink-primary)]">
           <input
             type="checkbox"
             checked={(values.includeInSpendable ?? 'true') === 'true'}

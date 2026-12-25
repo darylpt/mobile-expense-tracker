@@ -319,14 +319,14 @@ export function PayoutPlanBoard({
                   className={`shrink-0 rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors ${
                     selected
                       ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
-                      : 'border-[var(--border-hairline)] bg-[var(--surface-card)] text-[var(--ink-secondary)]'
+                      : 'border-[var(--border-hairline)] bg-[var(--surface-card)] text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]'
                   }`}
                 >
                   <span className="tabular-money">
                     {formatPayoutDateLabel(plan.payoutDate)}
                   </span>
                   {plan.label?.trim() && (
-                    <span className="ml-1 font-normal text-[var(--ink-muted)]">
+                    <span className="ml-1 inline-block max-w-[140px] truncate align-bottom font-normal text-[var(--ink-muted)]">
                       · {plan.label.trim()}
                     </span>
                   )}

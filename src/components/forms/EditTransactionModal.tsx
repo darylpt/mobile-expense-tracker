@@ -150,7 +150,7 @@ export function EditTransactionModal({ transaction, onClose, mode = 'edit' }: Ed
     return () => document.removeEventListener('keydown', handleKeyDown);
   }, [transaction, mode, onClose]);
 
-  // Update a single form field (same side effects as QuickAddForm)
+  // Update a single form field (aligned with QuickAddSheet semantics)
   const updateField = useCallback(
     (field: keyof FormState, value: string) => {
       setForm((prev) => {

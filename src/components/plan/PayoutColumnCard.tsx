@@ -13,7 +13,7 @@
 
 'use client';
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { Account, PayoutPlan } from '@/types';
 import type {
   ComputedPayoutAllocation,
@@ -82,6 +82,12 @@ interface AllocationGroup {
 const MINI_BUTTON_CLASS =
   'rounded-md border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2 py-1 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] disabled:cursor-not-allowed disabled:opacity-50';
 
+const MENU_ITEM_CLASS =
+  'flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] focus:bg-[var(--surface-subtle)] focus:text-[var(--ink-primary)] focus:outline-none disabled:cursor-not-allowed disabled:opacity-50';
+
+const MENU_DANGER_ITEM_CLASS =
+  'flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-semantic-danger transition-colors hover:bg-semantic-danger-soft focus:bg-semantic-danger-soft focus:outline-none disabled:cursor-not-allowed disabled:opacity-50';
+
 export function PayoutColumnCard({
   plan,
   summary,
@@ -100,6 +106,103 @@ export function PayoutColumnCard({
 }: PayoutColumnCardProps): React.JSX.Element {
   const { openQuickAdd } = useQuickAdd();
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuId = useId();
+  const menuContainerRef = useRef<HTMLDivElement>(null);
+  const menuTriggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const cancelDeleteRef = useRef<HTMLButtonElement>(null);
+
+  // Close transient action UI immediately when the card becomes read-only.
+  if (readOnly && (menuOpen || confirmDelete)) {
+    setMenuOpen(false);
+    setConfirmDelete(false);
+  }
+
+  // Never keep an inline delete confirmation open while a clone/delete is in flight.
+  if ((isCloning || isDeleting) && confirmDelete) {
+    setConfirmDelete(false);
+  }
+
+  const effectiveConfirmDelete =
+    !readOnly && !isCloning && !isDeleting && confirmDelete;
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const firstEnabledItem =
+      menuRef.current?.querySelector<HTMLButtonElement>(
+        '[role="menuitem"]:not(:disabled)',
+      );
+    firstEnabledItem?.focus();
+  }, [menuOpen]);
+
+  useEffect(() => {
+    if (!effectiveConfirmDelete) return;
+    cancelDeleteRef.current?.focus();
+  }, [effectiveConfirmDelete]);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+
+    const handlePointerDown = (event: PointerEvent) => {
+      const container = menuContainerRef.current;
+      if (container && !container.contains(event.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setMenuOpen(false);
+        menuTriggerRef.current?.focus();
+        return;
+      }
+      if (event.key === 'Tab') {
+        setMenuOpen(false);
+        return;
+      }
+
+      const menu = menuRef.current;
+      if (!menu) return;
+      const items = Array.from(
+        menu.querySelectorAll<HTMLButtonElement>(
+          '[role="menuitem"]:not(:disabled)',
+        ),
+      );
+      if (items.length === 0) return;
+      const activeIndex = items.indexOf(
+        document.activeElement as HTMLButtonElement,
+      );
+
+      if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        const nextIndex =
+          activeIndex < 0 ? 0 : (activeIndex + 1) % items.length;
+        items[nextIndex]?.focus();
+      } else if (event.key === 'ArrowUp') {
+        event.preventDefault();
+        const nextIndex =
+          activeIndex < 0
+            ? items.length - 1
+            : (activeIndex - 1 + items.length) % items.length;
+        items[nextIndex]?.focus();
+      } else if (event.key === 'Home') {
+        event.preventDefault();
+        items[0]?.focus();
+      } else if (event.key === 'End') {
+        event.preventDefault();
+        items[items.length - 1]?.focus();
+      }
+    };
+
+    document.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [menuOpen]);
 
   const accountById = useMemo(() => {
     const map = new Map<string, Account>();
@@ -182,79 +285,174 @@ export function PayoutColumnCard({
   return (
     <article
       data-testid={`payout-column-${plan.id}`}
-      className="passbook-card flex w-full flex-col overflow-hidden shadow-xs"
+      className="passbook-card relative flex w-full flex-col shadow-xs"
     >
       {/* ── Header ── */}
-      <header className="border-b border-[var(--border-hairline)] bg-[var(--surface-subtle)] px-4 py-3">
+      <header className="rounded-t-[11px] border-b border-[var(--border-hairline)] bg-[var(--surface-subtle)] px-4 py-3">
         <div className="flex items-start justify-between gap-2">
-          <div className="min-w-0">
-            <h3 className="truncate text-sm font-semibold text-[var(--ink-primary)]">
+          <div className="min-w-0 flex-1">
+            <h3
+              data-testid="payout-card-title"
+              className="break-words text-sm font-semibold leading-snug text-[var(--ink-primary)]"
+            >
               {headerTitle}
             </h3>
-            <p className="tabular-money mt-0.5 text-xs text-[var(--ink-muted)]">
-              {plan.payoutDate}
-            </p>
+            <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+              <p className="tabular-money text-xs text-[var(--ink-muted)]">
+                {plan.payoutDate}
+              </p>
+              {isDeleting ? (
+                <span
+                  data-testid="payout-status-pill"
+                  className="rounded-full bg-semantic-danger-soft px-1.5 py-0.5 text-[10px] font-semibold text-semantic-danger"
+                >
+                  Deleting…
+                </span>
+              ) : isCloning ? (
+                <span
+                  data-testid="payout-status-pill"
+                  className="rounded-full bg-[var(--accent-soft)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--accent-text)]"
+                >
+                  Cloning…
+                </span>
+              ) : null}
+            </div>
           </div>
 
-          <div className="flex shrink-0 flex-wrap items-center justify-end gap-1">
-            {!readOnly && onEdit && (
+          {!readOnly && (onEdit || onClone || onDelete) && (
+            <div ref={menuContainerRef} className="relative shrink-0">
               <button
+                ref={menuTriggerRef}
                 type="button"
-                data-testid="btn-edit-payout"
-                className={MINI_BUTTON_CLASS}
-                onClick={() => onEdit(plan)}
+                data-testid="btn-payout-actions"
+                aria-haspopup="menu"
+                aria-expanded={menuOpen}
+                aria-controls={menuId}
+                aria-label={`Actions for ${headerTitle}`}
+                disabled={isDeleting}
+                onClick={() => {
+                  if (menuOpen) {
+                    setMenuOpen(false);
+                    return;
+                  }
+                  setConfirmDelete(false);
+                  setMenuOpen(true);
+                }}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)] disabled:opacity-50"
               >
-                Edit
-              </button>
-            )}
-            {!readOnly && onClone && (
-              <button
-                type="button"
-                data-testid="btn-clone-payout"
-                className={MINI_BUTTON_CLASS}
-                disabled={isCloning || isDeleting}
-                onClick={() => onClone(plan, 7)}
-              >
-                {isCloning ? 'Cloning…' : 'Clone +7d'}
-              </button>
-            )}
-            {!readOnly && onDelete && !confirmDelete && (
-              <button
-                type="button"
-                data-testid="btn-delete-payout"
-                className={`${MINI_BUTTON_CLASS} hover:text-[var(--semantic-danger)]`}
-                disabled={isCloning || isDeleting}
-                onClick={() => setConfirmDelete(true)}
-              >
-                Delete
-              </button>
-            )}
-            {!readOnly && onDelete && confirmDelete && (
-              <>
-                <button
-                  type="button"
-                  data-testid="btn-confirm-delete-payout"
-                  className="rounded-md border border-[var(--semantic-danger)] bg-[var(--semantic-danger-soft)] px-2 py-1 text-xs font-semibold text-[var(--semantic-danger)] transition-opacity hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-50"
-                  disabled={isDeleting}
-                  onClick={() => {
-                    setConfirmDelete(false);
-                    onDelete(plan);
-                  }}
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 20 20"
+                  fill="currentColor"
+                  className="h-4 w-4"
                 >
-                  {isDeleting ? 'Deleting…' : 'Confirm'}
-                </button>
-                <button
-                  type="button"
-                  className={MINI_BUTTON_CLASS}
-                  disabled={isDeleting}
-                  onClick={() => setConfirmDelete(false)}
+                  <circle cx="4" cy="10" r="1.5" />
+                  <circle cx="10" cy="10" r="1.5" />
+                  <circle cx="16" cy="10" r="1.5" />
+                </svg>
+              </button>
+
+              {menuOpen && !readOnly && (
+                <div
+                  ref={menuRef}
+                  id={menuId}
+                  role="menu"
+                  aria-label={`Actions for ${headerTitle}`}
+                  className="absolute right-0 top-full z-20 mt-1.5 w-44 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] p-1 shadow-lg"
                 >
-                  Cancel
-                </button>
-              </>
-            )}
-          </div>
+                  {onEdit && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      data-testid="btn-edit-payout"
+                      disabled={isDeleting}
+                      onClick={() => {
+                        setMenuOpen(false);
+                        setConfirmDelete(false);
+                        onEdit(plan);
+                      }}
+                      className={MENU_ITEM_CLASS}
+                    >
+                      Edit
+                    </button>
+                  )}
+                  {onClone && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      data-testid="btn-clone-payout"
+                      disabled={isCloning || isDeleting}
+                      onClick={() => {
+                        setMenuOpen(false);
+                        setConfirmDelete(false);
+                        onClone(plan, 7);
+                      }}
+                      className={MENU_ITEM_CLASS}
+                    >
+                      {isCloning ? 'Cloning…' : 'Clone +7d'}
+                    </button>
+                  )}
+                  {onDelete && (onEdit || onClone) && (
+                    <div
+                      role="separator"
+                      className="my-1 border-t border-[var(--border-hairline)]"
+                    />
+                  )}
+                  {onDelete && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      data-testid="btn-delete-payout"
+                      disabled={isCloning || isDeleting}
+                      onClick={() => {
+                        setMenuOpen(false);
+                        setConfirmDelete(true);
+                      }}
+                      className={MENU_DANGER_ITEM_CLASS}
+                    >
+                      Delete
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
         </div>
+
+        {onDelete && effectiveConfirmDelete && (
+          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--semantic-danger)]/30 bg-semantic-danger-soft px-2.5 py-2">
+            <span className="text-xs font-medium text-semantic-danger">
+              Delete this cycle?
+            </span>
+            <div className="flex items-center gap-1.5">
+              <button
+                ref={cancelDeleteRef}
+                type="button"
+                data-testid="btn-cancel-delete-payout"
+                disabled={isCloning || isDeleting}
+                onClick={() => {
+                  setConfirmDelete(false);
+                  menuTriggerRef.current?.focus();
+                }}
+                className={MINI_BUTTON_CLASS}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                data-testid="btn-confirm-delete-payout"
+                disabled={isCloning || isDeleting}
+                onClick={() => {
+                  setConfirmDelete(false);
+                  onDelete(plan);
+                }}
+                className="rounded-md border border-[var(--semantic-danger)] bg-[var(--semantic-danger-soft)] px-2.5 py-1 text-xs font-semibold text-semantic-danger transition-opacity hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {isDeleting ? 'Deleting…' : 'Confirm'}
+              </button>
+            </div>
+          </div>
+        )}
 
         {plan.notes && (
           <p className="mt-2 text-xs text-[var(--ink-muted)]">{plan.notes}</p>

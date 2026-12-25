@@ -1,9 +1,9 @@
 // ============================================================
 // E2E: Quick Add → Summary sync (§2.1)
 //
-// Verifies that adding an income, expense, or transfer via
-// the Quick Add form correctly updates the summary cards and
-// accounts table in real time.
+// Verifies that adding an income, expense, refund, or transfer
+// via the Quick Add sheet correctly updates the summary cards,
+// recent transactions strip, and accounts table in real time.
 // ============================================================
 
 import { test, expect, type Page } from '@playwright/test';
@@ -11,16 +11,28 @@ import { seedIndexedDB, DEFAULT_SEED, parseCurrency } from './fixtures';
 
 async function openDashboard(page: Page) {
   await page.goto('/');
-  await page.locator('#quick-add-panel').waitFor({ state: 'attached' });
-  await expect(page.getByLabel('Category').locator('option[value="Food"]')).toHaveCount(1);
-  await expect(page.getByLabel('From Account').locator('option[value="cash"]')).toHaveCount(1);
+  await expect(page.getByText('Net Cash Flow', { exact: true })).toBeVisible();
+  await expect(
+    page.getByRole('heading', { name: 'Recent Transactions', exact: true })
+  ).toBeVisible();
 }
 
-async function ensureQuickAddOpen(page: Page) {
-  const toggle = page.locator('button[aria-controls="quick-add-panel"]');
-  if (await toggle.isVisible() && (await toggle.getAttribute('aria-expanded')) === 'false') {
-    await toggle.click();
+/** Open the Quick Add sheet via the viewport-appropriate trigger. */
+async function openQuickAdd(page: Page) {
+  const viewportWidth = page.viewportSize()?.width ?? 0;
+  if (viewportWidth >= 768) {
+    await page.locator('header').getByRole('button', { name: 'Add', exact: true }).click();
+  } else {
+    await page.getByRole('button', { name: 'Quick Add', exact: true }).click();
   }
+  const dialog = page.getByRole('dialog', { name: 'Quick Add Transaction' });
+  await expect(dialog).toBeVisible();
+  return dialog;
+}
+
+/** Resolve a DEFAULT_SEED account id to the chip label shown in QuickAddSheet. */
+function seedAccountName(accountId: string): string {
+  return DEFAULT_SEED.accounts.find((account) => account.id === accountId)?.name ?? accountId;
 }
 
 /** Return the amount text from a summary card identified by its heading. */
@@ -36,33 +48,75 @@ async function summaryCardCount(page: Page, heading: string): Promise<string> {
 }
 
 /**
- * Fill the Quick Add form and submit.
- * `fields` must use account IDs for fromAccount/toAccount.
+ * Fill the Quick Add sheet and submit.
+ * `fields` uses account IDs for fromAccount/toAccount.
  */
 async function addTransaction(
   page: Page,
-  fields: { type: string; amount: string; category?: string; fromAccount?: string; toAccount?: string },
+  fields: {
+    type: string;
+    amount: string;
+    category?: string;
+    fromAccount?: string;
+    toAccount?: string;
+    entryKind?: 'refund';
+    description?: string;
+  },
 ) {
-  await ensureQuickAddOpen(page);
-  await page.getByLabel('Type').selectOption(fields.type);
-  // Type change auto-selects first category — wait for re-render
-  await page.waitForTimeout(100);
-  await page.getByRole('spinbutton', { name: 'Amount' }).fill(fields.amount);
+  const dialog = await openQuickAdd(page);
 
-  if (fields.toAccount) {
-    await page.getByLabel('To Account').selectOption(fields.toAccount);
-  }
-  if (fields.fromAccount) {
-    await page.getByLabel('From Account').selectOption(fields.fromAccount);
+  const typeLabel =
+    fields.type === 'income'
+      ? 'Inflow'
+      : fields.type === 'transaction'
+        ? 'Transfer'
+        : 'Outflow';
+  await dialog
+    .getByRole('group', { name: 'Transaction type' })
+    .getByRole('button', { name: typeLabel, exact: true })
+    .click();
+
+  if (fields.entryKind === 'refund') {
+    await dialog.getByTestId('toggle-refund-mode').click();
   }
 
-  await page.getByRole('button', { name: 'Add Transaction' }).click();
-  const toggle = page.locator('button[aria-controls="quick-add-panel"]');
-  if (await toggle.isVisible()) {
-    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  await dialog.getByLabel('Amount', { exact: true }).fill(fields.amount);
+
+  const categoryGroup = dialog.getByRole('group', { name: 'Category' });
+  if (fields.category) {
+    await categoryGroup
+      .getByRole('button', { name: fields.category, exact: true })
+      .click();
   } else {
-    await expect(page.getByRole('spinbutton', { name: 'Amount' })).toHaveValue('');
+    await categoryGroup.getByRole('button').first().click();
   }
+
+  if (fields.fromAccount) {
+    await dialog
+      .getByRole('group', { name: 'From Account' })
+      .getByRole('button', { name: seedAccountName(fields.fromAccount), exact: true })
+      .click();
+  }
+  if (fields.toAccount) {
+    const toGroupName = fields.entryKind === 'refund' ? 'Refund To Account' : 'To Account';
+    await dialog
+      .getByRole('group', { name: toGroupName })
+      .getByRole('button', { name: seedAccountName(fields.toAccount), exact: true })
+      .click();
+  }
+
+  if (fields.description) {
+    await dialog.getByLabel('Note', { exact: true }).fill(fields.description);
+  }
+
+  const submitLabel =
+    fields.type === 'income'
+      ? 'Save Inflow'
+      : fields.type === 'transaction'
+        ? 'Save Transfer'
+        : 'Save Outflow';
+  await dialog.getByRole('button', { name: submitLabel, exact: true }).click();
+  await expect(dialog).toBeHidden();
 }
 
 /** Return a specific cell value from the Accounts table for a given account name and column index. */
@@ -141,6 +195,29 @@ test.describe('Quick Add → Summary sync', () => {
     const bankBOutflow1 = parseCurrency(await accountCell(page, 'Bank B', 3));
     expect(bankBOutflow1).toBe(bankBOutflow0);
   });
+
+  test('add refund → Overview Recent Transactions shows +amount, Refund badge, and destination account', async ({
+    page,
+  }) => {
+    await addTransaction(page, {
+      type: 'expense',
+      entryKind: 'refund',
+      amount: '250',
+      category: 'Food',
+      toAccount: 'cash',
+      description: 'Lunch refund',
+    });
+
+    const recent = page.locator('section[aria-label="Recent Transactions"]');
+    await expect(recent.getByText('Recent Transactions', { exact: true })).toBeVisible();
+
+    const refundRow = recent.locator('li').filter({ hasText: 'Lunch refund' });
+    await expect(refundRow).toBeVisible();
+    await expect(refundRow.getByText('+₱250.00', { exact: true })).toBeVisible();
+    await expect(refundRow.getByText('Refund', { exact: true })).toBeVisible();
+    await expect(refundRow).toContainText('Cash');
+    await expect(refundRow).not.toContainText('Unassigned');
+  });
 });
 
 test.describe('Mobile accounts summary', () => {
@@ -169,55 +246,40 @@ test.describe('Mobile accounts summary', () => {
   });
 });
 
-test.describe('Mobile Quick Add disclosure', () => {
-  test.beforeEach(async ({ page }) => {
-    await seedIndexedDB(page, DEFAULT_SEED);
-    await openDashboard(page);
-  });
+const QUICK_ADD_VIEWPORTS = [
+  { name: 'mobile', width: 375, height: 812 },
+  { name: 'desktop', width: 1280, height: 800 },
+] as const;
 
-  test('closed panel is inert, and submit returns focus to the disclosure', async ({ page }) => {
-    test.skip((page.viewportSize()?.width ?? 0) >= 768, 'disclosure exists below the md breakpoint');
+test.describe('Quick Add sheet accessibility & focus behavior', () => {
+  for (const viewport of QUICK_ADD_VIEWPORTS) {
+    test(`${viewport.name}: opens an aria-modal dialog, closes on Escape and backdrop click`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width: viewport.width, height: viewport.height });
+      await seedIndexedDB(page, DEFAULT_SEED);
+      await openDashboard(page);
 
-    const toggle = page.locator('button[aria-controls="quick-add-panel"]');
-    const panel = page.locator('#quick-add-panel');
+      // Legacy inline disclosure is retired.
+      await expect(page.locator('#quick-add-panel')).toHaveCount(0);
 
-    await expect(toggle).toBeVisible();
-    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-    await expect(panel).toHaveJSProperty('inert', true);
+      const firstDialog = await openQuickAdd(page);
+      await expect(firstDialog).toHaveAttribute('aria-modal', 'true');
+      await expect(page.locator('#quick-add-panel')).toHaveCount(0);
 
-    const focusLandedInPanel = await page.evaluate(() => {
-      const input = document.querySelector<HTMLElement>('#quick-add-panel input');
-      input?.focus();
-      return document.activeElement === input;
+      // Escape closes the sheet cleanly.
+      await page.keyboard.press('Escape');
+      await expect(firstDialog).toBeHidden();
+
+      // Reopen and dismiss via a backdrop click outside the sheet.
+      const secondDialog = await openQuickAdd(page);
+      await expect(secondDialog).toHaveAttribute('aria-modal', 'true');
+      const backdrop = page.getByTestId('quick-add-backdrop');
+      await expect(backdrop).toHaveClass(/cursor-default/);
+      await backdrop.click({ position: { x: 10, y: 10 } });
+      await expect(secondDialog).toBeHidden();
     });
-    expect(focusLandedInPanel).toBe(false);
-
-    await toggle.focus();
-    await page.keyboard.press('Tab');
-    expect(
-      await page.evaluate(() =>
-        document.querySelector('#quick-add-panel')?.contains(document.activeElement)
-      )
-    ).toBe(false);
-
-    await toggle.click();
-    await expect(toggle).toHaveAttribute('aria-expanded', 'true');
-    await expect(panel).toHaveJSProperty('inert', false);
-
-    const amount = page.getByRole('spinbutton', { name: 'Amount' });
-    await expect(amount).toBeVisible();
-    await amount.focus();
-    await expect(amount).toBeFocused();
-
-    await page.getByLabel('Category').selectOption('Food');
-    await page.getByLabel('From Account').selectOption('cash');
-    await amount.fill('125');
-    await panel.getByRole('button', { name: 'Add Transaction' }).click();
-
-    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
-    await expect(toggle).toBeFocused();
-    await expect(panel).toHaveJSProperty('inert', true);
-  });
+  }
 });
 
 test.describe('Empty-state onboarding guidance', () => {

@@ -323,9 +323,8 @@ export function QuickAddSheet(): React.JSX.Element | null {
     []
   );
 
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (submittingRef.current || isSubmitting) return;
+  const submitForm = async () => {
+    if (submittingRef.current || isSubmitting || isTxLoading) return;
     setError(null);
 
     const evaluated = evaluateAmountExpression(form.amount);
@@ -410,6 +409,18 @@ export function QuickAddSheet(): React.JSX.Element | null {
     }
   };
 
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await submitForm();
+  };
+
+  const handleFormKeyDown = (e: React.KeyboardEvent<HTMLFormElement>) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+      e.preventDefault();
+      void submitForm();
+    }
+  };
+
   if (!isOpen) return null;
 
   const activeTypeConfig =
@@ -463,7 +474,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
   return (
     <div
       data-testid="quick-add-backdrop"
-      className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 cursor-default bg-black/50 backdrop-blur-[2px]"
       onClick={(e) => {
         if (e.target === e.currentTarget) closeQuickAdd();
       }}
@@ -499,7 +510,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
           </button>
         </div>
 
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <form onSubmit={handleSubmit} onKeyDown={handleFormKeyDown} className="space-y-4">
           {/* Segmented Type Toggle */}
           <div
             role="group"

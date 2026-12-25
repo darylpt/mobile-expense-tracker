@@ -1,7 +1,7 @@
 // ============================================================
 // Main Application Page (Overview)
-// Displays Quick Add, Monthly Summary & Budget Watchlist,
-// Recent Transactions strip, and mobile Category Breakdown.
+// Displays Monthly Summary & Budget Watchlist, Recent
+// Transactions strip, and mobile Category Breakdown.
 // ============================================================
 
 'use client';
@@ -9,15 +9,22 @@
 import React, { useMemo } from 'react';
 import Link from 'next/link';
 import { Header } from '@/components/layout/Header';
-import { QuickAddForm } from '@/components/forms/QuickAddForm';
 import { MonthlySummaryCard } from '@/components/summary/MonthlySummaryCard';
 import { CategoryBreakdown } from '@/components/summary/CategoryBreakdown';
 import { useTransactions } from '@/hooks/useTransactions';
 import { useAccounts } from '@/hooks/useAccounts';
+import { useCategories } from '@/hooks/useCategories';
 import { useTransactionContext } from '@/context/TransactionContext';
 import { useQuickAdd } from '@/context/QuickAddContext';
 import { formatSignedPhp } from '@/lib/money';
 import { accountLabel } from '@/lib/orphans';
+import {
+  getTransferFeeAmount,
+  getTransferFeeCategory,
+  isReconciliationAdjustment,
+  isRefundTransaction,
+  resolveCategoryDisplayName,
+} from '@/lib/transaction-semantics';
 import type { Account, Transaction } from '@/types';
 
 function formatShortDate(isoDate: string): string {
@@ -30,6 +37,10 @@ function formatShortDate(isoDate: string): string {
 }
 
 function formatTransactionAccounts(tx: Transaction, accounts: Account[]): string {
+  if (isRefundTransaction(tx)) {
+    return accountLabel(tx.toAccount, accounts) || 'Unassigned';
+  }
+
   const from = accountLabel(tx.fromAccount, accounts);
   const to = accountLabel(tx.toAccount, accounts);
 
@@ -49,6 +60,7 @@ function formatTransactionAccounts(tx: Transaction, accounts: Account[]): string
 function RecentTransactionsStrip() {
   const { transactions, sortedTransactions, isLoading } = useTransactions();
   const { accounts } = useAccounts();
+  const { categories } = useCategories();
   const { hideAmounts } = useTransactionContext();
   const { openQuickAdd } = useQuickAdd();
 
@@ -93,29 +105,51 @@ function RecentTransactionsStrip() {
           {recentTransactions.map((tx) => {
             const trimmedDesc = tx.description?.trim() ?? '';
             const hasDescription = trimmedDesc.length > 0;
-            const headline = hasDescription ? trimmedDesc : tx.category;
+            const displayCategory = resolveCategoryDisplayName(
+              tx.category,
+              tx.categoryId,
+              categories
+            );
+            const headline = hasDescription ? trimmedDesc : displayCategory;
             const accountSummary = formatTransactionAccounts(tx, accounts);
+            const isRefund = isRefundTransaction(tx);
+            const isAdjustment = isReconciliationAdjustment(tx);
+            const feeAmount = getTransferFeeAmount(tx);
+            const feeCategory = feeAmount > 0 ? getTransferFeeCategory(tx) : null;
 
-            const amountText =
-              tx.type === 'income'
-                ? formatSignedPhp(tx.amount, { showPlus: true, hideAmounts })
-                : tx.type === 'expense'
-                  ? formatSignedPhp(-tx.amount, { hideAmounts })
-                  : formatSignedPhp(tx.amount, { hideAmounts });
+            const amountText = isRefund
+              ? formatSignedPhp(tx.amount, { showPlus: true, hideAmounts })
+              : isAdjustment
+                ? tx.type === 'income'
+                  ? formatSignedPhp(tx.amount, { showPlus: true, hideAmounts })
+                  : formatSignedPhp(-tx.amount, { hideAmounts })
+                : tx.type === 'income'
+                  ? formatSignedPhp(tx.amount, { showPlus: true, hideAmounts })
+                  : tx.type === 'expense'
+                    ? formatSignedPhp(-tx.amount, { hideAmounts })
+                    : formatSignedPhp(tx.amount, { hideAmounts });
 
-            const amountColorClass =
-              tx.type === 'income'
-                ? 'text-semantic-positive'
-                : tx.type === 'transaction'
-                  ? 'ink-secondary'
-                  : 'ink-primary';
+            const amountColorClass = isRefund
+              ? 'text-semantic-positive'
+              : isAdjustment
+                ? tx.type === 'income'
+                  ? 'text-semantic-positive'
+                  : 'ink-primary'
+                : tx.type === 'income'
+                  ? 'text-semantic-positive'
+                  : tx.type === 'transaction'
+                    ? 'ink-secondary'
+                    : 'ink-primary';
 
-            const dotClass =
-              tx.type === 'income'
-                ? 'bg-[var(--semantic-positive)]'
-                : tx.type === 'transaction'
-                  ? 'bg-[var(--ink-secondary)]'
-                  : 'bg-[var(--ink-primary)]';
+            const dotClass = isRefund
+              ? 'bg-[var(--semantic-positive)]'
+              : isAdjustment
+                ? 'bg-[var(--semantic-warning)]'
+                : tx.type === 'income'
+                  ? 'bg-[var(--semantic-positive)]'
+                  : tx.type === 'transaction'
+                    ? 'bg-[var(--ink-secondary)]'
+                    : 'bg-[var(--ink-primary)]';
 
             return (
               <li
@@ -128,11 +162,31 @@ function RecentTransactionsStrip() {
                     className={`h-2 w-2 shrink-0 rounded-full ${dotClass}`}
                   />
                   <div className="min-w-0">
-                    <p className="truncate text-sm font-medium ink-primary">
-                      {headline}
-                    </p>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <p className="truncate text-sm font-medium ink-primary">
+                        {headline}
+                      </p>
+                      {isRefund && (
+                        <span className="shrink-0 rounded-full bg-semantic-positive-soft px-2 py-0.5 text-[11px] font-semibold text-semantic-positive">
+                          Refund
+                        </span>
+                      )}
+                      {isAdjustment && (
+                        <span className="shrink-0 rounded-full bg-semantic-warning-soft px-2 py-0.5 text-[11px] font-semibold text-semantic-warning">
+                          Adjustment
+                        </span>
+                      )}
+                      {feeAmount > 0 && (
+                        <span
+                          title={feeCategory ?? undefined}
+                          className="shrink-0 rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-[11px] font-medium ink-muted tabular-money"
+                        >
+                          +{formatSignedPhp(feeAmount, { hideAmounts })} fee
+                        </span>
+                      )}
+                    </div>
                     <p className="truncate text-xs ink-muted">
-                      {hasDescription ? `${tx.category} \u00b7 ` : ''}
+                      {hasDescription ? `${displayCategory} \u00b7 ` : ''}
                       {accountSummary}
                       {' \u00b7 '}
                       {formatShortDate(tx.date)}
@@ -157,11 +211,6 @@ export default function Home() {
       <Header />
 
       <main className="mx-auto w-full max-w-6xl flex-1 space-y-6 px-4 py-6 pb-24 sm:px-6 md:pb-6">
-        {/* Quick Add Form (desktop inline + mobile disclosure) */}
-        <section>
-          <QuickAddForm />
-        </section>
-
         {/* Overview Summary, Accounts & Shared Budget Watchlist */}
         <section>
           <MonthlySummaryCard />

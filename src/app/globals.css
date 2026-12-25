@@ -97,6 +97,57 @@
   --color-foreground: var(--ink-primary);
 }
 
+/* Canonical cursor policy — lives in the base layer so Tailwind v4
+   @layer utilities classes (e.g. cursor-default, disabled:cursor-not-allowed)
+   always win. */
+@layer base {
+  a[href]:not([aria-disabled='true']),
+  button:not(:disabled):not([aria-disabled='true']),
+  [role='button']:not([aria-disabled='true']),
+  [role='tab']:not([aria-disabled='true']),
+  [role='radio']:not([aria-disabled='true']),
+  [role='switch']:not([aria-disabled='true']),
+  [role='menuitem']:not(:disabled):not([aria-disabled='true']),
+  [role='option']:not([aria-disabled='true']),
+  summary,
+  select:not(:disabled):not([aria-disabled='true']),
+  input[type='checkbox']:not(:disabled),
+  input[type='radio']:not(:disabled),
+  input[type='submit']:not(:disabled),
+  input[type='reset']:not(:disabled),
+  input[type='button']:not(:disabled),
+  input[type='file']:not(:disabled),
+  label:has(> input[type='checkbox']:not(:disabled)),
+  label:has(> input[type='radio']:not(:disabled)),
+  label:has(> input[type='file']:not(:disabled)) {
+    cursor: pointer;
+  }
+
+  a[href][aria-disabled='true'],
+  button:disabled,
+  button[aria-disabled='true'],
+  [role='button'][aria-disabled='true'],
+  [role='tab'][aria-disabled='true'],
+  [role='radio'][aria-disabled='true'],
+  [role='switch'][aria-disabled='true'],
+  [role='menuitem']:disabled,
+  [role='menuitem'][aria-disabled='true'],
+  [role='option'][aria-disabled='true'],
+  select:disabled,
+  select[aria-disabled='true'],
+  input[type='checkbox']:disabled,
+  input[type='radio']:disabled,
+  input[type='submit']:disabled,
+  input[type='reset']:disabled,
+  input[type='button']:disabled,
+  input[type='file']:disabled,
+  label:has(> input[type='checkbox']:disabled),
+  label:has(> input[type='radio']:disabled),
+  label:has(> input[type='file']:disabled) {
+    cursor: not-allowed;
+  }
+}
+
 /* Base styles */
 html {
   scroll-behavior: smooth;

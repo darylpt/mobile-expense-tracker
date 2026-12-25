@@ -349,21 +349,21 @@ export function TransactionList() {
       label: 'Income',
       dotColor: 'bg-[var(--semantic-positive)]',
       activeClass: 'bg-[var(--accent-soft)] text-[var(--accent-text)] ring-1 ring-inset ring-[var(--accent-ring)]/30',
-      inactiveClass: 'bg-[var(--surface-subtle)] ink-secondary',
+      inactiveClass: 'bg-[var(--surface-subtle)] ink-secondary hover:bg-[var(--border-hairline)]/60 hover:text-[var(--ink-primary)]',
     },
     {
       type: 'expense',
       label: 'Expense',
       dotColor: 'bg-[var(--ink-primary)]',
       activeClass: 'bg-[var(--accent-soft)] text-[var(--accent-text)] ring-1 ring-inset ring-[var(--accent-ring)]/30',
-      inactiveClass: 'bg-[var(--surface-subtle)] ink-secondary',
+      inactiveClass: 'bg-[var(--surface-subtle)] ink-secondary hover:bg-[var(--border-hairline)]/60 hover:text-[var(--ink-primary)]',
     },
     {
       type: 'transaction',
       label: 'Transfer',
       dotColor: 'bg-[var(--ink-secondary)]',
       activeClass: 'bg-[var(--accent-soft)] text-[var(--accent-text)] ring-1 ring-inset ring-[var(--accent-ring)]/30',
-      inactiveClass: 'bg-[var(--surface-subtle)] ink-secondary',
+      inactiveClass: 'bg-[var(--surface-subtle)] ink-secondary hover:bg-[var(--border-hairline)]/60 hover:text-[var(--ink-primary)]',
     },
   ];
 
@@ -554,7 +554,7 @@ export function TransactionList() {
             className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-colors ring-1 ring-inset ${
               getGroupParam()
                 ? 'bg-[var(--accent-soft)] text-[var(--accent-text)] ring-[var(--accent-ring)]/30'
-                : 'bg-[var(--surface-subtle)] ink-secondary ring-[var(--border-hairline)]'
+                : 'bg-[var(--surface-subtle)] ink-secondary ring-[var(--border-hairline)] hover:bg-[var(--border-hairline)]/60 hover:text-[var(--ink-primary)]'
             }`}
           >
             {getGroupParam() ? 'Grouped' : 'Group by date'}
@@ -628,7 +628,7 @@ export function TransactionList() {
                   type="button"
                   onClick={() => removeParam('month')}
                   aria-label={`Sync to ${formatMonthYear(sharedMonthYear)}`}
-                  className="rounded-full border border-[var(--border-hairline)] bg-[var(--surface-subtle)] px-2 py-0.5 text-[11px] font-medium ink-secondary"
+                  className="rounded-full border border-[var(--border-hairline)] bg-[var(--surface-subtle)] px-2 py-0.5 text-[11px] font-medium ink-secondary transition-colors hover:bg-[var(--border-hairline)]/60 hover:text-[var(--ink-primary)]"
                 >
                   Sync {formatShortMonthYear(sharedMonthYear)}
                 </button>
@@ -678,7 +678,7 @@ export function TransactionList() {
           className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-colors ring-1 ring-inset ${
             getGroupParam()
               ? 'bg-[var(--accent-soft)] text-[var(--accent-text)] ring-[var(--accent-ring)]/30'
-              : 'bg-[var(--surface-subtle)] ink-secondary ring-[var(--border-hairline)]'
+              : 'bg-[var(--surface-subtle)] ink-secondary ring-[var(--border-hairline)] hover:bg-[var(--border-hairline)]/60 hover:text-[var(--ink-primary)]'
           }`}
         >
           {getGroupParam() ? 'Grouped' : 'Group by date'}
@@ -1068,7 +1068,7 @@ function MobileTransactionRow({
     feeAmount > 0;
 
   return (
-    <div className="py-2.5 transition-colors hover:bg-[var(--surface-subtle)]/50">
+    <div className="cursor-default py-2.5 transition-colors hover:bg-[var(--surface-subtle)]/50">
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
           <span className={`inline-block h-2.5 w-2.5 shrink-0 rounded-full ${typeDotClass(tx.type)}`} />
@@ -1187,7 +1187,7 @@ function DesktopTransactionRow({
   });
 
   return (
-    <tr className="border-b border-[var(--border-hairline)] last:border-b-0 transition-colors hover:bg-[var(--surface-subtle)]/50">
+    <tr className="cursor-default border-b border-[var(--border-hairline)] last:border-b-0 transition-colors hover:bg-[var(--surface-subtle)]/50">
       <td className="py-2.5 pr-3">
         <span className={`block h-2 w-2 rounded-full ${typeDotClass(tx.type)}`} />
       </td>

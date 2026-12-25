@@ -371,9 +371,11 @@ describe('PayoutPlanBoard', () => {
     const onDeletePlan = jest.fn().mockResolvedValue(undefined);
     renderBoard({ onClonePlan, onDeletePlan });
 
+    fireEvent.click(screen.getByTestId('btn-payout-actions'));
     fireEvent.click(screen.getByTestId('btn-clone-payout'));
     await waitFor(() => expect(onClonePlan).toHaveBeenCalledWith('p1', 7));
 
+    fireEvent.click(screen.getByTestId('btn-payout-actions'));
     fireEvent.click(screen.getByTestId('btn-delete-payout'));
     expect(onDeletePlan).not.toHaveBeenCalled();
     fireEvent.click(screen.getByTestId('btn-confirm-delete-payout'));
@@ -403,6 +405,7 @@ describe('PayoutPlanBoard', () => {
     expect((screen.getByTestId('btn-new-payout') as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByTestId('btn-prefill-transfer') as HTMLButtonElement).disabled).toBe(true);
     expect((screen.getByTestId('allocation-check-a1') as HTMLInputElement).disabled).toBe(true);
+    expect(screen.queryByTestId('btn-payout-actions')).toBeNull();
     expect(screen.queryByTestId('btn-clone-payout')).toBeNull();
     expect(screen.queryByTestId('btn-edit-payout')).toBeNull();
   });
@@ -569,5 +572,192 @@ describe('PayoutPlanBoard', () => {
     expect(screen.getByTestId('payout-editor-modal')).toBeTruthy();
     fireEvent.keyDown(window, { key: 'Escape' });
     expect(screen.queryByTestId('payout-editor-modal')).toBeNull();
+  });
+
+  it('renders the full payout card title without truncate styling', () => {
+    const longLabel = '1st Cutoff — Dec 15 Payout With Long Custom Label';
+    renderBoard({ plans: [makePlan({ label: longLabel })] });
+
+    const title = screen.getByTestId('payout-card-title');
+    expect(title.textContent).toBe(longLabel);
+    expect(title.className).not.toContain('truncate');
+    expect(title.className).not.toContain('text-ellipsis');
+    expect(title.className).toContain('break-words');
+
+    const card = screen.getByTestId('payout-column-p1');
+    expect(card.className).toContain('relative');
+    expect(card.className).not.toContain('overflow-hidden');
+    const header = card.querySelector('header') as HTMLElement;
+    expect(header.className).toContain('rounded-t-[11px]');
+  });
+
+  it('opens the payout action menu and supports keyboard navigation, Escape and outside dismissal', () => {
+    renderBoard();
+
+    const trigger = screen.getByTestId('btn-payout-actions') as HTMLButtonElement;
+    expect(screen.queryByRole('menu')).toBeNull();
+
+    fireEvent.click(trigger);
+    const menu = screen.getByRole('menu');
+    expect(menu).toBeTruthy();
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+
+    const editItem = screen.getByTestId('btn-edit-payout');
+    const cloneItem = screen.getByTestId('btn-clone-payout');
+    const deleteItem = screen.getByTestId('btn-delete-payout');
+    expect(document.activeElement).toBe(editItem);
+
+    fireEvent.keyDown(editItem, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(cloneItem);
+    fireEvent.keyDown(cloneItem, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(deleteItem);
+    fireEvent.keyDown(deleteItem, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(editItem);
+    fireEvent.keyDown(editItem, { key: 'ArrowUp' });
+    expect(document.activeElement).toBe(deleteItem);
+    fireEvent.keyDown(deleteItem, { key: 'Home' });
+    expect(document.activeElement).toBe(editItem);
+    fireEvent.keyDown(editItem, { key: 'End' });
+    expect(document.activeElement).toBe(deleteItem);
+
+    fireEvent.keyDown(deleteItem, { key: 'Escape' });
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(trigger);
+
+    fireEvent.click(trigger);
+    expect(screen.getByRole('menu')).toBeTruthy();
+    fireEvent.pointerDown(document.body);
+    expect(screen.queryByRole('menu')).toBeNull();
+
+    fireEvent.click(trigger);
+    expect(screen.getByRole('menu')).toBeTruthy();
+    fireEvent.keyDown(screen.getByTestId('btn-edit-payout'), { key: 'Tab' });
+    expect(screen.queryByRole('menu')).toBeNull();
+  });
+
+  it('aborts inline delete confirmation via Cancel without deleting and returns focus to the trigger', () => {
+    const onDeletePlan = jest.fn().mockResolvedValue(undefined);
+    renderBoard({ onDeletePlan });
+
+    const trigger = screen.getByTestId('btn-payout-actions');
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByTestId('btn-delete-payout'));
+
+    expect(onDeletePlan).not.toHaveBeenCalled();
+    const cancelButton = screen.getByTestId('btn-cancel-delete-payout');
+    expect(document.activeElement).toBe(cancelButton);
+
+    fireEvent.click(cancelButton);
+    expect(onDeletePlan).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('btn-cancel-delete-payout')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it('dismisses inline delete confirmation when opening the menu or cloning and blocks concurrent delete while cloning', async () => {
+    let resolveClone: (() => void) | undefined;
+    const onClonePlan = jest.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveClone = resolve;
+        }),
+    );
+    const onDeletePlan = jest.fn().mockResolvedValue(undefined);
+    renderBoard({ onClonePlan, onDeletePlan });
+
+    const trigger = screen.getByTestId('btn-payout-actions');
+
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByTestId('btn-delete-payout'));
+    expect(screen.getByTestId('btn-confirm-delete-payout')).toBeTruthy();
+
+    // Opening the overflow menu dismisses the lingering inline confirmation.
+    fireEvent.click(trigger);
+    expect(screen.getByRole('menu')).toBeTruthy();
+    expect(screen.queryByTestId('btn-confirm-delete-payout')).toBeNull();
+    expect(screen.queryByTestId('btn-cancel-delete-payout')).toBeNull();
+
+    // Starting a clone also clears any delete confirmation and blocks delete.
+    fireEvent.click(screen.getByTestId('btn-clone-payout'));
+    await waitFor(() => expect(onClonePlan).toHaveBeenCalledWith('p1', 7));
+
+    expect(screen.queryByTestId('btn-confirm-delete-payout')).toBeNull();
+    expect(screen.queryByTestId('btn-cancel-delete-payout')).toBeNull();
+
+    fireEvent.click(trigger);
+    expect(
+      (screen.getByTestId('btn-delete-payout') as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(screen.queryByTestId('btn-confirm-delete-payout')).toBeNull();
+    fireEvent.keyDown(document, { key: 'Escape' });
+
+    expect(onDeletePlan).not.toHaveBeenCalled();
+    resolveClone?.();
+    await waitFor(() =>
+      expect(screen.queryByTestId('payout-status-pill')).toBeNull(),
+    );
+  });
+
+  it('shows Cloning… and Deleting… header status pills and disables overflow actions while pending', async () => {
+    let resolveClone: (() => void) | undefined;
+    let resolveDelete: (() => void) | undefined;
+    const onClonePlan = jest.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveClone = resolve;
+        }),
+    );
+    const onDeletePlan = jest.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveDelete = resolve;
+        }),
+    );
+    renderBoard({ onClonePlan, onDeletePlan });
+
+    const header = screen
+      .getByTestId('payout-column-p1')
+      .querySelector('header') as HTMLElement;
+
+    fireEvent.click(screen.getByTestId('btn-payout-actions'));
+    fireEvent.click(screen.getByTestId('btn-clone-payout'));
+    await waitFor(() => expect(onClonePlan).toHaveBeenCalledWith('p1', 7));
+
+    expect(
+      within(header).getByTestId('payout-status-pill').textContent,
+    ).toBe('Cloning…');
+
+    fireEvent.click(screen.getByTestId('btn-payout-actions'));
+    expect(
+      (screen.getByTestId('btn-clone-payout') as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByTestId('btn-delete-payout') as HTMLButtonElement).disabled,
+    ).toBe(true);
+    expect(
+      (screen.getByTestId('btn-edit-payout') as HTMLButtonElement).disabled,
+    ).toBe(false);
+    fireEvent.keyDown(document, { key: 'Escape' });
+
+    resolveClone?.();
+    await waitFor(() =>
+      expect(within(header).queryByTestId('payout-status-pill')).toBeNull(),
+    );
+
+    fireEvent.click(screen.getByTestId('btn-payout-actions'));
+    fireEvent.click(screen.getByTestId('btn-delete-payout'));
+    fireEvent.click(screen.getByTestId('btn-confirm-delete-payout'));
+    await waitFor(() => expect(onDeletePlan).toHaveBeenCalledWith('p1'));
+
+    expect(
+      within(header).getByTestId('payout-status-pill').textContent,
+    ).toBe('Deleting…');
+    const trigger = screen.getByTestId('btn-payout-actions') as HTMLButtonElement;
+    expect(trigger.disabled).toBe(true);
+
+    resolveDelete?.();
+    await waitFor(() =>
+      expect(within(header).queryByTestId('payout-status-pill')).toBeNull(),
+    );
   });
 });

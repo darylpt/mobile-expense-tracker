@@ -1,10 +1,10 @@
 project: "mobile-expense-tracker"
-version: "0.28.0"
+version: "0.28.1"
 phase: "build"
 current_epic: "credit-debit-revamp"
-current_story: "lavender-passbook-theme-consolidation"
-last_action: "2026-12-25 — Consolidated the full UI palette into the Lavender Passbook 3-layer design token system (v0.28.0): single Lavender Iris interactive accent (#6d5ce7, WCAG AA >=4.5:1), strictly separated financial semantics (positive/warning/danger + danger-fill, --semantic-plum retired, neutral <50% liability bars), explicit Light (default) / Twilight / System appearance selector in Settings with WAI-ARIA keyboard navigation, Tailwind v4 class-based dark variant, zero-FOUC init script, and 0 raw palette utilities across all 47 src/**/*.tsx files."
-story_end: "2026-12-25T04:48:00Z"
+current_story: "ux-polish-quickadd-payout-cursor"
+last_action: "2026-12-25 — UX Polish (v0.28.1): retired legacy Overview QuickAddForm in favor of global QuickAddSheet (+ Ctrl/Cmd+Enter & isTxLoading guard, RecentTransactionsStrip Phase 3 parity), moved PayoutColumnCard actions into an accessible ⋯ overflow menu with non-truncating labels & inline delete confirmation sub-bar (+ InstallmentBillsPanel wrapping headers), and restored app-wide Tailwind v4 @layer base cursor policy & hover affordances."
+story_end: "2026-12-25T10:15:00Z"
 stories:
   - "stock-schema"
   - "stock-crud"
@@ -22,10 +22,11 @@ stories:
   - "phase-2b-payout-plan-installments"
   - "phase-3-ledger-semantics-and-category-identity"
   - "lavender-passbook-theme-consolidation"
+  - "ux-polish-quickadd-payout-cursor"
 metrics:
   total_skills_simulated: 97
   lifecycle_strictness: "maximum"
-  tests_passing: "827/827 Jest tests in 56 suites; 6/6 production static-export E2E; 40/40 Chromium E2E (2 skipped); 78/78 staging-db tests; expense-integration (incl. 018 SQL/HTTP) & migration-roles passed; Household Assistant 107/107 OK"
+  tests_passing: "835/835 Jest tests in 56 suites; 6/6 production static-export E2E; 46/46 Chromium E2E (1 skipped); 78/78 staging-db tests; expense-integration (incl. 018 SQL/HTTP) & migration-roles passed; Household Assistant 107/107 OK"
   eslint_errors: 0
   eslint_warnings: 0
   ts_errors: 0

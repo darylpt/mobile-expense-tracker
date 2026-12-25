@@ -525,13 +525,20 @@ export function InstallmentBillModal({
           </div>
 
           {/* Active */}
-          <label className="flex items-center gap-2 text-sm ink-primary">
+          <label
+            className={`flex items-center gap-2 text-sm text-[var(--ink-secondary)] transition-colors ${
+              isSubmitting
+                ? 'cursor-not-allowed opacity-60'
+                : 'cursor-pointer hover:text-[var(--ink-primary)]'
+            }`}
+          >
             <input
               id="installment-bill-active"
               type="checkbox"
               checked={active}
               onChange={(event) => setActive(event.target.checked)}
-              className="h-4 w-4 rounded border-[var(--border-hairline)] accent-[var(--accent-primary)]"
+              disabled={isSubmitting}
+              className="h-4 w-4 rounded border-[var(--border-hairline)] accent-[var(--accent-primary)] disabled:cursor-not-allowed disabled:opacity-50"
             />
             Active
           </label>

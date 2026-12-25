@@ -15,7 +15,7 @@ import { formatSignedPhp, fromCentavos, toCentavos } from '@/lib/money';
 import type { TransactionEntryKind, TransactionType, Category, Account } from '@/types';
 
 // ============================================================
-// Form state type (shared between QuickAddForm and EditModal)
+// Form state type (shared between QuickAddSheet and EditTransactionModal)
 // ============================================================
 
 export interface FormState {
@@ -105,7 +105,7 @@ export function formatTransferFeePreview(params: {
 }
 
 // ============================================================
-// Shared validation — used by QuickAddForm and EditTransactionModal
+// Shared validation — used by QuickAddSheet and EditTransactionModal
 // ============================================================
 
 /** Returns an error string if the form is invalid, or null if OK. */

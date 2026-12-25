@@ -11,6 +11,7 @@ import { QuickAddSheet } from './QuickAddSheet';
 import type { Account, Category, TransactionType } from '@/types';
 
 const mockAddTransaction = jest.fn();
+let mockTransactionsLoading = false;
 
 const mockAccounts: Account[] = [
   { id: 'acc-cash', name: 'Cash', startingBalance: 1000, createdAt: 1, updatedAt: 1 },
@@ -60,7 +61,7 @@ jest.mock('@/context/TransactionContext', () => ({
 jest.mock('@/hooks/useTransactions', () => ({
   useTransactions: () => ({
     addTransaction: mockAddTransaction,
-    isLoading: false,
+    isLoading: mockTransactionsLoading,
   }),
 }));
 
@@ -101,6 +102,7 @@ function TestHarness({ prefill }: { prefill?: QuickAddPrefill }) {
 
 describe('QuickAddSheet', () => {
   beforeEach(() => {
+    mockTransactionsLoading = false;
     mockAddTransaction.mockReset();
     mockAddTransaction.mockResolvedValue('tx-new');
   });
@@ -539,4 +541,86 @@ describe('QuickAddSheet', () => {
     fireEvent.click(screen.getByTestId('quick-add-backdrop'));
     expect(screen.queryByRole('dialog')).toBeNull();
   });
+
+  test('Ctrl+Enter does not submit while transaction loading is in progress', () => {
+    mockTransactionsLoading = true;
+
+    render(
+      <QuickAddProvider>
+        <TestHarness
+          prefill={{
+            type: 'income',
+            toAccount: 'acc-bpi',
+          }}
+        />
+      </QuickAddProvider>
+    );
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open Prefilled' }));
+    const amountInput = screen.getByLabelText('Amount');
+    fireEvent.change(amountInput, { target: { value: '300' } });
+    fireEvent.keyDown(amountInput, { key: 'Enter', ctrlKey: true });
+
+    expect(mockAddTransaction).not.toHaveBeenCalled();
+  });
+
+  const shortcutCases: Array<{ name: string; ctrlKey: boolean; metaKey: boolean }> = [
+    { name: 'Ctrl', ctrlKey: true, metaKey: false },
+    { name: 'Meta', ctrlKey: false, metaKey: true },
+  ];
+
+  test.each(shortcutCases)(
+    '$name+Enter validates and submits once, respecting the double-submit guard',
+    async ({ ctrlKey, metaKey }) => {
+      let resolveAdd!: () => void;
+      mockAddTransaction.mockImplementation(
+        () =>
+          new Promise<string>((resolve) => {
+            resolveAdd = () => resolve('tx-shortcut');
+          })
+      );
+
+      render(
+        <QuickAddProvider>
+          <TestHarness
+            prefill={{
+              type: 'income',
+              toAccount: 'acc-bpi',
+            }}
+          />
+        </QuickAddProvider>
+      );
+
+      fireEvent.click(screen.getByRole('button', { name: 'Open Prefilled' }));
+      const amountInput = screen.getByLabelText('Amount') as HTMLInputElement;
+
+      // Shortcut respects validation when the amount is empty.
+      fireEvent.keyDown(amountInput, { key: 'Enter', ctrlKey, metaKey });
+      expect(screen.getByRole('alert').textContent).toBe(
+        'Please enter a valid positive amount.'
+      );
+      expect(mockAddTransaction).not.toHaveBeenCalled();
+
+      // Valid shortcut submits once even when fired twice before settlement.
+      fireEvent.change(amountInput, { target: { value: '300' } });
+      fireEvent.keyDown(amountInput, { key: 'Enter', ctrlKey, metaKey });
+      fireEvent.keyDown(amountInput, { key: 'Enter', ctrlKey, metaKey });
+
+      expect(mockAddTransaction).toHaveBeenCalledTimes(1);
+      expect(mockAddTransaction).toHaveBeenCalledWith(
+        expect.objectContaining({
+          amount: 300,
+          type: 'income',
+          category: 'Salary',
+          fromAccount: null,
+          toAccount: 'acc-bpi',
+        })
+      );
+
+      resolveAdd();
+      await waitFor(() => {
+        expect(screen.queryByRole('dialog')).toBeNull();
+      });
+    }
+  );
 });

@@ -267,7 +267,7 @@ Invite-only model — no sign-up form. Users invited via Supabase dashboard.
 
 ### Responsive Layout
 
-- **Mobile (<768px):** Single column, fixed bottom tab bar (5 tabs, z-20, safe-area-inset), card layouts for Settings, collapsible Quick Add; Summary details are owned by [Summary usage](../README.md)
+- **Mobile (<768px):** Single column, fixed bottom tab bar (5 tabs + center `[+]` Quick Add FAB, z-20, safe-area-inset), card layouts for Settings, unified `QuickAddSheet` drawer; Summary details are owned by [Summary usage](../README.md)
 - **Tablet (md: 768px+):** Light adjustments (side-by-side fields)
 - **Desktop (lg: 1024px+):** Multi-column grids, wider max-width container (`max-w-7xl mx-auto`)
 
@@ -369,7 +369,8 @@ Date,Amount,Description,Type,Category,From Account,To Account
 
 | File | Focus |
 |---|---|
-| `e2e/quick-add-summary.spec.ts` | Quick Add → Summary sync with seeded category/account option waits, mobile accounts summary visibility and seeded Cash balances, mobile disclosure keyboard/focus behavior, and empty-state setup guidance |
+| `e2e/quick-add-summary.spec.ts` | Unified `QuickAddSheet` → Summary sync (desktop `+ Add` & mobile `[+]` FAB), Overview `RecentTransactionsStrip` Phase 3 Refund rendering, sheet accessibility/dismissal, mobile accounts summary, and empty-state setup guidance |
+| `e2e/cursor-affordance.spec.ts` | App-wide Tailwind v4 `@layer base` cursor policy (`pointer`, `not-allowed`, `text`, `default`) and clickable vs static row affordances across desktop and mobile |
 | `e2e/settings-delete-blocked.spec.ts` | Delete-blocked-if-in-use |
 | `e2e/payout-calculator.spec.ts` | Payout calculator flows |
 | `e2e/budget-target-persistence.spec.ts` | Budget target reload persistence |
