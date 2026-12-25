@@ -179,14 +179,14 @@ const GROUP_LABEL: Record<GroupKey, string> = {
 
 const DOT_CLASS: Record<GroupKey, string> = {
   income: 'bg-[var(--semantic-positive)]',
-  expense: 'bg-[var(--ink-primary)]',
-  transaction: 'bg-[var(--ink-secondary)]',
+  expense: 'bg-[var(--semantic-danger)]',
+  transaction: 'bg-[var(--accent-primary)]',
 };
 
 const BAR_CLASS: Record<GroupKey, string> = {
   income: 'bg-[var(--semantic-positive)]',
-  expense: 'bg-[var(--ink-primary)]',
-  transaction: 'bg-[var(--ink-secondary)]',
+  expense: 'bg-[var(--semantic-danger)]',
+  transaction: 'bg-[var(--accent-primary)]',
 };
 
 const AMOUNT_CLASS: Record<GroupKey, string> = {

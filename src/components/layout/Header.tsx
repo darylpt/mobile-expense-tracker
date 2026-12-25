@@ -246,34 +246,37 @@ export function Header({ title = 'Expense Tracker', showTabs = true }: HeaderPro
     <header className="sticky top-0 z-20 border-b border-[var(--border-hairline)] bg-[var(--surface-card)]/90 backdrop-blur-md">
       <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-3 px-4 sm:px-6">
         {/* Left: Brand/Title + Desktop Navigation */}
-        <div className="flex min-w-0 items-center gap-6">
-          <h1 className="flex shrink-0 items-center gap-2 truncate text-base font-bold tracking-tight text-[var(--ink-primary)] sm:text-lg">
-            <span>{title}</span>
-            <span className="hidden rounded-md bg-[var(--accent-soft)] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[var(--accent-text)] sm:inline-block">
+        <div className="flex min-w-0 items-center gap-3 lg:gap-4">
+          <h1 className="inline-flex min-w-0 items-center gap-2 text-base font-bold tracking-tight text-[var(--ink-primary)] sm:text-lg">
+            <span className="truncate leading-snug">{title}</span>
+            <span className="hidden shrink-0 items-center rounded-md bg-[var(--accent-soft)] px-1.5 py-1 font-mono text-[10px] font-medium leading-none text-[var(--accent-text)] sm:inline-flex">
               v{APP_VERSION}
             </span>
           </h1>
 
           {showTabs && (
-            <nav aria-label="Main navigation" className="hidden items-center gap-1 md:flex">
-              {DESKTOP_NAV_ITEMS.map((item) => {
-                const active = isNavItemActive(pathname, item);
-                return (
-                  <Link
-                    key={item.href}
-                    href={item.href}
-                    aria-current={active ? 'page' : undefined}
-                    className={`rounded-lg px-3 py-1.5 text-sm font-medium transition-colors ${
-                      active
-                        ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
-                        : 'text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]'
-                    }`}
-                  >
-                    {item.label}
-                  </Link>
-                );
-              })}
-            </nav>
+            <>
+              <span aria-hidden="true" className="hidden h-5 w-px shrink-0 bg-[var(--border-hairline)] md:block" />
+              <nav aria-label="Main navigation" className="hidden shrink-0 items-center gap-1 md:flex">
+                {DESKTOP_NAV_ITEMS.map((item) => {
+                  const active = isNavItemActive(pathname, item);
+                  return (
+                    <Link
+                      key={item.href}
+                      href={item.href}
+                      aria-current={active ? 'page' : undefined}
+                      className={`inline-flex items-center whitespace-nowrap rounded-lg px-2.5 py-2 text-sm font-medium leading-none transition-colors lg:px-3 ${
+                        active
+                          ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                          : 'text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]'
+                      }`}
+                    >
+                      {item.label}
+                    </Link>
+                  );
+                })}
+              </nav>
+            </>
           )}
         </div>
 

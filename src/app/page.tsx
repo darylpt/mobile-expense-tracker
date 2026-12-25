@@ -148,8 +148,8 @@ function RecentTransactionsStrip() {
                 : tx.type === 'income'
                   ? 'bg-[var(--semantic-positive)]'
                   : tx.type === 'transaction'
-                    ? 'bg-[var(--ink-secondary)]'
-                    : 'bg-[var(--ink-primary)]';
+                    ? 'bg-[var(--accent-primary)]'
+                    : 'bg-[var(--semantic-danger)]';
 
             return (
               <li

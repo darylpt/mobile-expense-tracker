@@ -61,10 +61,12 @@ function formatShortMonthYear(m: MonthYear): string {
   });
 }
 
-function typeDotClass(type: TransactionType): string {
-  if (type === 'income') return 'bg-[var(--semantic-positive)]';
-  if (type === 'transaction') return 'bg-[var(--ink-secondary)]';
-  return 'bg-[var(--ink-muted)]';
+function typeDotClass(tx: Pick<Transaction, 'type' | 'entryKind'>): string {
+  if (isRefundTransaction(tx)) return 'bg-[var(--semantic-positive)]';
+  if (isReconciliationAdjustment(tx)) return 'bg-[var(--semantic-warning)]';
+  if (tx.type === 'income') return 'bg-[var(--semantic-positive)]';
+  if (tx.type === 'transaction') return 'bg-[var(--accent-primary)]';
+  return 'bg-[var(--semantic-danger)]';
 }
 
 export function TransactionList() {
@@ -354,14 +356,14 @@ export function TransactionList() {
     {
       type: 'expense',
       label: 'Expense',
-      dotColor: 'bg-[var(--ink-primary)]',
+      dotColor: 'bg-[var(--semantic-danger)]',
       activeClass: 'bg-[var(--accent-soft)] text-[var(--accent-text)] ring-1 ring-inset ring-[var(--accent-ring)]/30',
       inactiveClass: 'bg-[var(--surface-subtle)] ink-secondary hover:bg-[var(--border-hairline)]/60 hover:text-[var(--ink-primary)]',
     },
     {
       type: 'transaction',
       label: 'Transfer',
-      dotColor: 'bg-[var(--ink-secondary)]',
+      dotColor: 'bg-[var(--accent-primary)]',
       activeClass: 'bg-[var(--accent-soft)] text-[var(--accent-text)] ring-1 ring-inset ring-[var(--accent-ring)]/30',
       inactiveClass: 'bg-[var(--surface-subtle)] ink-secondary hover:bg-[var(--border-hairline)]/60 hover:text-[var(--ink-primary)]',
     },
@@ -542,7 +544,7 @@ export function TransactionList() {
                     isActive ? activeClass : inactiveClass
                   }`}
                 >
-                  <span className={`inline-block h-2 w-2 rounded-full ${isActive ? dotColor : 'bg-[var(--ink-muted)]'}`} />
+                  <span className={`inline-block h-2 w-2 rounded-full ${dotColor} ${isActive ? '' : 'opacity-65'}`} />
                   {label}
                 </button>
               );
@@ -663,7 +665,7 @@ export function TransactionList() {
                   isActive ? activeClass : inactiveClass
                 }`}
               >
-                <span className={`inline-block h-2 w-2 rounded-full ${isActive ? dotColor : 'bg-[var(--ink-muted)]'}`} />
+                <span className={`inline-block h-2 w-2 rounded-full ${dotColor} ${isActive ? '' : 'opacity-65'}`} />
                 {label}
               </button>
             );
@@ -1071,7 +1073,7 @@ function MobileTransactionRow({
     <div className="cursor-default py-2.5 transition-colors hover:bg-[var(--surface-subtle)]/50">
       <div className="flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
-          <span className={`inline-block h-2.5 w-2.5 shrink-0 rounded-full ${typeDotClass(tx.type)}`} />
+          <span className={`inline-block h-2.5 w-2.5 shrink-0 rounded-full ${typeDotClass(tx)}`} />
           <span className="truncate text-sm font-semibold ink-primary">
             {headline}
           </span>
@@ -1189,7 +1191,7 @@ function DesktopTransactionRow({
   return (
     <tr className="cursor-default border-b border-[var(--border-hairline)] last:border-b-0 transition-colors hover:bg-[var(--surface-subtle)]/50">
       <td className="py-2.5 pr-3">
-        <span className={`block h-2 w-2 rounded-full ${typeDotClass(tx.type)}`} />
+        <span className={`block h-2 w-2 rounded-full ${typeDotClass(tx)}`} />
       </td>
       <td className="whitespace-nowrap py-2.5 pr-4 text-sm ink-muted tabular-money">
         {formattedDate}
