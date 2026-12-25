@@ -281,13 +281,13 @@ Invite-only model — no sign-up form. Users invited via Supabase dashboard.
 Date,Amount,Description,Type,Category,From Account,To Account
 ```
 
-- Date: `M/D/YYYY` (US format, auto-detected EU if day > 12)
-- Amount: `₱1,234.56` or plain number
+- Date: `M/D/YYYY` (US format, auto-detected EU if day > 12) or ISO `YYYY-MM-DD`
+- Amount: `₱1,234.56` or plain number (centavo-quantized; signed/zero allowed on `Carry over` rows, strictly positive centavos on regular rows)
 - Type: `Income`, `Expense`, `Transfer` (for transaction-type rows)
 
 ### Mapping Logic
 
-- **Carry Over rows** → account starting balances (one-time, first month only)
+- **Carry Over rows** → account starting balances (earliest carry-over per account only when no regular transaction precedes its date, preventing double-counting mid-year transfer-funded accounts)
 - **Regular rows** → transactions (type mapped from CSV Type column)
 - **Account creation** from unique names; an unambiguous normalized-name match on both sides retains the existing ID, otherwise a new UUID is generated. Transaction references are remapped
 - **Category creation** with auto-detected type from CSV Type values

@@ -174,6 +174,45 @@ describe('parseCsv', () => {
       rollupGroup: null,
     });
   });
+
+  it('should not double-count a mid-year account funded by transfers before its first Carry over row', () => {
+    const csv = [
+      'Date,Amount,Description,Type,Category,From Account,To Account',
+      '2026-01-01,10000,Opening,Transfer,Carry over,GoTyme,',
+      '2026-02-14,2095,Fund bucket,Transfer,Bank transfer,GoTyme,For Doggos',
+      '2026-02-27,2095,Fund bucket 2,Transfer,Bank transfer,GoTyme,For Doggos',
+      // March 1 Carry over reflects Feb funding (4190) — must NOT become startingBalance!
+      '2026-03-01,4190,Carry over,Transfer,Carry over,For Doggos,',
+    ].join('\n');
+
+    const result = parseCsv(csv);
+    expect(result.errors).toHaveLength(0);
+    const gotyme = result.accounts.find((a) => a.name === 'GoTyme');
+    const doggos = result.accounts.find((a) => a.name === 'For Doggos');
+    expect(gotyme?.startingBalance).toBe(10000);
+    expect(doggos?.startingBalance).toBe(0);
+  });
+
+  it('should support ISO YYYY-MM-DD dates, signed Carry over balances, and centavo quantization', () => {
+    const csv = [
+      'Date,Amount,Description,Type,Category,From Account,To Account',
+      '2026-01-01,-1062.75,CC opening owed,Transfer,Carry over,BPI Credit Card,',
+      '2026-01-01,0,Zero opening,Transfer,Carry over,GoTyme,',
+      '2026-01-05,1248.497333,Split transfer,Transfer,Bank transfer,GoTyme,BPI Credit Card',
+      '2026-01-06,-50,Invalid negative expense,Expense,Food,GoTyme,',
+      '2026-01-07,0.004,Sub-half-cent expense,Expense,Food,GoTyme,',
+    ].join('\n');
+
+    const result = parseCsv(csv);
+    expect(result.errors).toHaveLength(2);
+    expect(result.errors[0].message).toContain('Invalid amount: "-50"');
+    expect(result.errors[1].message).toContain('Invalid amount: "0.004"');
+    const cc = result.accounts.find((a) => a.name === 'BPI Credit Card');
+    expect(cc?.startingBalance).toBe(-1062.75);
+    expect(result.transactions).toHaveLength(1);
+    expect(result.transactions[0].date).toBe('2026-01-05');
+    expect(result.transactions[0].amount).toBe(1248.5);
+  });
 });
 
 describe('checkStorageQuota', () => {

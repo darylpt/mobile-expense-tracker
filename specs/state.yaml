@@ -1,10 +1,10 @@
 project: "mobile-expense-tracker"
-version: "0.27.0"
+version: "0.27.1"
 phase: "build"
 current_epic: "credit-debit-revamp"
 current_story: "phase-3-ledger-semantics-and-category-identity"
-last_action: "2026-12-25 — Implemented and verified Phase 3 (Contra-expense refunds, atomic transfer fees, explicit inline-confirmed reconciliation adjustments, category UUID identity with rename propagation & delete guard, IDB v19, reviewable local migration 018_phase3_ledger_semantics.sql, aligned SQL/PWA budget target precedence, and Household Assistant contract-change for /summary & /ledger; frozen staging unchanged at 001–013). Independent cross-repo diff review APPROVE."
-story_end: "2026-12-25T00:00:00Z"
+last_action: "2026-12-25 — Hardened CSV importer (v0.27.1): ISO YYYY-MM-DD dates, signed/zero Carry over rows, centavo quantization with post-quantization positivity check, and earliestRegularTxDate guard preventing mid-year transfer-funded account double-counting. Verified 12/12 exact ₱0.00 reconciliation against full-year 2026 workbook."
+story_end: "2026-12-25T03:07:00Z"
 stories:
   - "stock-schema"
   - "stock-crud"
