@@ -135,6 +135,39 @@ describe('TransactionList Add controls', () => {
   });
 });
 
+describe('TransactionList type chip dots', () => {
+  test('keeps distinct semantic and accent dot colors active or inactive', () => {
+    mockUseTransactionContext.mockReturnValue(contextValue(makeTransactions(3)));
+    render(<TransactionList />);
+
+    const expectations = [
+      ['Income', 'bg-[var(--semantic-positive)]'],
+      ['Expense', 'bg-[var(--semantic-danger)]'],
+      ['Transfer', 'bg-[var(--accent-primary)]'],
+    ] as const;
+
+    const assertDots = (inactiveName?: string) => {
+      for (const [name, expectedClass] of expectations) {
+        const chips = screen.getAllByRole('button', { name });
+        expect(chips.length).toBeGreaterThan(0);
+        for (const chip of chips) {
+          const dot = chip.querySelector('span');
+          expect(dot?.className).toContain(expectedClass);
+          if (name === inactiveName) {
+            expect(dot?.className).toContain('opacity-65');
+          } else {
+            expect(dot?.className).not.toContain('opacity-65');
+          }
+        }
+      }
+    };
+
+    assertDots();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Expense' })[0]);
+    assertDots('Expense');
+  });
+});
+
 describe('TransactionList search draft sync', () => {
   function inputValues(): string[] {
     return screen.getAllByLabelText('Search transactions').map(input => {
@@ -1078,6 +1111,25 @@ describe('TransactionList Phase 3 badges and KPI semantics', () => {
     expect(
       refundAmounts.some((el) => el.className.includes('text-semantic-positive'))
     ).toBe(true);
+
+    const expectedDotClasses: [string, string][] = [
+      ['Paycheck', 'bg-[var(--semantic-positive)]'],
+      ['Groceries', 'bg-[var(--semantic-danger)]'],
+      ['Returned item', 'bg-[var(--semantic-positive)]'],
+      ['Balance fix', 'bg-[var(--semantic-warning)]'],
+      ['Send money', 'bg-[var(--accent-primary)]'],
+    ];
+
+    for (const [description, expectedClass] of expectedDotClasses) {
+      const nodes = screen.getAllByText(description);
+      expect(nodes.length).toBeGreaterThan(0);
+      for (const node of nodes) {
+        const dot =
+          node.closest('tr')?.querySelector('span.rounded-full') ??
+          node.parentElement?.querySelector('span.rounded-full');
+        expect(dot?.className).toContain(expectedClass);
+      }
+    }
 
     expect(
       screen

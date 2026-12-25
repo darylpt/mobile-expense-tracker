@@ -1,0 +1,9 @@
+version: 2
+
+secret:
+  ignored_paths:
+    # Placeholder-only example templates (no real credentials).
+    - "**/*.env.example"
+    # Synthetic local-PostgreSQL / URL-parser unit & integration tests.
+    - "server/staging/*.test.ts"
+    - "supabase/tests/**"
