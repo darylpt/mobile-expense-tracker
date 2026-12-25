@@ -391,7 +391,7 @@ export function EditTransactionModal({ transaction, onClose, mode = 'edit' }: Ed
           type="button"
           onClick={onClose}
           aria-label="Close"
-          className="absolute right-4 top-4 text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-300"
+          className="absolute right-4 top-4 ink-muted hover:text-[var(--ink-primary)]"
         >
           <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
@@ -401,7 +401,7 @@ export function EditTransactionModal({ transaction, onClose, mode = 'edit' }: Ed
         {/* Heading */}
         <h2
           id="edit-transaction-heading"
-          className="mb-4 text-lg font-semibold text-zinc-900 dark:text-zinc-100"
+          className="mb-4 text-lg font-semibold ink-primary"
         >
           {mode === 'create' ? 'Add Transaction' : 'Edit Transaction'}
         </h2>

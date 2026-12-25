@@ -78,19 +78,19 @@ export function TransactionLog({ transactions, stocks, onDelete, onUpdate }: Tra
 
   if (sorted.length === 0) {
     return (
-      <div className="rounded-xl border border-zinc-200 bg-white p-6 text-center shadow-sm dark:border-zinc-700 dark:bg-zinc-800/50">
-        <p className="text-sm text-zinc-500 dark:text-zinc-400">No transactions yet.</p>
+      <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] p-6 text-center shadow-sm">
+        <p className="text-sm text-[var(--ink-muted)]">No transactions yet.</p>
       </div>
     );
   }
 
   return (
-    <div className="rounded-xl border border-zinc-200 bg-white shadow-sm dark:border-zinc-700 dark:bg-zinc-800/50">
+    <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] shadow-sm">
       {/* ── Desktop table ── */}
       <div className="hidden md:block overflow-x-auto">
         <table className="w-full text-sm">
           <thead>
-            <tr className="border-b border-zinc-200 text-left text-xs font-medium uppercase text-zinc-500 dark:border-zinc-700 dark:text-zinc-400">
+            <tr className="border-b border-[var(--border-hairline)] text-left text-xs font-medium uppercase text-[var(--ink-muted)]">
               <th scope="col" className="px-4 pb-3 pt-3">Date</th>
               <th scope="col" className="px-4 pb-3 pt-3">Ticker</th>
               <th scope="col" className="px-4 pb-3 pt-3">Type</th>
@@ -105,7 +105,7 @@ export function TransactionLog({ transactions, stocks, onDelete, onUpdate }: Tra
               editingId === tx.id ? (
                 <tr
                   key={tx.id}
-                  className="border-b border-zinc-100 bg-blue-50/40 dark:border-zinc-700 dark:bg-blue-900/10"
+                  className="border-b border-[var(--border-hairline)] bg-[var(--accent-soft)]"
                 >
                   <td className="px-4 py-2">
                     <Input
@@ -115,14 +115,14 @@ export function TransactionLog({ transactions, stocks, onDelete, onUpdate }: Tra
                       aria-label="Date"
                     />
                   </td>
-                  <td className="px-4 py-2 font-medium text-zinc-500 dark:text-zinc-400">
+                  <td className="px-4 py-2 font-medium text-[var(--ink-muted)]">
                     {stockMap.get(tx.stockId)?.ticker ?? tx.stockId}
                   </td>
                   <td className="px-4 py-2">
                     <select
                       value={editForm.type}
                       onChange={(e) => setEditForm({ ...editForm, type: e.target.value as 'buy' | 'sell' })}
-                      className="rounded-lg border border-zinc-300 bg-white px-2 py-1.5 text-sm text-zinc-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 dark:border-zinc-600 dark:bg-zinc-800 dark:text-zinc-100"
+                      className="rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2 py-1.5 text-sm text-[var(--ink-primary)] focus:border-[var(--accent-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)]"
                       aria-label="Type"
                     >
                       <option value="buy">Buy</option>
@@ -150,7 +150,7 @@ export function TransactionLog({ transactions, stocks, onDelete, onUpdate }: Tra
                       leading={<span>₱</span>}
                     />
                   </td>
-                  <td className="px-4 py-2 text-right tabular-nums text-zinc-700 dark:text-zinc-300">
+                  <td className="px-4 py-2 text-right tabular-nums text-[var(--ink-primary)]">
                     {formatCurrency(
                       (parseFloat(editForm.shares) || 0) * (parseFloat(editForm.pricePerShare) || 0) + (parseFloat(editForm.fees) || 0)
                     )}
@@ -165,41 +165,41 @@ export function TransactionLog({ transactions, stocks, onDelete, onUpdate }: Tra
               ) : (
                 <tr
                   key={tx.id}
-                  className="border-b border-zinc-100 transition-colors hover:bg-zinc-50 dark:border-zinc-700 dark:hover:bg-zinc-800/30"
+                  className="border-b border-[var(--border-hairline)] transition-colors hover:bg-[var(--surface-subtle)]"
                 >
-                  <td className="whitespace-nowrap px-4 py-3 text-zinc-500 dark:text-zinc-400">
+                  <td className="whitespace-nowrap px-4 py-3 text-[var(--ink-muted)]">
                     {new Date(tx.date + 'T00:00:00').toLocaleDateString('en-US', {
                       month: 'short', day: 'numeric', year: 'numeric',
                     })}
                   </td>
-                  <td className="px-4 py-3 font-medium text-zinc-900 dark:text-zinc-100">
+                  <td className="px-4 py-3 font-medium text-[var(--ink-primary)]">
                     {stockMap.get(tx.stockId)?.ticker ?? tx.stockId}
                   </td>
                   <td className="px-4 py-3">
                     <span
                       className={`inline-block rounded-full px-2 py-0.5 text-xs font-medium ${
                         tx.type === 'buy'
-                          ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400'
-                          : 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400'
+                          ? 'bg-[var(--semantic-positive-soft)] text-[var(--semantic-positive)]'
+                          : 'bg-[var(--semantic-danger-soft)] text-[var(--semantic-danger)]'
                       }`}
                     >
                       {tx.type === 'buy' ? 'Buy' : 'Sell'}
                     </span>
                   </td>
-                  <td className="px-4 py-3 text-right tabular-nums text-zinc-700 dark:text-zinc-300">
+                  <td className="px-4 py-3 text-right tabular-nums text-[var(--ink-primary)]">
                     {tx.shares.toFixed(4)}
                   </td>
-                  <td className="px-4 py-3 text-right tabular-nums text-zinc-700 dark:text-zinc-300">
+                  <td className="px-4 py-3 text-right tabular-nums text-[var(--ink-primary)]">
                     {formatCurrency(tx.pricePerShare)}
                   </td>
-                  <td className="px-4 py-3 text-right tabular-nums text-zinc-700 dark:text-zinc-300">
+                  <td className="px-4 py-3 text-right tabular-nums text-[var(--ink-primary)]">
                     {formatCurrency(tx.totalAmount)}
                   </td>
                   <td className="whitespace-nowrap px-4 py-3 text-right">
                     <div className="flex items-center justify-end gap-0.5">
                       <button
                         onClick={() => startEdit(tx)}
-                        className="rounded p-1.5 text-zinc-400 hover:bg-zinc-100 hover:text-blue-600 dark:text-zinc-500 dark:hover:bg-zinc-700 dark:hover:text-blue-400"
+                        className="rounded p-1.5 text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--accent-text)]"
                         aria-label="Edit transaction"
                       >
                         <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -208,7 +208,7 @@ export function TransactionLog({ transactions, stocks, onDelete, onUpdate }: Tra
                       </button>
                       <button
                         onClick={() => onDelete(tx.id)}
-                        className="rounded p-1.5 text-zinc-400 hover:bg-zinc-100 hover:text-red-600 dark:text-zinc-500 dark:hover:bg-zinc-700 dark:hover:text-red-400"
+                        className="rounded p-1.5 text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--semantic-danger)]"
                         aria-label="Delete transaction"
                       >
                         <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -223,14 +223,14 @@ export function TransactionLog({ transactions, stocks, onDelete, onUpdate }: Tra
           </tbody>
         </table>
         {editError && (
-          <div className="border-t border-zinc-200 px-4 py-2 text-sm text-red-600 dark:border-zinc-700 dark:text-red-400">
+          <div className="border-t border-[var(--border-hairline)] px-4 py-2 text-sm text-[var(--semantic-danger)]">
             {editError}
           </div>
         )}
       </div>
 
       {/* ── Mobile cards ── */}
-      <div className="divide-y divide-zinc-100 dark:divide-zinc-700 md:hidden">
+      <div className="divide-y divide-[var(--border-hairline)] md:hidden">
         {sorted.map((tx) => {
           const ticker = stockMap.get(tx.stockId)?.ticker ?? tx.stockId;
           return editingId === tx.id ? (
@@ -242,11 +242,11 @@ export function TransactionLog({ transactions, stocks, onDelete, onUpdate }: Tra
                 label="Date"
               />
               <div className="flex flex-col gap-1.5">
-                <span className="text-sm font-medium text-zinc-700 dark:text-zinc-300">Type</span>
+                <span className="text-sm font-medium text-[var(--ink-primary)]">Type</span>
                 <select
                   value={editForm.type}
                   onChange={(e) => setEditForm({ ...editForm, type: e.target.value as 'buy' | 'sell' })}
-                  className="rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 dark:border-zinc-600 dark:bg-zinc-800 dark:text-zinc-100"
+                  className="rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-2 text-sm text-[var(--ink-primary)] focus:border-[var(--accent-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)]"
                   aria-label="Type"
                 >
                   <option value="buy">Buy</option>
@@ -279,15 +279,15 @@ export function TransactionLog({ transactions, stocks, onDelete, onUpdate }: Tra
                 label="Fees"
                 leading={<span>₱</span>}
               />
-              <div className="text-sm text-zinc-600 dark:text-zinc-400">
-                Total: <span className="font-semibold tabular-nums text-zinc-900 dark:text-zinc-100">
+              <div className="text-sm text-[var(--ink-secondary)]">
+                Total: <span className="font-semibold tabular-nums text-[var(--ink-primary)]">
                   {formatCurrency(
                     (parseFloat(editForm.shares) || 0) * (parseFloat(editForm.pricePerShare) || 0) + (parseFloat(editForm.fees) || 0)
                   )}
                 </span>
               </div>
               {editError && (
-                <div className="text-sm text-red-600 dark:text-red-400">{editError}</div>
+                <div className="text-sm text-[var(--semantic-danger)]">{editError}</div>
               )}
               <div className="flex justify-end gap-2">
                 <Button variant="primary" size="sm" onClick={() => handleSaveEdit(tx.id)}>Save</Button>
@@ -298,12 +298,12 @@ export function TransactionLog({ transactions, stocks, onDelete, onUpdate }: Tra
             <div key={tx.id} className="px-4 py-3">
               <div className="flex items-center justify-between">
                 <div className="flex items-center gap-2">
-                  <span className="font-medium text-zinc-900 dark:text-zinc-100">{ticker}</span>
+                  <span className="font-medium text-[var(--ink-primary)]">{ticker}</span>
                   <span
                     className={`inline-block rounded-full px-2 py-0.5 text-xs font-medium ${
                       tx.type === 'buy'
-                        ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400'
-                        : 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-400'
+                        ? 'bg-[var(--semantic-positive-soft)] text-[var(--semantic-positive)]'
+                        : 'bg-[var(--semantic-danger-soft)] text-[var(--semantic-danger)]'
                     }`}
                   >
                     {tx.type === 'buy' ? 'Buy' : 'Sell'}
@@ -312,7 +312,7 @@ export function TransactionLog({ transactions, stocks, onDelete, onUpdate }: Tra
                 <div className="flex items-center gap-0.5">
                   <button
                     onClick={() => startEdit(tx)}
-                    className="rounded p-1.5 text-zinc-400 hover:bg-zinc-100 hover:text-blue-600 dark:text-zinc-500 dark:hover:bg-zinc-700 dark:hover:text-blue-400"
+                    className="rounded p-1.5 text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--accent-text)]"
                     aria-label="Edit transaction"
                   >
                     <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -321,7 +321,7 @@ export function TransactionLog({ transactions, stocks, onDelete, onUpdate }: Tra
                   </button>
                   <button
                     onClick={() => onDelete(tx.id)}
-                    className="rounded p-1.5 text-zinc-400 hover:bg-zinc-100 hover:text-red-600 dark:text-zinc-500 dark:hover:bg-zinc-700 dark:hover:text-red-400"
+                    className="rounded p-1.5 text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--semantic-danger)]"
                     aria-label="Delete transaction"
                   >
                     <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -332,31 +332,31 @@ export function TransactionLog({ transactions, stocks, onDelete, onUpdate }: Tra
               </div>
               <div className="mt-1 grid grid-cols-2 gap-1 text-xs">
                 <div>
-                  <span className="text-zinc-400 dark:text-zinc-500">Date </span>
-                  <span className="text-zinc-700 dark:text-zinc-300">
+                  <span className="text-[var(--ink-muted)]">Date </span>
+                  <span className="text-[var(--ink-primary)]">
                     {new Date(tx.date + 'T00:00:00').toLocaleDateString('en-US', {
                       month: 'short', day: 'numeric', year: 'numeric',
                     })}
                   </span>
                 </div>
                 <div className="text-right">
-                  <span className="tabular-nums text-zinc-700 dark:text-zinc-300">
+                  <span className="tabular-nums text-[var(--ink-primary)]">
                     {formatCurrency(tx.totalAmount)}
                   </span>
                 </div>
               </div>
               <div className="mt-0.5 grid grid-cols-2 gap-1 text-xs">
                 <div>
-                  <span className="text-zinc-400 dark:text-zinc-500">Shares </span>
-                  <span className="tabular-nums text-zinc-700 dark:text-zinc-300">{tx.shares.toFixed(4)}</span>
+                  <span className="text-[var(--ink-muted)]">Shares </span>
+                  <span className="tabular-nums text-[var(--ink-primary)]">{tx.shares.toFixed(4)}</span>
                 </div>
                 <div className="text-right">
-                  <span className="text-zinc-400 dark:text-zinc-500">@ </span>
-                  <span className="tabular-nums text-zinc-700 dark:text-zinc-300">{formatCurrency(tx.pricePerShare)}</span>
+                  <span className="text-[var(--ink-muted)]">@ </span>
+                  <span className="tabular-nums text-[var(--ink-primary)]">{formatCurrency(tx.pricePerShare)}</span>
                 </div>
               </div>
               {tx.fees > 0 && (
-                <div className="mt-0.5 text-xs text-zinc-400 dark:text-zinc-500">
+                <div className="mt-0.5 text-xs text-[var(--ink-muted)]">
                   Fees: {formatCurrency(tx.fees)}
                 </div>
               )}

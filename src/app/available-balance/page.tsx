@@ -470,7 +470,7 @@ export default function AvailableBalancePage() {
           </p>
           <Link
             href="/settings"
-            className="mt-4 rounded-lg bg-[var(--semantic-jade)] px-5 py-2.5 text-sm font-medium text-white hover:opacity-95"
+            className="mt-4 rounded-lg bg-[var(--accent-primary)] px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[var(--accent-primary-hover)]"
           >
             Open Settings
           </Link>
@@ -513,13 +513,13 @@ export default function AvailableBalancePage() {
               value={asOfDate}
               onChange={(e) => setAsOfDate(e.target.value || getToday())}
               aria-label="As of date"
-              className="rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2.5 py-1.5 text-xs tabular-money text-[var(--ink-primary)] focus:border-[var(--semantic-jade)] focus:outline-none focus:ring-2 focus:ring-[var(--semantic-jade)]/20"
+              className="rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2.5 py-1.5 text-xs tabular-money text-[var(--ink-primary)] focus:border-[var(--accent-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)]"
             />
             {asOfDate !== todayIso && (
               <button
                 type="button"
                 onClick={() => setAsOfDate(todayIso)}
-                className="rounded-md px-2 py-1 text-xs font-medium text-[var(--semantic-jade)] hover:bg-[var(--semantic-jade-soft)]"
+                className="rounded-md px-2 py-1 text-xs font-medium text-[var(--accent-text)] hover:bg-[var(--accent-soft)]"
               >
                 Today
               </button>
@@ -555,9 +555,9 @@ export default function AvailableBalancePage() {
                     });
                     const diffColorClass =
                       status === 'surplus'
-                        ? 'text-semantic-jade'
+                        ? 'text-semantic-positive'
                         : status === 'shortage'
-                          ? 'text-semantic-crimson'
+                          ? 'text-semantic-danger'
                           : 'text-[var(--ink-muted)]';
 
                     return (
@@ -568,7 +568,7 @@ export default function AvailableBalancePage() {
                         <td className="py-3 pl-4 pr-4 font-medium sm:pl-6">
                           <Link
                             href={`/accounts/detail/?id=${encodeURIComponent(row.accountId)}`}
-                            className="hover:text-[var(--semantic-jade)] hover:underline"
+                            className="hover:text-[var(--accent-text)] hover:underline"
                           >
                             {row.accountName}
                           </Link>
@@ -610,8 +610,8 @@ export default function AvailableBalancePage() {
                                         onClick={() => handleSubSplitToggle(row.accountId)}
                                         className={`flex h-9 w-9 items-center justify-center rounded-md transition-colors ${
                                           cashIsSubSplit
-                                            ? 'bg-[var(--semantic-jade-soft)] text-[var(--semantic-jade)]'
-                                            : 'text-zinc-400 hover:bg-zinc-100 hover:text-zinc-600 dark:hover:bg-zinc-700 dark:hover:text-zinc-300'
+                                            ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                                            : 'text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-secondary)]'
                                         }`}
                                         aria-label={cashIsSubSplit ? 'Disable sub-split' : 'Enable sub-split'}
                                       >
@@ -643,7 +643,7 @@ export default function AvailableBalancePage() {
                               <button
                                 type="button"
                                 onClick={() => setCashUseDenominations((v) => !v)}
-                                className="text-xs font-medium text-[var(--semantic-jade)] hover:underline"
+                                className="text-xs font-medium text-[var(--accent-text)] hover:underline"
                               >
                                 {cashUseDenominations ? 'Enter total instead' : 'Use denominations'}
                               </button>
@@ -670,8 +670,8 @@ export default function AvailableBalancePage() {
                                     onClick={() => handleSubSplitToggle(row.accountId)}
                                     className={`flex h-9 w-9 items-center justify-center rounded-md transition-colors ${
                                       ncIsSubSplit
-                                        ? 'bg-[var(--semantic-jade-soft)] text-[var(--semantic-jade)]'
-                                        : 'text-zinc-400 hover:bg-zinc-100 hover:text-zinc-600 dark:hover:bg-zinc-700 dark:hover:text-zinc-300'
+                                        ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                                        : 'text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-secondary)]'
                                     }`}
                                     aria-label={ncIsSubSplit ? 'Disable sub-split' : 'Enable sub-split'}
                                   >
@@ -757,9 +757,9 @@ export default function AvailableBalancePage() {
             });
             const diffColorClass =
               status === 'surplus'
-                ? 'text-semantic-jade'
+                ? 'text-semantic-positive'
                 : status === 'shortage'
-                  ? 'text-semantic-crimson'
+                  ? 'text-semantic-danger'
                   : 'text-[var(--ink-muted)]';
 
             return (
@@ -771,7 +771,7 @@ export default function AvailableBalancePage() {
                 <div className="text-sm font-semibold text-[var(--ink-primary)]">
                   <Link
                     href={`/accounts/detail/?id=${encodeURIComponent(row.accountId)}`}
-                    className="hover:text-[var(--semantic-jade)] hover:underline"
+                    className="hover:text-[var(--accent-text)] hover:underline"
                   >
                     {row.accountName}
                   </Link>
@@ -806,7 +806,7 @@ export default function AvailableBalancePage() {
                       <button
                         type="button"
                         onClick={() => setCashUseDenominations((v) => !v)}
-                        className="text-xs font-medium text-[var(--semantic-jade)] hover:underline"
+                        className="text-xs font-medium text-[var(--accent-text)] hover:underline"
                       >
                         Enter total instead
                       </button>
@@ -836,8 +836,8 @@ export default function AvailableBalancePage() {
                             onClick={() => handleSubSplitToggle(row.accountId)}
                             className={`flex h-9 w-9 items-center justify-center rounded-md transition-colors ${
                               currentBalances[row.accountId]?.useSubSplit
-                                ? 'bg-[var(--semantic-jade-soft)] text-[var(--semantic-jade)]'
-                                : 'text-zinc-400 hover:bg-zinc-100 hover:text-zinc-600 dark:hover:bg-zinc-700 dark:hover:text-zinc-300'
+                                ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                                : 'text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-secondary)]'
                             }`}
                             aria-label={
                               currentBalances[row.accountId]?.useSubSplit ? 'Disable sub-split' : 'Enable sub-split'
@@ -853,7 +853,7 @@ export default function AvailableBalancePage() {
                             <button
                               type="button"
                               onClick={() => setCashUseDenominations((v) => !v)}
-                              className="whitespace-nowrap text-xs font-medium text-[var(--semantic-jade)] hover:underline"
+                              className="whitespace-nowrap text-xs font-medium text-[var(--accent-text)] hover:underline"
                             >
                               Use denominations
                             </button>
@@ -967,7 +967,7 @@ function PostAdjustmentControl({
               type="button"
               data-testid="btn-confirm-adjustment"
               onClick={onConfirm}
-              className="rounded-md bg-[var(--semantic-jade)] px-2.5 py-1 text-[11px] font-semibold text-white transition hover:opacity-90 focus:outline-none focus:ring-2 focus:ring-[var(--semantic-jade)]/40"
+              className="rounded-md bg-[var(--accent-primary)] px-2.5 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-[var(--accent-primary-hover)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)]"
             >
               Confirm
             </button>
@@ -984,7 +984,7 @@ function PostAdjustmentControl({
             type="button"
             data-testid="btn-post-adjustment"
             onClick={onRequest}
-            className="rounded-md border border-[var(--semantic-jade)] px-2.5 py-1 text-[11px] font-semibold text-semantic-jade transition hover:bg-semantic-jade-soft focus:outline-none focus:ring-2 focus:ring-[var(--semantic-jade)]/40"
+            className="rounded-md border border-[var(--accent-primary)] px-2.5 py-1 text-[11px] font-semibold text-[var(--accent-text)] transition-colors hover:bg-[var(--accent-soft)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)]"
           >
             Post Adjustment
           </button>
@@ -994,7 +994,7 @@ function PostAdjustmentControl({
         <span
           role="status"
           className={`max-w-[200px] text-right text-[11px] font-medium ${
-            message.kind === 'posted' ? 'text-semantic-jade' : 'text-semantic-crimson'
+            message.kind === 'posted' ? 'text-semantic-positive' : 'text-semantic-danger'
           }`}
         >
           {message.text}
@@ -1010,8 +1010,8 @@ function PostAdjustmentControl({
 
 function CurrencyInput({ value, onChange, ariaLabel }: { value: number; onChange: (v: string) => void; ariaLabel: string }) {
   return (
-    <div className="flex items-center rounded-lg border border-zinc-300 bg-white transition-colors focus-within:border-blue-500 focus-within:ring-2 focus-within:ring-blue-500/20 dark:border-zinc-600 dark:bg-zinc-800 dark:focus-within:border-blue-400 dark:focus-within:ring-blue-400/20">
-      <span className="pl-3 text-sm text-zinc-500 dark:text-zinc-400">₱</span>
+    <div className="flex items-center rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] transition-colors focus-within:border-[var(--accent-primary)] focus-within:ring-2 focus-within:ring-[var(--accent-ring)]">
+      <span className="pl-3 text-sm text-[var(--ink-muted)]">₱</span>
       <input
         type="number"
         step="any"
@@ -1020,7 +1020,7 @@ function CurrencyInput({ value, onChange, ariaLabel }: { value: number; onChange
         value={value || ''}
         onChange={(e) => onChange(e.target.value)}
         aria-label={ariaLabel}
-        className="w-24 bg-transparent px-2 py-1.5 text-right text-sm text-zinc-900 outline-none dark:text-zinc-100"
+        className="w-24 bg-transparent px-2 py-1.5 text-right text-sm text-[var(--ink-primary)] outline-none"
       />
     </div>
   );
@@ -1033,13 +1033,13 @@ function CurrencyInput({ value, onChange, ariaLabel }: { value: number; onChange
 function LoadingSkeleton() {
   return (
     <div className="space-y-4">
-      <div className="h-8 w-48 animate-pulse rounded bg-zinc-200 dark:bg-zinc-700" />
-      <div className="rounded-xl border border-zinc-200 bg-white p-4 shadow-sm dark:border-zinc-700 dark:bg-zinc-800/50 sm:p-6">
-        <div className="h-8 w-full animate-pulse rounded bg-zinc-100 dark:bg-zinc-800" />
+      <div className="h-8 w-48 animate-pulse rounded bg-[var(--surface-subtle)]" />
+      <div className="passbook-card p-4 shadow-sm sm:p-6">
+        <div className="h-8 w-full animate-pulse rounded bg-[var(--surface-subtle)]" />
         {[1, 2, 3, 4, 5].map((i) => (
           <div
             key={i}
-            className="mt-3 h-6 w-full animate-pulse rounded bg-zinc-100 dark:bg-zinc-800"
+            className="mt-3 h-6 w-full animate-pulse rounded bg-[var(--surface-subtle)]"
           />
         ))}
       </div>
@@ -1072,10 +1072,10 @@ function SubSplitEditor({
             aria-label="Sub-split label"
             value={ss.label}
             onChange={(e) => onSubSplitChange(ss.id, 'label', e.target.value)}
-            className="w-20 rounded-lg border border-zinc-300 bg-white px-2 py-1 text-xs text-zinc-900 outline-none transition-colors focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 dark:border-zinc-600 dark:bg-zinc-800 dark:text-zinc-100 dark:focus:border-blue-400"
+            className="w-20 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2 py-1 text-xs text-[var(--ink-primary)] outline-none transition-colors focus:border-[var(--accent-primary)] focus:ring-2 focus:ring-[var(--accent-ring)]"
           />
-          <div className="flex items-center rounded-lg border border-zinc-300 bg-white transition-colors focus-within:border-blue-500 focus-within:ring-2 focus-within:ring-blue-500/20 dark:border-zinc-600 dark:bg-zinc-800 dark:focus-within:border-blue-400 dark:focus-within:ring-blue-400/20">
-            <span className="pl-2 text-xs text-zinc-500 dark:text-zinc-400">₱</span>
+          <div className="flex items-center rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] transition-colors focus-within:border-[var(--accent-primary)] focus-within:ring-2 focus-within:ring-[var(--accent-ring)]">
+            <span className="pl-2 text-xs text-[var(--ink-muted)]">₱</span>
             <input
               type="number"
               step="any"
@@ -1084,13 +1084,13 @@ function SubSplitEditor({
               aria-label="Sub-split amount"
               value={ss.amount || ''}
               onChange={(e) => onSubSplitChange(ss.id, 'amount', e.target.value)}
-              className="w-16 bg-transparent px-1.5 py-1 text-right text-xs text-zinc-900 outline-none dark:text-zinc-100"
+              className="w-16 bg-transparent px-1.5 py-1 text-right text-xs text-[var(--ink-primary)] outline-none"
             />
           </div>
           <button
             type="button"
             onClick={() => onRemoveSubSplit(ss.id)}
-            className="flex h-5 w-5 items-center justify-center rounded text-zinc-400 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-900/20 dark:hover:text-red-400"
+            className="flex h-5 w-5 items-center justify-center rounded text-[var(--ink-muted)] transition-colors hover:bg-[var(--semantic-danger-soft)] hover:text-[var(--semantic-danger)]"
             aria-label="Remove sub-split"
           >
             <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="h-3.5 w-3.5">
@@ -1103,7 +1103,7 @@ function SubSplitEditor({
         <button
           type="button"
           onClick={onAddSubSplit}
-          className="text-xs text-blue-600 hover:text-blue-800 dark:text-blue-400 dark:hover:text-blue-300"
+          className="text-xs font-medium text-[var(--accent-text)] hover:underline"
         >
           + Add sub-split
         </button>

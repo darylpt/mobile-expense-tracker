@@ -62,9 +62,9 @@ function formatShortMonthYear(m: MonthYear): string {
 }
 
 function typeDotClass(type: TransactionType): string {
-  if (type === 'income') return 'bg-[var(--semantic-jade)]';
-  if (type === 'transaction') return 'bg-[var(--semantic-plum)]';
-  return 'bg-zinc-500 dark:bg-zinc-400';
+  if (type === 'income') return 'bg-[var(--semantic-positive)]';
+  if (type === 'transaction') return 'bg-[var(--ink-secondary)]';
+  return 'bg-[var(--ink-muted)]';
 }
 
 export function TransactionList() {
@@ -347,22 +347,22 @@ export function TransactionList() {
     {
       type: 'income',
       label: 'Income',
-      dotColor: 'bg-[var(--semantic-jade)]',
-      activeClass: 'bg-semantic-jade-soft text-semantic-jade ring-1 ring-inset ring-[var(--semantic-jade)]/25',
+      dotColor: 'bg-[var(--semantic-positive)]',
+      activeClass: 'bg-[var(--accent-soft)] text-[var(--accent-text)] ring-1 ring-inset ring-[var(--accent-ring)]/30',
       inactiveClass: 'bg-[var(--surface-subtle)] ink-secondary',
     },
     {
       type: 'expense',
       label: 'Expense',
-      dotColor: 'bg-zinc-600 dark:bg-zinc-300',
-      activeClass: 'bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900',
+      dotColor: 'bg-[var(--ink-primary)]',
+      activeClass: 'bg-[var(--accent-soft)] text-[var(--accent-text)] ring-1 ring-inset ring-[var(--accent-ring)]/30',
       inactiveClass: 'bg-[var(--surface-subtle)] ink-secondary',
     },
     {
       type: 'transaction',
       label: 'Transfer',
-      dotColor: 'bg-[var(--semantic-plum)]',
-      activeClass: 'bg-semantic-plum-soft text-semantic-plum ring-1 ring-inset ring-[var(--semantic-plum)]/25',
+      dotColor: 'bg-[var(--ink-secondary)]',
+      activeClass: 'bg-[var(--accent-soft)] text-[var(--accent-text)] ring-1 ring-inset ring-[var(--accent-ring)]/30',
       inactiveClass: 'bg-[var(--surface-subtle)] ink-secondary',
     },
   ];
@@ -374,10 +374,10 @@ export function TransactionList() {
   if (ctx.isLoading) {
     return (
       <div className="passbook-card p-4 shadow-xs sm:p-6">
-        <div className="h-6 w-36 animate-pulse rounded bg-zinc-200 dark:bg-zinc-700" />
+        <div className="h-6 w-36 animate-pulse rounded bg-[var(--surface-subtle)]" />
         <div className="mt-4 space-y-3">
           {[...Array(5)].map((_, i) => (
-            <div key={i} className="h-12 animate-pulse rounded bg-zinc-100 dark:bg-zinc-800" />
+            <div key={i} className="h-12 animate-pulse rounded bg-[var(--surface-subtle)]" />
           ))}
         </div>
       </div>
@@ -393,7 +393,7 @@ export function TransactionList() {
           </h2>
           {isSyncedToSharedMonth && (
             <span
-              className="inline-flex items-center rounded-full bg-semantic-jade-soft px-2 py-0.5 text-[11px] font-medium text-semantic-jade"
+              className="inline-flex items-center rounded-full bg-semantic-positive-soft px-2 py-0.5 text-[11px] font-medium text-semantic-positive"
               title={`Synced with ${formatMonthYear(sharedMonthYear)}`}
             >
               {formatShortMonthYear(sharedMonthYear)}
@@ -404,7 +404,7 @@ export function TransactionList() {
       </div>
 
       {ctx.error && (
-        <div className="mb-3 rounded-lg bg-semantic-crimson-soft p-3 text-sm text-semantic-crimson">
+        <div className="mb-3 rounded-lg bg-semantic-danger-soft p-3 text-sm text-semantic-danger">
           {ctx.error}
         </div>
       )}
@@ -473,13 +473,13 @@ export function TransactionList() {
           </button>
           <button
             onClick={() => isAllMode ? removeParam('month') : setParam('month', 'all')}
-            className={`text-xs font-medium rounded px-2 py-1 transition-colors ${isAllMode ? 'bg-semantic-jade-soft text-semantic-jade' : 'ink-secondary hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]'}`}
+            className={`text-xs font-medium rounded px-2 py-1 transition-colors ${isAllMode ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]' : 'ink-secondary hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]'}`}
           >
             All time
           </button>
           {isSyncedToSharedMonth ? (
             <span
-              className="inline-flex items-center rounded-full bg-semantic-jade-soft px-2 py-0.5 text-[11px] font-medium text-semantic-jade"
+              className="inline-flex items-center rounded-full bg-semantic-positive-soft px-2 py-0.5 text-[11px] font-medium text-semantic-positive"
               title={`Synced with shared month (${formatMonthYear(sharedMonthYear)})`}
             >
               Synced
@@ -504,7 +504,7 @@ export function TransactionList() {
         <StatCard
           label="Income"
           value={formatSignedPhp(summaryStats.income, { hideAmounts })}
-          color="text-semantic-jade"
+          color="text-semantic-positive"
         />
         <StatCard
           label="Expenses"
@@ -514,7 +514,7 @@ export function TransactionList() {
         <StatCard
           label="Net"
           value={formatSignedPhp(summaryStats.net, { showPlus: true, hideAmounts })}
-          color={summaryStats.net >= 0 ? 'text-semantic-jade' : 'text-semantic-crimson'}
+          color={summaryStats.net >= 0 ? 'text-semantic-positive' : 'text-semantic-danger'}
         />
         <StatCard
           label="Transfers"
@@ -542,7 +542,7 @@ export function TransactionList() {
                     isActive ? activeClass : inactiveClass
                   }`}
                 >
-                  <span className={`inline-block h-2 w-2 rounded-full ${isActive ? dotColor : 'bg-zinc-300 dark:bg-zinc-600'}`} />
+                  <span className={`inline-block h-2 w-2 rounded-full ${isActive ? dotColor : 'bg-[var(--ink-muted)]'}`} />
                   {label}
                 </button>
               );
@@ -553,7 +553,7 @@ export function TransactionList() {
             onClick={() => setParam('group', getGroupParam() ? null : 'date')}
             className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-colors ring-1 ring-inset ${
               getGroupParam()
-                ? 'bg-semantic-plum-soft text-semantic-plum ring-[var(--semantic-plum)]/30'
+                ? 'bg-[var(--accent-soft)] text-[var(--accent-text)] ring-[var(--accent-ring)]/30'
                 : 'bg-[var(--surface-subtle)] ink-secondary ring-[var(--border-hairline)]'
             }`}
           >
@@ -574,7 +574,7 @@ export function TransactionList() {
             </svg>
             Filters
             {activeFilterCount > 0 && (
-              <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-[var(--semantic-jade)] px-1.5 text-xs font-medium text-white">
+              <span className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-[var(--accent-primary)] px-1.5 text-xs font-medium text-white">
                 {activeFilterCount}
               </span>
             )}
@@ -600,7 +600,7 @@ export function TransactionList() {
         )}
 
         {totalActiveFilters >= 2 && (
-          <button onClick={clearFilters} className="text-xs font-medium text-semantic-jade hover:opacity-80">
+          <button onClick={clearFilters} className="text-xs font-medium text-accent hover:opacity-80">
             Clear all
           </button>
         )}
@@ -619,7 +619,7 @@ export function TransactionList() {
               </Button>
               <button
                 onClick={() => isAllMode ? removeParam('month') : setParam('month', 'all')}
-                className={`text-xs font-medium ${isAllMode ? 'text-semantic-jade' : 'ink-secondary hover:text-[var(--ink-primary)]'}`}
+                className={`text-xs font-medium ${isAllMode ? 'text-accent' : 'ink-secondary hover:text-[var(--ink-primary)]'}`}
               >
                 All time
               </button>
@@ -635,13 +635,13 @@ export function TransactionList() {
               )}
             </div>
             <div className="flex flex-col gap-3 sm:flex-row">
-              <select value={getAccountParam() ?? ''} onChange={(e) => setParam('account', e.target.value || null)} aria-label="Filter by account" className="block w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-2 text-sm ink-primary focus:border-[var(--semantic-jade)] focus:outline-none focus:ring-1 focus:ring-[var(--semantic-jade)] sm:w-48">
+              <select value={getAccountParam() ?? ''} onChange={(e) => setParam('account', e.target.value || null)} aria-label="Filter by account" className="block w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-2 text-sm ink-primary focus:border-[var(--accent-ring)] focus:outline-none focus:ring-1 focus:ring-[var(--accent-ring)] sm:w-48">
                 <option value="">All accounts</option>
                 {ctx.accounts.map(acct => (<option key={acct.id} value={acct.id}>{acct.name}</option>))}
               </select>
               <div className="relative flex-1">
                 <svg className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 ink-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" /></svg>
-                <input type="text" value={searchValue} onChange={(e) => setSearchValue(e.target.value)} onBlur={(e) => commitSearch(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') commitSearch(searchValue); }} aria-label="Search transactions" placeholder="Search description or category..." className="block w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] py-2 pl-10 pr-3 text-sm ink-primary placeholder:text-[var(--ink-muted)] focus:border-[var(--semantic-jade)] focus:outline-none focus:ring-1 focus:ring-[var(--semantic-jade)]" />
+                <input type="text" value={searchValue} onChange={(e) => setSearchValue(e.target.value)} onBlur={(e) => commitSearch(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') commitSearch(searchValue); }} aria-label="Search transactions" placeholder="Search description or category..." className="block w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] py-2 pl-10 pr-3 text-sm ink-primary placeholder:text-[var(--ink-muted)] focus:border-[var(--accent-ring)] focus:outline-none focus:ring-1 focus:ring-[var(--accent-ring)]" />
               </div>
             </div>
           </div>
@@ -663,7 +663,7 @@ export function TransactionList() {
                   isActive ? activeClass : inactiveClass
                 }`}
               >
-                <span className={`inline-block h-2 w-2 rounded-full ${isActive ? dotColor : 'bg-zinc-300 dark:bg-zinc-600'}`} />
+                <span className={`inline-block h-2 w-2 rounded-full ${isActive ? dotColor : 'bg-[var(--ink-muted)]'}`} />
                 {label}
               </button>
             );
@@ -677,7 +677,7 @@ export function TransactionList() {
           onClick={() => setParam('group', getGroupParam() ? null : 'date')}
           className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-colors ring-1 ring-inset ${
             getGroupParam()
-              ? 'bg-semantic-plum-soft text-semantic-plum ring-[var(--semantic-plum)]/30'
+              ? 'bg-[var(--accent-soft)] text-[var(--accent-text)] ring-[var(--accent-ring)]/30'
               : 'bg-[var(--surface-subtle)] ink-secondary ring-[var(--border-hairline)]'
           }`}
         >
@@ -689,17 +689,17 @@ export function TransactionList() {
         {/* Search input */}
         <div className="relative flex-1 max-w-[260px]">
           <svg className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 ink-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" /></svg>
-          <input type="text" value={searchValue} onChange={(e) => setSearchValue(e.target.value)} onBlur={(e) => commitSearch(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') commitSearch(searchValue); }} placeholder="Search description…" aria-label="Search transactions" className="block w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] py-1.5 pl-8 pr-3 text-sm ink-primary placeholder:text-[var(--ink-muted)] focus:border-[var(--semantic-jade)] focus:outline-none focus:ring-1 focus:ring-[var(--semantic-jade)]" />
+          <input type="text" value={searchValue} onChange={(e) => setSearchValue(e.target.value)} onBlur={(e) => commitSearch(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') commitSearch(searchValue); }} placeholder="Search description…" aria-label="Search transactions" className="block w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] py-1.5 pl-8 pr-3 text-sm ink-primary placeholder:text-[var(--ink-muted)] focus:border-[var(--accent-ring)] focus:outline-none focus:ring-1 focus:ring-[var(--accent-ring)]" />
         </div>
 
         {/* Account dropdown */}
-        <select value={getAccountParam() ?? ''} onChange={(e) => setParam('account', e.target.value || null)} aria-label="Filter by account" className="block w-44 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-1.5 text-sm ink-primary focus:border-[var(--semantic-jade)] focus:outline-none focus:ring-1 focus:ring-[var(--semantic-jade)]">
+        <select value={getAccountParam() ?? ''} onChange={(e) => setParam('account', e.target.value || null)} aria-label="Filter by account" className="block w-44 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-1.5 text-sm ink-primary focus:border-[var(--accent-ring)] focus:outline-none focus:ring-1 focus:ring-[var(--accent-ring)]">
           <option value="">All accounts</option>
           {ctx.accounts.map(acct => (<option key={acct.id} value={acct.id}>{acct.name}</option>))}
         </select>
 
         {/* Category dropdown */}
-        <select value={getCatParam() ?? ''} onChange={(e) => setParam('cat', e.target.value || null)} aria-label="Filter by category" className="block w-44 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-1.5 text-sm ink-primary focus:border-[var(--semantic-jade)] focus:outline-none focus:ring-1 focus:ring-[var(--semantic-jade)]">
+        <select value={getCatParam() ?? ''} onChange={(e) => setParam('cat', e.target.value || null)} aria-label="Filter by category" className="block w-44 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-1.5 text-sm ink-primary focus:border-[var(--accent-ring)] focus:outline-none focus:ring-1 focus:ring-[var(--accent-ring)]">
           <option value="">All categories</option>
           {uniqueCategories.map(cat => (<option key={cat} value={cat}>{cat}</option>))}
         </select>
@@ -711,37 +711,37 @@ export function TransactionList() {
           <>
             <span className="text-xs font-medium ink-muted">Filters:</span>
             {getTypeParam().length < 3 && getTypeParam().map(t => (
-              <span key={t} className="inline-flex items-center gap-1 rounded-full bg-semantic-jade-soft px-2.5 py-0.5 text-xs font-medium text-semantic-jade">
+              <span key={t} className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 text-xs font-medium text-[var(--accent-text)]">
                 {t.charAt(0).toUpperCase() + t.slice(1)}
                 <button onClick={() => toggleType(t)} aria-label={`Remove ${t} filter`} className="ml-0.5 leading-none hover:opacity-75">×</button>
               </span>
             ))}
             {getMonthParam() && getMonthParam() !== 'all' && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-semantic-jade-soft px-2.5 py-0.5 text-xs font-medium text-semantic-jade">
+              <span className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 text-xs font-medium text-[var(--accent-text)]">
                 {formatMonthYear(displayMonthYear)}
                 <button onClick={() => removeParam('month')} aria-label="Remove month filter" className="ml-0.5 leading-none hover:opacity-75">×</button>
               </span>
             )}
             {getAccountParam() && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-semantic-jade-soft px-2.5 py-0.5 text-xs font-medium text-semantic-jade">
+              <span className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 text-xs font-medium text-[var(--accent-text)]">
                 {getAccountParam()!.split(',').map(id => accountMap.get(id)).filter(Boolean).join(', ')}
                 <button onClick={() => removeParam('account')} aria-label="Remove account filter" className="ml-0.5 leading-none hover:opacity-75">×</button>
               </span>
             )}
             {getCatParam() && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-semantic-jade-soft px-2.5 py-0.5 text-xs font-medium text-semantic-jade">
+              <span className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 text-xs font-medium text-[var(--accent-text)]">
                 {getCatParam()}
                 <button onClick={() => removeParam('cat')} aria-label="Remove category filter" className="ml-0.5 leading-none hover:opacity-75">×</button>
               </span>
             )}
             {getQParam() && (
-              <span className="inline-flex items-center gap-1 rounded-full bg-semantic-jade-soft px-2.5 py-0.5 text-xs font-medium text-semantic-jade">
+              <span className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 text-xs font-medium text-[var(--accent-text)]">
                 &ldquo;{getQParam()}&rdquo;
                 <button onClick={() => removeParam('q')} aria-label="Remove search filter" className="ml-0.5 leading-none hover:opacity-75">×</button>
               </span>
             )}
             {totalActiveFilters >= 2 && (
-              <button onClick={clearFilters} className="text-xs font-medium text-semantic-jade hover:opacity-80">
+              <button onClick={clearFilters} className="text-xs font-medium text-accent hover:opacity-80">
                 Clear all
               </button>
             )}
@@ -776,7 +776,7 @@ export function TransactionList() {
           </p>
           <Link
             href="/settings"
-            className="mt-3 inline-block rounded-lg bg-[var(--semantic-jade)] px-4 py-2 text-sm font-medium text-white hover:opacity-95"
+            className="mt-3 inline-block rounded-lg bg-[var(--accent-primary)] px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-[var(--accent-primary-hover)]"
           >
             Open Settings
           </Link>
@@ -788,7 +788,7 @@ export function TransactionList() {
           </p>
           <button
             onClick={clearFilters}
-            className="mt-2 text-xs font-medium text-semantic-jade hover:opacity-80"
+            className="mt-2 text-xs font-medium text-accent hover:opacity-80"
           >
             Clear filters
           </button>
@@ -948,7 +948,7 @@ function AccountLink({
   return (
     <Link
       href={`/accounts/detail/?id=${encodeURIComponent(accountId)}`}
-      className="hover:text-[var(--semantic-jade)] hover:underline underline-offset-2 transition-colors"
+      className="hover:text-[var(--accent-text)] hover:underline underline-offset-2 transition-colors"
     >
       {name}
     </Link>
@@ -1044,14 +1044,14 @@ function MobileTransactionRow({
         : formatSignedPhp(tx.amount, { hideAmounts });
 
   const amountColorClass = isRefund
-    ? 'text-semantic-jade'
+    ? 'text-semantic-positive'
     : tx.type === 'income'
-      ? 'text-semantic-jade'
+      ? 'text-semantic-positive'
       : tx.type === 'expense'
         ? isAdjustment
-          ? 'text-semantic-amber'
+          ? 'text-semantic-warning'
           : 'ink-primary'
-        : 'text-semantic-plum';
+        : 'ink-secondary';
 
   const shortDate = parseLocalDate(tx.date).toLocaleDateString('en-US', {
     month: 'short',
@@ -1102,7 +1102,7 @@ function MobileTransactionRow({
                   </button>
                   <button
                     onClick={() => { onCloseMenu(); onDelete(); }}
-                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm text-semantic-crimson hover:bg-[var(--surface-subtle)]"
+                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm text-semantic-danger hover:bg-[var(--surface-subtle)]"
                   >
                     Delete
                   </button>
@@ -1121,17 +1121,17 @@ function MobileTransactionRow({
             <span className="font-medium ink-secondary">{displayCategory}</span>
           )}
           {isRefund && (
-            <span className="rounded-full bg-semantic-jade-soft px-1.5 py-0.5 text-[10px] font-semibold text-semantic-jade">
+            <span className="rounded-full bg-semantic-positive-soft px-1.5 py-0.5 text-[10px] font-semibold text-semantic-positive">
               Refund
             </span>
           )}
           {isAdjustment && (
-            <span className="rounded-full bg-semantic-amber-soft px-1.5 py-0.5 text-[10px] font-semibold text-semantic-amber">
+            <span className="rounded-full bg-semantic-warning-soft px-1.5 py-0.5 text-[10px] font-semibold text-semantic-warning">
               Adjustment
             </span>
           )}
           {tx.type === 'transaction' && (
-            <span className="rounded-full bg-semantic-plum-soft px-1.5 py-0.5 text-[10px] font-medium text-semantic-plum">
+            <span className="rounded-full bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[10px] font-medium ink-secondary">
               Transfer
             </span>
           )}
@@ -1205,12 +1205,12 @@ function DesktopTransactionRow({
         <div className="flex flex-wrap items-center gap-1.5">
           <span>{displayCategory}</span>
           {isRefund && (
-            <span className="rounded-full bg-semantic-jade-soft px-2 py-0.5 text-[11px] font-semibold text-semantic-jade">
+            <span className="rounded-full bg-semantic-positive-soft px-2 py-0.5 text-[11px] font-semibold text-semantic-positive">
               Refund
             </span>
           )}
           {isAdjustment && (
-            <span className="rounded-full bg-semantic-amber-soft px-2 py-0.5 text-[11px] font-semibold text-semantic-amber">
+            <span className="rounded-full bg-semantic-warning-soft px-2 py-0.5 text-[11px] font-semibold text-semantic-warning">
               Adjustment
             </span>
           )}
@@ -1224,7 +1224,7 @@ function DesktopTransactionRow({
           <td className="whitespace-nowrap py-2.5 pl-4 text-right text-sm ink-muted tabular-money">
             —
           </td>
-          <td className="whitespace-nowrap py-2.5 pl-4 text-right text-sm font-semibold text-semantic-jade tabular-money">
+          <td className="whitespace-nowrap py-2.5 pl-4 text-right text-sm font-semibold text-semantic-positive tabular-money">
             {formatSignedPhp(tx.amount, { showPlus: true, hideAmounts })}
           </td>
         </>
@@ -1242,7 +1242,7 @@ function DesktopTransactionRow({
           <td className="whitespace-nowrap py-2.5 pl-4 text-right text-sm ink-muted tabular-money">
             —
           </td>
-          <td className="whitespace-nowrap py-2.5 pl-4 text-right text-sm font-semibold text-semantic-jade tabular-money">
+          <td className="whitespace-nowrap py-2.5 pl-4 text-right text-sm font-semibold text-semantic-positive tabular-money">
             {formatSignedPhp(tx.amount, { hideAmounts })}
           </td>
         </>
@@ -1250,7 +1250,7 @@ function DesktopTransactionRow({
         <td colSpan={2} className="whitespace-nowrap py-2.5 pl-4 text-right text-sm tabular-money">
           <span className="inline-flex flex-col items-end gap-0.5">
             <span className="inline-flex items-center justify-end gap-2">
-              <span className="rounded-full bg-semantic-plum-soft px-2 py-0.5 text-[11px] font-medium text-semantic-plum">
+              <span className="rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-[11px] font-medium ink-secondary">
                 Transfer
               </span>
               <span className="font-medium ink-secondary">
@@ -1271,7 +1271,7 @@ function DesktopTransactionRow({
       <td className="whitespace-nowrap py-2.5 pl-4 text-right">
         <button
           onClick={onEdit}
-          className="rounded p-1.5 ink-muted hover:bg-[var(--surface-subtle)] hover:text-[var(--semantic-jade)]"
+          className="rounded p-1.5 ink-muted hover:bg-[var(--surface-subtle)] hover:text-[var(--accent-text)]"
           aria-label="Edit transaction"
         >
           <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -1280,7 +1280,7 @@ function DesktopTransactionRow({
         </button>
         <button
           onClick={onDelete}
-          className="rounded p-1.5 ink-muted hover:bg-[var(--surface-subtle)] hover:text-[var(--semantic-crimson)]"
+          className="rounded p-1.5 ink-muted hover:bg-[var(--surface-subtle)] hover:text-[var(--semantic-danger)]"
           aria-label="Delete transaction"
         >
           <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -1288,7 +1288,7 @@ function DesktopTransactionRow({
           </svg>
         </button>
         {isDeleting && (
-          <span className="ml-1 inline-block h-3 w-3 animate-spin rounded-full border-2 border-zinc-300 border-t-transparent dark:border-zinc-600 dark:border-t-transparent" />
+          <span className="ml-1 inline-block h-3 w-3 animate-spin rounded-full border-2 border-[var(--border-hairline)] border-t-[var(--accent-primary)]" />
         )}
       </td>
     </tr>
@@ -1313,25 +1313,25 @@ function FilterPills({
   return (
     <div className="flex flex-wrap items-center gap-1.5">
       {monthParam && monthParam !== 'all' && (
-        <span className="inline-flex items-center gap-1 rounded-full bg-semantic-jade-soft px-2.5 py-0.5 text-xs font-medium text-semantic-jade">
+        <span className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 text-xs font-medium text-[var(--accent-text)]">
           {formatMonthYear(displayMonthYear)}
           <button onClick={onRemoveMonth} aria-label="Remove month filter" className="ml-0.5 leading-none hover:opacity-75">×</button>
         </span>
       )}
       {accountParam && (
-        <span className="inline-flex items-center gap-1 rounded-full bg-semantic-jade-soft px-2.5 py-0.5 text-xs font-medium text-semantic-jade">
+        <span className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 text-xs font-medium text-[var(--accent-text)]">
           {accountParam.split(',').map(id => accountMap.get(id)).filter(Boolean).join(', ')}
           <button onClick={onRemoveAccount} aria-label="Remove account filter" className="ml-0.5 leading-none hover:opacity-75">×</button>
         </span>
       )}
       {catParam && (
-        <span className="inline-flex items-center gap-1 rounded-full bg-semantic-jade-soft px-2.5 py-0.5 text-xs font-medium text-semantic-jade">
+        <span className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 text-xs font-medium text-[var(--accent-text)]">
           {catParam}
           <button onClick={onRemoveCat} aria-label="Remove category filter" className="ml-0.5 leading-none hover:opacity-75">×</button>
         </span>
       )}
       {qParam && (
-        <span className="inline-flex items-center gap-1 rounded-full bg-semantic-jade-soft px-2.5 py-0.5 text-xs font-medium text-semantic-jade">
+        <span className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 text-xs font-medium text-[var(--accent-text)]">
           &ldquo;{qParam}&rdquo;
           <button onClick={onRemoveQ} aria-label="Remove search filter" className="ml-0.5 leading-none hover:opacity-75">×</button>
         </span>

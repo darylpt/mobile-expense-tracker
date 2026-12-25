@@ -160,7 +160,7 @@ export function MonthlySummaryCard() {
         <button
           type="button"
           onClick={dismissMigrationNotice}
-          className="shrink-0 rounded-md px-2 py-1 text-xs font-semibold text-semantic-jade hover:bg-[var(--surface-card)] hover:underline"
+          className="shrink-0 rounded-md px-2 py-1 text-xs font-semibold text-accent hover:bg-[var(--surface-card)] hover:underline"
         >
           Dismiss
         </button>
@@ -315,7 +315,7 @@ export function MonthlySummaryCard() {
           </p>
           <Link
             href="/settings"
-            className="mt-4 rounded-lg bg-[var(--semantic-jade)] px-5 py-2.5 text-sm font-medium text-white transition-opacity hover:opacity-90"
+            className="mt-4 rounded-lg bg-[var(--accent-primary)] px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[var(--accent-primary-hover)]"
           >
             Open Settings
           </Link>
@@ -326,7 +326,7 @@ export function MonthlySummaryCard() {
 
   const monthLabel = formatMonthYear(monthYear);
   const totalTxCount = summary.incomeCount + summary.expenseCount + summary.transferCount;
-  const netColorClass = summary.netBalance >= 0 ? 'text-semantic-jade' : 'text-semantic-crimson';
+  const netColorClass = summary.netBalance >= 0 ? 'text-semantic-positive' : 'text-semantic-danger';
 
   return (
     <div className="space-y-6">
@@ -375,7 +375,7 @@ export function MonthlySummaryCard() {
             label="Income"
             value={formatSignedPhp(summary.totalIncome, { hideAmounts })}
             sub={`${summary.incomeCount} ${summary.incomeCount === 1 ? 'entry' : 'entries'}`}
-            color="text-semantic-jade"
+            color="text-semantic-positive"
           />
           <StatCard
             label="Expenses"
@@ -461,7 +461,7 @@ export function MonthlySummaryCard() {
                     onChange={(e) =>
                       setBudgetEdits({ ...budgetEdits, [cat]: e.target.value })
                     }
-                    className="tabular-money surface-card border-hairline ink-primary w-full rounded-lg border py-1.5 pl-8 pr-3 text-sm transition-colors focus:border-[var(--semantic-jade)] focus:outline-none focus:ring-2 focus:ring-[var(--semantic-jade)]/20"
+                    className="tabular-money surface-card border-hairline ink-primary w-full rounded-lg border py-1.5 pl-8 pr-3 text-sm transition-colors focus:border-[var(--accent-ring)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)]/20"
                   />
                 </div>
               </div>
@@ -490,31 +490,31 @@ function LoadingSkeleton() {
     <div className="space-y-6">
       {/* Month nav skeleton */}
       <div className="flex items-center justify-start gap-4">
-        <div className="h-8 w-8 animate-pulse rounded bg-zinc-200 dark:bg-zinc-700" />
-        <div className="h-6 w-48 animate-pulse rounded bg-zinc-200 dark:bg-zinc-700" />
-        <div className="h-8 w-8 animate-pulse rounded bg-zinc-200 dark:bg-zinc-700" />
+        <div className="h-8 w-8 animate-pulse rounded bg-[var(--surface-subtle)]" />
+        <div className="h-6 w-48 animate-pulse rounded bg-[var(--surface-subtle)]" />
+        <div className="h-8 w-8 animate-pulse rounded bg-[var(--surface-subtle)]" />
       </div>
       {/* Hero + metric card skeletons */}
       <div className="surface-card border-hairline rounded-xl border p-4 shadow-xs sm:p-6">
-        <div className="mb-4 h-10 w-44 animate-pulse rounded bg-zinc-200 dark:bg-zinc-700" />
+        <div className="mb-4 h-10 w-44 animate-pulse rounded bg-[var(--surface-subtle)]" />
         <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
           {[...Array(4)].map((_, i) => (
-            <div key={i} className="h-20 animate-pulse rounded-lg bg-zinc-100 dark:bg-zinc-800" />
+            <div key={i} className="h-20 animate-pulse rounded-lg bg-[var(--surface-subtle)]" />
           ))}
         </div>
       </div>
       {/* Accounts table skeleton */}
       <div className="surface-card border-hairline rounded-xl border p-4 shadow-xs sm:p-6">
-        <div className="mb-4 h-6 w-24 animate-pulse rounded bg-zinc-200 dark:bg-zinc-700" />
-        <div className="h-32 animate-pulse rounded bg-zinc-100 dark:bg-zinc-800" />
+        <div className="mb-4 h-6 w-24 animate-pulse rounded bg-[var(--surface-subtle)]" />
+        <div className="h-32 animate-pulse rounded bg-[var(--surface-subtle)]" />
       </div>
       {[1, 2].map((i) => (
         <div
           key={i}
           className="surface-card border-hairline rounded-xl border p-4 shadow-xs sm:p-6"
         >
-          <div className="mb-4 h-6 w-40 animate-pulse rounded bg-zinc-200 dark:bg-zinc-700" />
-          <div className="h-32 animate-pulse rounded bg-zinc-100 dark:bg-zinc-800" />
+          <div className="mb-4 h-6 w-40 animate-pulse rounded bg-[var(--surface-subtle)]" />
+          <div className="h-32 animate-pulse rounded bg-[var(--surface-subtle)]" />
         </div>
       ))}
     </div>
@@ -572,6 +572,14 @@ function BalanceSheetStrip({
     toCentavos(totalIncome) - toCentavos(totalExpenses) - toCentavos(balanceSheet.monthlySaved)
   );
   const hasCustodial = balanceSheet.custodialTotal !== 0;
+  const creditColorClass =
+    balanceSheet.creditOverpayment > 0
+      ? 'text-semantic-positive'
+      : utilizationPct !== null && utilizationPct >= 80
+        ? 'text-semantic-danger'
+        : utilizationPct !== null && utilizationPct >= 50
+          ? 'text-semantic-warning'
+          : 'ink-primary';
 
   return (
     <SectionCard title="Balance Sheet">
@@ -596,7 +604,7 @@ function BalanceSheetStrip({
                 ? 'Amount owed'
                 : 'No credit owed'
           }
-          color="text-semantic-plum"
+          color={creditColorClass}
         />
         <StatCard
           label="Savings & Goals"
@@ -619,7 +627,7 @@ function BalanceSheetStrip({
             hideAmounts,
           })}
           sub="Assets minus liabilities"
-          color={balanceSheet.netWorth < 0 ? 'text-semantic-crimson' : 'ink-primary'}
+          color={balanceSheet.netWorth < 0 ? 'text-semantic-danger' : 'ink-primary'}
         />
       </div>
 
@@ -704,7 +712,7 @@ function AccountsTable({ rows, accounts, balanceSheet, hideAmounts }: AccountsTa
                     ) : (
                       <Link
                         href={`/accounts/detail/?id=${encodeURIComponent(row.accountId)}`}
-                        className="inline-flex items-center gap-1 font-medium ink-primary transition-colors hover:text-[var(--semantic-jade)] hover:underline"
+                        className="inline-flex items-center gap-1 font-medium ink-primary transition-colors hover:text-[var(--accent-text)] hover:underline"
                       >
                         <span>{row.accountName}</span>
                         <svg
@@ -720,7 +728,13 @@ function AccountsTable({ rows, accounts, balanceSheet, hideAmounts }: AccountsTa
                       </Link>
                     )}
                     {liability && meta && liabilityDisplay && (
-                      <span className="ml-2 inline-flex items-center rounded-full bg-semantic-plum-soft px-1.5 py-0.5 text-[10px] font-medium text-semantic-plum">
+                      <span
+                        className={`ml-2 inline-flex items-center rounded-full px-1.5 py-0.5 text-[10px] font-medium ${
+                          liabilityDisplay.isOverpayment
+                            ? 'bg-semantic-positive-soft text-semantic-positive'
+                            : 'bg-[var(--surface-subtle)] ink-secondary'
+                        }`}
+                      >
                         {ACCOUNT_TYPE_LABELS[meta.accountType]}
                         {liabilityDisplay.amountOwed > 0
                           ? ` · Owed ${formatSignedPhp(liabilityDisplay.amountOwed, { hideAmounts })}`
@@ -733,7 +747,7 @@ function AccountsTable({ rows, accounts, balanceSheet, hideAmounts }: AccountsTa
                   <td className="tabular-money py-2 px-2 text-right ink-secondary">
                     {formatSignedPhp(row.startingBalance, { hideAmounts })}
                   </td>
-                  <td className="tabular-money py-2 px-2 text-right text-semantic-jade">
+                  <td className="tabular-money py-2 px-2 text-right text-semantic-positive">
                     {formatSignedPhp(row.inflow, { hideAmounts })}
                   </td>
                   <td className="tabular-money py-2 px-2 text-right ink-primary">
@@ -741,7 +755,7 @@ function AccountsTable({ rows, accounts, balanceSheet, hideAmounts }: AccountsTa
                   </td>
                   <td
                     className={`tabular-money py-2 pl-2 text-right font-semibold ${
-                      row.endingBalance < 0 ? 'text-semantic-crimson' : 'ink-primary'
+                      row.endingBalance < 0 ? 'text-semantic-danger' : 'ink-primary'
                     }`}
                   >
                     {formatSignedPhp(row.endingBalance, { hideAmounts })}
@@ -756,7 +770,7 @@ function AccountsTable({ rows, accounts, balanceSheet, hideAmounts }: AccountsTa
               >
                 <td className="py-2 pr-4 font-medium">
                   <span className="inline-flex items-center gap-2">
-                    <span className="rounded-full bg-semantic-plum-soft px-1.5 py-0.5 text-[10px] font-semibold text-semantic-plum">
+                    <span className="rounded-full bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[10px] font-semibold ink-secondary">
                       Rollup
                     </span>
                     <span className="ink-primary">{rollup.groupName}</span>
@@ -765,7 +779,7 @@ function AccountsTable({ rows, accounts, balanceSheet, hideAmounts }: AccountsTa
                 <td className="tabular-money py-2 px-2 text-right">
                   {formatSignedPhp(rollup.startingBalance, { hideAmounts })}
                 </td>
-                <td className="tabular-money py-2 px-2 text-right text-semantic-jade">
+                <td className="tabular-money py-2 px-2 text-right text-semantic-positive">
                   {formatSignedPhp(rollup.inflow, { hideAmounts })}
                 </td>
                 <td className="tabular-money py-2 px-2 text-right">
@@ -773,7 +787,7 @@ function AccountsTable({ rows, accounts, balanceSheet, hideAmounts }: AccountsTa
                 </td>
                 <td
                   className={`tabular-money py-2 pl-2 text-right font-semibold ${
-                    rollup.endingBalance < 0 ? 'text-semantic-crimson' : 'ink-primary'
+                    rollup.endingBalance < 0 ? 'text-semantic-danger' : 'ink-primary'
                   }`}
                 >
                   {formatSignedPhp(rollup.endingBalance, { hideAmounts })}
@@ -786,7 +800,7 @@ function AccountsTable({ rows, accounts, balanceSheet, hideAmounts }: AccountsTa
                 <td className="tabular-money py-2.5 px-2 text-right ink-primary">
                   {formatSignedPhp(totalRow.startingBalance, { hideAmounts })}
                 </td>
-                <td className="tabular-money py-2.5 px-2 text-right text-semantic-jade">
+                <td className="tabular-money py-2.5 px-2 text-right text-semantic-positive">
                   {formatSignedPhp(totalRow.inflow, { hideAmounts })}
                 </td>
                 <td className="tabular-money py-2.5 px-2 text-right ink-primary">
@@ -794,7 +808,7 @@ function AccountsTable({ rows, accounts, balanceSheet, hideAmounts }: AccountsTa
                 </td>
                 <td
                   className={`tabular-money py-2.5 pl-2 text-right ${
-                    totalRow.endingBalance < 0 ? 'text-semantic-crimson' : 'ink-primary'
+                    totalRow.endingBalance < 0 ? 'text-semantic-danger' : 'ink-primary'
                   }`}
                 >
                   {formatSignedPhp(totalRow.endingBalance, { hideAmounts })}
@@ -814,7 +828,7 @@ function AccountsTable({ rows, accounts, balanceSheet, hideAmounts }: AccountsTa
         <p className="mt-3 text-sm">
           <Link
             href="/settings#orphan-review"
-            className="font-medium text-semantic-jade hover:underline"
+            className="font-medium text-accent hover:underline"
           >
             Review deleted-account transactions
           </Link>
@@ -864,7 +878,7 @@ function IncomeBreakdownTable({ rows, hideAmounts }: { rows: IncomeRow[]; hideAm
                   </td>
                   <td
                     className={`tabular-money py-2 px-2 text-right ${
-                      isTotal ? 'ink-primary' : 'text-semantic-jade'
+                      isTotal ? 'ink-primary' : 'text-semantic-positive'
                     }`}
                   >
                     {formatSignedPhp(row.amount, { hideAmounts })}

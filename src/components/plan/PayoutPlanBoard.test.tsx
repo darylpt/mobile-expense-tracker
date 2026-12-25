@@ -245,7 +245,7 @@ describe('PayoutPlanBoard', () => {
 
     // Net savings + auto-split savings
     expect(col1.getByTestId('net-savings-value').textContent).toBe('+₱16,000.00');
-    expect(col1.getByTestId('net-savings-value').className).toContain('text-semantic-jade');
+    expect(col1.getByTestId('net-savings-value').className).toContain('text-semantic-positive');
     expect(col1.getByText('GoTyme')).toBeTruthy();
     expect(col1.getByText('50%')).toBeTruthy();
     const savingsRow1 = col1
@@ -273,7 +273,7 @@ describe('PayoutPlanBoard', () => {
     const col = within(screen.getByTestId('payout-column-p2'));
     const netValue = col.getByTestId('net-savings-value');
     expect(netValue.textContent).toBe('-₱4,000.00');
-    expect(netValue.className).toContain('text-semantic-crimson');
+    expect(netValue.className).toContain('text-semantic-danger');
     expect(col.getByTestId('deficit-note').textContent).toBe(
       'Deficit — savings splits clamped to ₱0.00',
     );

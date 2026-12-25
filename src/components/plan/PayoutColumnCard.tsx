@@ -222,7 +222,7 @@ export function PayoutColumnCard({
               <button
                 type="button"
                 data-testid="btn-delete-payout"
-                className={`${MINI_BUTTON_CLASS} hover:text-[var(--semantic-crimson)]`}
+                className={`${MINI_BUTTON_CLASS} hover:text-[var(--semantic-danger)]`}
                 disabled={isCloning || isDeleting}
                 onClick={() => setConfirmDelete(true)}
               >
@@ -234,7 +234,7 @@ export function PayoutColumnCard({
                 <button
                   type="button"
                   data-testid="btn-confirm-delete-payout"
-                  className="rounded-md border border-[var(--semantic-crimson)] bg-[var(--semantic-crimson-soft)] px-2 py-1 text-xs font-semibold text-[var(--semantic-crimson)] transition-opacity hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-50"
+                  className="rounded-md border border-[var(--semantic-danger)] bg-[var(--semantic-danger-soft)] px-2 py-1 text-xs font-semibold text-[var(--semantic-danger)] transition-opacity hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-50"
                   disabled={isDeleting}
                   onClick={() => {
                     setConfirmDelete(false);
@@ -290,7 +290,7 @@ export function PayoutColumnCard({
             <span className="text-[var(--ink-primary)]">Total Income</span>
             <span
               data-testid="total-income-value"
-              className="tabular-money text-semantic-jade"
+              className="tabular-money text-semantic-positive"
             >
               {formatSignedPhp(summary.totalIncome, { hideAmounts })}
             </span>
@@ -331,7 +331,7 @@ export function PayoutColumnCard({
                             onChange={() =>
                               onToggleAllocationCheck?.(plan, item.id)
                             }
-                            className="mt-0.5 h-4 w-4 shrink-0 rounded border-[var(--border-hairline)] accent-[var(--semantic-jade)] disabled:cursor-not-allowed disabled:opacity-50"
+                            className="mt-0.5 h-4 w-4 shrink-0 rounded border-[var(--border-hairline)] accent-[var(--accent-primary)] disabled:cursor-not-allowed disabled:opacity-50"
                           />
                           <div className="min-w-0 flex-1">
                             <div className="flex flex-wrap items-center gap-1.5">
@@ -347,7 +347,7 @@ export function PayoutColumnCard({
                               {item.checked && (
                                 <span
                                   data-testid={`allocation-done-${item.id}`}
-                                  className="text-semantic-jade text-xs font-bold"
+                                  className="text-semantic-positive text-xs font-bold"
                                   aria-hidden="true"
                                 >
                                   /
@@ -359,12 +359,12 @@ export function PayoutColumnCard({
                                 </span>
                               )}
                               {typeof item.dueDay === 'number' && (
-                                <span className="rounded-full bg-[var(--semantic-amber-soft)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--semantic-amber)]">
+                                <span className="rounded-full bg-[var(--semantic-warning-soft)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--semantic-warning)]">
                                   Due {ordinalDay(item.dueDay)}
                                 </span>
                               )}
                               {item.isLinked && (
-                                <span className="rounded-full bg-[var(--semantic-plum-soft)] px-1.5 py-0.5 text-[10px] font-semibold text-semantic-plum">
+                                <span className="rounded-full bg-[var(--semantic-positive-soft)] px-1.5 py-0.5 text-[10px] font-semibold text-semantic-positive">
                                   Linked CC/BNPL (÷4)
                                 </span>
                               )}
@@ -402,8 +402,8 @@ export function PayoutColumnCard({
               data-testid="net-savings-value"
               className={`tabular-money text-sm font-semibold ${
                 netSavingsNegative
-                  ? 'text-semantic-crimson'
-                  : 'text-semantic-jade'
+                  ? 'text-semantic-danger'
+                  : 'text-semantic-positive'
               }`}
             >
               {formatSignedPhp(summary.netSavings, {
@@ -416,7 +416,7 @@ export function PayoutColumnCard({
           {netSavingsNegative && (
             <p
               data-testid="deficit-note"
-              className="mt-1.5 rounded-md bg-[var(--semantic-crimson-soft)] px-2.5 py-1.5 text-xs font-medium text-[var(--semantic-crimson)]"
+              className="mt-1.5 rounded-md bg-[var(--semantic-danger-soft)] px-2.5 py-1.5 text-xs font-medium text-[var(--semantic-danger)]"
             >
               Deficit — savings splits clamped to ₱0.00
             </p>
@@ -430,7 +430,7 @@ export function PayoutColumnCard({
               {summary.savingsSplitPctTotal > 100 && (
                 <span
                   data-testid="savings-over-100-warning"
-                  className="rounded-full bg-[var(--semantic-amber-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--semantic-amber)]"
+                  className="rounded-full bg-[var(--semantic-warning-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--semantic-warning)]"
                 >
                   Splits total {summary.savingsSplitPctTotal}% (&gt;100%)
                 </span>
@@ -463,7 +463,7 @@ export function PayoutColumnCard({
                         onChange={() =>
                           onToggleSavingsCheck?.(plan, split.id)
                         }
-                        className="h-4 w-4 shrink-0 rounded border-[var(--border-hairline)] accent-[var(--semantic-jade)] disabled:cursor-not-allowed disabled:opacity-50"
+                        className="h-4 w-4 shrink-0 rounded border-[var(--border-hairline)] accent-[var(--accent-primary)] disabled:cursor-not-allowed disabled:opacity-50"
                       />
                       <span
                         className={`min-w-0 flex-1 truncate text-sm ${
@@ -491,11 +491,11 @@ export function PayoutColumnCard({
         {/* ── Highlighted Transfer Checklist ── */}
         <section
           aria-label="Transfer checklist"
-          className="rounded-lg border border-[var(--semantic-plum)]/30 bg-[var(--semantic-plum-soft)] p-3"
+          className="rounded-lg border border-[var(--accent-ring)]/30 bg-[var(--accent-soft)] p-3"
         >
           <div className="flex items-start justify-between gap-2">
             <div className="min-w-0">
-              <h4 className="truncate text-sm font-semibold text-semantic-plum">
+              <h4 className="truncate text-sm font-semibold text-[var(--accent-text)]">
                 {transferTitle}
               </h4>
               <p className="mt-0.5 text-xs text-[var(--ink-secondary)]">
@@ -511,7 +511,7 @@ export function PayoutColumnCard({
             </div>
             <span
               data-testid="transfer-checklist-total"
-              className="tabular-money shrink-0 text-right text-sm font-semibold text-semantic-plum"
+              className="tabular-money shrink-0 text-right text-sm font-semibold text-[var(--accent-text)]"
             >
               {formatSignedPhp(summary.transferChecklistTotal, { hideAmounts })}
             </span>
@@ -541,7 +541,7 @@ export function PayoutColumnCard({
             data-testid="btn-prefill-transfer"
             disabled={!canPrefillTransfer}
             onClick={handlePrefillTransfer}
-            className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-[var(--semantic-plum)] px-3 py-2 text-sm font-semibold text-white transition-opacity hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-45"
+            className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-[var(--accent-primary)] px-3 py-2 text-sm font-semibold text-white transition-colors hover:bg-[var(--accent-primary-hover)] disabled:cursor-not-allowed disabled:opacity-45"
           >
             Prefill Transfer
           </button>

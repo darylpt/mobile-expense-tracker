@@ -17,6 +17,7 @@ import { useAccounts } from '@/hooks/useAccounts';
 import { useCategories } from '@/hooks/useCategories';
 import { useStocks } from '@/hooks/useStocks';
 import { usePassbookMode } from '@/hooks/usePassbookMode';
+import { useThemePreference, type ThemePreference } from '@/lib/theme';
 import { useRouter } from 'next/navigation';
 import {
   getAllTransactions,
@@ -177,12 +178,12 @@ export default function SettingsPage() {
   // ── Mobile drill-down sub-page ──
   if (mobilePage) {
     return (
-      <div className="flex min-h-screen flex-col bg-zinc-50 dark:bg-zinc-950">
+      <div className="flex min-h-screen flex-col bg-[var(--surface-canvas)]">
         <Header title="Settings" />
 
         <button
           onClick={() => setMobilePage(null)}
-          className="flex items-center gap-1 px-4 pt-3 pb-1 text-sm font-medium text-blue-600 md:hidden dark:text-blue-400"
+          className="flex items-center gap-1 px-4 pt-3 pb-1 text-sm font-medium text-[var(--accent-text)] md:hidden"
         >
           <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
             <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 19.5L8.25 12l7.5-7.5" />
@@ -226,6 +227,7 @@ export default function SettingsPage() {
               )}
               {mobilePage === 'preferences' && (
                 <div className="space-y-6">
+                  <AppearanceSection />
                   <PassbookPreferencesSection />
                   <SyncSection />
                 </div>
@@ -309,6 +311,7 @@ export default function SettingsPage() {
           )}
           {activeTab === 'preferences' && (
             <div className="space-y-6">
+              <AppearanceSection />
               <PassbookPreferencesSection />
               <SyncSection />
             </div>
@@ -329,20 +332,20 @@ export default function SettingsPage() {
       {/* Mobile: hub-and-spoke directory */}
       <div className="space-y-6 md:hidden">
         <div>
-          <h2 className="mb-2 text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+          <h2 className="mb-2 text-xs font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
             App Management
           </h2>
-          <div className="overflow-hidden rounded-xl border border-zinc-200 bg-white dark:border-zinc-700 dark:bg-zinc-800/50">
+          <div className="overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)]">
             <HubLink onClick={() => setMobilePage('accounts')} icon={CreditCardIcon}>Accounts &amp; Balances</HubLink>
             <HubLink onClick={() => setMobilePage('categories')} icon={TagIcon}>Category Mapping</HubLink>
             <HubLink onClick={() => setMobilePage('stocks')} icon={TrendingUpIcon}>Stock Tickers</HubLink>
           </div>
         </div>
         <div>
-          <h2 className="mb-2 text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+          <h2 className="mb-2 text-xs font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
             Data Utilities
           </h2>
-          <div className="overflow-hidden rounded-xl border border-zinc-200 bg-white dark:border-zinc-700 dark:bg-zinc-800/50">
+          <div className="overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)]">
             <HubLink onClick={() => setMobilePage('preferences')} icon={CloudIcon}>Preferences &amp; Cloud Sync</HubLink>
             <HubLink onClick={() => setMobilePage('data')} icon={CircleStackIcon}>Import / Export Data</HubLink>
             <HubLink onClick={() => setMobilePage('applock')} icon={LockClosedIcon}>App Lock</HubLink>
@@ -353,7 +356,7 @@ export default function SettingsPage() {
   );
 
   return (
-    <div className="flex min-h-screen flex-col bg-zinc-50 dark:bg-zinc-950">
+    <div className="flex min-h-screen flex-col bg-[var(--surface-canvas)]">
       <Header title="Settings" />
       <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6">
         {content}
@@ -370,8 +373,8 @@ function SidebarTab({ active, onClick, icon: Icon, children }: { active: boolean
       onClick={onClick}
       className={`flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm font-medium transition-colors ${
         active
-          ? 'bg-blue-50 text-blue-700 dark:bg-blue-900/30 dark:text-blue-400'
-          : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-200'
+          ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
+          : 'text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]'
       }`}
     >
       <Icon className="h-4 w-4 shrink-0" />
@@ -384,13 +387,13 @@ function HubLink({ onClick, icon: Icon, children }: { onClick: () => void; icon:
   return (
     <button
       onClick={onClick}
-      className="flex w-full items-center justify-between px-4 py-3 text-sm font-medium text-zinc-800 transition-colors hover:bg-zinc-50 active:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-zinc-800 dark:active:bg-zinc-700"
+      className="flex w-full items-center justify-between px-4 py-3 text-sm font-medium text-[var(--ink-primary)] transition-colors hover:bg-[var(--surface-subtle)] active:bg-[var(--surface-subtle)]"
     >
       <span className="flex items-center gap-2">
-        <Icon className="h-4 w-4 shrink-0 text-zinc-500 dark:text-zinc-400" />
+        <Icon className="h-4 w-4 shrink-0 text-[var(--ink-muted)]" />
         <span>{children}</span>
       </span>
-      <svg className="h-4 w-4 text-zinc-400" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
+      <svg className="h-4 w-4 text-[var(--ink-muted)]" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
         <path strokeLinecap="round" strokeLinejoin="round" d="M8.25 4.5l7.5 7.5-7.5 7.5" />
       </svg>
     </button>
@@ -486,12 +489,12 @@ function AccountTypeSelect({
 }) {
   return (
     <div className="flex flex-col gap-1.5">
-      <span className="text-xs font-medium text-zinc-600 dark:text-zinc-400">Account Type</span>
+      <span className="text-xs font-medium text-[var(--ink-secondary)]">Account Type</span>
       <select
         aria-label="Account Type"
         value={value}
         onChange={(e) => onChange(e.target.value as AccountType)}
-        className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 dark:border-zinc-600 dark:bg-zinc-800 dark:text-zinc-100"
+        className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-2 text-sm text-[var(--ink-primary)] focus:border-[var(--accent-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)]"
       >
         <optgroup label="Assets">
           {ASSET_ACCOUNT_TYPES.map((type) => (
@@ -552,21 +555,21 @@ function AccountFormFields({
         leading={<span>₱</span>}
       />
       {!liability && !custodial && (
-        <label className="flex items-center gap-2 self-end pb-2 text-sm text-zinc-700 dark:text-zinc-300">
+        <label className="flex items-center gap-2 self-end pb-2 text-sm text-[var(--ink-primary)]">
           <input
             type="checkbox"
             checked={(values.includeInSpendable ?? 'true') === 'true'}
             onChange={(e) =>
               onPatch({ includeInSpendable: e.target.checked ? 'true' : 'false' })
             }
-            className="rounded border-zinc-300 text-blue-600 focus:ring-blue-500/20 dark:border-zinc-600 dark:bg-zinc-800"
+            className="rounded border-[var(--border-hairline)] text-[var(--accent-text)] focus:ring-[var(--accent-ring)]"
           />
           Include in Spendable Cash
         </label>
       )}
       {custodial && (
-        <div className="self-end pb-2 text-xs text-zinc-500 dark:text-zinc-400">
-          <span className="font-medium text-zinc-700 dark:text-zinc-300">
+        <div className="self-end pb-2 text-xs text-[var(--ink-muted)]">
+          <span className="font-medium text-[var(--ink-primary)]">
             Include in Spendable Cash
           </span>
           <p className="mt-0.5">
@@ -740,12 +743,12 @@ function AccountsSection({ accounts, onAdd, onUpdate, onDelete, onMoveTo }: Acco
   };
 
   return (
-    <section className="rounded-xl border border-zinc-200 bg-white p-4 shadow-sm dark:border-zinc-700 dark:bg-zinc-800/50 sm:p-6">
-      <h2 className="mb-1 text-base font-semibold text-zinc-900 dark:text-zinc-100">Accounts</h2>
-      <p className="mb-3 text-xs text-zinc-600 dark:text-zinc-400">↕ Drag rows to reorder</p>
+    <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] p-4 shadow-sm sm:p-6">
+      <h2 className="mb-1 text-base font-semibold text-[var(--ink-primary)]">Accounts</h2>
+      <p className="mb-3 text-xs text-[var(--ink-secondary)]">↕ Drag rows to reorder</p>
 
       {deleteWarning && (
-        <p role="status" aria-live="polite" className="mb-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:bg-amber-900/20 dark:text-amber-400">
+        <p role="status" aria-live="polite" className="mb-3 rounded-lg bg-[var(--semantic-warning-soft)] px-3 py-2 text-sm text-[var(--semantic-warning)]">
           {deleteWarning}
         </p>
       )}
@@ -754,7 +757,7 @@ function AccountsSection({ accounts, onAdd, onUpdate, onDelete, onMoveTo }: Acco
       <div className="hidden md:block overflow-x-auto">
         <table className="min-w-full text-left text-sm">
           <thead>
-            <tr className="border-b border-zinc-200 text-xs uppercase text-zinc-500 dark:border-zinc-700 dark:text-zinc-400">
+            <tr className="border-b border-[var(--border-hairline)] text-xs uppercase text-[var(--ink-muted)]">
               <th scope="col" className="w-6 pr-1" />
               <th scope="col" className="py-2 pr-4 font-medium">Name</th>
               <th scope="col" className="py-2 px-2 text-right font-medium">Starting Balance</th>
@@ -777,7 +780,7 @@ function AccountsSection({ accounts, onAdd, onUpdate, onDelete, onMoveTo }: Acco
                   : formatCurrency(account.startingBalance ?? 0);
 
               return editingId === account.id ? (
-                <tr key={account.id} className="border-b border-zinc-100 dark:border-zinc-800">
+                <tr key={account.id} className="border-b border-[var(--border-hairline)]">
                   <td colSpan={4} className="py-3">
                     <AccountFormFields values={editValues} onPatch={patchEditValues} />
                     <div className="mt-3 flex justify-end gap-1">
@@ -794,11 +797,11 @@ function AccountsSection({ accounts, onAdd, onUpdate, onDelete, onMoveTo }: Acco
                   onDragOver={(e) => handleDragOver(e, account.id)}
                   onDragLeave={() => setDragOverId(null)}
                   onDrop={(e) => handleDrop(e, account.id)}
-                  className={`border-b border-zinc-100 text-zinc-800 last:border-0 dark:border-zinc-800 dark:text-zinc-200 ${
-                    dragOverId === account.id ? 'bg-blue-50 dark:bg-blue-900/20' : ''
+                  className={`border-b border-[var(--border-hairline)] text-[var(--ink-primary)] last:border-0 ${
+                    dragOverId === account.id ? 'bg-[var(--accent-soft)]' : ''
                   }`}
                 >
-                  <td className="w-6 pr-1 text-zinc-300 dark:text-zinc-600">
+                  <td className="w-6 pr-1 text-[var(--ink-muted)]">
                     <svg className="h-4 w-4" fill="currentColor" viewBox="0 0 24 24">
                       <path d="M8 6a2 2 0 1 1 0-4 2 2 0 0 1 0 4zm8 0a2 2 0 1 1 0-4 2 2 0 0 1 0 4zM8 14a2 2 0 1 1 0-4 2 2 0 0 1 0 4zm8 0a2 2 0 1 1 0-4 2 2 0 0 1 0 4zM8 22a2 2 0 1 1 0-4 2 2 0 0 1 0 4zm8 0a2 2 0 1 1 0-4 2 2 0 0 1 0 4z" />
                     </svg>
@@ -806,13 +809,13 @@ function AccountsSection({ accounts, onAdd, onUpdate, onDelete, onMoveTo }: Acco
                   <td className="py-2 pr-4 font-medium">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span>{account.name}</span>
-                      <span className="rounded-full bg-zinc-100 px-1.5 py-0.5 text-[10px] font-medium text-zinc-600 dark:bg-zinc-700 dark:text-zinc-300">
+                      <span className="rounded-full bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--ink-secondary)]">
                         {typeLabel}
                       </span>
                       {meta.rollupGroup && (
                         <span
                           title={`Rollup Group: ${meta.rollupGroup}`}
-                          className="rounded-full bg-blue-50 px-1.5 py-0.5 text-[10px] font-medium text-blue-700 dark:bg-blue-900/30 dark:text-blue-400"
+                          className="rounded-full bg-[var(--accent-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--accent-text)]"
                         >
                           {meta.rollupGroup}
                         </span>
@@ -821,7 +824,7 @@ function AccountsSection({ accounts, onAdd, onUpdate, onDelete, onMoveTo }: Acco
                   </td>
                   <td className="py-2 px-2 text-right tabular-nums">
                     {startingDisplay?.isOverpayment ? (
-                      <span className="inline-flex rounded-full bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400">
+                      <span className="inline-flex rounded-full bg-[var(--semantic-positive-soft)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--semantic-positive)]">
                         {startingBalanceDisplay}
                       </span>
                     ) : (
@@ -838,7 +841,7 @@ function AccountsSection({ accounts, onAdd, onUpdate, onDelete, onMoveTo }: Acco
               );
             })}
             {addMode && (
-              <tr className="border-b border-zinc-100 dark:border-zinc-800">
+              <tr className="border-b border-[var(--border-hairline)]">
                 <td colSpan={4} className="py-3">
                   <AccountFormFields values={editValues} onPatch={patchEditValues} />
                   <div className="mt-3 flex justify-end gap-1">
@@ -851,14 +854,14 @@ function AccountsSection({ accounts, onAdd, onUpdate, onDelete, onMoveTo }: Acco
           </tbody>
         </table>
         {accounts.length === 0 && !addMode && (
-          <p className="py-4 text-center text-sm text-zinc-500 dark:text-zinc-400">No accounts configured.</p>
+          <p className="py-4 text-center text-sm text-[var(--ink-muted)]">No accounts configured.</p>
         )}
       </div>
 
       {/* ── Mobile cards ── */}
       <div className="block md:hidden space-y-2">
         {accounts.length === 0 && !addMode && (
-          <p className="py-4 text-center text-sm text-zinc-500 dark:text-zinc-400">No accounts configured.</p>
+          <p className="py-4 text-center text-sm text-[var(--ink-muted)]">No accounts configured.</p>
         )}
         {accounts.map((account) => {
           const meta = normalizeAccountMetadata(account);
@@ -875,7 +878,7 @@ function AccountsSection({ accounts, onAdd, onUpdate, onDelete, onMoveTo }: Acco
               : formatCurrency(account.startingBalance ?? 0);
 
           return editingId === account.id ? (
-            <div key={account.id} className="rounded-lg border border-zinc-100 bg-zinc-50 p-3 dark:border-zinc-700 dark:bg-zinc-800/30">
+            <div key={account.id} className="rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-subtle)] p-3">
               <AccountFormFields values={editValues} onPatch={patchEditValues} />
               <div className="mt-2 flex justify-end gap-2">
                 <Button variant="primary" size="sm" onClick={handleSaveEdit}>Save</Button>
@@ -883,29 +886,29 @@ function AccountsSection({ accounts, onAdd, onUpdate, onDelete, onMoveTo }: Acco
               </div>
             </div>
           ) : (
-            <div key={account.id} className="flex items-center justify-between rounded-lg border border-zinc-100 bg-white p-3 dark:border-zinc-700 dark:bg-zinc-800/50">
+            <div key={account.id} className="flex items-center justify-between rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] p-3">
               <div className="flex items-center gap-2 min-w-0">
-                <svg className="h-4 w-4 shrink-0 text-zinc-300 dark:text-zinc-600" fill="currentColor" viewBox="0 0 24 24">
+                <svg className="h-4 w-4 shrink-0 text-[var(--ink-muted)]" fill="currentColor" viewBox="0 0 24 24">
                   <path d="M8 6a2 2 0 1 1 0-4 2 2 0 0 1 0 4zm8 0a2 2 0 1 1 0-4 2 2 0 0 1 0 4zM8 14a2 2 0 1 1 0-4 2 2 0 0 1 0 4zm8 0a2 2 0 1 1 0-4 2 2 0 0 1 0 4zM8 22a2 2 0 1 1 0-4 2 2 0 0 1 0 4zm8 0a2 2 0 1 1 0-4 2 2 0 0 1 0 4z" />
                 </svg>
                 <div className="min-w-0">
                   <div className="flex flex-wrap items-center gap-1">
-                    <span className="truncate font-medium text-zinc-800 dark:text-zinc-200">{account.name}</span>
-                    <span className="rounded-full bg-zinc-100 px-1.5 py-0.5 text-[10px] font-medium text-zinc-600 dark:bg-zinc-700 dark:text-zinc-300">
+                    <span className="truncate font-medium text-[var(--ink-primary)]">{account.name}</span>
+                    <span className="rounded-full bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--ink-secondary)]">
                       {typeLabel}
                     </span>
                     {meta.rollupGroup && (
                       <span
                         title={`Rollup Group: ${meta.rollupGroup}`}
-                        className="rounded-full bg-blue-50 px-1.5 py-0.5 text-[10px] font-medium text-blue-700 dark:bg-blue-900/30 dark:text-blue-400"
+                        className="rounded-full bg-[var(--accent-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--accent-text)]"
                       >
                         {meta.rollupGroup}
                       </span>
                     )}
                   </div>
-                  <div className="text-xs text-zinc-500 dark:text-zinc-400">
+                  <div className="text-xs text-[var(--ink-muted)]">
                     {startingDisplay?.isOverpayment ? (
-                      <span className="inline-flex rounded-full bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400">
+                      <span className="inline-flex rounded-full bg-[var(--semantic-positive-soft)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--semantic-positive)]">
                         {startingBalanceDisplay}
                       </span>
                     ) : (
@@ -921,7 +924,7 @@ function AccountsSection({ accounts, onAdd, onUpdate, onDelete, onMoveTo }: Acco
                 <button
                   type="button"
                   onClick={() => startEdit(account)}
-                  className="rounded-lg p-2 text-zinc-500 hover:bg-zinc-100 hover:text-blue-600 dark:text-zinc-400 dark:hover:bg-zinc-700 dark:hover:text-blue-400"
+                  className="rounded-lg p-2 text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--accent-text)]"
                   aria-label={`Edit ${account.name}`}
                 >
                   <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor">
@@ -931,7 +934,7 @@ function AccountsSection({ accounts, onAdd, onUpdate, onDelete, onMoveTo }: Acco
                 <button
                   type="button"
                   onClick={() => handleDelete(account)}
-                  className="rounded-lg p-2 text-zinc-500 hover:bg-zinc-100 hover:text-red-600 dark:text-zinc-400 dark:hover:bg-zinc-700 dark:hover:text-red-400"
+                  className="rounded-lg p-2 text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--semantic-danger)]"
                   aria-label={`Delete ${account.name}`}
                 >
                   <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor">
@@ -943,7 +946,7 @@ function AccountsSection({ accounts, onAdd, onUpdate, onDelete, onMoveTo }: Acco
           );
         })}
         {addMode && (
-          <div className="rounded-lg border border-zinc-100 bg-zinc-50 p-3 dark:border-zinc-700 dark:bg-zinc-800/30">
+          <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-subtle)] p-3">
             <AccountFormFields values={editValues} onPatch={patchEditValues} />
             <div className="mt-2 flex justify-end gap-2">
               <Button variant="primary" size="sm" onClick={handleSaveAdd}>Save</Button>
@@ -1117,14 +1120,14 @@ function CategoriesSection({
   };
 
   return (
-    <section className="rounded-xl border border-zinc-200 bg-white p-4 shadow-sm dark:border-zinc-700 dark:bg-zinc-800/50 sm:p-6">
-      <h2 className="mb-1 text-base font-semibold text-zinc-900 dark:text-zinc-100">
+    <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] p-4 shadow-sm sm:p-6">
+      <h2 className="mb-1 text-base font-semibold text-[var(--ink-primary)]">
         Categories
       </h2>
-      <p className="mb-3 text-xs text-zinc-600 dark:text-zinc-400">↕ Drag rows to reorder</p>
+      <p className="mb-3 text-xs text-[var(--ink-secondary)]">↕ Drag rows to reorder</p>
 
       {deleteWarning && (
-        <p role="status" aria-live="polite" className="mb-3 rounded-lg bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:bg-amber-900/20 dark:text-amber-400">
+        <p role="status" aria-live="polite" className="mb-3 rounded-lg bg-[var(--semantic-warning-soft)] px-3 py-2 text-sm text-[var(--semantic-warning)]">
           {deleteWarning}
         </p>
       )}
@@ -1132,7 +1135,7 @@ function CategoriesSection({
         <p
           role="status"
           aria-live="polite"
-          className="mb-3 rounded-lg bg-semantic-jade-soft px-3 py-2 text-sm font-medium text-semantic-jade"
+          className="mb-3 rounded-lg bg-[var(--semantic-positive-soft)] px-3 py-2 text-sm font-medium text-[var(--semantic-positive)]"
         >
           {feedback}
         </p>
@@ -1143,7 +1146,7 @@ function CategoriesSection({
         const isAdding = addType === type;
         return (
           <div key={type} className="mb-6 last:mb-0">
-            <h3 className="mb-2 text-sm font-semibold text-zinc-700 dark:text-zinc-300">
+            <h3 className="mb-2 text-sm font-semibold text-[var(--ink-primary)]">
               {label}
             </h3>
 
@@ -1151,7 +1154,7 @@ function CategoriesSection({
             <div className="hidden md:block overflow-x-auto">
               <table className="min-w-full text-left text-sm">
                 <thead>
-                  <tr className="border-b border-zinc-200 text-xs uppercase text-zinc-500 dark:border-zinc-700 dark:text-zinc-400">
+                  <tr className="border-b border-[var(--border-hairline)] text-xs uppercase text-[var(--ink-muted)]">
                     <th scope="col" className="w-6 pr-1" />
                     <th scope="col" className="py-2 pr-4 font-medium">Name</th>
                     <th scope="col" className="py-2 pl-2 text-right font-medium">Actions</th>
@@ -1160,7 +1163,7 @@ function CategoriesSection({
                 <tbody>
                   {filtered.map((cat) =>
                     editingId === cat.id ? (
-                      <tr key={cat.id} className="border-b border-zinc-100 dark:border-zinc-800">
+                      <tr key={cat.id} className="border-b border-[var(--border-hairline)]">
                         <td className="w-6 pr-1" />
                         <td className="py-2 pr-4">
                           <Input
@@ -1187,11 +1190,11 @@ function CategoriesSection({
                         onDragOver={(e) => handleDragOver(e, cat.id)}
                         onDragLeave={() => setDragOverId(null)}
                         onDrop={(e) => handleDrop(e, cat.id, type)}
-                        className={`border-b border-zinc-100 text-zinc-800 last:border-0 dark:border-zinc-800 dark:text-zinc-200 ${
-                          dragOverId === cat.id ? 'bg-blue-50 dark:bg-blue-900/20' : ''
+                        className={`border-b border-[var(--border-hairline)] text-[var(--ink-primary)] last:border-0 ${
+                          dragOverId === cat.id ? 'bg-[var(--accent-soft)]' : ''
                         }`}
                       >
-                        <td className="w-6 pr-1 text-zinc-300 dark:text-zinc-600">
+                        <td className="w-6 pr-1 text-[var(--ink-muted)]">
                           <svg className="h-4 w-4" fill="currentColor" viewBox="0 0 24 24">
                             <path d="M8 6a2 2 0 1 1 0-4 2 2 0 0 1 0 4zm8 0a2 2 0 1 1 0-4 2 2 0 0 1 0 4zM8 14a2 2 0 1 1 0-4 2 2 0 0 1 0 4zm8 0a2 2 0 1 1 0-4 2 2 0 0 1 0 4zM8 22a2 2 0 1 1 0-4 2 2 0 0 1 0 4zm8 0a2 2 0 1 1 0-4 2 2 0 0 1 0 4z" />
                           </svg>
@@ -1199,7 +1202,7 @@ function CategoriesSection({
                         <td className="py-2 pr-4 font-medium">
                           {cat.name}
                           {cat.hasDestinationAccount && (
-                            <span className="ml-2 rounded bg-blue-100 px-1.5 py-0.5 text-[10px] font-medium text-blue-700 dark:bg-blue-900/30 dark:text-blue-400">
+                            <span className="ml-2 rounded bg-[var(--accent-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--accent-text)]">
                               → To
                             </span>
                           )}
@@ -1214,7 +1217,7 @@ function CategoriesSection({
                     )
                   )}
                   {isAdding && (
-                    <tr className="border-b border-zinc-100 dark:border-zinc-800">
+                    <tr className="border-b border-[var(--border-hairline)]">
                       <td className="w-6 pr-1" />
                       <td className="py-2 pr-4">
                         <Input
@@ -1237,7 +1240,7 @@ function CategoriesSection({
                 </tbody>
               </table>
               {filtered.length === 0 && !isAdding && (
-                <p className="py-3 text-center text-sm text-zinc-500 dark:text-zinc-400">
+                <p className="py-3 text-center text-sm text-[var(--ink-muted)]">
                   No {label.toLowerCase()} categories.
                 </p>
               )}
@@ -1246,13 +1249,13 @@ function CategoriesSection({
             {/* Mobile cards */}
             <div className="block md:hidden space-y-2">
               {filtered.length === 0 && !isAdding && (
-                <p className="py-3 text-center text-sm text-zinc-500 dark:text-zinc-400">
+                <p className="py-3 text-center text-sm text-[var(--ink-muted)]">
                   No {label.toLowerCase()} categories.
                 </p>
               )}
               {filtered.map((cat) =>
                 editingId === cat.id ? (
-                  <div key={cat.id} className="rounded-lg border border-zinc-100 bg-zinc-50 p-3 dark:border-zinc-700 dark:bg-zinc-800/30">
+                  <div key={cat.id} className="rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-subtle)] p-3">
                     <Input
                       value={editValues.name ?? cat.name}
                       onChange={(e) => setEditValues({ ...editValues, name: e.target.value })}
@@ -1265,14 +1268,14 @@ function CategoriesSection({
                     </div>
                   </div>
                 ) : (
-                  <div key={cat.id} className="flex items-center justify-between rounded-lg border border-zinc-100 bg-white p-3 dark:border-zinc-700 dark:bg-zinc-800/50">
+                  <div key={cat.id} className="flex items-center justify-between rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] p-3">
                     <div className="flex items-center gap-2 min-w-0">
-                      <svg className="h-4 w-4 shrink-0 text-zinc-300 dark:text-zinc-600" fill="currentColor" viewBox="0 0 24 24">
+                      <svg className="h-4 w-4 shrink-0 text-[var(--ink-muted)]" fill="currentColor" viewBox="0 0 24 24">
                         <path d="M8 6a2 2 0 1 1 0-4 2 2 0 0 1 0 4zm8 0a2 2 0 1 1 0-4 2 2 0 0 1 0 4zM8 14a2 2 0 1 1 0-4 2 2 0 0 1 0 4zm8 0a2 2 0 1 1 0-4 2 2 0 0 1 0 4zM8 22a2 2 0 1 1 0-4 2 2 0 0 1 0 4zm8 0a2 2 0 1 1 0-4 2 2 0 0 1 0 4z" />
                       </svg>
-                      <span className="truncate font-medium text-zinc-800 dark:text-zinc-200">{cat.name}</span>
+                      <span className="truncate font-medium text-[var(--ink-primary)]">{cat.name}</span>
                       {cat.hasDestinationAccount && (
-                        <span className="ml-1 shrink-0 rounded bg-blue-100 px-1.5 py-0.5 text-[10px] font-medium text-blue-700 dark:bg-blue-900/30 dark:text-blue-400">
+                        <span className="ml-1 shrink-0 rounded bg-[var(--accent-soft)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--accent-text)]">
                           → To
                         </span>
                       )}
@@ -1281,7 +1284,7 @@ function CategoriesSection({
                       <button
                         type="button"
                         onClick={() => startEdit(cat)}
-                        className="rounded-lg p-2 text-zinc-500 hover:bg-zinc-100 hover:text-blue-600 dark:text-zinc-400 dark:hover:bg-zinc-700 dark:hover:text-blue-400"
+                        className="rounded-lg p-2 text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--accent-text)]"
                         aria-label={`Edit ${cat.name}`}
                       >
                         <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor">
@@ -1291,7 +1294,7 @@ function CategoriesSection({
                       <button
                         type="button"
                         onClick={() => handleDelete(cat)}
-                        className="rounded-lg p-2 text-zinc-500 hover:bg-zinc-100 hover:text-red-600 dark:text-zinc-400 dark:hover:bg-zinc-700 dark:hover:text-red-400"
+                        className="rounded-lg p-2 text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--semantic-danger)]"
                         aria-label={`Delete ${cat.name}`}
                       >
                         <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor">
@@ -1303,7 +1306,7 @@ function CategoriesSection({
                 )
               )}
               {isAdding && (
-                <div className="rounded-lg border border-zinc-100 bg-zinc-50 p-3 dark:border-zinc-700 dark:bg-zinc-800/30">
+                <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-subtle)] p-3">
                   <Input
                     value={editValues.name ?? ''}
                     onChange={(e) => setEditValues({ ...editValues, name: e.target.value })}
@@ -1333,6 +1336,92 @@ function CategoriesSection({
 }
 
 // ============================================================
+// Appearance Preferences (Light / Twilight / System)
+// ============================================================
+
+const APPEARANCE_OPTIONS: {
+  value: ThemePreference;
+  label: string;
+  description: string;
+}[] = [
+  { value: 'light', label: 'Light', description: 'Whisper Lavender & white cards (default)' },
+  { value: 'twilight', label: 'Twilight', description: 'Soft Deep Twilight Slate' },
+  { value: 'system', label: 'System', description: 'Match device Light / Dark setting' },
+];
+
+function AppearanceSection() {
+  const { preference, setPreference } = useThemePreference();
+  const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const activeOption =
+    APPEARANCE_OPTIONS.find((option) => option.value === preference) ?? APPEARANCE_OPTIONS[0];
+
+  const handleKeyDown = (
+    event: React.KeyboardEvent<HTMLButtonElement>,
+    index: number,
+  ) => {
+    const step =
+      event.key === 'ArrowRight' || event.key === 'ArrowDown'
+        ? 1
+        : event.key === 'ArrowLeft' || event.key === 'ArrowUp'
+          ? -1
+          : 0;
+    if (step === 0) return;
+    event.preventDefault();
+    const nextIndex =
+      (index + step + APPEARANCE_OPTIONS.length) % APPEARANCE_OPTIONS.length;
+    const nextOption = APPEARANCE_OPTIONS[nextIndex];
+    setPreference(nextOption.value);
+    optionRefs.current[nextIndex]?.focus();
+  };
+
+  return (
+    <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] p-4 shadow-sm sm:p-6">
+      <h2 className="mb-1 text-sm font-semibold text-[var(--ink-primary)]">Appearance</h2>
+      <p className="mb-4 text-sm text-[var(--ink-muted)]">
+        Choose how the app looks on this device.
+      </p>
+      <div
+        role="radiogroup"
+        aria-label="Appearance theme"
+        className="inline-flex w-full gap-1 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-subtle)] p-1 sm:w-auto"
+      >
+        {APPEARANCE_OPTIONS.map((option, index) => {
+          const active = preference === option.value;
+          return (
+            <button
+              key={option.value}
+              ref={(element) => {
+                optionRefs.current[index] = element;
+              }}
+              type="button"
+              role="radio"
+              aria-checked={active}
+              tabIndex={active ? 0 : -1}
+              data-testid={`theme-option-${option.value}`}
+              onClick={() => setPreference(option.value)}
+              onKeyDown={(event) => handleKeyDown(event, index)}
+              className={`flex-1 rounded-md px-3 py-1.5 text-sm font-medium transition-colors focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)] sm:flex-none ${
+                active
+                  ? 'bg-[var(--accent-soft)] text-[var(--accent-text)] ring-1 ring-[var(--accent-primary)]'
+                  : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+              }`}
+            >
+              {option.label}
+            </button>
+          );
+        })}
+      </div>
+      <p
+        className="mt-2 text-xs text-[var(--ink-muted)]"
+        data-testid="theme-active-description"
+      >
+        {activeOption.description}
+      </p>
+    </section>
+  );
+}
+
+// ============================================================
 // Passbook Statement Header Preferences
 // ============================================================
 
@@ -1340,11 +1429,11 @@ function PassbookPreferencesSection() {
   const [mode, setMode] = usePassbookMode();
 
   return (
-    <section className="rounded-xl border border-zinc-200 bg-white p-4 shadow-sm dark:border-zinc-700 dark:bg-zinc-800/50 sm:p-6">
-      <h2 className="mb-1 text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+    <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] p-4 shadow-sm sm:p-6">
+      <h2 className="mb-1 text-sm font-semibold text-[var(--ink-primary)]">
         Passbook Statement Headers
       </h2>
-      <p className="mb-4 text-sm text-zinc-500 dark:text-zinc-400">
+      <p className="mb-4 text-sm text-[var(--ink-muted)]">
         Choose how inflow and outflow columns are labeled in account passbook statements.
       </p>
       <fieldset>
@@ -1353,8 +1442,8 @@ function PassbookPreferencesSection() {
           <label
             className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3.5 transition-colors ${
               mode === 'consumer'
-                ? 'border-teal-600 bg-teal-50/60 dark:border-emerald-500 dark:bg-emerald-950/25'
-                : 'border-zinc-200 bg-white hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-800/40 dark:hover:bg-zinc-800'
+                ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)]'
+                : 'border-[var(--border-hairline)] bg-[var(--surface-card)] hover:bg-[var(--surface-subtle)]'
             }`}
           >
             <input
@@ -1363,13 +1452,13 @@ function PassbookPreferencesSection() {
               value="consumer"
               checked={mode === 'consumer'}
               onChange={() => setMode('consumer')}
-              className="mt-1 h-4 w-4 accent-teal-700 dark:accent-emerald-500"
+              className="mt-1 h-4 w-4 accent-[var(--accent-primary)]"
             />
             <span className="min-w-0">
-              <span className="block text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+              <span className="block text-sm font-semibold text-[var(--ink-primary)]">
                 Consumer: OUT (-) / IN (+) / Balance
               </span>
-              <span className="mt-0.5 block text-xs text-zinc-500 dark:text-zinc-400">
+              <span className="mt-0.5 block text-xs text-[var(--ink-muted)]">
                 Everyday labels showing money leaving and entering each account.
               </span>
             </span>
@@ -1378,8 +1467,8 @@ function PassbookPreferencesSection() {
           <label
             className={`flex cursor-pointer items-start gap-3 rounded-lg border p-3.5 transition-colors ${
               mode === 'accounting'
-                ? 'border-teal-600 bg-teal-50/60 dark:border-emerald-500 dark:bg-emerald-950/25'
-                : 'border-zinc-200 bg-white hover:bg-zinc-50 dark:border-zinc-700 dark:bg-zinc-800/40 dark:hover:bg-zinc-800'
+                ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)]'
+                : 'border-[var(--border-hairline)] bg-[var(--surface-card)] hover:bg-[var(--surface-subtle)]'
             }`}
           >
             <input
@@ -1388,13 +1477,13 @@ function PassbookPreferencesSection() {
               value="accounting"
               checked={mode === 'accounting'}
               onChange={() => setMode('accounting')}
-              className="mt-1 h-4 w-4 accent-teal-700 dark:accent-emerald-500"
+              className="mt-1 h-4 w-4 accent-[var(--accent-primary)]"
             />
             <span className="min-w-0">
-              <span className="block text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+              <span className="block text-sm font-semibold text-[var(--ink-primary)]">
                 Accounting: Debit / Credit / Balance
               </span>
-              <span className="mt-0.5 block text-xs text-zinc-500 dark:text-zinc-400">
+              <span className="mt-0.5 block text-xs text-[var(--ink-muted)]">
                 Bookkeeping headers with asset and liability direction legend.
               </span>
             </span>
@@ -1500,15 +1589,15 @@ function BackupSection() {
   };
 
   return (
-    <section className="rounded-xl border border-zinc-200 bg-white p-4 shadow-sm dark:border-zinc-700 dark:bg-zinc-800/50 sm:p-6">
-      <h2 className="mb-3 text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+    <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] p-4 shadow-sm sm:p-6">
+      <h2 className="mb-3 text-sm font-semibold text-[var(--ink-primary)]">
         Backup &amp; Restore
       </h2>
-      <p className="mb-4 text-sm text-zinc-500 dark:text-zinc-400">
+      <p className="mb-4 text-sm text-[var(--ink-muted)]">
         Export all data as JSON, or import from a previous backup. All data lives
         locally in your browser and syncs to the cloud when connected.
       </p>
-      <p className="mb-4 text-sm text-zinc-500 dark:text-zinc-400">
+      <p className="mb-4 text-sm text-[var(--ink-muted)]">
         Auto-backup: {autoBackupTs ? ('saved ' + timeAgo(new Date(autoBackupTs).getTime())) : 'none yet (saves daily)'}
       </p>
 
@@ -1537,7 +1626,7 @@ function BackupSection() {
       </div>
 
       {msg && (
-        <p role="status" aria-live="polite" className="mt-3 text-sm text-zinc-600 dark:text-zinc-400">
+        <p role="status" aria-live="polite" className="mt-3 text-sm text-[var(--ink-secondary)]">
           {msg}
         </p>
       )}
@@ -1699,11 +1788,11 @@ function ImportSection({ onImported }: { onImported: () => Promise<void> }) {
   };
 
   return (
-    <section className="rounded-xl border border-zinc-200 bg-white p-4 shadow-sm dark:border-zinc-700 dark:bg-zinc-800/50 sm:p-6">
-      <h2 className="mb-3 text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+    <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] p-4 shadow-sm sm:p-6">
+      <h2 className="mb-3 text-sm font-semibold text-[var(--ink-primary)]">
         Import from Google Sheets
       </h2>
-      <p className="mb-4 text-sm text-zinc-500 dark:text-zinc-400">
+      <p className="mb-4 text-sm text-[var(--ink-muted)]">
         Paste CSV data below or upload a <code>.csv</code> file. The CSV becomes
         the single source of truth — all current data will be replaced.
       </p>
@@ -1712,7 +1801,7 @@ function ImportSection({ onImported }: { onImported: () => Promise<void> }) {
       <div className="md:hidden">
         <button
           onClick={() => setShowMobileInput((v) => !v)}
-          className="mb-3 flex w-full items-center justify-between rounded-lg border border-zinc-300 bg-white px-3 py-2.5 text-sm text-zinc-600 transition-colors hover:bg-zinc-50 dark:border-zinc-600 dark:bg-zinc-800 dark:text-zinc-400 dark:hover:bg-zinc-700"
+          className="mb-3 flex w-full items-center justify-between rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-2.5 text-sm text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-subtle)]"
         >
           <span>{showMobileInput ? '− Hide CSV input' : '+ Tap to paste raw CSV text'}</span>
           <svg className={`h-4 w-4 transition-transform ${showMobileInput ? 'rotate-180' : ''}`} fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor">
@@ -1730,7 +1819,7 @@ Example:
 Date,Amount,Description,Type,Category,From Account,To Account
 1/5/2026,₱1489.00,Monthly salary,,Paycheck,,GoTyme`}
           rows={6}
-          className="mb-3 w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 placeholder-zinc-400 transition-colors focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 dark:border-zinc-600 dark:bg-zinc-800 dark:text-zinc-100 dark:placeholder-zinc-500 dark:focus:border-blue-400"
+          className="mb-3 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-2 text-sm text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] transition-colors focus:border-[var(--accent-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)]"
         />
       </div>
 
@@ -1748,13 +1837,13 @@ Date,Amount,Description,Type,Category,From Account,To Account
       </div>
 
       {msg && (
-        <p role="status" aria-live="polite" className="mb-3 text-sm text-zinc-600 dark:text-zinc-400">
+        <p role="status" aria-live="polite" className="mb-3 text-sm text-[var(--ink-secondary)]">
           {msg}
         </p>
       )}
 
       {marker?.status === 'failed' && (
-        <div className="mb-3 rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-300">
+        <div className="mb-3 rounded-lg border border-[var(--semantic-warning)] bg-[var(--semantic-warning-soft)] p-3 text-sm text-[var(--semantic-warning)]">
           <p>
             The last import is saved on this device, but the cloud replacement is
             blocked{marker.lastError ? `: ${marker.lastError}` : '.'}
@@ -1766,7 +1855,7 @@ Date,Amount,Description,Type,Category,From Account,To Account
       )}
 
       {marker?.status === 'conflict' && (
-        <div className="mb-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-800 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-300">
+        <div className="mb-3 rounded-lg border border-[var(--semantic-danger)] bg-[var(--semantic-danger-soft)] p-3 text-sm text-[var(--semantic-danger)]">
           <p>
             {replacementConflictMessage(marker)} Replace the entire cloud dataset
             with this local snapshot only if it is the copy you want to keep.
@@ -2041,11 +2130,11 @@ function SyncSection() {
   };
 
   return (
-    <section className="rounded-xl border border-zinc-200 bg-white p-4 shadow-sm dark:border-zinc-700 dark:bg-zinc-800/50 sm:p-6">
-      <h2 className="mb-3 text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+    <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] p-4 shadow-sm sm:p-6">
+      <h2 className="mb-3 text-sm font-semibold text-[var(--ink-primary)]">
         Cloud Sync
       </h2>
-      <p className="mb-4 text-sm text-zinc-500 dark:text-zinc-400">
+      <p className="mb-4 text-sm text-[var(--ink-muted)]">
         Push local changes to the cloud and pull the latest data.
       </p>
       <div className="flex flex-wrap items-center gap-3">
@@ -2062,7 +2151,7 @@ function SyncSection() {
         )}
         {manualCount > 0 && (
           <>
-            <span className="text-xs font-medium text-amber-700 dark:text-amber-400">
+            <span className="text-xs font-medium text-[var(--semantic-warning)]">
               {manualCount} upload{manualCount === 1 ? '' : 's'} need manual reconciliation
               and will not retry.
             </span>
@@ -2072,23 +2161,23 @@ function SyncSection() {
           </>
         )}
         {ownershipCount > 0 && (
-          <span className="text-xs font-medium text-amber-700 dark:text-amber-400">
+          <span className="text-xs font-medium text-[var(--semantic-warning)]">
             {ownershipCount} upload{ownershipCount === 1 ? '' : 's'} belong to another account
             and need that account to sync.
           </span>
         )}
         <Button variant="ghost" size="sm" onClick={handleResync} disabled={isSyncing}
-          className="text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300">
+          className="text-[var(--semantic-danger)] hover:text-[var(--semantic-danger)]">
           Re-sync all
         </Button>
         {lastSync && (
-          <span className="text-xs text-zinc-500 dark:text-zinc-400">
+          <span className="text-xs text-[var(--ink-muted)]">
             Last sync: {lastSync}
           </span>
         )}
       </div>
       {syncMsg && (
-        <p role="status" aria-live="polite" className="mt-3 text-sm text-zinc-600 dark:text-zinc-400">
+        <p role="status" aria-live="polite" className="mt-3 text-sm text-[var(--ink-secondary)]">
           {syncMsg}
         </p>
       )}
@@ -2197,12 +2286,12 @@ function OrphanReviewSection({
   return (
     <section
       id="orphan-review"
-      className="scroll-mt-24 rounded-xl border border-zinc-200 bg-white p-4 shadow-sm dark:border-zinc-700 dark:bg-zinc-800/50 sm:p-6"
+      className="scroll-mt-24 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] p-4 shadow-sm sm:p-6"
     >
-      <h2 className="mb-3 text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+      <h2 className="mb-3 text-sm font-semibold text-[var(--ink-primary)]">
         Missing Account Review
       </h2>
-      <p className="mb-4 text-sm text-zinc-500 dark:text-zinc-400">
+      <p className="mb-4 text-sm text-[var(--ink-muted)]">
         Transactions that still reference an account ID that no longer exists.
         Nothing is guessed or deleted. Choose the existing account that should
         replace each missing ID. Transfers that would end up with the same
@@ -2210,11 +2299,11 @@ function OrphanReviewSection({
       </p>
 
       {groups === null && (
-        <p className="text-sm text-zinc-500 dark:text-zinc-400">Loading…</p>
+        <p className="text-sm text-[var(--ink-muted)]">Loading…</p>
       )}
 
       {groups !== null && groups.length === 0 && (
-        <p role="status" className="text-sm text-zinc-500 dark:text-zinc-400">
+        <p role="status" className="text-sm text-[var(--ink-muted)]">
           No missing account references.
         </p>
       )}
@@ -2227,18 +2316,18 @@ function OrphanReviewSection({
             return (
               <div
                 key={group.accountId}
-                className="rounded-lg border border-zinc-200 p-3 dark:border-zinc-700"
+                className="rounded-lg border border-[var(--border-hairline)] p-3"
               >
                 <div className="flex flex-col gap-1 sm:flex-row sm:items-start sm:justify-between">
                   <div className="min-w-0">
-                    <p className="text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">
+                    <p className="text-xs font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
                       Missing account ID
                     </p>
-                    <code className="block break-all text-xs text-zinc-700 dark:text-zinc-300">
+                    <code className="block break-all text-xs text-[var(--ink-primary)]">
                       {group.accountId}
                     </code>
                   </div>
-                  <p className="shrink-0 text-sm text-zinc-600 dark:text-zinc-400">
+                  <p className="shrink-0 text-sm text-[var(--ink-secondary)]">
                     In {formatCurrency(group.inflow)} · Out {formatCurrency(group.outflow)}
                   </p>
                 </div>
@@ -2247,26 +2336,26 @@ function OrphanReviewSection({
                   {group.transactions.map((tx) => (
                     <li
                       key={tx.id}
-                      className="rounded-lg bg-zinc-50 p-2 text-sm dark:bg-zinc-800/40"
+                      className="rounded-lg bg-[var(--surface-subtle)] p-2 text-sm"
                     >
                       <div className="flex flex-wrap items-baseline justify-between gap-1">
-                        <span className="font-medium text-zinc-800 dark:text-zinc-200">
+                        <span className="font-medium text-[var(--ink-primary)]">
                           {tx.date} · {tx.category}
                         </span>
-                        <span className="tabular-nums text-zinc-700 dark:text-zinc-300">
+                        <span className="tabular-nums text-[var(--ink-primary)]">
                           {formatCurrency(tx.amount)}
                         </span>
                       </div>
-                      <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
+                      <p className="mt-0.5 text-xs text-[var(--ink-muted)]">
                         {accountLabel(tx.fromAccount, accounts) || '—'} →{' '}
                         {accountLabel(tx.toAccount, accounts) || '—'}
                       </p>
                       {tx.description && (
-                        <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
+                        <p className="mt-0.5 text-xs text-[var(--ink-muted)]">
                           {tx.description}
                         </p>
                       )}
-                      <p className="mt-0.5 break-all text-[10px] text-zinc-400 dark:text-zinc-500">
+                      <p className="mt-0.5 break-all text-[10px] text-[var(--ink-muted)]">
                         {tx.id}
                       </p>
                     </li>
@@ -2277,7 +2366,7 @@ function OrphanReviewSection({
                   <div className="min-w-0 flex-1">
                     <label
                       htmlFor={selectId}
-                      className="mb-1 block text-xs font-medium text-zinc-600 dark:text-zinc-400"
+                      className="mb-1 block text-xs font-medium text-[var(--ink-secondary)]"
                     >
                       Reassign to existing account
                     </label>
@@ -2290,7 +2379,7 @@ function OrphanReviewSection({
                           [group.accountId]: event.target.value,
                         }))
                       }
-                      className="w-full rounded-lg border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-900 focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/20 dark:border-zinc-600 dark:bg-zinc-800 dark:text-zinc-100"
+                      className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-2 text-sm text-[var(--ink-primary)] focus:border-[var(--accent-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)]"
                     >
                       <option value="">Choose an account…</option>
                       {accounts.map((account) => (
@@ -2321,7 +2410,7 @@ function OrphanReviewSection({
       )}
 
       {msg && (
-        <p role="status" aria-live="polite" className="mt-3 text-sm text-zinc-600 dark:text-zinc-400">
+        <p role="status" aria-live="polite" className="mt-3 text-sm text-[var(--ink-secondary)]">
           {msg}
         </p>
       )}
@@ -2422,32 +2511,32 @@ function AppLockSection() {
   };
 
   return (
-    <section className="rounded-xl border border-zinc-200 bg-white p-4 shadow-sm dark:border-zinc-700 dark:bg-zinc-800/50 sm:p-6">
-      <h2 className="mb-1 text-base font-semibold text-zinc-900 dark:text-zinc-100">
+    <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] p-4 shadow-sm sm:p-6">
+      <h2 className="mb-1 text-base font-semibold text-[var(--ink-primary)]">
         App Lock
       </h2>
-      <p className="mb-4 text-sm text-zinc-500 dark:text-zinc-400">
+      <p className="mb-4 text-sm text-[var(--ink-muted)]">
         Add a local PIN lock for privacy. The PIN is hashed with PBKDF2 and
         stored only on this device. This is an honest privacy lock — it does
         not encrypt your data.
       </p>
 
       {msg && (
-        <p role="status" aria-live="polite" className="mb-3 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-700 dark:bg-emerald-900/20 dark:text-emerald-400">
+        <p role="status" aria-live="polite" className="mb-3 rounded-lg bg-[var(--semantic-positive-soft)] px-3 py-2 text-sm text-[var(--semantic-positive)]">
           {msg}
         </p>
       )}
 
       {error && (
-        <p role="alert" className="mb-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-900/20 dark:text-red-400">
+        <p role="alert" className="mb-3 rounded-lg bg-[var(--semantic-danger-soft)] px-3 py-2 text-sm text-[var(--semantic-danger)]">
           {error}
         </p>
       )}
 
       {/* Status */}
       <div className="mb-4 flex items-center gap-2">
-        <span className={`inline-block h-2.5 w-2.5 rounded-full ${enabled ? 'bg-emerald-500' : 'bg-zinc-300 dark:bg-zinc-600'}`} />
-        <span className="text-sm text-zinc-700 dark:text-zinc-300">
+        <span className={`inline-block h-2.5 w-2.5 rounded-full ${enabled ? 'bg-[var(--semantic-positive)]' : 'bg-[var(--ink-muted)]'}`} />
+        <span className="text-sm text-[var(--ink-primary)]">
           {enabled ? 'Enabled' : 'Disabled'}
         </span>
       </div>
@@ -2469,7 +2558,7 @@ function AppLockSection() {
                 variant="ghost"
                 size="sm"
                 onClick={handleDisable}
-                className="text-red-600 hover:text-red-700 dark:text-red-400 dark:hover:text-red-300"
+                className="text-[var(--semantic-danger)] hover:text-[var(--semantic-danger)]"
               >
                 Disable Lock
               </Button>
@@ -2554,7 +2643,7 @@ function AppLockSection() {
       {/* Disable — require PIN verification */}
       {mode === 'disable' && (
         <div className="space-y-3">
-          <p className="text-sm text-zinc-600 dark:text-zinc-400">
+          <p className="text-sm text-[var(--ink-secondary)]">
             Enter your current PIN to disable the app lock.
           </p>
           <Input
@@ -2589,13 +2678,13 @@ function AppLockSection() {
 function LoadingSkeleton() {
   return (
     <div className="space-y-6">
-      <div className="rounded-xl border border-zinc-200 bg-white p-4 shadow-sm dark:border-zinc-700 dark:bg-zinc-800/50 sm:p-6">
-        <div className="mb-4 h-6 w-32 animate-pulse rounded bg-zinc-200 dark:bg-zinc-700" />
-        <div className="h-32 animate-pulse rounded bg-zinc-100 dark:bg-zinc-800" />
+      <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] p-4 shadow-sm sm:p-6">
+        <div className="mb-4 h-6 w-32 animate-pulse rounded bg-[var(--surface-subtle)]" />
+        <div className="h-32 animate-pulse rounded bg-[var(--surface-subtle)]" />
       </div>
-      <div className="rounded-xl border border-zinc-200 bg-white p-4 shadow-sm dark:border-zinc-700 dark:bg-zinc-800/50 sm:p-6">
-        <div className="mb-4 h-6 w-32 animate-pulse rounded bg-zinc-200 dark:bg-zinc-700" />
-        <div className="h-48 animate-pulse rounded bg-zinc-100 dark:bg-zinc-800" />
+      <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] p-4 shadow-sm sm:p-6">
+        <div className="mb-4 h-6 w-32 animate-pulse rounded bg-[var(--surface-subtle)]" />
+        <div className="h-48 animate-pulse rounded bg-[var(--surface-subtle)]" />
       </div>
     </div>
   );

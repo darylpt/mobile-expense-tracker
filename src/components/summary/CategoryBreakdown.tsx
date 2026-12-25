@@ -94,10 +94,10 @@ export function CategoryBreakdown() {
   if (isLoading) {
     return (
       <div className="surface-card border-hairline rounded-xl border p-4 shadow-xs sm:p-6">
-        <div className="h-6 w-40 animate-pulse rounded bg-zinc-200 dark:bg-zinc-700" />
+        <div className="h-6 w-40 animate-pulse rounded bg-[var(--surface-subtle)]" />
         <div className="mt-4 space-y-3">
           {[...Array(4)].map((_, i) => (
-            <div key={i} className="h-10 animate-pulse rounded bg-zinc-100 dark:bg-zinc-800" />
+            <div key={i} className="h-10 animate-pulse rounded bg-[var(--surface-subtle)]" />
           ))}
         </div>
       </div>
@@ -117,7 +117,7 @@ export function CategoryBreakdown() {
             onClick={() => setActiveTab('category')}
             className={`rounded-md px-3 py-1 text-xs font-medium transition-colors ${
               activeTab === 'category'
-                ? 'bg-[var(--semantic-jade)] text-white'
+                ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
                 : 'ink-secondary hover:text-[var(--ink-primary)]'
             }`}
           >
@@ -128,7 +128,7 @@ export function CategoryBreakdown() {
             onClick={() => setActiveTab('account')}
             className={`rounded-md px-3 py-1 text-xs font-medium transition-colors ${
               activeTab === 'account'
-                ? 'bg-[var(--semantic-jade)] text-white'
+                ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
                 : 'ink-secondary hover:text-[var(--ink-primary)]'
             }`}
           >
@@ -146,7 +146,7 @@ export function CategoryBreakdown() {
             <p className="mt-3 text-sm">
               <Link
                 href="/settings#orphan-review"
-                className="font-medium text-semantic-jade hover:underline"
+                className="font-medium text-accent hover:underline"
               >
                 Review deleted-account transactions
               </Link>
@@ -178,21 +178,21 @@ const GROUP_LABEL: Record<GroupKey, string> = {
 };
 
 const DOT_CLASS: Record<GroupKey, string> = {
-  income: 'bg-[var(--semantic-jade)]',
+  income: 'bg-[var(--semantic-positive)]',
   expense: 'bg-[var(--ink-primary)]',
-  transaction: 'bg-slate-500 dark:bg-slate-400',
+  transaction: 'bg-[var(--ink-secondary)]',
 };
 
 const BAR_CLASS: Record<GroupKey, string> = {
-  income: 'bg-[var(--semantic-jade)]',
+  income: 'bg-[var(--semantic-positive)]',
   expense: 'bg-[var(--ink-primary)]',
-  transaction: 'bg-slate-500 dark:bg-slate-400',
+  transaction: 'bg-[var(--ink-secondary)]',
 };
 
 const AMOUNT_CLASS: Record<GroupKey, string> = {
-  income: 'text-semantic-jade',
+  income: 'text-semantic-positive',
   expense: 'ink-primary',
-  transaction: 'text-slate-600 dark:text-slate-400',
+  transaction: 'ink-secondary',
 };
 
 function CategoryBreakdownList({ items, hideAmounts }: BreakdownListProps) {
@@ -305,8 +305,8 @@ function AccountBreakdownList({
             <span
               className={`tabular-money text-sm font-semibold ${
                 item.netFlow >= 0
-                  ? 'text-semantic-jade'
-                  : 'text-semantic-crimson'
+                  ? 'text-semantic-positive'
+                  : 'text-semantic-danger'
               }`}
             >
               {formatSignedPhp(item.netFlow, {

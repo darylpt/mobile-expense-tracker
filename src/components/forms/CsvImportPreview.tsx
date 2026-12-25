@@ -40,8 +40,8 @@ export function CsvImportPreview({
   const openingBalanceCount = openingBalanceAccounts.length;
 
   return (
-    <section className="rounded-xl border border-zinc-200 bg-white p-4 shadow-sm dark:border-zinc-700 dark:bg-zinc-800/50 sm:p-6">
-      <h2 className="mb-3 text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+    <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] p-4 shadow-sm sm:p-6">
+      <h2 className="mb-3 text-sm font-semibold ink-primary">
         Preview
       </h2>
 
@@ -51,7 +51,7 @@ export function CsvImportPreview({
         <SummaryStat
           label="Errors"
           value={String(summary.errorRows)}
-          className={hasErrors ? 'text-red-600 dark:text-red-400' : ''}
+          className={hasErrors ? 'text-semantic-danger' : ''}
         />
         <SummaryStat label="Accounts" value={String(summary.accountCount)} />
         <SummaryStat label="Categories" value={String(summary.categoryCount)} />
@@ -68,7 +68,7 @@ export function CsvImportPreview({
 
       {/* ── Detected opening Carry over balances (including mid-year accounts) ── */}
       {(summary.carryOverCount > 0 || openingBalanceCount > 0) && (
-        <div className="mb-4 rounded-lg border border-teal-200 bg-teal-50/70 px-3 py-2 text-sm text-teal-900 dark:border-teal-900/50 dark:bg-teal-950/30 dark:text-teal-200">
+        <div className="mb-4 rounded-lg border border-[var(--border-hairline)] bg-semantic-positive-soft px-3 py-2 text-sm text-semantic-positive">
           <p>
             Detected{' '}
             <span className="font-semibold tabular-money">{openingBalanceCount}</span>{' '}
@@ -79,7 +79,7 @@ export function CsvImportPreview({
             mid-year accounts).
           </p>
           {openingBalanceCount > 0 && (
-            <p className="mt-1 text-xs text-teal-800 dark:text-teal-300">
+            <p className="mt-1 text-xs text-semantic-positive">
               {openingBalanceAccounts
                 .map((a) => `${a.name}: ${formatCurrency(a.startingBalance)}`)
                 .join(' · ')}
@@ -91,10 +91,10 @@ export function CsvImportPreview({
       {/* ── Account names ── */}
       {accounts.length > 0 && (
         <div className="mb-4">
-          <h3 className="mb-1 text-xs font-semibold uppercase text-zinc-500 dark:text-zinc-400">
+          <h3 className="mb-1 text-xs font-semibold uppercase ink-muted">
             Accounts ({accounts.length})
           </h3>
-          <p className="text-sm text-zinc-700 dark:text-zinc-300">
+          <p className="text-sm ink-secondary">
             {accounts.map((a) => a.name).join(', ')}
           </p>
         </div>
@@ -103,10 +103,10 @@ export function CsvImportPreview({
       {/* ── Category names ── */}
       {categories.length > 0 && (
         <div className="mb-4">
-          <h3 className="mb-1 text-xs font-semibold uppercase text-zinc-500 dark:text-zinc-400">
+          <h3 className="mb-1 text-xs font-semibold uppercase ink-muted">
             Categories ({categories.length})
           </h3>
-          <p className="text-sm text-zinc-700 dark:text-zinc-300">
+          <p className="text-sm ink-secondary">
             {categories.map((c) => `${c.name} (${c.type})`).join(', ')}
           </p>
         </div>
@@ -114,14 +114,14 @@ export function CsvImportPreview({
 
       {/* ── Truncation warning ── */}
       {summary.truncated && (
-        <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-300">
+        <div className="mb-4 rounded-lg border border-[var(--border-hairline)] bg-semantic-warning-soft px-3 py-2 text-sm text-semantic-warning">
           ⚠ CSV was capped at {summary.totalRows.toLocaleString()} rows (max 20,000). Split your data into smaller files to import everything.
         </div>
       )}
 
       {/* ── Negative starting balance warning ── */}
       {accounts.filter((a) => a.startingBalance < 0).length > 0 && (
-        <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-300">
+        <div className="mb-4 rounded-lg border border-[var(--border-hairline)] bg-semantic-warning-soft px-3 py-2 text-sm text-semantic-warning">
           {accounts
             .filter((a) => a.startingBalance < 0)
             .map((a) => `Account "${a.name}" has a negative starting balance (${formatCurrency(a.startingBalance)}).`)
@@ -131,7 +131,7 @@ export function CsvImportPreview({
 
       {/* ── Storage quota warning ── */}
       {storageWarning && (
-        <div className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-300">
+        <div className="mb-4 rounded-lg border border-[var(--border-hairline)] bg-semantic-warning-soft px-3 py-2 text-sm text-semantic-warning">
           ⚠ {storageWarning}
         </div>
       )}
@@ -139,14 +139,14 @@ export function CsvImportPreview({
       {/* ── Error list ── */}
       {hasErrors && (
         <div className="mb-4">
-          <h3 className="mb-1 text-xs font-semibold uppercase text-red-600 dark:text-red-400">
+          <h3 className="mb-1 text-xs font-semibold uppercase text-semantic-danger">
             Parse Errors
           </h3>
           <ul className="max-h-32 space-y-1 overflow-y-auto text-sm">
             {errors.map((err, idx) => (
               <li
                 key={idx}
-                className="rounded bg-red-50 px-2 py-1 text-red-700 dark:bg-red-900/20 dark:text-red-400"
+                className="rounded bg-semantic-danger-soft px-2 py-1 text-semantic-danger"
               >
                 Row {err.row}: {err.message}
               </li>
@@ -158,13 +158,13 @@ export function CsvImportPreview({
       {/* ── Sample preview (first 5 transactions) ── */}
       {transactions.length > 0 && (
         <div className="mb-4 overflow-x-auto">
-          <h3 className="mb-1 text-xs font-semibold uppercase text-zinc-500 dark:text-zinc-400">
+          <h3 className="mb-1 text-xs font-semibold uppercase ink-muted">
             Sample Transactions (first {Math.min(5, transactions.length)} of{' '}
             {transactions.length})
           </h3>
           <table className="w-full text-left text-sm">
             <thead>
-              <tr className="border-b border-zinc-200 text-xs uppercase text-zinc-500 dark:border-zinc-700 dark:text-zinc-400">
+              <tr className="border-b border-[var(--border-hairline)] text-xs uppercase ink-muted">
                 <th scope="col" className="py-1 pr-2 font-medium">Date</th>
                 <th scope="col" className="py-1 pr-2 font-medium">Category</th>
                 <th scope="col" className="py-1 pr-2 font-medium">Amount</th>
@@ -176,7 +176,7 @@ export function CsvImportPreview({
               {transactions.slice(0, 5).map((tx, idx) => (
                 <tr
                   key={idx}
-                  className="border-b border-zinc-100 text-zinc-800 last:border-0 dark:border-zinc-800 dark:text-zinc-200"
+                  className="border-b border-[var(--border-hairline)] ink-primary last:border-0"
                 >
                   <td className="py-1 pr-2">{tx.date}</td>
                   <td className="py-1 pr-2">{tx.category}</td>
@@ -196,11 +196,11 @@ export function CsvImportPreview({
 
       {/* ── Empty state ── */}
       {transactions.length === 0 && !hasErrors && (
-        <p className="mb-4 text-sm text-zinc-500">No data found in CSV.</p>
+        <p className="mb-4 text-sm ink-muted">No data found in CSV.</p>
       )}
 
       {/* ── Actions ── */}
-      <div className="flex justify-end gap-2 border-t border-zinc-200 pt-4 dark:border-zinc-700">
+      <div className="flex justify-end gap-2 border-t border-[var(--border-hairline)] pt-4">
         <Button variant="ghost" size="sm" onClick={onCancel} disabled={isImporting}>
           Cancel
         </Button>
@@ -228,9 +228,9 @@ function SummaryStat({
   className?: string;
 }) {
   return (
-    <div className="rounded-lg border border-zinc-100 bg-zinc-50 p-2 dark:border-zinc-700 dark:bg-zinc-800/30">
-      <p className="text-xs text-zinc-500 dark:text-zinc-400">{label}</p>
-      <p className={`text-sm font-semibold text-zinc-900 dark:text-zinc-100 ${className}`}>
+    <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-subtle)] p-2">
+      <p className="text-xs ink-muted">{label}</p>
+      <p className={`text-sm font-semibold ink-primary ${className}`}>
         {value}
       </p>
     </div>

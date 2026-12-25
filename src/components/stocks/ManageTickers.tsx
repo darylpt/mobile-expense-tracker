@@ -167,8 +167,8 @@ export function ManageTickers({ stocks, onAdd, onUpdate, onDelete, onMoveTo }: M
     <section className="space-y-4">
       <div className="flex items-center justify-between">
         <div>
-          <h2 className="text-base font-semibold text-zinc-900 dark:text-zinc-100">Stocks</h2>
-          <p className="text-sm text-zinc-500 dark:text-zinc-400">
+          <h2 className="text-base font-semibold text-[var(--ink-primary)]">Stocks</h2>
+          <p className="text-sm text-[var(--ink-muted)]">
             Manage your stock tickers. Add tickers here, then record buys/sells on the Stocks page.
           </p>
         </div>
@@ -178,16 +178,16 @@ export function ManageTickers({ stocks, onAdd, onUpdate, onDelete, onMoveTo }: M
       </div>
 
       {deleteWarning && (
-        <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700 dark:bg-red-900/20 dark:text-red-400">
+        <p className="rounded-lg bg-[var(--semantic-danger-soft)] px-3 py-2 text-sm text-[var(--semantic-danger)]">
           {deleteWarning}
         </p>
       )}
 
       {/* Add form */}
       {addMode && (
-        <div className="rounded-lg border border-blue-200 bg-blue-50 p-3 dark:border-blue-900/50 dark:bg-blue-950/30">
+        <div className="rounded-lg border border-[var(--accent-ring)] bg-[var(--accent-soft)] p-3">
           <div className="mb-3">
-            <label className="text-sm font-medium text-zinc-700 dark:text-zinc-300">Type</label>
+            <label className="text-sm font-medium text-[var(--ink-primary)]">Type</label>
             <div className="mt-1 flex gap-4">
               <label className="flex items-center gap-1.5 text-sm cursor-pointer">
                 <input
@@ -196,9 +196,9 @@ export function ManageTickers({ stocks, onAdd, onUpdate, onDelete, onMoveTo }: M
                   value="stock"
                   checked={editValues.stockType === 'stock' || !editValues.stockType}
                   onChange={() => setEditValues({ ...editValues, stockType: 'stock' })}
-                  className="text-blue-600 focus:ring-blue-500"
+                  className="text-[var(--accent-text)] focus:ring-[var(--accent-ring)]"
                 />
-                <span className="text-zinc-800 dark:text-zinc-200">Stock</span>
+                <span className="text-[var(--ink-primary)]">Stock</span>
               </label>
               <label className="flex items-center gap-1.5 text-sm cursor-pointer">
                 <input
@@ -207,9 +207,9 @@ export function ManageTickers({ stocks, onAdd, onUpdate, onDelete, onMoveTo }: M
                   value="fund"
                   checked={editValues.stockType === 'fund'}
                   onChange={() => setEditValues({ ...editValues, stockType: 'fund' })}
-                  className="text-blue-600 focus:ring-blue-500"
+                  className="text-[var(--accent-text)] focus:ring-[var(--accent-ring)]"
                 />
-                <span className="text-zinc-800 dark:text-zinc-200">Fund</span>
+                <span className="text-[var(--ink-primary)]">Fund</span>
               </label>
             </div>
           </div>
@@ -235,24 +235,24 @@ export function ManageTickers({ stocks, onAdd, onUpdate, onDelete, onMoveTo }: M
                     maxLength={8}
                   />
                   {showTickerDropdown && (editValues.ticker ?? '').length >= 1 && !editValues.name && (
-                    <div className="absolute left-0 top-full z-10 mt-1 w-72 rounded-lg border border-zinc-200 bg-white shadow-lg dark:border-zinc-600 dark:bg-zinc-800">
+                    <div className="absolute left-0 top-full z-10 mt-1 w-72 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] shadow-lg">
                       {filteredPseStocks.length === 0 ? (
-                        <div className="px-3 py-2 text-sm text-zinc-400">No ticker found</div>
+                        <div className="px-3 py-2 text-sm text-[var(--ink-muted)]">No ticker found</div>
                       ) : (
-                        <div className="max-h-64 divide-y divide-zinc-100 overflow-y-auto dark:divide-zinc-700">
+                        <div className="max-h-64 divide-y divide-[var(--border-hairline)] overflow-y-auto">
                           {filteredPseStocks.map(s => (
                             <button
                               key={s.symbol}
                               type="button"
-                              className="flex min-h-[40px] w-full items-center px-3 py-2 text-left text-sm hover:bg-blue-50 dark:hover:bg-blue-900/20"
+                              className="flex min-h-[40px] w-full items-center px-3 py-2 text-left text-sm hover:bg-[var(--accent-soft)]"
                               onMouseDown={e => e.preventDefault()}
                               onClick={() => {
                                 setEditValues({ ...editValues, ticker: s.symbol, name: s.name });
                                 setShowTickerDropdown(false);
                               }}
                             >
-                              <span className="font-semibold text-zinc-900 dark:text-zinc-100">{s.symbol}</span>
-                              <span className="ml-1 text-zinc-500 dark:text-zinc-400">— {s.name}</span>
+                              <span className="font-semibold text-[var(--ink-primary)]">{s.symbol}</span>
+                              <span className="ml-1 text-[var(--ink-muted)]">— {s.name}</span>
                             </button>
                           ))}
                         </div>
@@ -276,12 +276,12 @@ export function ManageTickers({ stocks, onAdd, onUpdate, onDelete, onMoveTo }: M
 
       {/* Stock list */}
       {sorted.length === 0 && !addMode ? (
-        <p className="py-6 text-center text-sm text-zinc-600 dark:text-zinc-400">
+        <p className="py-6 text-center text-sm text-[var(--ink-secondary)]">
           No stocks yet. Add your first ticker above.
         </p>
       ) : (
-        <div className="overflow-hidden rounded-xl border border-zinc-200 bg-white dark:border-zinc-700 dark:bg-zinc-800/50">
-          <div className="divide-y divide-zinc-100 dark:divide-zinc-700">
+        <div className="overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)]">
+          <div className="divide-y divide-[var(--border-hairline)]">
             {sorted.map((stock) => (
               <div
                 key={stock.id}
@@ -290,10 +290,10 @@ export function ManageTickers({ stocks, onAdd, onUpdate, onDelete, onMoveTo }: M
                 onDragOver={(e) => handleDragOver(e, stock.id)}
                 onDrop={(e) => handleDrop(e, stock.id)}
                 className={`flex items-center gap-3 px-4 py-3 transition-colors ${
-                  dragOverId === stock.id ? 'bg-blue-50 dark:bg-blue-900/20' : ''
-                } ${editingId === stock.id ? 'bg-amber-50 dark:bg-amber-900/10' : ''}`}
+                  dragOverId === stock.id ? 'bg-[var(--accent-soft)]' : ''
+                } ${editingId === stock.id ? 'bg-[var(--semantic-warning-soft)]' : ''}`}
               >
-                <span className="cursor-grab text-zinc-300 dark:text-zinc-600 select-none">⠿</span>
+                <span className="cursor-grab text-[var(--ink-muted)] select-none">⠿</span>
 
                 {editingId === stock.id ? (
                   <>
@@ -305,9 +305,9 @@ export function ManageTickers({ stocks, onAdd, onUpdate, onDelete, onMoveTo }: M
                           value="stock"
                           checked={editValues.stockType === 'stock' || !editValues.stockType}
                           onChange={() => setEditValues({ ...editValues, stockType: 'stock' })}
-                          className="text-blue-600 focus:ring-blue-500"
+                          className="text-[var(--accent-text)] focus:ring-[var(--accent-ring)]"
                         />
-                        <span className="text-zinc-600 dark:text-zinc-400">Stock</span>
+                        <span className="text-[var(--ink-secondary)]">Stock</span>
                       </label>
                       <label className="flex items-center gap-1 text-xs cursor-pointer">
                         <input
@@ -316,9 +316,9 @@ export function ManageTickers({ stocks, onAdd, onUpdate, onDelete, onMoveTo }: M
                           value="fund"
                           checked={editValues.stockType === 'fund'}
                           onChange={() => setEditValues({ ...editValues, stockType: 'fund' })}
-                          className="text-blue-600 focus:ring-blue-500"
+                          className="text-[var(--accent-text)] focus:ring-[var(--accent-ring)]"
                         />
-                        <span className="text-zinc-600 dark:text-zinc-400">Fund</span>
+                        <span className="text-[var(--ink-secondary)]">Fund</span>
                       </label>
                     </div>
                     <Input
@@ -337,19 +337,19 @@ export function ManageTickers({ stocks, onAdd, onUpdate, onDelete, onMoveTo }: M
                   </>
                 ) : (
                   <>
-                    <span className="w-20 shrink-0 rounded bg-zinc-100 px-2 py-0.5 text-center font-mono text-sm font-semibold text-zinc-700 dark:bg-zinc-700 dark:text-zinc-300">
+                    <span className="w-20 shrink-0 rounded bg-[var(--surface-subtle)] px-2 py-0.5 text-center font-mono text-sm font-semibold text-[var(--ink-primary)]">
                       {stock.ticker}
                     </span>
                     <span className={`inline-block rounded-full px-1.5 py-0.5 text-[10px] font-semibold uppercase ${
                       (stock.type ?? 'stock') === 'fund'
-                        ? 'bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-400'
-                        : 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/30 dark:text-emerald-400'
+                        ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                        : 'bg-[var(--semantic-positive-soft)] text-[var(--semantic-positive)]'
                     }`}>
                       {stock.type ?? 'stock'}
                     </span>
-                    <span className="flex-1 text-sm text-zinc-900 dark:text-zinc-100">{stock.name}</span>
+                    <span className="flex-1 text-sm text-[var(--ink-primary)]">{stock.name}</span>
                     {stock.currentPrice !== null && (
-                      <span className="text-xs tabular-nums text-zinc-500 dark:text-zinc-400">
+                      <span className="text-xs tabular-nums text-[var(--ink-muted)]">
                         ₱{stock.currentPrice.toFixed(2)}
                       </span>
                     )}

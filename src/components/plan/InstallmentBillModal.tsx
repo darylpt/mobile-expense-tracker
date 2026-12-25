@@ -50,7 +50,7 @@ function getAutoBillingDay(account: Account | undefined): number | null {
 }
 
 const inputClass =
-  'w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-2 text-sm text-[var(--ink-primary)] outline-none transition-colors placeholder:text-[var(--ink-muted)] focus:border-[var(--semantic-plum)] focus:ring-2 focus:ring-[var(--semantic-plum)]/20';
+  'w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-2 text-sm text-[var(--ink-primary)] outline-none transition-colors placeholder:text-[var(--ink-muted)] focus:border-[var(--accent-primary)] focus:ring-2 focus:ring-[var(--accent-ring)]';
 
 const labelClass = 'text-xs font-semibold uppercase tracking-wide ink-secondary';
 
@@ -265,7 +265,7 @@ export function InstallmentBillModal({
               {selectedAccount && (
                 <span
                   data-testid="selected-account-type-pill"
-                  className="rounded-full bg-[var(--semantic-plum-soft)] px-2 py-0.5 text-[11px] font-semibold text-semantic-plum"
+                  className="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] font-semibold text-[var(--accent-text)]"
                 >
                   {getAccountTypeLabel(selectedAccount)}
                 </span>
@@ -289,7 +289,7 @@ export function InstallmentBillModal({
             {!hasLiabilityAccounts && (
               <p
                 data-testid="modal-no-liability-note"
-                className="rounded-lg bg-[var(--semantic-amber-soft)] px-3 py-2 text-xs text-semantic-amber"
+                className="rounded-lg bg-[var(--semantic-warning-soft)] px-3 py-2 text-xs text-semantic-warning"
               >
                 No liability accounts yet — showing all accounts as a fallback.{' '}
                 <Link href="/settings" className="font-semibold underline">
@@ -400,7 +400,7 @@ export function InstallmentBillModal({
                   {formatSignedPhp(parsedTotalAmountPreview ?? 0)}
                 </span>{' '}
                 ÷ {parsedTotalTermsPreview} terms ≈{' '}
-                <span className="tabular-money font-semibold text-semantic-plum">
+                <span className="tabular-money font-semibold text-[var(--ink-primary)]">
                   {formatSignedPhp(previewMonthly)}
                 </span>
                 /month
@@ -465,7 +465,7 @@ export function InstallmentBillModal({
                 onClick={() => setSharedSplitRatio('1')}
                 className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors ${
                   isPresetFull
-                    ? 'border-[var(--semantic-plum)] bg-[var(--semantic-plum-soft)] text-semantic-plum'
+                    ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
                     : 'border-[var(--border-hairline)] bg-[var(--surface-card)] ink-secondary hover:text-[var(--ink-primary)]'
                 }`}
               >
@@ -477,7 +477,7 @@ export function InstallmentBillModal({
                 onClick={() => setSharedSplitRatio('0.5')}
                 className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors ${
                   isPresetHalf
-                    ? 'border-[var(--semantic-plum)] bg-[var(--semantic-plum-soft)] text-semantic-plum'
+                    ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
                     : 'border-[var(--border-hairline)] bg-[var(--surface-card)] ink-secondary hover:text-[var(--ink-primary)]'
                 }`}
               >
@@ -500,7 +500,7 @@ export function InstallmentBillModal({
                   onChange={(event) =>
                     setSharedSplitRatio(event.target.value)
                   }
-                  className="tabular-money w-20 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2 py-1.5 text-xs text-[var(--ink-primary)] outline-none focus:border-[var(--semantic-plum)]"
+                  className="tabular-money w-20 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2 py-1.5 text-xs text-[var(--ink-primary)] outline-none focus:border-[var(--accent-primary)] focus:ring-2 focus:ring-[var(--accent-ring)]"
                 />
               </div>
             </div>
@@ -531,7 +531,7 @@ export function InstallmentBillModal({
               type="checkbox"
               checked={active}
               onChange={(event) => setActive(event.target.checked)}
-              className="h-4 w-4 rounded border-[var(--border-hairline)] accent-[var(--semantic-jade)]"
+              className="h-4 w-4 rounded border-[var(--border-hairline)] accent-[var(--accent-primary)]"
             />
             Active
           </label>
@@ -540,7 +540,7 @@ export function InstallmentBillModal({
             <div
               role="alert"
               data-testid="installment-bill-modal-error"
-              className="rounded-lg bg-[var(--semantic-crimson-soft)] px-3 py-2 text-xs font-medium text-semantic-crimson"
+              className="rounded-lg bg-[var(--semantic-danger-soft)] px-3 py-2 text-xs font-medium text-semantic-danger"
             >
               {error}
             </div>
@@ -558,7 +558,7 @@ export function InstallmentBillModal({
             <button
               type="submit"
               disabled={isSubmitting}
-              className="rounded-lg bg-[var(--semantic-plum)] px-4 py-2 text-sm font-semibold text-white transition-colors hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+              className="rounded-lg bg-[var(--accent-primary)] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[var(--accent-primary-hover)] disabled:cursor-not-allowed disabled:opacity-50"
             >
               {isSubmitting
                 ? 'Saving…'

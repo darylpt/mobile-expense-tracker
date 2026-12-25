@@ -18,13 +18,13 @@ interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
 
 const variantStyles: Record<ButtonVariant, string> = {
   primary:
-    'bg-blue-600 text-white hover:bg-blue-700 focus:ring-blue-500 disabled:bg-blue-400',
+    'bg-[var(--accent-primary)] text-white hover:bg-[var(--accent-primary-hover)] focus:ring-[var(--accent-ring)]',
   secondary:
-    'bg-zinc-200 text-zinc-900 hover:bg-zinc-300 focus:ring-zinc-400 disabled:bg-zinc-100 disabled:text-zinc-500 dark:bg-zinc-700 dark:text-zinc-100 dark:hover:bg-zinc-600',
+    'bg-[var(--surface-subtle)] text-[var(--ink-primary)] hover:bg-[var(--accent-soft)] border border-[var(--border-hairline)] focus:ring-[var(--accent-ring)]',
   danger:
-    'bg-red-600 text-white hover:bg-red-700 focus:ring-red-500 disabled:bg-red-400',
+    'bg-[var(--semantic-danger-fill)] text-white hover:opacity-90 focus:ring-[var(--semantic-danger)]',
   ghost:
-    'bg-transparent text-zinc-700 hover:bg-zinc-100 focus:ring-zinc-300 disabled:text-zinc-400 dark:text-zinc-300 dark:hover:bg-zinc-800',
+    'bg-transparent text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] focus:ring-[var(--accent-ring)]',
 };
 
 const sizeStyles: Record<ButtonSize, string> = {
@@ -47,7 +47,7 @@ export function Button({
       type="button"
       className={`
         inline-flex items-center justify-center gap-2 font-medium
-        transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2
+        transition-colors focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-[var(--surface-card)]
         disabled:cursor-not-allowed disabled:opacity-50
         ${variantStyles[variant]}
         ${sizeStyles[size]}

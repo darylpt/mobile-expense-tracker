@@ -131,13 +131,13 @@ export function NumericKeypad({ value, onChange, onDone }: NumericKeypadProps): 
   };
 
   const digitButtonClass =
-    'flex h-12 items-center justify-center rounded-xl bg-white font-mono text-lg font-semibold tabular-nums text-zinc-900 shadow-xs ring-1 ring-zinc-200/80 transition active:scale-[0.97] hover:bg-zinc-50 focus:outline-none focus:ring-2 focus:ring-zinc-400 dark:bg-zinc-800 dark:text-zinc-100 dark:ring-zinc-700 dark:hover:bg-zinc-700/80';
+    'flex h-12 items-center justify-center rounded-xl bg-[var(--surface-card)] font-mono text-lg font-semibold tabular-nums ink-primary shadow-xs ring-1 ring-[var(--border-hairline)] transition active:scale-[0.97] hover:bg-[var(--surface-subtle)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)]';
 
   const operatorButtonClass =
-    'flex h-12 items-center justify-center rounded-xl bg-zinc-100 font-mono text-lg font-semibold tabular-nums text-zinc-700 transition active:scale-[0.97] hover:bg-zinc-200/80 focus:outline-none focus:ring-2 focus:ring-zinc-400 dark:bg-zinc-700/80 dark:text-zinc-100 dark:hover:bg-zinc-700';
+    'flex h-12 items-center justify-center rounded-xl bg-[var(--surface-subtle)] font-mono text-lg font-semibold tabular-nums ink-secondary transition active:scale-[0.97] hover:bg-[var(--border-hairline)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)]';
 
   const doneButtonClass =
-    'flex h-12 items-center justify-center rounded-xl bg-zinc-900 font-sans text-sm font-semibold text-white transition active:scale-[0.97] hover:bg-zinc-800 focus:outline-none focus:ring-2 focus:ring-zinc-500 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200';
+    'flex h-12 items-center justify-center rounded-xl bg-[var(--accent-primary)] font-sans text-sm font-semibold text-white transition active:scale-[0.97] hover:bg-[var(--accent-primary-hover)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)]';
 
   return (
     <div

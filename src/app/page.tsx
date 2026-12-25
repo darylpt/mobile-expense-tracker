@@ -71,7 +71,7 @@ function RecentTransactionsStrip() {
         <h2 className="text-base font-semibold ink-primary">Recent Transactions</h2>
         <Link
           href="/transactions"
-          className="text-xs font-medium text-semantic-jade transition-opacity hover:underline sm:text-sm"
+          className="text-xs font-medium text-accent transition-opacity hover:underline sm:text-sm"
         >
           View all in Ledger
         </Link>
@@ -83,7 +83,7 @@ function RecentTransactionsStrip() {
           <button
             type="button"
             onClick={() => openQuickAdd()}
-            className="text-xs font-medium text-semantic-jade hover:underline"
+            className="text-xs font-medium text-accent hover:underline"
           >
             Add a transaction
           </button>
@@ -105,16 +105,16 @@ function RecentTransactionsStrip() {
 
             const amountColorClass =
               tx.type === 'income'
-                ? 'text-semantic-jade'
+                ? 'text-semantic-positive'
                 : tx.type === 'transaction'
-                  ? 'text-slate-600 dark:text-slate-400'
+                  ? 'ink-secondary'
                   : 'ink-primary';
 
             const dotClass =
               tx.type === 'income'
-                ? 'bg-[var(--semantic-jade)]'
+                ? 'bg-[var(--semantic-positive)]'
                 : tx.type === 'transaction'
-                  ? 'bg-slate-500 dark:bg-slate-400'
+                  ? 'bg-[var(--ink-secondary)]'
                   : 'bg-[var(--ink-primary)]';
 
             return (

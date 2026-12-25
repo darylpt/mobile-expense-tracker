@@ -249,7 +249,7 @@ export function Header({ title = 'Expense Tracker', showTabs = true }: HeaderPro
         <div className="flex min-w-0 items-center gap-6">
           <h1 className="flex shrink-0 items-center gap-2 truncate text-base font-bold tracking-tight text-[var(--ink-primary)] sm:text-lg">
             <span>{title}</span>
-            <span className="hidden rounded-md bg-[var(--surface-subtle)] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[var(--ink-muted)] sm:inline-block">
+            <span className="hidden rounded-md bg-[var(--accent-soft)] px-1.5 py-0.5 font-mono text-[10px] font-medium text-[var(--accent-text)] sm:inline-block">
               v{APP_VERSION}
             </span>
           </h1>
@@ -265,7 +265,7 @@ export function Header({ title = 'Expense Tracker', showTabs = true }: HeaderPro
                     aria-current={active ? 'page' : undefined}
                     className={`rounded-lg px-3 py-1.5 text-sm font-medium transition-colors ${
                       active
-                        ? 'bg-[var(--semantic-jade-soft)] text-[var(--semantic-jade)]'
+                        ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
                         : 'text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]'
                     }`}
                   >
@@ -283,7 +283,7 @@ export function Header({ title = 'Expense Tracker', showTabs = true }: HeaderPro
           <button
             type="button"
             onClick={() => openQuickAdd()}
-            className="hidden items-center gap-1 rounded-lg bg-[var(--semantic-jade)] px-3 py-1.5 text-xs font-semibold text-white shadow-xs transition-opacity hover:opacity-95 active:opacity-90 md:inline-flex"
+            className="hidden items-center gap-1 rounded-lg bg-[var(--accent-primary)] px-3 py-1.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[var(--accent-primary-hover)] active:opacity-90 md:inline-flex"
           >
             <PlusIcon className="h-3.5 w-3.5" />
             <span>Add</span>
@@ -301,7 +301,7 @@ export function Header({ title = 'Expense Tracker', showTabs = true }: HeaderPro
             <button
               type="button"
               onClick={handleRetrySync}
-              className="inline-flex items-center gap-1 rounded-full bg-[var(--semantic-amber-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--semantic-amber)] transition-opacity hover:opacity-85"
+              className="inline-flex items-center gap-1 rounded-full bg-[var(--semantic-warning-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--semantic-warning)] transition-opacity hover:opacity-85"
               title={`${failureSummary.paused} paused, ${failureSummary.blocked} need review, ${failureSummary.manual} need manual reconciliation, ${failureSummary.ownership} belong to another account. Click to retry paused uploads.`}
             >
               <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.75} stroke="currentColor" className="h-3 w-3 shrink-0">
@@ -353,7 +353,7 @@ export function Header({ title = 'Expense Tracker', showTabs = true }: HeaderPro
             aria-current={isSettingsActive ? 'page' : undefined}
             className={`rounded-lg p-2 transition-colors ${
               isSettingsActive
-                ? 'bg-[var(--semantic-jade-soft)] text-[var(--semantic-jade)]'
+                ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
                 : 'text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]'
             }`}
             title="Settings"

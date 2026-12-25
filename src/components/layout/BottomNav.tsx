@@ -105,7 +105,7 @@ export function BottomNav() {
         aria-current={active ? 'page' : undefined}
         className={`flex min-h-[54px] flex-col items-center justify-center gap-0.5 px-1 py-1.5 text-[11px] font-medium transition-colors ${
           active
-            ? 'text-[var(--semantic-jade)]'
+            ? 'text-[var(--accent-text)]'
             : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
         }`}
       >
@@ -129,7 +129,7 @@ export function BottomNav() {
             type="button"
             aria-label="Quick Add"
             onClick={() => openQuickAdd()}
-            className="-mt-5 flex h-12 w-12 items-center justify-center rounded-full bg-[var(--semantic-jade)] text-white shadow-md ring-4 ring-[var(--surface-card)] transition-transform hover:opacity-95 active:scale-95"
+            className="-mt-5 flex h-12 w-12 items-center justify-center rounded-full bg-[var(--accent-primary)] text-white shadow-md ring-4 ring-[var(--surface-card)] transition-colors hover:bg-[var(--accent-primary-hover)] active:scale-95"
           >
             <PlusIcon className="h-6 w-6" />
           </button>

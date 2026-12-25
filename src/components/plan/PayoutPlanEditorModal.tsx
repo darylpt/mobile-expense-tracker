@@ -135,7 +135,7 @@ function buildInitialState(plan?: PayoutPlan | null): EditorState {
 }
 
 const FIELD_CLASS =
-  'w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-1.5 text-sm text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:outline-none focus:ring-2 focus:ring-[var(--semantic-jade)]/30 disabled:cursor-not-allowed disabled:opacity-50';
+  'w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-1.5 text-sm text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:border-[var(--accent-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:opacity-50';
 
 const SECTION_LABEL_CLASS =
   'text-[11px] font-semibold uppercase tracking-wide text-[var(--ink-muted)]';
@@ -144,7 +144,7 @@ const ADD_BUTTON_CLASS =
   'inline-flex items-center gap-1 rounded-md border border-dashed border-[var(--border-hairline)] px-2.5 py-1.5 text-xs font-semibold text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] disabled:cursor-not-allowed disabled:opacity-50';
 
 const REMOVE_BUTTON_CLASS =
-  'shrink-0 rounded-md px-2 py-1.5 text-xs font-semibold text-[var(--ink-muted)] transition-colors hover:bg-[var(--semantic-crimson-soft)] hover:text-[var(--semantic-crimson)] disabled:cursor-not-allowed disabled:opacity-50';
+  'shrink-0 rounded-md px-2 py-1.5 text-xs font-semibold text-[var(--ink-muted)] transition-colors hover:bg-[var(--semantic-danger-soft)] hover:text-[var(--semantic-danger)] disabled:cursor-not-allowed disabled:opacity-50';
 
 export function PayoutPlanEditorModal({
   isOpen,
@@ -457,7 +457,7 @@ export function PayoutPlanEditorModal({
         </div>
 
         {readOnly && (
-          <p className="mb-3 rounded-lg bg-[var(--semantic-amber-soft)] px-3 py-2 text-xs font-medium text-[var(--semantic-amber)]">
+          <p className="mb-3 rounded-lg bg-[var(--semantic-warning-soft)] px-3 py-2 text-xs font-medium text-[var(--semantic-warning)]">
             Read-only: local data is locked to another account.
           </p>
         )}
@@ -466,7 +466,7 @@ export function PayoutPlanEditorModal({
           <div
             role="alert"
             data-testid="payout-editor-errors"
-            className="mb-4 rounded-lg border border-[var(--semantic-crimson)]/30 bg-[var(--semantic-crimson-soft)] px-3 py-2 text-xs text-[var(--semantic-crimson)]"
+            className="mb-4 rounded-lg border border-[var(--semantic-danger)]/30 bg-[var(--semantic-danger-soft)] px-3 py-2 text-xs text-[var(--semantic-danger)]"
           >
             {errors.map((message, index) => (
               <p key={`${message}-${index}`}>{message}</p>
@@ -781,7 +781,7 @@ export function PayoutPlanEditorModal({
                           })
                         }
                         disabled={readOnly || saving}
-                        className="h-4 w-4 rounded border-[var(--border-hairline)] accent-[var(--semantic-plum)]"
+                        className="h-4 w-4 rounded border-[var(--border-hairline)] accent-[var(--accent-primary)]"
                       />
                       Transfer Checklist
                     </label>
@@ -808,7 +808,7 @@ export function PayoutPlanEditorModal({
                 data-testid="savings-pct-total"
                 className={`tabular-money text-xs font-semibold ${
                   savingsPctTotal > 100
-                    ? 'text-semantic-amber'
+                    ? 'text-semantic-warning'
                     : 'text-[var(--ink-secondary)]'
                 }`}
               >
@@ -910,7 +910,7 @@ export function PayoutPlanEditorModal({
             <button
               type="submit"
               data-testid="btn-save-payout"
-              className="inline-flex items-center justify-center rounded-lg bg-[var(--semantic-jade)] px-4 py-2 text-sm font-semibold text-white transition-opacity hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex items-center justify-center rounded-lg bg-[var(--accent-primary)] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[var(--accent-primary-hover)] disabled:cursor-not-allowed disabled:opacity-50"
               disabled={readOnly || saving}
             >
               {saving

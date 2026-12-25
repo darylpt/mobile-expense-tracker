@@ -32,9 +32,9 @@ function getSafeBarWidth(percentUsed: number): number {
 function getBarColorClass(status: BudgetProgressRow['status']): string {
   switch (status) {
     case 'over':
-      return 'bg-[var(--semantic-crimson)]';
+      return 'bg-[var(--semantic-danger)]';
     case 'warn':
-      return 'bg-[var(--semantic-amber)]';
+      return 'bg-[var(--semantic-warning)]';
     case 'ok':
       return 'bg-[var(--ink-primary)]';
     case 'unbudgeted':
@@ -44,9 +44,9 @@ function getBarColorClass(status: BudgetProgressRow['status']): string {
 }
 
 function getDifferenceColorClass(row: BudgetProgressRow): string {
-  if (row.status === 'over') return 'text-semantic-crimson';
-  if (row.status === 'warn') return 'text-semantic-amber';
-  if (row.status === 'ok' && row.difference > 0) return 'text-semantic-jade';
+  if (row.status === 'over') return 'text-semantic-danger';
+  if (row.status === 'warn') return 'text-semantic-warning';
+  if (row.status === 'ok' && row.difference > 0) return 'text-semantic-positive';
   return 'ink-secondary';
 }
 
@@ -79,9 +79,9 @@ export function BudgetWatchlist({
 
   const totalDiffColor =
     totalDifference < 0
-      ? 'text-semantic-crimson'
+      ? 'text-semantic-danger'
       : totalDifference > 0
-        ? 'text-semantic-jade'
+        ? 'text-semantic-positive'
         : 'ink-secondary';
 
   return (
@@ -158,12 +158,12 @@ export function BudgetWatchlist({
                       {row.category}
                     </span>
                     {row.status === 'over' && (
-                      <span className="bg-semantic-crimson-soft text-semantic-crimson shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold">
+                      <span className="bg-semantic-danger-soft text-semantic-danger shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold">
                         Over
                       </span>
                     )}
                     {row.status === 'warn' && (
-                      <span className="bg-semantic-amber-soft text-semantic-amber shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold">
+                      <span className="bg-semantic-warning-soft text-semantic-warning shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold">
                         {Math.round(row.percentUsed)}%
                       </span>
                     )}

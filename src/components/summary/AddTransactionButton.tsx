@@ -21,7 +21,7 @@ export function AddTransactionButton({
       variant="primary"
       size="sm"
       onClick={() => openQuickAdd(prefill)}
-      className={`!bg-[var(--semantic-jade)] hover:opacity-95 focus:ring-[var(--semantic-jade)] ${className}`.trim()}
+      className={`!bg-[var(--accent-primary)] hover:!bg-[var(--accent-primary-hover)] focus:ring-[var(--accent-ring)] ${className}`.trim()}
     >
       {label}
     </Button>

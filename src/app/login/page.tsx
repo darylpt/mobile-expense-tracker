@@ -87,8 +87,8 @@ export default function LoginPage() {
   // Loading or authenticated — show spinner (AuthGuard also handles this)
   if (state === 'loading' || state === 'authenticated') {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-zinc-50 dark:bg-zinc-950">
-        <div className="h-8 w-8 animate-spin rounded-full border-4 border-zinc-300 border-t-blue-600" />
+      <div className="flex min-h-screen items-center justify-center bg-[var(--surface-canvas)]">
+        <div className="h-8 w-8 animate-spin rounded-full border-4 border-[var(--border-hairline)] border-t-[var(--accent-primary)]" />
       </div>
     );
   }
@@ -96,14 +96,14 @@ export default function LoginPage() {
   // Supabase not configured — show message with link to dashboard
   if (state === 'disabled') {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-zinc-50 dark:bg-zinc-950">
-        <div className="mx-4 max-w-sm rounded-xl border border-zinc-200 bg-white p-6 text-center shadow-sm dark:border-zinc-700 dark:bg-zinc-800/50 sm:p-8">
-          <p className="text-sm text-zinc-600 dark:text-zinc-400">
+      <div className="flex min-h-screen items-center justify-center bg-[var(--surface-canvas)]">
+        <div className="mx-4 max-w-sm rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] p-6 text-center shadow-sm sm:p-8">
+          <p className="text-sm text-[var(--ink-secondary)]">
             No authentication configured.
           </p>
           <Link
             href="/"
-            className="mt-4 inline-block text-sm font-medium text-blue-600 hover:text-blue-700 dark:text-blue-400"
+            className="mt-4 inline-block text-sm font-medium text-[var(--accent-text)] transition-colors hover:text-[var(--accent-primary-hover)]"
           >
             Go to Dashboard &rarr;
           </Link>
@@ -113,12 +113,12 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-zinc-50 p-4 dark:bg-zinc-950">
-      <div className="w-full max-w-sm rounded-xl border border-zinc-200 bg-white p-6 shadow-sm dark:border-zinc-700 dark:bg-zinc-800/50 sm:p-8">
-        <h1 className="mb-1 text-lg font-semibold text-zinc-900 dark:text-zinc-100">
+    <div className="flex min-h-screen items-center justify-center bg-[var(--surface-canvas)] p-4">
+      <div className="w-full max-w-sm rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] p-6 shadow-sm sm:p-8">
+        <h1 className="mb-1 text-lg font-semibold text-[var(--ink-primary)]">
           Sign in
         </h1>
-        <p className="mb-6 text-sm text-zinc-500 dark:text-zinc-400">
+        <p className="mb-6 text-sm text-[var(--ink-secondary)]">
           Returning users go straight to the dashboard.
         </p>
 
@@ -154,11 +154,11 @@ export default function LoginPage() {
 
         {/* Divider */}
         <div className="my-6 flex items-center gap-3">
-          <div className="h-px flex-1 bg-zinc-200 dark:bg-zinc-700" />
-          <span className="text-xs text-zinc-400 dark:text-zinc-500">
+          <div className="h-px flex-1 bg-[var(--border-hairline)]" />
+          <span className="text-xs text-[var(--ink-muted)]">
             or
           </span>
-          <div className="h-px flex-1 bg-zinc-200 dark:bg-zinc-700" />
+          <div className="h-px flex-1 bg-[var(--border-hairline)]" />
         </div>
 
         {/* Magic link — fallback */}
@@ -179,7 +179,7 @@ export default function LoginPage() {
               <p
                 role="status"
                 aria-live="polite"
-                className="mb-3 text-sm text-emerald-600 dark:text-emerald-400"
+                className="mb-3 text-sm text-[var(--semantic-positive)]"
               >
                 Check your email for the magic link.
               </p>
@@ -213,7 +213,7 @@ export default function LoginPage() {
           <p
             id="login-error"
             role="alert"
-            className="mt-4 text-sm text-red-600 dark:text-red-400"
+            className="mt-4 text-sm text-[var(--semantic-danger)]"
           >
             {error}
           </p>

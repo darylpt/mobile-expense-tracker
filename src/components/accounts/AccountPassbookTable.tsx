@@ -124,7 +124,7 @@ function LiabilityBalanceValue({
         {formatSignedPhp(display.amountOwed, { hideAmounts })}
       </span>
       {display.isOverpayment && (
-        <span className="rounded-full bg-semantic-jade-soft px-1.5 py-0.5 text-[10px] font-semibold text-semantic-jade">
+        <span className="rounded-full bg-semantic-positive-soft px-1.5 py-0.5 text-[10px] font-semibold text-semantic-positive">
           Credit {formatSignedPhp(display.overpaymentAmount, { hideAmounts })}
         </span>
       )}
@@ -199,7 +199,7 @@ export function AccountPassbookTable({
               aria-pressed={scope === 'month'}
               className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
                 scope === 'month'
-                  ? 'bg-[var(--surface-card)] text-[var(--ink-primary)] shadow-xs'
+                  ? 'bg-[var(--accent-soft)] text-[var(--accent-text)] shadow-xs'
                   : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
               }`}
             >
@@ -211,7 +211,7 @@ export function AccountPassbookTable({
               aria-pressed={scope === 'all'}
               className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
                 scope === 'all'
-                  ? 'bg-[var(--surface-card)] text-[var(--ink-primary)] shadow-xs'
+                  ? 'bg-[var(--accent-soft)] text-[var(--accent-text)] shadow-xs'
                   : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
               }`}
             >
@@ -286,7 +286,7 @@ export function AccountPassbookTable({
             aria-pressed={mode === 'consumer'}
             className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
               mode === 'consumer'
-                ? 'bg-[var(--surface-card)] text-[var(--ink-primary)] shadow-xs'
+                ? 'bg-[var(--accent-soft)] text-[var(--accent-text)] shadow-xs'
                 : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
             }`}
           >
@@ -298,7 +298,7 @@ export function AccountPassbookTable({
             aria-pressed={mode === 'accounting'}
             className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
               mode === 'accounting'
-                ? 'bg-[var(--surface-card)] text-[var(--ink-primary)] shadow-xs'
+                ? 'bg-[var(--accent-soft)] text-[var(--accent-text)] shadow-xs'
                 : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
             }`}
           >
@@ -329,9 +329,9 @@ export function AccountPassbookTable({
           <p
             className={`mt-1 text-base font-bold tabular-money ${
               effectiveIsLiability
-                ? 'text-semantic-plum'
+                ? 'text-[var(--ink-primary)]'
                 : statement.openingBalance < 0
-                  ? 'text-semantic-crimson'
+                  ? 'text-[var(--semantic-danger)]'
                   : 'text-[var(--ink-primary)]'
             }`}
           >
@@ -350,7 +350,7 @@ export function AccountPassbookTable({
           <p className="text-[11px] font-medium uppercase tracking-wider text-[var(--ink-muted)]">
             {effectiveIsLiability ? 'Payments' : 'Inflow'}
           </p>
-          <p className="mt-1 text-base font-bold tabular-money text-semantic-jade">
+          <p className="mt-1 text-base font-bold tabular-money text-semantic-positive">
             {formatSignedPhp(statement.totalInflow, {
               showPlus: statement.totalInflow > 0,
               hideAmounts,
@@ -374,9 +374,9 @@ export function AccountPassbookTable({
           <p
             className={`mt-1 text-base font-bold tabular-money ${
               effectiveIsLiability
-                ? 'text-semantic-plum'
+                ? 'text-[var(--ink-primary)]'
                 : statement.closingBalance < 0
-                  ? 'text-semantic-crimson'
+                  ? 'text-[var(--semantic-danger)]'
                   : 'text-[var(--ink-primary)]'
             }`}
           >
@@ -462,12 +462,12 @@ export function AccountPassbookTable({
                               </span>
                             )}
                             {row.entryKind === 'refund' && (
-                              <span className="rounded-full bg-semantic-jade-soft px-2 py-0.5 text-[11px] font-semibold text-semantic-jade">
+                              <span className="rounded-full bg-semantic-positive-soft px-2 py-0.5 text-[11px] font-semibold text-semantic-positive">
                                 Refund
                               </span>
                             )}
                             {row.entryKind === 'reconciliation_adjustment' && (
-                              <span className="rounded-full bg-semantic-amber-soft px-2 py-0.5 text-[11px] font-semibold text-semantic-amber">
+                              <span className="rounded-full bg-semantic-warning-soft px-2 py-0.5 text-[11px] font-semibold text-semantic-warning">
                                 Adjustment
                               </span>
                             )}
@@ -491,7 +491,7 @@ export function AccountPassbookTable({
                             ? formatSignedPhp(row.outflow, { hideAmounts })
                             : <span className="text-[var(--ink-muted)]">—</span>}
                         </td>
-                        <td className="whitespace-nowrap py-3 px-3 text-right tabular-money text-semantic-jade">
+                        <td className="whitespace-nowrap py-3 px-3 text-right tabular-money text-semantic-positive">
                           {row.inflow !== null
                             ? formatSignedPhp(row.inflow, {
                                 showPlus: row.inflow > 0,
@@ -502,9 +502,9 @@ export function AccountPassbookTable({
                         <td
                           className={`whitespace-nowrap py-3 pl-3 pr-4 text-right font-semibold tabular-money ${
                             effectiveIsLiability
-                              ? 'text-semantic-plum'
+                              ? 'text-[var(--ink-primary)]'
                               : row.runningBalance < 0
-                                ? 'text-semantic-crimson'
+                                ? 'text-[var(--semantic-danger)]'
                                 : 'text-[var(--ink-primary)]'
                           }`}
                         >
@@ -567,7 +567,7 @@ export function AccountPassbookTable({
                               <Link
                                 href="/transactions"
                                 onClick={(e) => e.stopPropagation()}
-                                className="font-semibold text-[var(--semantic-jade)] hover:underline"
+                                className="font-semibold text-[var(--accent-text)] hover:underline"
                               >
                                 View in Ledger →
                               </Link>
@@ -598,9 +598,9 @@ export function AccountPassbookTable({
                 <td
                   className={`whitespace-nowrap py-3 pl-3 pr-4 text-right text-sm font-bold tabular-money ${
                     effectiveIsLiability
-                      ? 'text-semantic-plum'
+                      ? 'text-[var(--ink-primary)]'
                       : statement.openingBalance < 0
-                        ? 'text-semantic-crimson'
+                        ? 'text-[var(--semantic-danger)]'
                         : 'text-[var(--ink-primary)]'
                   }`}
                 >
@@ -645,7 +645,7 @@ export function AccountPassbookTable({
                 showPlus: row.inflow > 0,
                 hideAmounts,
               });
-              amountColorClass = 'text-semantic-jade';
+              amountColorClass = 'text-semantic-positive';
             } else if (row.outflow !== null && row.inflow === null) {
               signedAmountDisplay = formatSignedPhp(-row.outflow, {
                 hideAmounts,
@@ -691,12 +691,12 @@ export function AccountPassbookTable({
                         </span>
                       )}
                       {row.entryKind === 'refund' && (
-                        <span className="rounded-full bg-semantic-jade-soft px-2 py-0.5 text-[11px] font-semibold text-semantic-jade">
+                        <span className="rounded-full bg-semantic-positive-soft px-2 py-0.5 text-[11px] font-semibold text-semantic-positive">
                           Refund
                         </span>
                       )}
                       {row.entryKind === 'reconciliation_adjustment' && (
-                        <span className="rounded-full bg-semantic-amber-soft px-2 py-0.5 text-[11px] font-semibold text-semantic-amber">
+                        <span className="rounded-full bg-semantic-warning-soft px-2 py-0.5 text-[11px] font-semibold text-semantic-warning">
                           Adjustment
                         </span>
                       )}
@@ -728,9 +728,9 @@ export function AccountPassbookTable({
                     <div
                       className={`mt-0.5 text-xs tabular-money ${
                         effectiveIsLiability
-                          ? 'text-semantic-plum'
+                          ? 'text-[var(--ink-primary)]'
                           : row.runningBalance < 0
-                            ? 'text-semantic-crimson'
+                            ? 'text-[var(--semantic-danger)]'
                             : 'text-[var(--ink-muted)]'
                       }`}
                     >
@@ -765,7 +765,7 @@ export function AccountPassbookTable({
                     <Link
                       href="/transactions"
                       onClick={(e) => e.stopPropagation()}
-                      className="font-semibold text-[var(--semantic-jade)]"
+                      className="font-semibold text-[var(--accent-text)]"
                     >
                       View in Ledger →
                     </Link>
@@ -789,9 +789,9 @@ export function AccountPassbookTable({
           <div
             className={`text-sm font-bold tabular-money ${
               effectiveIsLiability
-                ? 'text-semantic-plum'
+                ? 'text-[var(--ink-primary)]'
                 : statement.openingBalance < 0
-                  ? 'text-semantic-crimson'
+                  ? 'text-[var(--semantic-danger)]'
                   : 'text-[var(--ink-primary)]'
             }`}
           >

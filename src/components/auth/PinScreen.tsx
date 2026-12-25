@@ -134,12 +134,12 @@ export function PinScreen() {
           : 'Unlock to continue';
 
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center bg-zinc-50 p-4 dark:bg-zinc-950">
+    <div className="flex min-h-screen flex-col items-center justify-center bg-[var(--surface-canvas)] p-4">
       <div className="w-full max-w-xs text-center">
         {/* Lock icon */}
-        <div className="mx-auto mb-6 flex h-14 w-14 items-center justify-center rounded-full bg-zinc-200 dark:bg-zinc-800">
+        <div className="mx-auto mb-6 flex h-14 w-14 items-center justify-center rounded-full bg-[var(--surface-subtle)]">
           <svg
-            className="h-7 w-7 text-zinc-600 dark:text-zinc-400"
+            className="h-7 w-7 text-[var(--ink-secondary)]"
             fill="none"
             viewBox="0 0 24 24"
             strokeWidth={1.5}
@@ -153,11 +153,11 @@ export function PinScreen() {
           </svg>
         </div>
 
-        <h1 className="text-lg font-semibold text-zinc-900 dark:text-zinc-100">
+        <h1 className="text-lg font-semibold text-[var(--ink-primary)]">
           {title}
         </h1>
         {subtitle && (
-          <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400">
+          <p className="mt-1 text-sm text-[var(--ink-muted)]">
             {subtitle}
           </p>
         )}
@@ -169,8 +169,8 @@ export function PinScreen() {
               key={i}
               className={`h-3.5 w-3.5 rounded-full transition-colors ${
                 i < currentPin.length
-                  ? 'bg-blue-600 dark:bg-blue-500'
-                  : 'bg-zinc-300 dark:bg-zinc-600'
+                  ? 'bg-[var(--accent-primary)]'
+                  : 'bg-[var(--border-hairline)]'
               }`}
             />
           ))}
@@ -180,7 +180,7 @@ export function PinScreen() {
         {error && (
           <p
             role="alert"
-            className="mt-3 text-sm text-red-600 dark:text-red-400"
+            className="mt-3 text-sm text-[var(--semantic-danger)]"
           >
             {error}
           </p>
@@ -194,7 +194,7 @@ export function PinScreen() {
               type="button"
               onClick={() => handleKeypadPress(d)}
               disabled={isProcessing}
-              className="flex h-14 items-center justify-center rounded-xl bg-white text-xl font-medium text-zinc-900 transition-colors hover:bg-zinc-100 active:bg-zinc-200 disabled:opacity-50 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700 dark:active:bg-zinc-600"
+              className="flex h-14 items-center justify-center rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] text-xl font-medium text-[var(--ink-primary)] transition-colors hover:bg-[var(--surface-subtle)] active:bg-[var(--accent-soft)] disabled:opacity-50"
             >
               {d}
             </button>
@@ -204,7 +204,7 @@ export function PinScreen() {
             type="button"
             onClick={() => handleKeypadPress('0')}
             disabled={isProcessing}
-            className="flex h-14 items-center justify-center rounded-xl bg-white text-xl font-medium text-zinc-900 transition-colors hover:bg-zinc-100 active:bg-zinc-200 disabled:opacity-50 dark:bg-zinc-800 dark:text-zinc-100 dark:hover:bg-zinc-700 dark:active:bg-zinc-600"
+            className="flex h-14 items-center justify-center rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] text-xl font-medium text-[var(--ink-primary)] transition-colors hover:bg-[var(--surface-subtle)] active:bg-[var(--accent-soft)] disabled:opacity-50"
           >
             0
           </button>
@@ -212,7 +212,7 @@ export function PinScreen() {
             type="button"
             onClick={handleBackspace}
             disabled={isProcessing || currentPin.length === 0}
-            className="flex h-14 items-center justify-center rounded-xl text-zinc-500 transition-colors hover:bg-zinc-100 hover:text-zinc-700 disabled:opacity-30 dark:text-zinc-400 dark:hover:bg-zinc-800 dark:hover:text-zinc-200"
+            className="flex h-14 items-center justify-center rounded-xl text-[var(--ink-muted)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] disabled:opacity-30"
             aria-label="Backspace"
           >
             <svg
@@ -235,7 +235,7 @@ export function PinScreen() {
         <button
           type="button"
           onClick={() => signOut()}
-          className="mt-8 text-sm text-zinc-500 transition-colors hover:text-zinc-700 dark:text-zinc-400 dark:hover:text-zinc-200"
+          className="mt-8 text-sm text-[var(--ink-muted)] transition-colors hover:text-[var(--ink-primary)]"
         >
           Sign out instead
         </button>

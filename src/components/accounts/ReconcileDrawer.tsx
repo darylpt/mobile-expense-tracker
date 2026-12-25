@@ -320,16 +320,16 @@ export function ReconcileDrawer({
 
   const diffColorClass =
     status === 'surplus'
-      ? 'text-semantic-jade'
+      ? 'text-semantic-positive'
       : status === 'shortage'
-        ? 'text-semantic-crimson'
+        ? 'text-semantic-danger'
         : 'text-[var(--ink-secondary)]';
 
   const statusBadgeClass =
     status === 'surplus'
-      ? 'bg-[var(--semantic-jade-soft)] text-semantic-jade'
+      ? 'bg-[var(--semantic-positive-soft)] text-semantic-positive'
       : status === 'shortage'
-        ? 'bg-[var(--semantic-crimson-soft)] text-semantic-crimson'
+        ? 'bg-[var(--semantic-danger-soft)] text-semantic-danger'
         : 'bg-[var(--surface-subtle)] text-[var(--ink-secondary)]';
 
   const statusLabel =
@@ -378,7 +378,7 @@ export function ReconcileDrawer({
               value={asOfDate}
               onChange={(e) => setAsOfDate(e.target.value || getToday())}
               aria-label={`Reconciliation date for ${account.name}`}
-              className="rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2 py-1 text-xs tabular-money text-[var(--ink-primary)] focus:border-[var(--semantic-jade)] focus:outline-none"
+              className="rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2 py-1 text-xs tabular-money text-[var(--ink-primary)] focus:border-[var(--accent-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)]"
             />
           </label>
           {onClose && (
@@ -410,7 +410,7 @@ export function ReconcileDrawer({
           <p
             className={`mt-1 text-base font-bold tabular-money ${
               expectedBalance < 0
-                ? 'text-semantic-crimson'
+                ? 'text-semantic-danger'
                 : 'text-[var(--ink-primary)]'
             }`}
           >
@@ -458,7 +458,7 @@ export function ReconcileDrawer({
                     type="button"
                     data-testid="btn-confirm-adjustment"
                     onClick={handleConfirmAdjustment}
-                    className="rounded-lg bg-[var(--semantic-jade)] px-3 py-1.5 text-xs font-semibold text-white transition hover:opacity-90 focus:outline-none focus:ring-2 focus:ring-[var(--semantic-jade)]/40"
+                    className="rounded-lg bg-[var(--accent-primary)] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-primary-hover)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)]"
                   >
                     Confirm
                   </button>
@@ -499,7 +499,7 @@ export function ReconcileDrawer({
                         : prev
                     )
                   }
-                  className="rounded-lg border border-[var(--semantic-jade)] px-3 py-1.5 text-xs font-semibold text-semantic-jade transition hover:bg-semantic-jade-soft focus:outline-none focus:ring-2 focus:ring-[var(--semantic-jade)]/40"
+                  className="rounded-lg border border-[var(--accent-primary)] px-3 py-1.5 text-xs font-semibold text-[var(--accent-text)] transition-colors hover:bg-[var(--accent-soft)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)]"
                 >
                   Post Adjustment
                 </button>
@@ -513,7 +513,7 @@ export function ReconcileDrawer({
         <p
           role="status"
           data-testid="adjustment-status"
-          className="mt-3 rounded-lg bg-semantic-jade-soft px-3 py-2 text-xs font-medium text-semantic-jade"
+          className="mt-3 rounded-lg bg-semantic-positive-soft px-3 py-2 text-xs font-medium text-semantic-positive"
         >
           {adjust.message}
         </p>
@@ -522,7 +522,7 @@ export function ReconcileDrawer({
       {adjust.status === 'error' && adjust.message && (
         <p
           role="alert"
-          className="mt-3 rounded-lg bg-semantic-crimson-soft px-3 py-2 text-xs text-semantic-crimson"
+          className="mt-3 rounded-lg bg-semantic-danger-soft px-3 py-2 text-xs text-semantic-danger"
         >
           {adjust.message}
         </p>
@@ -539,7 +539,7 @@ export function ReconcileDrawer({
               <button
                 type="button"
                 onClick={() => setCashUseDenominations(false)}
-                className="text-xs font-medium text-[var(--semantic-jade)] hover:underline"
+                className="text-xs font-medium text-[var(--accent-text)] hover:underline"
               >
                 Enter total instead
               </button>
@@ -565,13 +565,13 @@ export function ReconcileDrawer({
                 <button
                   type="button"
                   onClick={() => setCashUseDenominations(true)}
-                  className="text-xs font-medium text-[var(--semantic-jade)] hover:underline"
+                  className="text-xs font-medium text-[var(--accent-text)] hover:underline"
                 >
                   Use cash denominations
                 </button>
               )}
             </div>
-            <div className="flex items-center rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] transition-colors focus-within:border-[var(--semantic-jade)] focus-within:ring-2 focus-within:ring-[var(--semantic-jade)]/20">
+            <div className="flex items-center rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] transition-colors focus-within:border-[var(--accent-primary)] focus-within:ring-2 focus-within:ring-[var(--accent-ring)]">
               <span className="pl-3 text-sm text-[var(--ink-muted)]">₱</span>
               <input
                 id={`reconcile-input-${account.id}`}
@@ -606,7 +606,7 @@ export function ReconcileDrawer({
         </div>
         <Link
           href="/available-balance"
-          className="font-medium text-[var(--semantic-jade)] hover:underline"
+          className="font-medium text-[var(--accent-text)] hover:underline"
         >
           Full reconciliation table →
         </Link>

@@ -141,7 +141,7 @@ export function QuickAddForm() {
     <form
       onSubmit={handleSubmit}
       onKeyDown={handleKeyDown}
-      className="rounded-xl border border-zinc-200 bg-white shadow-sm dark:border-zinc-700 dark:bg-zinc-800/50"
+      className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] shadow-sm"
     >
       <button
         ref={toggleRef}
@@ -151,23 +151,23 @@ export function QuickAddForm() {
         aria-expanded={!collapsed}
         aria-controls={PANEL_ID}
       >
-        <span className="text-lg font-semibold text-zinc-900 dark:text-zinc-100">
+        <span className="text-lg font-semibold ink-primary">
           {collapsed ? (
             <>
-              <span className="mr-1.5 inline-block text-blue-500">+</span>
+              <span className="mr-1.5 inline-block text-accent">+</span>
               Add Transaction
             </>
           ) : (
             'Quick Add'
           )}
         </span>
-        <span className={`text-xs text-zinc-500 transition-transform dark:text-zinc-400 ${collapsed ? '' : 'rotate-180'}`}>
+        <span className={`text-xs ink-muted transition-transform ${collapsed ? '' : 'rotate-180'}`}>
           ▼
         </span>
       </button>
       <div className="hidden w-full items-center px-4 py-3 sm:px-6 md:flex">
-        <span className="text-lg font-semibold text-zinc-900 dark:text-zinc-100">
-          <span className="mr-1.5 inline-block text-blue-500">+</span>
+        <span className="text-lg font-semibold ink-primary">
+          <span className="mr-1.5 inline-block text-accent">+</span>
           Add Transaction
         </span>
       </div>
@@ -178,7 +178,7 @@ export function QuickAddForm() {
         inert={collapsed && isMobile}
         className={`overflow-hidden transition-all md:!max-h-full ${collapsed ? 'max-h-0' : 'max-h-[2000px]'}`}
       >
-        <div className="border-t border-zinc-200 px-4 pb-4 pt-3 dark:border-zinc-700 sm:px-6 sm:pb-6">
+        <div className="border-t border-[var(--border-hairline)] px-4 pb-4 pt-3 sm:px-6 sm:pb-6">
           <TransactionFormFields
             form={form}
             onFieldChange={updateField}
@@ -188,7 +188,7 @@ export function QuickAddForm() {
           />
 
           <div className="mt-4 flex items-center justify-between">
-            <span className="text-xs text-zinc-500 dark:text-zinc-400">
+            <span className="text-xs ink-muted">
               Press Ctrl+Enter to submit
             </span>
             <Button type="submit" variant="primary" isLoading={isSubmitting || isTxLoading}>

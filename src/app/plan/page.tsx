@@ -94,7 +94,7 @@ function PlanContent() {
             onClick={() => handleSelectTab('budgets')}
             className={`flex-1 rounded-lg px-4 py-2 text-sm font-semibold transition-colors sm:flex-initial ${
               activeTab === 'budgets'
-                ? 'bg-[var(--surface-card)] text-[var(--semantic-jade)] shadow-xs'
+                ? 'bg-[var(--accent-soft)] text-[var(--accent-text)] shadow-xs'
                 : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
             }`}
           >
@@ -109,7 +109,7 @@ function PlanContent() {
             onClick={() => handleSelectTab('payout')}
             className={`flex-1 rounded-lg px-4 py-2 text-sm font-semibold transition-colors sm:flex-initial ${
               activeTab === 'payout'
-                ? 'bg-[var(--surface-card)] text-[var(--semantic-jade)] shadow-xs'
+                ? 'bg-[var(--accent-soft)] text-[var(--accent-text)] shadow-xs'
                 : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
             }`}
           >
@@ -124,7 +124,7 @@ function PlanContent() {
             onClick={() => handleSelectTab('bills')}
             className={`flex-1 rounded-lg px-4 py-2 text-sm font-semibold transition-colors sm:flex-initial ${
               activeTab === 'bills'
-                ? 'bg-[var(--surface-card)] text-[var(--semantic-jade)] shadow-xs'
+                ? 'bg-[var(--accent-soft)] text-[var(--accent-text)] shadow-xs'
                 : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
             }`}
           >
@@ -436,7 +436,7 @@ function BudgetsTab() {
         </div>
 
         {!isScopeVerified && (
-          <span className="text-xs font-medium text-[var(--semantic-amber)]">
+          <span className="text-xs font-medium text-[var(--semantic-warning)]">
             Read-only: local data locked to another account
           </span>
         )}
@@ -447,7 +447,7 @@ function BudgetsTab() {
         <p
           role="status"
           aria-live="polite"
-          className="rounded-lg border border-teal-200 bg-[var(--semantic-jade-soft)] px-3 py-2 text-sm text-[var(--semantic-jade)] dark:border-teal-900/50"
+          className="rounded-lg border border-[var(--semantic-positive)]/30 bg-semantic-positive-soft px-3 py-2 text-sm text-semantic-positive"
         >
           {statusMsg}
         </p>
@@ -455,7 +455,7 @@ function BudgetsTab() {
       {errorMsg && (
         <p
           role="alert"
-          className="rounded-lg border border-rose-200 bg-[var(--semantic-crimson-soft)] px-3 py-2 text-sm text-[var(--semantic-crimson)] dark:border-rose-900/50"
+          className="rounded-lg border border-[var(--semantic-danger)]/30 bg-semantic-danger-soft px-3 py-2 text-sm text-semantic-danger"
         >
           {errorMsg}
         </p>
@@ -563,7 +563,7 @@ function BudgetsTab() {
           </p>
           <Link
             href="/settings"
-            className="mt-4 inline-flex items-center rounded-lg bg-[var(--semantic-jade)] px-4 py-2 text-sm font-semibold text-white transition-opacity hover:opacity-95"
+            className="mt-4 inline-flex items-center rounded-lg bg-[var(--accent-primary)] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[var(--accent-primary-hover)]"
           >
             Open Settings
           </Link>

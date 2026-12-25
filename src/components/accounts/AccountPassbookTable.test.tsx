@@ -432,10 +432,10 @@ describe('AccountPassbookTable', () => {
     expect(screen.getAllByText('Refund').length).toBeGreaterThan(0);
     expect(screen.getAllByText('Adjustment').length).toBeGreaterThan(0);
     expect(screen.getAllByText('incl. ₱15.00 fee').length).toBeGreaterThan(0);
-    // Refund credits the account (inflow +₱150.00, jade)
+    // Refund credits the account (inflow +₱150.00, positive)
     const refundAmount = screen.getAllByText('+₱150.00');
     expect(refundAmount.length).toBeGreaterThan(0);
-    expect(refundAmount.some((el) => el.className.includes('text-semantic-jade'))).toBe(true);
+    expect(refundAmount.some((el) => el.className.includes('text-semantic-positive'))).toBe(true);
   });
 
   it('resolves renamed category labels by UUID when categories are passed', () => {

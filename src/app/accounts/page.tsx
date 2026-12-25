@@ -142,7 +142,7 @@ function AccountCard({
       : null;
 
   return (
-    <article className="passbook-card flex flex-col justify-between transition-colors hover:border-[var(--semantic-jade)]/50">
+    <article className="passbook-card flex flex-col justify-between transition-colors hover:border-[var(--accent-primary)]/40">
       {/* Clickable Card Body -> Account Passbook Detail */}
       <Link href={detailHref} className="block p-4 pb-3 focus:outline-none">
         <div className="flex items-start justify-between gap-2">
@@ -152,7 +152,7 @@ function AccountCard({
                 {account.name}
               </h3>
               {(typeLabel || isCash) && (
-                <span className="rounded-full bg-[var(--semantic-jade-soft)] px-2 py-0.5 text-[10px] font-semibold text-semantic-jade">
+                <span className="rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-[10px] font-semibold text-[var(--ink-secondary)]">
                   {typeLabel ?? 'Cash'}
                 </span>
               )}
@@ -162,7 +162,7 @@ function AccountCard({
                 </span>
               )}
               {liability && meta.paymentDueDay !== null && (
-                <span className="rounded-full bg-semantic-plum-soft px-2 py-0.5 text-[10px] font-semibold text-semantic-plum">
+                <span className="rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-[10px] font-semibold text-[var(--ink-secondary)]">
                   Due day {meta.paymentDueDay}
                 </span>
               )}
@@ -179,9 +179,9 @@ function AccountCard({
           <span
             className={`shrink-0 text-lg font-bold tabular-money ${
               liability
-                ? 'text-semantic-plum'
+                ? 'text-[var(--ink-primary)]'
                 : row.endingBalance < 0
-                  ? 'text-semantic-crimson'
+                  ? 'text-[var(--semantic-danger)]'
                   : 'text-[var(--ink-primary)]'
             }`}
           >
@@ -193,7 +193,7 @@ function AccountCard({
 
         {liability && display.isOverpayment && (
           <div className="mt-2">
-            <span className="inline-flex rounded-full bg-semantic-jade-soft px-2 py-0.5 text-[10px] font-semibold text-semantic-jade">
+            <span className="inline-flex rounded-full bg-semantic-positive-soft px-2 py-0.5 text-[10px] font-semibold text-semantic-positive">
               Credit balance {formatSignedPhp(display.overpaymentAmount, { hideAmounts })}
             </span>
           </div>
@@ -203,7 +203,15 @@ function AccountCard({
           <div className="mt-3">
             <div className="mb-1 flex items-center justify-between text-[10px] text-[var(--ink-muted)]">
               <span>Utilization</span>
-              <span className="tabular-money">
+              <span
+                className={`tabular-money font-semibold ${
+                  utilizationPct >= 80
+                    ? 'text-[var(--semantic-danger)]'
+                    : utilizationPct >= 50
+                      ? 'text-[var(--semantic-warning)]'
+                      : 'text-[var(--ink-secondary)]'
+                }`}
+              >
                 {Math.round(utilizationPct)}% of {formatSignedPhp(creditLimit, { hideAmounts })}
               </span>
             </div>
@@ -216,7 +224,13 @@ function AccountCard({
               className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface-subtle)]"
             >
               <div
-                className="h-full rounded-full bg-[var(--semantic-plum)]"
+                className={`h-full rounded-full ${
+                  utilizationPct >= 80
+                    ? 'bg-[var(--semantic-danger)]'
+                    : utilizationPct >= 50
+                      ? 'bg-[var(--semantic-warning)]'
+                      : 'bg-[var(--ink-secondary)]'
+                }`}
                 style={{ width: `${Math.min(100, Math.max(0, utilizationPct))}%` }}
               />
             </div>
@@ -231,7 +245,7 @@ function AccountCard({
                 <dt className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">
                   Starting Owed
                 </dt>
-                <dd className="mt-0.5 font-semibold tabular-money text-semantic-plum">
+                <dd className="mt-0.5 font-semibold tabular-money text-[var(--ink-primary)]">
                   {formatSignedPhp(
                     toDisplayLiabilityBalance(row.startingBalance).amountOwed,
                     { hideAmounts }
@@ -242,7 +256,7 @@ function AccountCard({
                 <dt className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">
                   Payments
                 </dt>
-                <dd className="mt-0.5 font-semibold tabular-money text-semantic-jade">
+                <dd className="mt-0.5 font-semibold tabular-money text-semantic-positive">
                   {formatSignedPhp(row.inflow, {
                     showPlus: row.inflow > 0,
                     hideAmounts,
@@ -267,7 +281,7 @@ function AccountCard({
                 <dd
                   className={`mt-0.5 font-semibold tabular-money ${
                     row.startingBalance < 0
-                      ? 'text-semantic-crimson'
+                      ? 'text-semantic-danger'
                       : 'text-[var(--ink-secondary)]'
                   }`}
                 >
@@ -278,7 +292,7 @@ function AccountCard({
                 <dt className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">
                   Inflow
                 </dt>
-                <dd className="mt-0.5 font-semibold tabular-money text-semantic-jade">
+                <dd className="mt-0.5 font-semibold tabular-money text-semantic-positive">
                   {formatSignedPhp(row.inflow, {
                     showPlus: row.inflow > 0,
                     hideAmounts,
@@ -303,7 +317,7 @@ function AccountCard({
         <div className="flex items-center gap-3">
           <Link
             href={detailHref}
-            className="font-semibold text-[var(--semantic-jade)] hover:underline"
+            className="font-semibold text-[var(--accent-text)] hover:underline"
           >
             Statement
           </Link>
@@ -319,7 +333,7 @@ function AccountCard({
             <button
               type="button"
               onClick={() => onPayCard(account)}
-              className="inline-flex items-center gap-1 rounded-md bg-[var(--semantic-plum)] px-2.5 py-1 text-xs font-semibold text-white transition-opacity hover:opacity-90"
+              className="inline-flex items-center gap-1 rounded-md bg-[var(--accent-primary)] px-2.5 py-1 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-primary-hover)]"
             >
               Pay Card
             </button>
@@ -599,6 +613,18 @@ function AccountsHubContent() {
     typeof creditOwedWithLimitProp === 'number'
       ? creditOwedWithLimitProp
       : balanceSheet.creditOwed;
+  const creditUtilizationPct =
+    balanceSheet.creditLimitTotal > 0
+      ? (creditOwedForUtilization / balanceSheet.creditLimitTotal) * 100
+      : null;
+  const creditOwedColorClass =
+    balanceSheet.creditOverpayment > 0
+      ? 'text-[var(--semantic-positive)]'
+      : creditUtilizationPct !== null && creditUtilizationPct >= 80
+        ? 'text-[var(--semantic-danger)]'
+        : creditUtilizationPct !== null && creditUtilizationPct >= 50
+          ? 'text-[var(--semantic-warning)]'
+          : 'text-[var(--ink-primary)]';
 
   if (isLoading || !canReadLocalData) {
     return <AccountsLoadingFallback />;
@@ -630,7 +656,7 @@ function AccountsHubContent() {
                 onClick={() => handleTabChange(tab.id)}
                 className={`flex-1 rounded-lg px-4 py-2 text-xs font-semibold transition-colors sm:flex-none sm:text-sm ${
                   selected
-                    ? 'bg-[var(--surface-card)] text-[var(--ink-primary)] shadow-xs'
+                    ? 'bg-[var(--accent-soft)] text-[var(--accent-text)] shadow-xs'
                     : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
                 }`}
               >
@@ -692,7 +718,7 @@ function AccountsHubContent() {
         {activeTab === 'reconcile' && (
           <Link
             href="/available-balance"
-            className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3.5 py-2 text-xs font-semibold text-[var(--ink-primary)] transition-colors hover:bg-[var(--surface-subtle)]"
+            className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3.5 py-2 text-xs font-semibold text-[var(--accent-text)] transition-colors hover:bg-[var(--accent-soft)]"
           >
             <span>Open Full Reconciliation Table</span>
             <span aria-hidden="true">→</span>
@@ -702,7 +728,7 @@ function AccountsHubContent() {
         {activeTab === 'stocks' && (
           <Link
             href="/stocks"
-            className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[var(--semantic-jade)] px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition-opacity hover:opacity-95"
+            className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[var(--accent-primary)] px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[var(--accent-primary-hover)]"
           >
             <span>Open Full Stocks Portfolio</span>
             <span aria-hidden="true">→</span>
@@ -724,7 +750,7 @@ function AccountsHubContent() {
               </p>
               <Link
                 href="/settings"
-                className="mt-5 inline-flex rounded-lg bg-[var(--semantic-jade)] px-4 py-2 text-sm font-semibold text-white transition-opacity hover:opacity-95"
+                className="mt-5 inline-flex rounded-lg bg-[var(--accent-primary)] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[var(--accent-primary-hover)]"
               >
                 Manage Accounts in Settings
               </Link>
@@ -746,13 +772,12 @@ function AccountsHubContent() {
                   <p className="text-[11px] font-medium uppercase tracking-wider text-[var(--ink-muted)]">
                     Credit Owed
                   </p>
-                  <p className="mt-1 text-base font-bold tabular-money text-semantic-plum">
+                  <p className={`mt-1 text-base font-bold tabular-money ${creditOwedColorClass}`}>
                     {formatSignedPhp(balanceSheet.creditOwed, { hideAmounts })}
                   </p>
-                  {balanceSheet.creditLimitTotal > 0 && (
+                  {creditUtilizationPct !== null && (
                     <p className="mt-0.5 text-[11px] text-[var(--ink-muted)]">
-                      {Math.round((creditOwedForUtilization / balanceSheet.creditLimitTotal) * 100)}%
-                      {' '}utilized
+                      {Math.round(creditUtilizationPct)}%{' '}utilized
                     </p>
                   )}
                 </div>
@@ -773,7 +798,7 @@ function AccountsHubContent() {
                   <p
                     className={`mt-1 text-base font-bold tabular-money ${
                       balanceSheet.netWorth < 0
-                        ? 'text-semantic-crimson'
+                        ? 'text-semantic-danger'
                         : 'text-[var(--ink-primary)]'
                     }`}
                   >
@@ -818,7 +843,7 @@ function AccountsHubContent() {
                             <dt className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">
                               Inflow
                             </dt>
-                            <dd className="mt-0.5 font-semibold tabular-money text-semantic-jade">
+                            <dd className="mt-0.5 font-semibold tabular-money text-semantic-positive">
                               {formatSignedPhp(rollup.inflow, {
                                 showPlus: rollup.inflow > 0,
                                 hideAmounts,
@@ -896,7 +921,7 @@ function AccountsHubContent() {
           {accounts.length === 0 ? (
             <div className="passbook-card px-6 py-10 text-center text-sm text-[var(--ink-secondary)]">
               Add at least one account in{' '}
-              <Link href="/settings" className="font-semibold text-[var(--semantic-jade)] hover:underline">
+              <Link href="/settings" className="font-semibold text-[var(--accent-text)] hover:underline">
                 Settings
               </Link>{' '}
               to reconcile balances.
@@ -916,7 +941,7 @@ function AccountsHubContent() {
                       value={reconcileDate}
                       onChange={(e) => setReconcileDate(e.target.value || getToday())}
                       aria-label="Reconciliation overview date"
-                      className="rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2 py-1 text-xs tabular-money text-[var(--ink-primary)] focus:border-[var(--semantic-jade)] focus:outline-none"
+                      className="rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2 py-1 text-xs tabular-money text-[var(--ink-primary)] focus:border-[var(--accent-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)]"
                     />
                   </label>
                 </div>
@@ -935,9 +960,9 @@ function AccountsHubContent() {
                     });
                     const diffClass =
                       status === 'surplus'
-                        ? 'text-semantic-jade'
+                        ? 'text-semantic-positive'
                         : status === 'shortage'
-                          ? 'text-semantic-crimson'
+                          ? 'text-semantic-danger'
                           : 'text-[var(--ink-muted)]';
 
                     return (
@@ -947,7 +972,7 @@ function AccountsHubContent() {
                         onClick={() => setSelectedReconcileId(row.accountId)}
                         className={`flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors ${
                           isSelected
-                            ? 'bg-[var(--semantic-jade-soft)]/70'
+                            ? 'bg-[var(--accent-soft)]/70'
                             : 'hover:bg-[var(--surface-subtle)]/60'
                         }`}
                       >
@@ -1043,7 +1068,7 @@ function AccountsHubContent() {
               </p>
               <Link
                 href="/stocks"
-                className="mt-5 inline-flex items-center gap-1.5 rounded-lg bg-[var(--semantic-jade)] px-4 py-2 text-sm font-semibold text-white transition-opacity hover:opacity-95"
+                className="mt-5 inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-primary)] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[var(--accent-primary-hover)]"
               >
                 <span>Open Stocks Portfolio</span>
                 <span aria-hidden="true">→</span>

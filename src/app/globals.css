@@ -1,8 +1,10 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 /* ============================================================
    Global styles for the Expense Tracker PWA
-   "Precision Passbook" — calm ledger surfaces & semantic inks
+   "Lavender Passbook" — light-first lavender surfaces & ink
    ============================================================ */
 
 /* Tailwind v4 custom theme variables */
@@ -17,76 +19,79 @@
   --spacing-app: 1.5rem;
 }
 
-/* Precision Passbook semantic tokens — Light mode */
+/* Lavender Passbook tokens — Light mode (default) */
 :root {
-  --surface-canvas: #f8f9fb;
+  --surface-canvas: #f7f6fb;
   --surface-card: #ffffff;
-  --surface-subtle: #f1f3f6;
-  --border-hairline: #e5e7eb;
+  --surface-subtle: #f1eff9;
+  --border-hairline: #e4e0f2;
 
-  --ink-primary: #111827;
-  --ink-secondary: #4b5563;
-  --ink-muted: #6b7280;
+  --ink-primary: #1b1829;
+  --ink-secondary: #524d6b;
+  --ink-muted: #787391;
 
-  /* Calm semantic accents */
-  --semantic-jade: #0f766e;
-  --semantic-jade-soft: #f0fdfa;
-  --semantic-plum: #6d28d9;
-  --semantic-plum-soft: #f5f3ff;
-  --semantic-amber: #b45309;
-  --semantic-amber-soft: #fffbeb;
-  --semantic-crimson: #be123c;
-  --semantic-crimson-soft: #fff1f2;
+  --accent-primary: #6d5ce7;
+  --accent-primary-hover: #5b49d6;
+  --accent-text: #5541d8;
+  --accent-soft: #eeecfd;
+  --accent-ring: #8b7cf0;
+
+  --semantic-positive: #0f766e;
+  --semantic-positive-soft: #eefaf7;
+  --semantic-warning: #b45309;
+  --semantic-warning-soft: #fef9eb;
+  --semantic-danger: #be123c;
+  --semantic-danger-soft: #fff1f3;
+  --semantic-danger-fill: #be123c;
+
+  /* Transition-safe aliases for existing semantic helper classes */
+  --semantic-jade: var(--semantic-positive);
+  --semantic-jade-soft: var(--semantic-positive-soft);
+  --semantic-plum: var(--accent-text);
+  --semantic-plum-soft: var(--accent-soft);
+  --semantic-amber: var(--semantic-warning);
+  --semantic-amber-soft: var(--semantic-warning-soft);
+  --semantic-crimson: var(--semantic-danger);
+  --semantic-crimson-soft: var(--semantic-danger-soft);
 
   --color-background: var(--surface-canvas);
   --color-foreground: var(--ink-primary);
 }
 
-/* Precision Passbook semantic tokens — Dark mode (media query) */
-@media (prefers-color-scheme: dark) {
-  :root {
-    --surface-canvas: #0b0d10;
-    --surface-card: #13161b;
-    --surface-subtle: #1a1f27;
-    --border-hairline: #262b33;
-
-    --ink-primary: #f3f4f6;
-    --ink-secondary: #9ca3af;
-    --ink-muted: #71717a;
-
-    --semantic-jade: #10b981;
-    --semantic-jade-soft: rgba(16, 185, 129, 0.14);
-    --semantic-plum: #a78bfa;
-    --semantic-plum-soft: rgba(167, 139, 250, 0.14);
-    --semantic-amber: #f59e0b;
-    --semantic-amber-soft: rgba(245, 158, 11, 0.14);
-    --semantic-crimson: #fb7185;
-    --semantic-crimson-soft: rgba(251, 113, 133, 0.14);
-
-    --color-background: var(--surface-canvas);
-    --color-foreground: var(--ink-primary);
-  }
-}
-
-/* Explicit .dark class fallback */
+/* Lavender Passbook tokens — Twilight mode (.dark class driven) */
 .dark {
-  --surface-canvas: #0b0d10;
-  --surface-card: #13161b;
-  --surface-subtle: #1a1f27;
-  --border-hairline: #262b33;
+  --surface-canvas: #161522;
+  --surface-card: #1f1d2e;
+  --surface-subtle: #29263c;
+  --border-hairline: #35324d;
 
-  --ink-primary: #f3f4f6;
-  --ink-secondary: #9ca3af;
-  --ink-muted: #71717a;
+  --ink-primary: #f3f1fb;
+  --ink-secondary: #b5b0cc;
+  --ink-muted: #8b85a6;
 
-  --semantic-jade: #10b981;
-  --semantic-jade-soft: rgba(16, 185, 129, 0.14);
-  --semantic-plum: #a78bfa;
-  --semantic-plum-soft: rgba(167, 139, 250, 0.14);
-  --semantic-amber: #f59e0b;
-  --semantic-amber-soft: rgba(245, 158, 11, 0.14);
-  --semantic-crimson: #fb7185;
-  --semantic-crimson-soft: rgba(251, 113, 133, 0.14);
+  --accent-primary: #6d5ce7;
+  --accent-primary-hover: #5b49d6;
+  --accent-text: #b4a6ff;
+  --accent-soft: rgba(157, 141, 248, 0.16);
+  --accent-ring: #a596ff;
+
+  --semantic-positive: #34d399;
+  --semantic-positive-soft: rgba(52, 211, 153, 0.14);
+  --semantic-warning: #fbbf24;
+  --semantic-warning-soft: rgba(251, 191, 36, 0.14);
+  --semantic-danger: #fb7185;
+  --semantic-danger-soft: rgba(251, 113, 133, 0.14);
+  --semantic-danger-fill: #dc2626;
+
+  /* Transition-safe aliases for existing semantic helper classes */
+  --semantic-jade: var(--semantic-positive);
+  --semantic-jade-soft: var(--semantic-positive-soft);
+  --semantic-plum: var(--accent-text);
+  --semantic-plum-soft: var(--accent-soft);
+  --semantic-amber: var(--semantic-warning);
+  --semantic-amber-soft: var(--semantic-warning-soft);
+  --semantic-crimson: var(--semantic-danger);
+  --semantic-crimson-soft: var(--semantic-danger-soft);
 
   --color-background: var(--surface-canvas);
   --color-foreground: var(--ink-primary);
@@ -124,7 +129,7 @@ button {
   transition-timing-function: ease-out;
 }
 
-/* Precision Passbook utility classes */
+/* Lavender Passbook utility classes */
 .tabular-money {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
@@ -162,6 +167,38 @@ button {
 
 .ink-muted {
   color: var(--ink-muted);
+}
+
+.text-accent {
+  color: var(--accent-text);
+}
+
+.bg-accent-soft {
+  background-color: var(--accent-soft);
+}
+
+.text-semantic-positive {
+  color: var(--semantic-positive);
+}
+
+.bg-semantic-positive-soft {
+  background-color: var(--semantic-positive-soft);
+}
+
+.text-semantic-warning {
+  color: var(--semantic-warning);
+}
+
+.bg-semantic-warning-soft {
+  background-color: var(--semantic-warning-soft);
+}
+
+.text-semantic-danger {
+  color: var(--semantic-danger);
+}
+
+.bg-semantic-danger-soft {
+  background-color: var(--semantic-danger-soft);
 }
 
 .text-semantic-jade {
@@ -207,18 +244,12 @@ button {
 }
 
 ::-webkit-scrollbar-thumb {
-  background: #d4d4d4;
+  background: #cfc8e8;
   border-radius: 999px;
 }
 
-@media (prefers-color-scheme: dark) {
-  ::-webkit-scrollbar-thumb {
-    background: #374151;
-  }
-}
-
 .dark ::-webkit-scrollbar-thumb {
-  background: #374151;
+  background: #433e63;
 }
 
 /* Remove spinner from number inputs */

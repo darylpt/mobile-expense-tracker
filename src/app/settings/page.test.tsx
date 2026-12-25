@@ -5,6 +5,7 @@ import { CsvImportPreview } from '@/components/forms/CsvImportPreview';
 import type { DatasetReplacementMarker } from '@/lib/dataset-replacement';
 import type { ParsedCsv } from '@/lib/csv-import';
 import type { Account, Category, Transaction } from '@/types';
+import { THEME_STORAGE_KEY } from '@/lib/theme';
 
 let mockMarker: DatasetReplacementMarker | null;
 const mockRefresh = jest.fn(async () => {});
@@ -113,6 +114,9 @@ beforeEach(() => {
   window.history.replaceState(null, '', '/settings');
   localStorage.removeItem('passbook_label_mode');
   localStorage.removeItem('last_sync_time');
+  localStorage.removeItem(THEME_STORAGE_KEY);
+  document.documentElement.classList.remove('dark');
+  document.documentElement.removeAttribute('data-theme');
   mockRefresh.mockClear();
   mockAccounts = [];
   mockCategories = [];
@@ -212,6 +216,105 @@ it('does not claim a completed sync while a replacement conflict is unresolved',
   await screen.findByText('Cloud replacement conflict — review it below.');
   expect(screen.queryByText('Synced!')).toBeNull();
   expect(localStorage.getItem('last_sync_time')).toBeNull();
+});
+
+it('defaults the Appearance selector to Light without the dark class', async () => {
+  render(<SettingsPage />);
+  fireEvent.click(screen.getAllByRole('button', { name: /Preferences/ })[0]);
+
+  const group = await screen.findByRole('radiogroup', { name: 'Appearance theme' });
+  const light = within(group).getByTestId('theme-option-light');
+  const twilight = within(group).getByTestId('theme-option-twilight');
+  const system = within(group).getByTestId('theme-option-system');
+
+  expect(light.getAttribute('aria-checked')).toBe('true');
+  expect(twilight.getAttribute('aria-checked')).toBe('false');
+  expect(system.getAttribute('aria-checked')).toBe('false');
+  expect(document.documentElement.classList.contains('dark')).toBe(false);
+  expect(localStorage.getItem(THEME_STORAGE_KEY)).toBeNull();
+  expect(screen.getByTestId('theme-active-description').textContent).toBe(
+    'Whisper Lavender & white cards (default)'
+  );
+});
+
+it('switches to Twilight, persists it, and adds the dark class to <html>', async () => {
+  render(<SettingsPage />);
+  fireEvent.click(screen.getAllByRole('button', { name: /Preferences/ })[0]);
+
+  const group = await screen.findByRole('radiogroup', { name: 'Appearance theme' });
+  const twilight = within(group).getByTestId('theme-option-twilight');
+  fireEvent.click(twilight);
+
+  expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('twilight');
+  expect(document.documentElement.classList.contains('dark')).toBe(true);
+  expect(twilight.getAttribute('aria-checked')).toBe('true');
+  expect(within(group).getByTestId('theme-option-light').getAttribute('aria-checked')).toBe(
+    'false'
+  );
+  expect(screen.getByTestId('theme-active-description').textContent).toBe(
+    'Soft Deep Twilight Slate'
+  );
+});
+
+it('switches back to Light, persists it, and removes the dark class', async () => {
+  localStorage.setItem(THEME_STORAGE_KEY, 'twilight');
+  document.documentElement.classList.add('dark');
+  render(<SettingsPage />);
+  fireEvent.click(screen.getAllByRole('button', { name: /Preferences/ })[0]);
+
+  const group = await screen.findByRole('radiogroup', { name: 'Appearance theme' });
+  const light = within(group).getByTestId('theme-option-light');
+  fireEvent.click(light);
+
+  expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('light');
+  expect(document.documentElement.classList.contains('dark')).toBe(false);
+  expect(light.getAttribute('aria-checked')).toBe('true');
+  expect(screen.getByTestId('theme-active-description').textContent).toBe(
+    'Whisper Lavender & white cards (default)'
+  );
+});
+
+it('persists System preference from the Appearance selector', async () => {
+  render(<SettingsPage />);
+  fireEvent.click(screen.getAllByRole('button', { name: /Preferences/ })[0]);
+
+  const group = await screen.findByRole('radiogroup', { name: 'Appearance theme' });
+  const system = within(group).getByTestId('theme-option-system');
+  fireEvent.click(system);
+
+  expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('system');
+  expect(system.getAttribute('aria-checked')).toBe('true');
+  expect(screen.getByTestId('theme-active-description').textContent).toBe(
+    'Match device Light / Dark setting'
+  );
+});
+
+it('supports ArrowRight/ArrowLeft navigation in the Appearance radiogroup', async () => {
+  render(<SettingsPage />);
+  fireEvent.click(screen.getAllByRole('button', { name: /Preferences/ })[0]);
+
+  const group = await screen.findByRole('radiogroup', { name: 'Appearance theme' });
+  const light = within(group).getByTestId('theme-option-light');
+  const twilight = within(group).getByTestId('theme-option-twilight');
+
+  expect(light.getAttribute('tabindex')).toBe('0');
+  expect(twilight.getAttribute('tabindex')).toBe('-1');
+
+  light.focus();
+  fireEvent.keyDown(light, { key: 'ArrowRight' });
+
+  expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('twilight');
+  expect(twilight.getAttribute('aria-checked')).toBe('true');
+  expect(twilight.getAttribute('tabindex')).toBe('0');
+  expect(light.getAttribute('tabindex')).toBe('-1');
+  expect(document.activeElement).toBe(twilight);
+
+  fireEvent.keyDown(twilight, { key: 'ArrowLeft' });
+
+  expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('light');
+  expect(light.getAttribute('aria-checked')).toBe('true');
+  expect(document.activeElement).toBe(light);
+  expect(document.documentElement.classList.contains('dark')).toBe(false);
 });
 
 it('updates localStorage passbook_label_mode cleanly from Passbook Statement Headers', async () => {

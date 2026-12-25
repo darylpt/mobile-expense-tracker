@@ -87,7 +87,7 @@ export function DividendForm({ stocks, onSubmit }: DividendFormProps) {
   return (
     <form
       onSubmit={handleSubmit}
-      className="rounded-xl border border-zinc-200 bg-white p-4 shadow-sm dark:border-zinc-700 dark:bg-zinc-800/50 sm:p-6"
+      className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] p-4 shadow-sm sm:p-6"
     >
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         {/* Stock */}
@@ -168,7 +168,7 @@ export function DividendForm({ stocks, onSubmit }: DividendFormProps) {
 
         {/* Type — radio toggle */}
         <div className="flex flex-col gap-1.5">
-          <span className="text-sm font-medium text-zinc-700 dark:text-zinc-300">Type</span>
+          <span className="text-sm font-medium ink-secondary">Type</span>
           <div className="flex gap-3">
             <label className="flex items-center gap-2 cursor-pointer">
               <input
@@ -177,9 +177,9 @@ export function DividendForm({ stocks, onSubmit }: DividendFormProps) {
                 value="cash"
                 checked={type === 'cash'}
                 onChange={() => setType('cash')}
-                className="text-blue-600 focus:ring-blue-500"
+                className="text-[var(--accent-primary)] focus:ring-[var(--accent-ring)]"
               />
-              <span className="text-sm text-zinc-900 dark:text-zinc-100">Cash</span>
+              <span className="text-sm ink-primary">Cash</span>
             </label>
             <label className="flex items-center gap-2 cursor-pointer">
               <input
@@ -188,9 +188,9 @@ export function DividendForm({ stocks, onSubmit }: DividendFormProps) {
                 value="stock"
                 checked={type === 'stock'}
                 onChange={() => setType('stock')}
-                className="text-blue-600 focus:ring-blue-500"
+                className="text-[var(--accent-primary)] focus:ring-[var(--accent-ring)]"
               />
-              <span className="text-sm text-zinc-900 dark:text-zinc-100">Stock</span>
+              <span className="text-sm ink-primary">Stock</span>
             </label>
           </div>
         </div>
@@ -221,7 +221,7 @@ export function DividendForm({ stocks, onSubmit }: DividendFormProps) {
 
       {/* Error */}
       {error && (
-        <div className="mt-3 rounded-lg bg-red-50 p-3 text-sm text-red-700 dark:bg-red-900/30 dark:text-red-400">
+        <div className="mt-3 rounded-lg bg-semantic-danger-soft p-3 text-sm text-semantic-danger">
           {error}
         </div>
       )}

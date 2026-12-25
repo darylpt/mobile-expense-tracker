@@ -102,7 +102,7 @@ function AccountDetailContent() {
         </p>
         <Link
           href="/accounts"
-          className="mt-5 inline-flex items-center gap-1.5 rounded-lg bg-[var(--semantic-jade)] px-4 py-2 text-sm font-semibold text-white transition-opacity hover:opacity-95"
+          className="mt-5 inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-primary)] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[var(--accent-primary-hover)]"
         >
           <span aria-hidden="true">←</span>
           <span>Back to Accounts</span>
@@ -146,13 +146,7 @@ function AccountDetailContent() {
                 {account.name}
               </h2>
               {(typeLabel || cashBadge) && (
-                <span
-                  className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
-                    liability
-                      ? 'bg-semantic-plum-soft text-semantic-plum'
-                      : 'bg-[var(--semantic-jade-soft)] text-semantic-jade'
-                  }`}
-                >
+                <span className="rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-[11px] font-semibold text-[var(--ink-secondary)]">
                   {typeLabel ?? 'Cash'}
                 </span>
               )}
@@ -162,7 +156,7 @@ function AccountDetailContent() {
                 </span>
               )}
               {liability && meta.paymentDueDay !== null && (
-                <span className="rounded-full bg-semantic-plum-soft px-2 py-0.5 text-[11px] font-semibold text-semantic-plum">
+                <span className="rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-[11px] font-semibold text-[var(--ink-secondary)]">
                   Due day {meta.paymentDueDay}
                 </span>
               )}
@@ -173,9 +167,9 @@ function AccountDetailContent() {
             <p
               className={`mt-0.5 text-2xl font-bold tabular-money ${
                 liability
-                  ? 'text-semantic-plum'
+                  ? 'text-[var(--ink-primary)]'
                   : currentEndingBalance < 0
-                    ? 'text-semantic-crimson'
+                    ? 'text-[var(--semantic-danger)]'
                     : 'text-[var(--ink-primary)]'
               }`}
             >
@@ -184,7 +178,7 @@ function AccountDetailContent() {
                 : formatSignedPhp(currentEndingBalance, { hideAmounts })}
             </p>
             {liability && liabilityDisplay.isOverpayment && (
-              <span className="mt-1.5 inline-flex rounded-full bg-semantic-jade-soft px-2 py-0.5 text-[11px] font-semibold text-semantic-jade">
+              <span className="mt-1.5 inline-flex rounded-full bg-semantic-positive-soft px-2 py-0.5 text-[11px] font-semibold text-semantic-positive">
                 Credit balance {formatSignedPhp(liabilityDisplay.overpaymentAmount, { hideAmounts })}
               </span>
             )}
@@ -192,7 +186,15 @@ function AccountDetailContent() {
               <div className="mt-3 max-w-xs">
                 <div className="mb-1 flex items-center justify-between text-[11px] text-[var(--ink-muted)]">
                   <span>Credit utilization</span>
-                  <span className="tabular-money">
+                  <span
+                    className={`tabular-money font-semibold ${
+                      utilizationPct >= 80
+                        ? 'text-[var(--semantic-danger)]'
+                        : utilizationPct >= 50
+                          ? 'text-[var(--semantic-warning)]'
+                          : 'text-[var(--ink-secondary)]'
+                    }`}
+                  >
                     {Math.round(utilizationPct)}% of{' '}
                     {formatSignedPhp(creditLimit, { hideAmounts })}
                   </span>
@@ -206,7 +208,13 @@ function AccountDetailContent() {
                   className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface-subtle)]"
                 >
                   <div
-                    className="h-full rounded-full bg-[var(--semantic-plum)]"
+                    className={`h-full rounded-full ${
+                      utilizationPct >= 80
+                        ? 'bg-[var(--semantic-danger)]'
+                        : utilizationPct >= 50
+                          ? 'bg-[var(--semantic-warning)]'
+                          : 'bg-[var(--ink-secondary)]'
+                    }`}
                     style={{ width: `${Math.min(100, Math.max(0, utilizationPct))}%` }}
                   />
                 </div>
@@ -226,7 +234,7 @@ function AccountDetailContent() {
                     description: `Pay ${account.name}`,
                   })
                 }
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--semantic-plum)] px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition-opacity hover:opacity-95"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-primary)] px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[var(--accent-primary-hover)]"
               >
                 <span>Pay Card</span>
               </button>
@@ -235,7 +243,7 @@ function AccountDetailContent() {
             <button
               type="button"
               onClick={() => openQuickAdd({ fromAccount: account.id })}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--semantic-jade)] px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition-opacity hover:opacity-95"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-primary)] px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[var(--accent-primary-hover)]"
             >
               <svg
                 xmlns="http://www.w3.org/2000/svg"
@@ -260,7 +268,7 @@ function AccountDetailContent() {
               aria-expanded={showReconcile}
               className={`inline-flex items-center gap-1.5 rounded-lg border px-3.5 py-2 text-xs font-semibold transition-colors ${
                 showReconcile
-                  ? 'border-[var(--semantic-jade)] bg-[var(--semantic-jade-soft)] text-semantic-jade'
+                  ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
                   : 'border-[var(--border-hairline)] bg-[var(--surface-card)] text-[var(--ink-primary)] hover:bg-[var(--surface-subtle)]'
               }`}
             >

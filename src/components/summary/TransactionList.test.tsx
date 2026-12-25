@@ -679,7 +679,7 @@ describe('TransactionList KPI signed net and calm semantics', () => {
     const netLabel = screen.getByText('Net');
     const netValue = netLabel.nextElementSibling;
     expect(netValue?.textContent).toBe('-₱750.50');
-    expect(netValue?.className).toContain('text-semantic-crimson');
+    expect(netValue?.className).toContain('text-semantic-danger');
     expect(netValue?.className).toContain('tabular-money');
 
     const expensesLabel = screen.getByText('Expenses');
@@ -689,7 +689,7 @@ describe('TransactionList KPI signed net and calm semantics', () => {
     expect(expensesValue?.className).not.toContain('text-red-');
   });
 
-  test('prefixes positive Net summary with plus sign and jade color', () => {
+  test('prefixes positive Net summary with plus sign and positive color', () => {
     const txs: Transaction[] = [
       {
         id: 'inc-1',
@@ -721,7 +721,7 @@ describe('TransactionList KPI signed net and calm semantics', () => {
 
     const netValue = screen.getByText('Net').nextElementSibling;
     expect(netValue?.textContent).toBe('+₱1,549.75');
-    expect(netValue?.className).toContain('text-semantic-jade');
+    expect(netValue?.className).toContain('text-semantic-positive');
   });
 });
 
@@ -880,7 +880,7 @@ describe('TransactionList desktop passbook columns and accounting mode toggle', 
     const incCells = within(rows[2]).getAllByRole('cell');
     expect(incCells[5].textContent).toBe('—');
     expect(incCells[6].textContent).toBe('₱1,500.00');
-    expect(incCells[6].className).toContain('text-semantic-jade');
+    expect(incCells[6].className).toContain('text-semantic-positive');
 
     // Transfer row shows From → To clickable links and single colSpan=2 neutral transfer amount
     const trfRow = rows[3];
@@ -1076,7 +1076,7 @@ describe('TransactionList Phase 3 badges and KPI semantics', () => {
     const refundAmounts = screen.getAllByText('+₱100.00');
     expect(refundAmounts.length).toBeGreaterThan(0);
     expect(
-      refundAmounts.some((el) => el.className.includes('text-semantic-jade'))
+      refundAmounts.some((el) => el.className.includes('text-semantic-positive'))
     ).toBe(true);
 
     expect(

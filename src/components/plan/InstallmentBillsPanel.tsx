@@ -245,14 +245,14 @@ export function InstallmentBillsPanel({
       <span className="inline-flex flex-wrap items-center gap-1.5">
         <span
           data-testid={`term-badge-${bill.id}`}
-          className="tabular-money inline-flex items-center rounded-full bg-[var(--semantic-plum-soft)] px-2 py-0.5 text-[11px] font-semibold text-semantic-plum"
+          className="tabular-money inline-flex items-center rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] font-semibold text-[var(--accent-text)]"
         >
           {bill.paidTerms}/{totalTerms}
         </span>
         {isCompleted ? (
           <span
             data-testid={`paid-off-badge-${bill.id}`}
-            className="inline-flex items-center rounded-full bg-[var(--semantic-jade-soft)] px-2 py-0.5 text-[11px] font-semibold text-semantic-jade"
+            className="inline-flex items-center rounded-full bg-[var(--semantic-positive-soft)] px-2 py-0.5 text-[11px] font-semibold text-semantic-positive"
           >
             Paid Off
           </span>
@@ -286,7 +286,7 @@ export function InstallmentBillsPanel({
                 ? 'Resume the bill to mark terms paid'
                 : undefined
           }
-          className="rounded-md bg-[var(--semantic-jade-soft)] px-2 py-1 text-[11px] font-semibold text-semantic-jade transition-colors hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-40"
+          className="rounded-md bg-[var(--accent-soft)] px-2 py-1 text-[11px] font-semibold text-[var(--accent-text)] transition-colors hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-40"
         >
           +1 Paid
         </button>
@@ -315,7 +315,7 @@ export function InstallmentBillsPanel({
               data-testid={`btn-confirm-delete-bill-${bill.id}`}
               disabled={controlsDisabled}
               onClick={() => handleDelete(bill.id)}
-              className="rounded-md border border-[var(--semantic-crimson)] bg-[var(--semantic-crimson-soft)] px-2 py-1 text-[11px] font-semibold text-semantic-crimson transition-opacity hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-40"
+              className="rounded-md border border-[var(--semantic-danger)] bg-[var(--semantic-danger-soft)] px-2 py-1 text-[11px] font-semibold text-semantic-danger transition-opacity hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-40"
             >
               {isPending ? 'Deleting…' : 'Confirm'}
             </button>
@@ -335,7 +335,7 @@ export function InstallmentBillsPanel({
             data-testid={`btn-delete-bill-${bill.id}`}
             disabled={controlsDisabled}
             onClick={() => setConfirmDeleteId(bill.id)}
-            className="rounded-md border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2 py-1 text-[11px] font-medium text-semantic-crimson transition-colors hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-40"
+            className="rounded-md border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2 py-1 text-[11px] font-medium text-semantic-danger transition-colors hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-40"
           >
             Delete
           </button>
@@ -369,7 +369,7 @@ export function InstallmentBillsPanel({
             onClick={() => setShowInactive((previous) => !previous)}
             className={`rounded-lg border px-3 py-2 text-xs font-semibold transition-colors ${
               showInactive
-                ? 'border-[var(--semantic-plum)] bg-[var(--semantic-plum-soft)] text-semantic-plum'
+                ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
                 : 'border-[var(--border-hairline)] bg-[var(--surface-card)] ink-secondary hover:text-[var(--ink-primary)]'
             }`}
           >
@@ -380,7 +380,7 @@ export function InstallmentBillsPanel({
             data-testid="btn-add-bill"
             disabled={readOnly}
             onClick={() => setModal({ mode: 'create' })}
-            className="rounded-lg bg-[var(--semantic-plum)] px-3 py-2 text-xs font-semibold text-white transition-colors hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+            className="rounded-lg bg-[var(--accent-primary)] px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-primary-hover)] disabled:cursor-not-allowed disabled:opacity-40"
           >
             + Add Bill
           </button>
@@ -390,7 +390,7 @@ export function InstallmentBillsPanel({
       {readOnly && (
         <p
           data-testid="installment-bills-readonly-banner"
-          className="rounded-lg bg-[var(--semantic-amber-soft)] px-3 py-2 text-xs font-medium text-[var(--semantic-amber)]"
+          className="rounded-lg bg-[var(--semantic-warning-soft)] px-3 py-2 text-xs font-medium text-[var(--semantic-warning)]"
         >
           Read-only: local data is locked to another account.
         </p>
@@ -400,7 +400,7 @@ export function InstallmentBillsPanel({
         <div
           role="alert"
           data-testid="installment-bills-error"
-          className="passbook-card px-4 py-3 text-sm font-medium text-semantic-crimson"
+          className="passbook-card px-4 py-3 text-sm font-medium text-semantic-danger"
         >
           {error}
         </div>
@@ -409,7 +409,7 @@ export function InstallmentBillsPanel({
         <div
           role="alert"
           data-testid="installment-bills-action-error"
-          className="passbook-card px-4 py-3 text-sm font-medium text-semantic-crimson"
+          className="passbook-card px-4 py-3 text-sm font-medium text-semantic-danger"
         >
           {actionError}
         </div>
@@ -423,7 +423,7 @@ export function InstallmentBillsPanel({
           </p>
           <p
             data-testid="combined-monthly-total"
-            className="tabular-money mt-1 truncate text-lg font-bold text-semantic-plum"
+            className="tabular-money mt-1 truncate text-lg font-bold text-[var(--ink-primary)]"
           >
             {formatSignedPhp(summary.combinedMonthlyTotal, { hideAmounts })}
           </p>
@@ -472,7 +472,7 @@ export function InstallmentBillsPanel({
           {!hasLiabilityAccounts && (
             <p
               data-testid="empty-no-liability-note"
-              className="mx-auto mt-3 max-w-md rounded-lg bg-[var(--semantic-amber-soft)] px-3 py-2 text-xs text-semantic-amber"
+              className="mx-auto mt-3 max-w-md rounded-lg bg-[var(--semantic-warning-soft)] px-3 py-2 text-xs text-semantic-warning"
             >
               You don&apos;t have a liability account yet.{' '}
               <Link href="/settings" className="font-semibold underline">
@@ -486,7 +486,7 @@ export function InstallmentBillsPanel({
             data-testid="btn-add-first-bill"
             disabled={readOnly}
             onClick={() => setModal({ mode: 'create' })}
-            className="mt-4 rounded-lg bg-[var(--semantic-plum)] px-4 py-2 text-sm font-semibold text-white transition-colors hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
+            className="mt-4 rounded-lg bg-[var(--accent-primary)] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[var(--accent-primary-hover)] disabled:cursor-not-allowed disabled:opacity-40"
           >
             + Add First Installment Bill
           </button>
@@ -520,7 +520,7 @@ export function InstallmentBillsPanel({
                       {accountName}
                     </h3>
                     {typeLabel && (
-                      <span className="rounded-full bg-[var(--semantic-plum-soft)] px-2 py-0.5 text-[11px] font-semibold text-semantic-plum">
+                      <span className="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] font-semibold text-[var(--accent-text)]">
                         {typeLabel}
                       </span>
                     )}
@@ -536,7 +536,7 @@ export function InstallmentBillsPanel({
                   <div
                     data-testid={`account-weekly-sinking-${group.accountId}`}
                     title="PayoutPlan allocation lines can link to this weekly sinking share (monthlyTotal ÷ 4)"
-                    className="inline-flex shrink-0 items-center gap-1.5 self-start rounded-full bg-[var(--semantic-jade-soft)] px-3 py-1 text-[11px] font-semibold text-semantic-jade sm:self-auto"
+                    className="inline-flex shrink-0 items-center gap-1.5 self-start rounded-full bg-[var(--semantic-positive-soft)] px-3 py-1 text-[11px] font-semibold text-semantic-positive sm:self-auto"
                   >
                     <span>Weekly Sinking (÷4)</span>
                     <span className="tabular-money">
@@ -573,7 +573,7 @@ export function InstallmentBillsPanel({
                               </p>
                             </div>
                             <div className="shrink-0 text-right">
-                              <div className="tabular-money text-sm font-semibold text-semantic-plum">
+                              <div className="tabular-money text-sm font-semibold text-[var(--ink-primary)]">
                                 {formatSignedPhp(bill.monthlyBill, {
                                   hideAmounts,
                                 })}
@@ -591,7 +591,7 @@ export function InstallmentBillsPanel({
                               </span>
                             )}
                             {isInactive && (
-                              <span className="rounded-full bg-[var(--semantic-amber-soft)] px-2 py-0.5 text-[11px] font-semibold text-semantic-amber">
+                              <span className="rounded-full bg-[var(--semantic-warning-soft)] px-2 py-0.5 text-[11px] font-semibold text-semantic-warning">
                                 Inactive
                               </span>
                             )}
@@ -640,7 +640,7 @@ export function InstallmentBillsPanel({
                                     </span>
                                   )}
                                   {isInactive && (
-                                    <span className="rounded-full bg-[var(--semantic-amber-soft)] px-2 py-0.5 text-[11px] font-semibold text-semantic-amber">
+                                    <span className="rounded-full bg-[var(--semantic-warning-soft)] px-2 py-0.5 text-[11px] font-semibold text-semantic-warning">
                                       Inactive
                                     </span>
                                   )}
@@ -657,7 +657,7 @@ export function InstallmentBillsPanel({
                               <td className="whitespace-nowrap px-3 py-3">
                                 {renderTermBadge(bill)}
                               </td>
-                              <td className="tabular-money whitespace-nowrap px-3 py-3 text-right font-semibold text-semantic-plum">
+                              <td className="tabular-money whitespace-nowrap px-3 py-3 text-right font-semibold text-[var(--ink-primary)]">
                                 {formatSignedPhp(bill.monthlyBill, {
                                   hideAmounts,
                                 })}
@@ -681,7 +681,7 @@ export function InstallmentBillsPanel({
                     <span className="ink-muted">Account Monthly Total</span>
                     <span
                       data-testid={`account-monthly-total-${group.accountId}`}
-                      className="tabular-money font-semibold text-semantic-plum"
+                      className="tabular-money font-semibold text-[var(--ink-primary)]"
                     >
                       {formatSignedPhp(group.monthlyTotal, { hideAmounts })}
                     </span>
@@ -701,7 +701,7 @@ export function InstallmentBillsPanel({
                     <span className="ink-muted">Weekly Sinking (÷4)</span>
                     <span
                       data-testid={`account-footer-weekly-sinking-${group.accountId}`}
-                      className="tabular-money font-semibold text-semantic-jade"
+                      className="tabular-money font-semibold text-semantic-positive"
                     >
                       {formatSignedPhp(group.weeklySinkingShare, {
                         hideAmounts,

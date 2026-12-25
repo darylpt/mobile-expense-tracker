@@ -169,7 +169,7 @@ export function CashDenominationInput({
                 step={1}
                 value={counts[denom] ?? 0}
                 onChange={(e) => handleCountChange(denom, e.target.value)}
-                className="w-24 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-1.5 text-right text-sm tabular-money text-[var(--ink-primary)] transition-colors focus:border-[var(--semantic-jade)] focus:outline-none focus:ring-2 focus:ring-[var(--semantic-jade)]/20"
+                className="w-24 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-1.5 text-right text-sm tabular-money text-[var(--ink-primary)] transition-colors focus:border-[var(--accent-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)]"
               />
             </div>
           );
@@ -177,9 +177,9 @@ export function CashDenominationInput({
       </div>
 
       {/* Running total */}
-      <div className="flex items-center justify-between rounded-lg bg-[var(--semantic-jade-soft)] px-3 py-2">
-        <span className="text-sm font-medium text-[var(--semantic-jade)]">Total</span>
-        <span className="text-base font-bold tabular-money text-[var(--semantic-jade)]">
+      <div className="flex items-center justify-between rounded-lg bg-[var(--surface-subtle)] px-3 py-2">
+        <span className="text-sm font-medium text-[var(--ink-secondary)]">Total</span>
+        <span className="text-base font-bold tabular-money text-[var(--ink-primary)]">
           {formatSignedPhp(total, { hideAmounts })}
         </span>
       </div>

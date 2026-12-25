@@ -40,27 +40,27 @@ const TYPE_OPTIONS: {
     label: 'Outflow',
     submitLabel: 'Save Outflow',
     activeClass:
-      'bg-zinc-900 text-white shadow-xs dark:bg-zinc-100 dark:text-zinc-900',
+      'bg-[var(--accent-primary)] text-white shadow-xs',
     submitClass:
-      'bg-zinc-900 text-white hover:bg-zinc-800 focus:ring-zinc-500 disabled:bg-zinc-400 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-200',
+      'bg-[var(--accent-primary)] text-white hover:bg-[var(--accent-primary-hover)] focus:ring-[var(--accent-ring)]',
   },
   {
     value: 'income',
     label: 'Inflow',
     submitLabel: 'Save Inflow',
     activeClass:
-      'bg-emerald-600 text-white shadow-xs dark:bg-emerald-500 dark:text-zinc-950',
+      'bg-[var(--accent-primary)] text-white shadow-xs',
     submitClass:
-      'bg-emerald-600 text-white hover:bg-emerald-700 focus:ring-emerald-500 disabled:bg-emerald-400',
+      'bg-[var(--accent-primary)] text-white hover:bg-[var(--accent-primary-hover)] focus:ring-[var(--accent-ring)]',
   },
   {
     value: 'transaction',
     label: 'Transfer',
     submitLabel: 'Save Transfer',
     activeClass:
-      'bg-blue-600 text-white shadow-xs dark:bg-blue-500 dark:text-white',
+      'bg-[var(--accent-primary)] text-white shadow-xs',
     submitClass:
-      'bg-blue-600 text-white hover:bg-blue-700 focus:ring-blue-500 disabled:bg-blue-400',
+      'bg-[var(--accent-primary)] text-white hover:bg-[var(--accent-primary-hover)] focus:ring-[var(--accent-ring)]',
   },
 ];
 
@@ -454,16 +454,16 @@ export function QuickAddSheet(): React.JSX.Element | null {
     accounts.find((acc) => acc.id === form.toAccount)?.name ?? 'To Account';
 
   const chipBase =
-    'shrink-0 rounded-full px-3.5 py-2 text-sm font-medium transition focus:outline-none focus:ring-2 focus:ring-zinc-400';
+    'shrink-0 rounded-full px-3.5 py-2 text-sm font-medium transition focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)]';
   const chipSelected =
-    'bg-zinc-900 text-white shadow-xs dark:bg-zinc-100 dark:text-zinc-900';
+    'bg-[var(--accent-primary)] text-white shadow-xs';
   const chipUnselected =
-    'bg-zinc-100 text-zinc-700 hover:bg-zinc-200/80 dark:bg-zinc-800 dark:text-zinc-300 dark:hover:bg-zinc-700';
+    'bg-[var(--surface-subtle)] text-[var(--ink-secondary)] hover:bg-[var(--border-hairline)] hover:text-[var(--ink-primary)]';
 
   return (
     <div
       data-testid="quick-add-backdrop"
-      className="fixed inset-0 z-50 bg-zinc-950/50 backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 bg-black/50 backdrop-blur-[2px]"
       onClick={(e) => {
         if (e.target === e.currentTarget) closeQuickAdd();
       }}
@@ -475,7 +475,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
         className="fixed inset-x-0 bottom-0 z-50 max-h-[92dvh] overflow-y-auto rounded-t-2xl bg-[var(--surface-card)] p-5 shadow-2xl md:inset-auto md:top-1/2 md:left-1/2 md:w-full md:max-w-lg md:-translate-x-1/2 md:-translate-y-1/2 md:rounded-2xl md:p-6"
       >
         {/* Drag handle on mobile */}
-        <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-zinc-300 dark:bg-zinc-700 md:hidden" />
+        <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-[var(--border-hairline)] md:hidden" />
 
         {/* Header */}
         <div className="mb-4 flex items-center justify-between">
@@ -486,7 +486,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
             type="button"
             onClick={closeQuickAdd}
             aria-label="Close"
-            className="rounded-lg p-1.5 text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] focus:outline-none focus:ring-2 focus:ring-zinc-400"
+            className="rounded-lg p-1.5 text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)]"
           >
             <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path
@@ -514,7 +514,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
                   type="button"
                   aria-pressed={isSelected}
                   onClick={() => handleTypeChange(opt.value)}
-                  className={`rounded-lg py-2 text-sm font-medium transition focus:outline-none focus:ring-2 focus:ring-zinc-400 ${
+                  className={`rounded-lg py-2 text-sm font-medium transition focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)] ${
                     isSelected
                       ? opt.activeClass
                       : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
@@ -535,16 +535,16 @@ export function QuickAddSheet(): React.JSX.Element | null {
                   data-testid="toggle-refund-mode"
                   aria-pressed={isRefund}
                   onClick={handleToggleRefund}
-                  className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition focus:outline-none focus:ring-2 focus:ring-[var(--semantic-jade)]/40 ${
+                  className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)]/40 ${
                     isRefund
-                      ? 'bg-semantic-jade-soft text-semantic-jade ring-1 ring-inset ring-[var(--semantic-jade)]/30'
+                      ? 'bg-semantic-positive-soft text-semantic-positive ring-1 ring-inset ring-[var(--semantic-positive)]/30'
                       : 'bg-[var(--surface-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
                   }`}
                 >
                   Refund / Reimbursement
                 </button>
                 {isRefund && (
-                  <span className="text-[11px] font-medium text-semantic-jade">
+                  <span className="text-[11px] font-medium text-semantic-positive">
                     Contra-expense
                   </span>
                 )}
@@ -573,7 +573,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
                   setError(null);
                   setForm((prev) => ({ ...prev, amount: e.target.value }));
                 }}
-                className="w-full bg-transparent font-mono text-3xl font-semibold tabular-nums text-[var(--ink-primary)] placeholder:text-zinc-300 focus:outline-none dark:placeholder:text-zinc-600"
+                className="w-full bg-transparent font-mono text-3xl font-semibold tabular-nums text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:outline-none"
               />
               <button
                 type="button"
@@ -650,7 +650,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
               <div className="mb-1.5 flex items-center gap-2 text-xs font-medium text-[var(--ink-muted)]">
                 <span>{toAccountLabel}</span>
                 {isLiabilityPayment && (
-                  <span className="rounded-full bg-semantic-plum-soft px-2 py-0.5 text-[10px] font-semibold text-semantic-plum">
+                  <span className="rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-[10px] font-semibold ink-secondary">
                     Pay Card / Debt
                   </span>
                 )}
@@ -694,9 +694,9 @@ export function QuickAddSheet(): React.JSX.Element | null {
                   data-testid="toggle-transfer-fee"
                   aria-pressed={feeEnabled}
                   onClick={handleToggleFee}
-                  className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition focus:outline-none focus:ring-2 focus:ring-[var(--semantic-plum)]/40 ${
+                  className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)]/40 ${
                     feeEnabled
-                      ? 'bg-semantic-plum-soft text-semantic-plum ring-1 ring-inset ring-[var(--semantic-plum)]/30'
+                      ? 'bg-[var(--accent-soft)] text-[var(--accent-text)] ring-1 ring-inset ring-[var(--accent-ring)]/30'
                       : 'bg-[var(--surface-card)] text-[var(--ink-secondary)] ring-1 ring-inset ring-[var(--border-hairline)] hover:text-[var(--ink-primary)]'
                   }`}
                 >
@@ -733,7 +733,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
                             feeAmount: e.target.value,
                           }));
                         }}
-                        className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-2 text-sm tabular-money text-[var(--ink-primary)] focus:border-[var(--semantic-plum)] focus:outline-none"
+                        className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-2 text-sm tabular-money text-[var(--ink-primary)] focus:border-[var(--accent-ring)] focus:outline-none"
                       />
                       <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                         <button
@@ -778,7 +778,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
                             feeCategory: e.target.value,
                           }));
                         }}
-                        className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-2 text-sm text-[var(--ink-primary)] focus:border-[var(--semantic-plum)] focus:outline-none"
+                        className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-2 text-sm text-[var(--ink-primary)] focus:border-[var(--accent-ring)] focus:outline-none"
                       >
                         {feeCategoryOptions.map((name) => (
                           <option key={name} value={name}>
@@ -855,7 +855,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
                   setError(null);
                   setForm((prev) => ({ ...prev, date: e.target.value }));
                 }}
-                className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-2 text-sm text-[var(--ink-primary)] focus:border-zinc-400 focus:outline-none"
+                className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-2 text-sm text-[var(--ink-primary)] focus:border-[var(--accent-ring)] focus:outline-none"
               />
             </div>
 
@@ -874,7 +874,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
                 onChange={(e) =>
                   setForm((prev) => ({ ...prev, description: e.target.value }))
                 }
-                className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-2 text-sm text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:border-zinc-400 focus:outline-none"
+                className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-2 text-sm text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:border-[var(--accent-ring)] focus:outline-none"
               />
             </div>
           </div>
@@ -883,7 +883,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
           {error && (
             <div
               role="alert"
-              className="rounded-xl bg-semantic-crimson-soft px-3.5 py-2.5 text-sm text-semantic-crimson"
+              className="rounded-xl bg-semantic-danger-soft px-3.5 py-2.5 text-sm text-semantic-danger"
             >
               {error}
             </div>
@@ -893,7 +893,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
           <button
             type="submit"
             disabled={isSubmitting || isTxLoading}
-            className={`w-full rounded-xl py-3 text-sm font-semibold transition focus:outline-none focus:ring-2 focus:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50 ${activeTypeConfig.submitClass}`}
+            className={`w-full rounded-xl py-3 text-sm font-semibold transition focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-[var(--surface-card)] disabled:cursor-not-allowed disabled:opacity-50 ${activeTypeConfig.submitClass}`}
           >
             {isSubmitting ? 'Saving...' : activeTypeConfig.submitLabel}
           </button>

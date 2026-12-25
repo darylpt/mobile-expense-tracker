@@ -234,7 +234,7 @@ export function PayoutPlanBoard({
             {nextPayoutDate && (
               <span
                 data-testid="next-payout-date"
-                className="tabular-money rounded-full bg-[var(--semantic-jade-soft)] px-2.5 py-0.5 text-[11px] font-semibold text-semantic-jade"
+                className="tabular-money rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--accent-text)]"
               >
                 Next: {formatPayoutDateLabel(nextPayoutDate)}
               </span>
@@ -250,14 +250,14 @@ export function PayoutPlanBoard({
           data-testid="btn-new-payout"
           disabled={readOnly}
           onClick={openNewPlan}
-          className="inline-flex shrink-0 items-center justify-center rounded-lg bg-[var(--semantic-jade)] px-4 py-2 text-sm font-semibold text-white transition-opacity hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-50"
+          className="inline-flex shrink-0 items-center justify-center rounded-lg bg-[var(--accent-primary)] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[var(--accent-primary-hover)] disabled:cursor-not-allowed disabled:opacity-50"
         >
           + New Payout
         </button>
       </div>
 
       {readOnly && (
-        <p className="rounded-lg bg-[var(--semantic-amber-soft)] px-3 py-2 text-xs font-medium text-[var(--semantic-amber)]">
+        <p className="rounded-lg bg-[var(--semantic-warning-soft)] px-3 py-2 text-xs font-medium text-[var(--semantic-warning)]">
           Read-only: local data is locked to another account.
         </p>
       )}
@@ -265,7 +265,7 @@ export function PayoutPlanBoard({
       {displayedError && (
         <p
           role="alert"
-          className="rounded-lg border border-[var(--semantic-crimson)]/30 bg-[var(--semantic-crimson-soft)] px-3 py-2 text-sm text-[var(--semantic-crimson)]"
+          className="rounded-lg border border-[var(--semantic-danger)]/30 bg-[var(--semantic-danger-soft)] px-3 py-2 text-sm text-[var(--semantic-danger)]"
         >
           {displayedError}
         </p>
@@ -293,7 +293,7 @@ export function PayoutPlanBoard({
             data-testid="btn-create-first-payout"
             disabled={readOnly}
             onClick={openNewPlan}
-            className="mt-4 inline-flex items-center justify-center rounded-lg bg-[var(--semantic-jade)] px-4 py-2 text-sm font-semibold text-white transition-opacity hover:opacity-95 disabled:cursor-not-allowed disabled:opacity-50"
+            className="mt-4 inline-flex items-center justify-center rounded-lg bg-[var(--accent-primary)] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[var(--accent-primary-hover)] disabled:cursor-not-allowed disabled:opacity-50"
           >
             Create First Payout Plan
           </button>
@@ -318,7 +318,7 @@ export function PayoutPlanBoard({
                   onClick={() => setMobileSelectedId(plan.id)}
                   className={`shrink-0 rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors ${
                     selected
-                      ? 'border-[var(--semantic-jade)] bg-[var(--semantic-jade-soft)] text-semantic-jade'
+                      ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
                       : 'border-[var(--border-hairline)] bg-[var(--surface-card)] text-[var(--ink-secondary)]'
                   }`}
                 >
