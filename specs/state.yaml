@@ -1,10 +1,10 @@
 project: "mobile-expense-tracker"
-version: "0.28.2"
+version: "0.28.3"
 phase: "build"
-current_epic: "credit-debit-revamp"
-current_story: "polish-type-dots-and-header-alignment"
-last_action: "2026-12-26 — Visual polish (v0.28.2): distinct Income (Sage-Jade), Expense (Signal Crimson), and Transfer (Lavender Iris) type indicator dots across TransactionList, RecentTransactionsStrip, and CategoryBreakdown (keeping color when unselected at opacity-65), and optically aligned Header brand lockup, version pill, vertical divider, and nav links."
-story_end: "2026-12-25T18:40:00Z"
+current_epic: "personal-expense-bot-cutover"
+current_story: "personal-writer-single-principal-verify"
+last_action: "2026-12-26 — Added read-only --single-principal verification mode (with fail-closed --write refusal and errorCode assertions) to scripts/verify-hosted-writer.mjs + unit tests, and documented the approved Personal Expense Tracker Production Writer Profile in deploy/README.md and specs/expense-integration.md (v0.28.3)."
+story_end: "2026-12-26T00:00:00Z"
 stories:
   - "stock-schema"
   - "stock-crud"
@@ -24,10 +24,11 @@ stories:
   - "lavender-passbook-theme-consolidation"
   - "ux-polish-quickadd-payout-cursor"
   - "polish-type-dots-and-header-alignment"
+  - "personal-writer-single-principal-verify"
 metrics:
   total_skills_simulated: 97
   lifecycle_strictness: "maximum"
-  tests_passing: "836/836 Jest tests in 56 suites; 6/6 production static-export E2E; 46/46 Chromium E2E (1 skipped); 78/78 staging-db tests; expense-integration (incl. 018 SQL/HTTP) & migration-roles passed; Household Assistant 107/107 OK"
+  tests_passing: "840/840 Jest tests in 57 suites (incl. 4/4 verify-hosted-writer.test.ts); Household Assistant 108/108 OK"
   eslint_errors: 0
   eslint_warnings: 0
   ts_errors: 0
