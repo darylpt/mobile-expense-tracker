@@ -1,5 +1,7 @@
 # Spec: Responsive Desktop Layout Pass
 
+> **v0.31.0 Overview note:** The Overview-specific §3.1 Summary grid below is superseded by the v0.31.0 Overview layout: Hero full width, a top pair with Budget/editor left and Recent Transactions + Balance Sheet right, full-width AccountsSnapshot below the pair, and full-width Breakdown below, with the mobile DOM order preserved. See [`overview-redesign.md`](./overview-redesign.md). Other route sections remain historical context.
+
 **For:** Architect agent → delegate to Coder / Critic
 **Status:** Phase 1 functional spec is complete (all 9 tasks ✓). This is the deferred "task 7" responsive pass, now being scoped since all screens exist.
 **Scope:** Layout/CSS only. No data model, schema, or business-logic changes. Touches container widths, grid breakpoints, and component arrangement on the four existing routes: `/` (Summary), `/available-balance`, `/payout`, `/settings`.

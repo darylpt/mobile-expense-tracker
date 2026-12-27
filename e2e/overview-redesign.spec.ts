@@ -1,0 +1,432 @@
+// ============================================================
+// E2E: Overview tab redesign (v0.31.0)
+//
+// Isolated synthetic IndexedDB data only. Verifies:
+// - locked section order + desktop/mobile responsive layout
+// - unified Expense-first Breakdown visible at all widths
+// - budget health summary + alert-first ordering
+// - compact account snapshot all four values, archived visible,
+//   zero horizontal overflow at 320/390
+// - previous-month spending context + hideAmounts masking
+// ============================================================
+
+import { test, expect, type Page } from '@playwright/test';
+import { seedIndexedDB, parseCurrency, type SeedAccount, type SeedCategory, type SeedTransaction } from './fixtures';
+
+function currentMonthDate(day: number): string {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, '0');
+  return `${year}-${month}-${String(day).padStart(2, '0')}`;
+}
+
+function previousMonthDate(day: number): string {
+  const now = new Date();
+  const prev = new Date(now.getFullYear(), now.getMonth() - 1, day);
+  const year = prev.getFullYear();
+  const month = String(prev.getMonth() + 1).padStart(2, '0');
+  return `${year}-${month}-${String(day).padStart(2, '0')}`;
+}
+
+function currentMonthKey(): string {
+  return currentMonthDate(1).slice(0, 7);
+}
+
+function previousMonthLabel(): string {
+  const now = new Date();
+  const prev = new Date(now.getFullYear(), now.getMonth() - 1, 1);
+  return prev.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+}
+
+interface OverviewBudgetTarget {
+  id: string;
+  category: string;
+  month: string | null;
+  amount: number;
+}
+
+interface OverviewAccount extends SeedAccount {
+  accountClass?: 'asset' | 'liability';
+  accountType?: string;
+  includeInSpendableTotal?: boolean;
+  creditLimit?: number | null;
+}
+
+interface OverviewSeed {
+  accounts: OverviewAccount[];
+  categories: SeedCategory[];
+  transactions: SeedTransaction[];
+  budgetTargets?: OverviewBudgetTarget[];
+}
+
+async function seedOverviewIndexedDB(page: Page, data: OverviewSeed): Promise<void> {
+  await seedIndexedDB(page, {
+    accounts: data.accounts,
+    categories: data.categories,
+    transactions: data.transactions,
+  });
+  if (data.budgetTargets && data.budgetTargets.length > 0) {
+    await page.evaluate(async (targets) => {
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = indexedDB.open('expense-tracker-db');
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      try {
+        const now = Date.now();
+        await new Promise<void>((resolve, reject) => {
+          const tx = db.transaction('budgetTargets', 'readwrite');
+          for (const target of targets) {
+            tx.objectStore('budgetTargets').put({
+              id: target.id,
+              category: target.category,
+              month: target.month,
+              amount: target.amount,
+              createdAt: now,
+              updatedAt: now,
+            });
+          }
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => reject(tx.error);
+        });
+      } finally {
+        db.close();
+      }
+    }, data.budgetTargets);
+  }
+  await page.goto('/');
+}
+
+const OVERVIEW_ACCOUNTS: OverviewAccount[] = [
+  { id: 'bank-a', name: 'BPI Checking', startingBalance: 10000 },
+  { id: 'cash', name: 'Cash', startingBalance: 2000 },
+  { id: 'old-archived', name: 'Old GoTyme Wallet', startingBalance: 300, archived: true },
+  {
+    id: 'card-big',
+    name: 'Big Overpaid Card',
+    startingBalance: 1234567.89,
+    accountClass: 'liability',
+    accountType: 'credit_card',
+    includeInSpendableTotal: false,
+    creditLimit: 50000,
+  },
+];
+
+const OVERVIEW_CATEGORIES: SeedCategory[] = [
+  { id: 'cat-food', name: 'Food', type: 'expense' },
+  { id: 'cat-utilities', name: 'Utilities', type: 'expense' },
+  { id: 'cat-transport', name: 'Transport', type: 'expense' },
+  { id: 'cat-groceries', name: 'Groceries', type: 'expense' },
+  { id: 'cat-salary', name: 'Salary', type: 'income' },
+  { id: 'cat-transfer', name: 'Bank Transfer', type: 'transaction' },
+];
+
+const OVERVIEW_TRANSACTIONS: SeedTransaction[] = [
+  {
+    amount: 50000,
+    date: currentMonthDate(1),
+    type: 'income',
+    category: 'Salary',
+    fromAccount: null,
+    toAccount: 'bank-a',
+    description: 'Monthly salary',
+  },
+  {
+    amount: 2500,
+    date: currentMonthDate(2),
+    type: 'expense',
+    category: 'Food',
+    fromAccount: 'cash',
+    toAccount: null,
+    description: 'Groceries run',
+  },
+  {
+    amount: 850,
+    date: currentMonthDate(3),
+    type: 'expense',
+    category: 'Utilities',
+    fromAccount: 'bank-a',
+    toAccount: null,
+    description: 'Electric bill',
+  },
+  {
+    amount: 200,
+    date: currentMonthDate(4),
+    type: 'expense',
+    category: 'Transport',
+    fromAccount: 'cash',
+    toAccount: null,
+    description: 'Train fare',
+  },
+  {
+    amount: 100,
+    date: currentMonthDate(5),
+    type: 'expense',
+    category: 'Groceries',
+    fromAccount: 'bank-a',
+    toAccount: null,
+    description: 'Quick errand',
+  },
+  {
+    amount: 1000,
+    date: currentMonthDate(6),
+    type: 'transaction',
+    category: 'Bank Transfer',
+    fromAccount: 'bank-a',
+    toAccount: 'cash',
+    description: 'Cash top-up',
+  },
+];
+
+const OVERVIEW_BUDGET_TARGETS: OverviewBudgetTarget[] = [
+  { id: 'bt-food', category: 'Food', month: currentMonthKey(), amount: 2000 },
+  { id: 'bt-utilities', category: 'Utilities', month: currentMonthKey(), amount: 1000 },
+  { id: 'bt-groceries', category: 'Groceries', month: currentMonthKey(), amount: 1000 },
+];
+
+test('Overview keeps locked section order and a unified Expense-first Breakdown on desktop and mobile', async ({
+  page,
+}) => {
+  await seedOverviewIndexedDB(page, {
+    accounts: OVERVIEW_ACCOUNTS,
+    categories: OVERVIEW_CATEGORIES,
+    transactions: OVERVIEW_TRANSACTIONS,
+    budgetTargets: OVERVIEW_BUDGET_TARGETS,
+  });
+
+  for (const viewport of [
+    { name: 'desktop', width: 1280, height: 800 },
+    { name: 'mobile', width: 390, height: 844 },
+  ] as const) {
+    await page.setViewportSize({ width: viewport.width, height: viewport.height });
+    await page.goto('/');
+    await expect(page.getByText('Net Cash Flow', { exact: true })).toBeVisible();
+
+    const hero = page.getByRole('region', { name: 'Monthly overview' });
+    const budget = page.getByRole('region', { name: 'Budget Watchlist' });
+    const accounts = page.getByRole('region', { name: 'Accounts' });
+    const recent = page.getByRole('region', { name: 'Recent Transactions' });
+    const balanceSheet = page.getByRole('region', { name: 'Balance Sheet' });
+    const breakdown = page.getByRole('region', { name: 'Breakdown' });
+    const breakdownHeading = breakdown.getByRole('heading', { name: 'Breakdown', exact: true });
+
+    for (const locator of [hero, budget, accounts, recent, balanceSheet, breakdown]) {
+      await expect(locator).toBeVisible();
+    }
+    for (const group of ['Expenses', 'Income', 'Transfers'] as const) {
+      await expect(breakdown.getByRole('region', { name: group })).toBeVisible();
+    }
+
+    // Unified Breakdown is visible on every viewport and groups Expenses before Income.
+    const groupHeadings = await page.locator('main h3').allTextContents();
+    expect(groupHeadings).toEqual(['Expenses', 'Income', 'Transfers']);
+
+    const [heroBox, budgetBox, accountsBox, recentBox, balanceBox, breakdownBox] =
+      await Promise.all([
+        hero.boundingBox(),
+        budget.boundingBox(),
+        accounts.boundingBox(),
+        recent.boundingBox(),
+        balanceSheet.boundingBox(),
+        breakdownHeading.boundingBox(),
+      ]);
+    expect(heroBox && budgetBox && accountsBox && recentBox && balanceBox && breakdownBox).toBeTruthy();
+    if (!heroBox || !budgetBox || !accountsBox || !recentBox || !balanceBox || !breakdownBox) continue;
+
+    if (viewport.name === 'mobile') {
+      expect(budgetBox.y).toBeGreaterThanOrEqual(heroBox.y);
+      expect(accountsBox.y).toBeGreaterThan(budgetBox.y);
+      expect(recentBox.y).toBeGreaterThan(accountsBox.y);
+      expect(balanceBox.y).toBeGreaterThan(recentBox.y);
+      expect(breakdownBox.y).toBeGreaterThan(balanceBox.y);
+    } else {
+      // Top two-column pair: Budget left, Recent + Balance Sheet right.
+      expect(recentBox.x).toBeGreaterThan(budgetBox.x);
+      expect(Math.abs(balanceBox.x - recentBox.x)).toBeLessThanOrEqual(2);
+      expect(balanceBox.y).toBeGreaterThan(recentBox.y);
+      // AccountsSnapshot spans full width below the pair; Breakdown sits below it.
+      expect(Math.abs(accountsBox.x - budgetBox.x)).toBeLessThanOrEqual(2);
+      expect(accountsBox.width).toBeGreaterThan(budgetBox.width + 50);
+      expect(accountsBox.width).toBeGreaterThan(recentBox.width + 50);
+      expect(accountsBox.y).toBeGreaterThanOrEqual(
+        Math.max(budgetBox.y + budgetBox.height, balanceBox.y + balanceBox.height) - 2
+      );
+      expect(breakdownBox.y).toBeGreaterThanOrEqual(accountsBox.y + accountsBox.height - 1);
+    }
+  }
+});
+
+test('Overview budget health summary and alert-first row ordering work with a single Edit Budgets button', async ({
+  page,
+}) => {
+  await seedOverviewIndexedDB(page, {
+    accounts: OVERVIEW_ACCOUNTS,
+    categories: OVERVIEW_CATEGORIES,
+    transactions: OVERVIEW_TRANSACTIONS,
+    budgetTargets: OVERVIEW_BUDGET_TARGETS,
+  });
+
+  await expect(page.getByTestId('budget-health-summary')).toBeVisible();
+  await expect(page.getByTestId('budget-health-over')).toHaveText('1 over');
+  await expect(page.getByTestId('budget-health-warn')).toHaveText('1 near limit');
+  await expect(page.getByTestId('budget-health-unbudgeted')).toHaveText('1 unbudgeted');
+  await expect(page.getByTestId('budget-health-ok')).toHaveText('1 on track');
+
+  const budgetRegion = page.getByRole('region', { name: 'Budget Watchlist' });
+  const order = await budgetRegion.getByRole('progressbar').evaluateAll((bars) =>
+    bars.map((bar) => bar.getAttribute('aria-label'))
+  );
+  expect(order).toEqual([
+    'Food budget usage',
+    'Utilities budget usage',
+    'Transport budget usage',
+    'Groceries budget usage',
+  ]);
+  await expect(page.getByRole('button', { name: 'Edit Budgets', exact: true })).toHaveCount(1);
+
+  const foodRow = budgetRegion.getByRole('progressbar', { name: 'Food budget usage' }).locator('xpath=..');
+  await expect(foodRow).toContainText('₱2,500.00');
+  await expect(foodRow).toContainText('₱2,000.00');
+  await expect(foodRow).toContainText('-₱500.00');
+});
+
+test('Overview accounts snapshot shows all four values and archived accounts at 320px and 390px with zero horizontal overflow', async ({
+  page,
+}) => {
+  await seedOverviewIndexedDB(page, {
+    accounts: OVERVIEW_ACCOUNTS,
+    categories: OVERVIEW_CATEGORIES,
+    transactions: OVERVIEW_TRANSACTIONS,
+    budgetTargets: OVERVIEW_BUDGET_TARGETS,
+  });
+
+  for (const viewport of [
+    { width: 320, height: 568 },
+    { width: 390, height: 844 },
+  ] as const) {
+    await page.setViewportSize(viewport);
+    await page.goto('/');
+    await expect(page.getByRole('heading', { name: 'Accounts', exact: true })).toBeVisible();
+    await expect(page.locator('main table')).toHaveCount(0);
+
+    const bankRow = page.getByTestId('account-snapshot-row-bank-a');
+    await expect(bankRow).toBeVisible();
+    const bankLink = bankRow.getByRole('link', { name: 'BPI Checking', exact: true });
+    await expect(bankLink).toBeVisible();
+    const bankLinkBox = await bankLink.boundingBox();
+    expect(bankLinkBox?.height ?? 0).toBeGreaterThanOrEqual(44);
+    for (const field of ['starting', 'inflow', 'outflow', 'ending']) {
+      await expect(bankRow.getByTestId(`account-snapshot-${field}`)).toBeVisible();
+    }
+    expect(parseCurrency((await bankRow.getByTestId('account-snapshot-starting').textContent()) ?? '')).toBe(10000);
+    expect(parseCurrency((await bankRow.getByTestId('account-snapshot-inflow').textContent()) ?? '')).toBe(50000);
+    expect(parseCurrency((await bankRow.getByTestId('account-snapshot-outflow').textContent()) ?? '')).toBe(1950);
+    expect(parseCurrency((await bankRow.getByTestId('account-snapshot-ending').textContent()) ?? '')).toBe(58050);
+
+    const archivedRow = page.getByTestId('account-snapshot-row-old-archived');
+    await expect(archivedRow).toBeVisible();
+    await expect(archivedRow.getByRole('link', { name: 'Old GoTyme Wallet', exact: true })).toBeVisible();
+    for (const field of ['starting', 'inflow', 'outflow', 'ending']) {
+      await expect(archivedRow.getByTestId(`account-snapshot-${field}`)).toBeVisible();
+    }
+    expect(parseCurrency((await archivedRow.getByTestId('account-snapshot-ending').textContent()) ?? '')).toBe(300);
+
+    await expect(page.getByTestId('account-snapshot-total')).toBeVisible();
+    await expect(
+      page.getByText(/Internal transfers .* are excluded from TOTAL inflow and outflow/)
+    ).toBeVisible();
+
+    // Large overpaid liability stays visible and wraps without overflow at 320/390.
+    const bigCardRow = page.getByTestId('account-snapshot-row-card-big');
+    await expect(bigCardRow).toBeVisible();
+    await expect(bigCardRow.getByTestId('account-snapshot-ending')).toContainText(
+      'Credit ₱1,234,567.89'
+    );
+
+    // Budget summary totals are full text (no ellipsis/truncation) at 320/390.
+    const budgetRegion = page.getByRole('region', { name: 'Budget Watchlist' });
+    await expect(budgetRegion.getByText('₱4,000.00', { exact: true })).toBeVisible();
+    await expect(budgetRegion.getByText('₱3,650.00', { exact: true })).toBeVisible();
+    await expect(budgetRegion.getByText('+₱350.00', { exact: true })).toBeVisible();
+    const budgetSummaryStyles = await budgetRegion
+      .locator('div.surface-subtle .tabular-money')
+      .evaluateAll((els) =>
+        els.map((el) => ({
+          overflow: getComputedStyle(el).textOverflow,
+          scrollWidth: el.scrollWidth,
+          clientWidth: el.clientWidth,
+        }))
+      );
+    expect(budgetSummaryStyles).toHaveLength(3);
+    for (const style of budgetSummaryStyles) {
+      expect(style.overflow).not.toBe('ellipsis');
+      expect(style.scrollWidth).toBeLessThanOrEqual(style.clientWidth + 1);
+    }
+    const budgetEllipsisCount = await budgetRegion.locator('*').evaluateAll((els) =>
+      els.filter((el) => getComputedStyle(el).textOverflow === 'ellipsis').length
+    );
+    expect(budgetEllipsisCount).toBe(0);
+
+    // Balance sheet figures never break mid-number.
+    const balanceRegion = page.getByRole('region', { name: 'Balance Sheet' });
+    const balanceWhiteSpaces = await balanceRegion
+      .locator('.tabular-money')
+      .evaluateAll((els) => els.map((el) => getComputedStyle(el).whiteSpace));
+    expect(balanceWhiteSpaces.length).toBeGreaterThan(0);
+    for (const whiteSpace of balanceWhiteSpaces) {
+      expect(whiteSpace).toBe('nowrap');
+    }
+
+    const overflow = await page.evaluate(() => ({
+      docScroll: document.documentElement.scrollWidth,
+      docClient: document.documentElement.clientWidth,
+      bodyScroll: document.body.scrollWidth,
+      bodyClient: document.body.clientWidth,
+    }));
+    expect(overflow.docScroll).toBeLessThanOrEqual(overflow.docClient + 1);
+    expect(overflow.bodyScroll).toBeLessThanOrEqual(overflow.bodyClient + 1);
+  }
+});
+
+test('Overview shows next-to-previous month spending context and masks it with hide amounts', async ({
+  page,
+}) => {
+  const prevLabel = previousMonthLabel();
+  await seedOverviewIndexedDB(page, {
+    accounts: OVERVIEW_ACCOUNTS,
+    categories: OVERVIEW_CATEGORIES,
+    transactions: [
+      {
+        amount: 2500,
+        date: currentMonthDate(10),
+        type: 'expense',
+        category: 'Food',
+        fromAccount: 'cash',
+        toAccount: null,
+        description: 'Current month dining',
+      },
+      {
+        amount: 2000,
+        date: previousMonthDate(10),
+        type: 'expense',
+        category: 'Food',
+        fromAccount: 'cash',
+        toAccount: null,
+        description: 'Previous month dining',
+      },
+    ],
+    budgetTargets: OVERVIEW_BUDGET_TARGETS,
+  });
+
+  const context = page.getByTestId('overview-prior-month-context');
+  await expect(context).toBeVisible();
+  await expect(context).toHaveText(`Spending is ₱500.00 higher than ${prevLabel}`);
+
+  await page.getByRole('button', { name: 'Toggle hide amounts' }).click();
+  await expect(page.getByTestId('overview-metric-expenses')).toContainText('****');
+  await expect(page.getByTestId('overview-net-cash-flow')).toContainText('****');
+  await expect(context).toHaveText(`Spending is **** higher than ${prevLabel}`);
+  await expect(context).not.toContainText('₱500.00');
+  const accountsRegion = page.getByRole('region', { name: 'Accounts' });
+  await expect(accountsRegion).not.toContainText('₱');
+});

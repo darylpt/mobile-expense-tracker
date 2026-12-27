@@ -1,8 +1,10 @@
 // ============================================================
 // MonthlySummaryCard - Overview Dashboard screen
 //
-// Month nav → Hero Net Cash Flow + Metric Cards → Accounts
-// Then: Shared BudgetWatchlist (mobile + desktop) + Income Breakdown
+// Owns Overview data/orchestration (month, budgets, migration
+// notice, loading/empty gates) and composes the loaded dashboard:
+// Hero → BudgetWatchlist → AccountsSnapshot →
+// RecentTransactionsStrip → BalanceSheetSummary → CategoryBreakdown.
 // ============================================================
 
 'use client';
@@ -15,30 +17,25 @@ import { useTransactions } from '@/hooks/useTransactions';
 import { useCategories } from '@/hooks/useCategories';
 import { getAllBudgetTargets, setBudgetTarget } from '@/lib/idb';
 import { getAuthGeneration } from '@/lib/auth-scope';
-import { calculateIncomeBreakdown, type BalanceSheetSummary } from '@/lib/aggregations';
+import type { BalanceSheetSummary as BalanceSheetData } from '@/lib/aggregations';
 import { buildBudgetProgress } from '@/lib/budgets';
-import { formatSignedPhp, fromCentavos, toCentavos } from '@/lib/money';
+import { fromCentavos, toCentavos } from '@/lib/money';
 import { SAVINGS_MIGRATION_NOTICE_KEY } from '@/lib/constants';
-import {
-  ACCOUNT_TYPE_LABELS,
-  isLiabilityAccount,
-  normalizeAccountMetadata,
-} from '@/lib/account-types';
-import { toDisplayLiabilityBalance } from '@/lib/passbook';
 import {
   formatMonthYear,
   getPreviousMonthYear,
   getNextMonthYear,
 } from '@/lib/utils';
 import { Button } from '@/components/common/Button';
+import { OverviewHero } from './OverviewHero';
 import { BudgetWatchlist } from './BudgetWatchlist';
-import type { Account, BudgetTarget } from '@/types';
+import { AccountsSnapshot } from './AccountsSnapshot';
+import { RecentTransactionsStrip } from './RecentTransactionsStrip';
+import { BalanceSheetSummary } from './BalanceSheetSummary';
+import { CategoryBreakdown } from './CategoryBreakdown';
+import type { BudgetTarget } from '@/types';
 
-type BalanceSheetWithLimit = BalanceSheetSummary & {
-  creditOwedWithLimit?: number;
-};
-
-const EMPTY_BALANCE_SHEET: BalanceSheetWithLimit = {
+const EMPTY_BALANCE_SHEET: BalanceSheetData = {
   spendableCash: 0,
   savingsAndGoals: 0,
   custodialTotal: 0,
@@ -80,6 +77,9 @@ export function MonthlySummaryCard() {
   const { categories, getCategoriesByType } = useCategories();
   const [editingBudgets, setEditingBudgets] = useState(false);
   const [budgetEdits, setBudgetEdits] = useState<Record<string, string>>({});
+  const editBudgetsButtonRef = useRef<HTMLButtonElement>(null);
+  const budgetEditorHeadingRef = useRef<HTMLHeadingElement>(null);
+  const restoreEditBudgetsFocusRef = useRef(false);
   const [migrationState, setMigrationState] = useState<{
     scopeKey: string;
     notice: string | null;
@@ -238,20 +238,24 @@ export function MonthlySummaryCard() {
     };
   }, [canReadLocalData, scopeToken, authGeneration, monthStr, budgetVersion]);
 
-  // Compute income breakdown with all income categories (including zero-amount)
-  const incomeBreakdown = useMemo(
-    () => calculateIncomeBreakdown(
-      monthTransactions,
-      getCategoriesByType('income').map((c) => c.name)
-    ),
-    [monthTransactions, getCategoriesByType]
-  );
-
   // Compute monthly budget progress across all expense categories
   const budgetSummary = useMemo(
     () => buildBudgetProgress(monthTransactions, categories, rawBudgetTargets, monthStr),
     [monthTransactions, categories, rawBudgetTargets, monthStr]
   );
+
+  // Move focus into the inline editor on open (it replaces BudgetWatchlist),
+  // and restore focus to the Edit Budgets button after Cancel/Save.
+  useEffect(() => {
+    if (editingBudgets) {
+      budgetEditorHeadingRef.current?.focus();
+      return;
+    }
+    if (restoreEditBudgetsFocusRef.current) {
+      restoreEditBudgetsFocusRef.current = false;
+      editBudgetsButtonRef.current?.focus();
+    }
+  }, [editingBudgets]);
 
   // ── Editor handlers ─────────────────────────────────────────
 
@@ -266,6 +270,7 @@ export function MonthlySummaryCard() {
     for (const c of cats) {
       edits[c.name] = String(plannedByCategory.get(c.name) ?? 0);
     }
+    restoreEditBudgetsFocusRef.current = false;
     setBudgetEdits(edits);
     setEditingBudgets(true);
   };
@@ -282,16 +287,24 @@ export function MonthlySummaryCard() {
       await setBudgetTarget(cat, amount, monthStr);
     }
     if (getAuthGeneration() !== generation || scopeTokenRef.current !== token) return;
+    restoreEditBudgetsFocusRef.current = true;
     setEditingBudgets(false);
     setBudgetVersion((v) => v + 1); // trigger re-fetch
   };
 
+  const handleCancelBudgets = () => {
+    restoreEditBudgetsFocusRef.current = true;
+    setEditingBudgets(false);
+  };
+
   const handlePrevMonth = () => {
+    restoreEditBudgetsFocusRef.current = false;
     setEditingBudgets(false);
     setMonthYear(getPreviousMonthYear(monthYear));
   };
 
   const handleNextMonth = () => {
+    restoreEditBudgetsFocusRef.current = false;
     setEditingBudgets(false);
     setMonthYear(getNextMonthYear(monthYear));
   };
@@ -325,160 +338,121 @@ export function MonthlySummaryCard() {
   }
 
   const monthLabel = formatMonthYear(monthYear);
-  const totalTxCount = summary.incomeCount + summary.expenseCount + summary.transferCount;
-  const netColorClass = summary.netBalance >= 0 ? 'text-semantic-positive' : 'text-semantic-danger';
   let transferCentavos = 0;
   for (const tx of monthTransactions) {
     if (tx.type === 'transaction') transferCentavos += toCentavos(tx.amount);
   }
   const transferVolume = fromCentavos(transferCentavos);
 
+  const budgetEditor = (
+    <div className="surface-card border-hairline rounded-xl border p-4 shadow-xs sm:p-6">
+      <h2
+        ref={budgetEditorHeadingRef}
+        tabIndex={-1}
+        className="mb-1 text-base font-semibold ink-primary focus:outline-none"
+      >
+        Budget Targets
+      </h2>
+      <p className="mb-4 text-xs ink-muted">
+        Monthly targets for {monthLabel}
+      </p>
+      <div className="space-y-3">
+        {Object.entries(budgetEdits).map(([cat, value]) => (
+          <div key={cat} className="flex items-center gap-4">
+            <span className="w-36 shrink-0 truncate text-sm font-medium ink-secondary">
+              {cat}
+            </span>
+            <div className="relative max-w-48 flex-1">
+              <span className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-sm ink-muted">
+                ₱
+              </span>
+              <input
+                type="number"
+                step="0.01"
+                min="0"
+                aria-label={`${cat} budget target`}
+                value={value}
+                onChange={(e) =>
+                  setBudgetEdits({ ...budgetEdits, [cat]: e.target.value })
+                }
+                className="tabular-money surface-card border-hairline ink-primary w-full rounded-lg border py-1.5 pl-8 pr-3 text-sm transition-colors focus-visible:border-[var(--accent-ring)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
+              />
+            </div>
+          </div>
+        ))}
+      </div>
+      <div className="mt-4 flex justify-end gap-2">
+        <Button variant="ghost" size="sm" onClick={handleCancelBudgets}>
+          Cancel
+        </Button>
+        <Button variant="primary" size="sm" onClick={handleSaveBudgets}>
+          Save Budgets
+        </Button>
+      </div>
+    </div>
+  );
+
   return (
     <div className="space-y-6">
       {migrationBanner}
 
-      {/* ── Month navigation — full width, left-aligned ── */}
-      <div className="flex items-center justify-start gap-4">
-        <Button variant="ghost" size="sm" onClick={handlePrevMonth} aria-label="Previous month" className="min-h-11 min-w-11 sm:min-h-8 sm:min-w-8">
-          <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
-          </svg>
-        </Button>
-        <h2 className="text-base font-semibold ink-primary">
-          {monthLabel}
-        </h2>
-        <Button variant="ghost" size="sm" onClick={handleNextMonth} aria-label="Next month" className="min-h-11 min-w-11 sm:min-h-8 sm:min-w-8">
-          <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
-          </svg>
-        </Button>
-      </div>
-
-      {/* ── Hero Net Cash Flow + Metric Cards ── */}
-      <div className="surface-card border-hairline rounded-xl border p-4 shadow-xs sm:p-6">
-        <div className="flex flex-wrap items-baseline justify-between gap-2 pb-4">
-          <div>
-            <p className="text-xs font-medium uppercase tracking-wider ink-muted">
-              Net Cash Flow
-            </p>
-            <p className={`tabular-money mt-1 text-2xl font-bold sm:text-3xl ${netColorClass}`}>
-              {formatSignedPhp(summary.netBalance, {
-                showPlus: summary.netBalance > 0,
-                hideAmounts,
-              })}
-            </p>
-          </div>
-          <p className="text-xs ink-muted">
-            {totalTxCount} {totalTxCount === 1 ? 'transaction' : 'transactions'}
-            {' \u00b7 '}
-            {summary.transferCount} {summary.transferCount === 1 ? 'transfer' : 'transfers'}
-          </p>
-        </div>
-
-        <div className="border-hairline grid grid-cols-2 gap-3 border-t pt-4 lg:grid-cols-4 lg:gap-4">
-          <StatCard
-            label="Income"
-            value={formatSignedPhp(summary.totalIncome, { hideAmounts })}
-            sub={`${summary.incomeCount} ${summary.incomeCount === 1 ? 'entry' : 'entries'}`}
-            color="text-semantic-positive"
-          />
-          <StatCard
-            label="Expenses"
-            value={formatSignedPhp(summary.totalExpenses, { hideAmounts })}
-            sub={`${summary.expenseCount} ${summary.expenseCount === 1 ? 'entry' : 'entries'}`}
-            color="ink-primary"
-          />
-          <StatCard
-            label="Transfers"
-            value={formatSignedPhp(transferVolume, { hideAmounts })}
-            sub={`${summary.transferCount} transfer${summary.transferCount !== 1 ? 's' : ''}`}
-            color="ink-secondary"
-          />
-          <StatCard
-            label="Saved"
-            value={formatSignedPhp(balanceSheetSummary.monthlySaved, { hideAmounts })}
-            sub="this month"
-            color="ink-primary"
-          />
-        </div>
-      </div>
-
-      {/* ── Balance Sheet Strip ── */}
-      <BalanceSheetStrip
-        balanceSheet={balanceSheetSummary}
-        totalIncome={summary.totalIncome}
-        totalExpenses={summary.totalExpenses}
+      <OverviewHero
+        summary={summary}
+        monthYear={monthYear}
+        monthLabel={monthLabel}
+        transferVolume={transferVolume}
+        monthlySaved={balanceSheetSummary.monthlySaved}
         hideAmounts={hideAmounts}
+        allTransactions={ctx.transactions}
+        onPreviousMonth={handlePrevMonth}
+        onNextMonth={handleNextMonth}
       />
 
-      {/* ── Accounts Summary Table ── */}
-      <AccountsTable
-        rows={accountBalances}
-        accounts={ctx.accounts}
-        balanceSheet={balanceSheetSummary}
-        hideAmounts={hideAmounts}
-      />
+      {/*
+        Mobile DOM/visual order stays Hero → Budget/editor → Accounts →
+        Recent → Balance Sheet → Breakdown. Desktop uses grid placement:
+        Budget/editor top-left, Recent + Balance Sheet top-right, Accounts
+        full width below that pair, Breakdown full width below.
+      */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        <div className="lg:col-span-7 lg:col-start-1 lg:row-start-1 xl:col-span-8">
+          {editingBudgets ? (
+            budgetEditor
+          ) : (
+            <BudgetWatchlist
+              rows={budgetSummary.rows}
+              totalPlanned={budgetSummary.totalPlanned}
+              totalSpent={budgetSummary.totalSpent}
+              totalDifference={budgetSummary.totalDifference}
+              hideAmounts={hideAmounts}
+              monthLabel={monthLabel}
+              onEditBudgets={handleEditBudgets}
+              editButtonRef={editBudgetsButtonRef}
+              showHealthSummary
+              prioritizeAlerts
+            />
+          )}
+        </div>
 
-      {/* ── Budget Watchlist (always visible on mobile & desktop) + Income Breakdown (desktop) ── */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        <BudgetWatchlist
-          rows={budgetSummary.rows}
-          totalPlanned={budgetSummary.totalPlanned}
-          totalSpent={budgetSummary.totalSpent}
-          totalDifference={budgetSummary.totalDifference}
-          hideAmounts={hideAmounts}
-          monthLabel={monthLabel}
-          onEditBudgets={editingBudgets ? undefined : handleEditBudgets}
-        />
-        <div className="hidden md:block">
-          <IncomeBreakdownTable rows={incomeBreakdown} hideAmounts={hideAmounts} />
+        <div className="lg:col-span-12 lg:col-start-1 lg:row-start-2">
+          <AccountsSnapshot
+            rows={accountBalances}
+            accounts={ctx.accounts}
+            balanceSheet={balanceSheetSummary}
+            hideAmounts={hideAmounts}
+          />
+        </div>
+
+        <div className="space-y-6 lg:col-span-5 lg:col-start-8 lg:row-start-1 xl:col-span-4 xl:col-start-9">
+          <RecentTransactionsStrip />
+          <BalanceSheetSummary
+            balanceSheet={balanceSheetSummary}
+            hideAmounts={hideAmounts}
+          />
         </div>
       </div>
 
-      {/* ── Budget Targets Editor — works on both mobile and desktop ── */}
-      {editingBudgets && (
-        <div className="surface-card border-hairline rounded-xl border p-4 shadow-xs sm:p-6">
-          <h2 className="mb-1 text-base font-semibold ink-primary">
-            Budget Targets
-          </h2>
-          <p className="mb-4 text-xs ink-muted">
-            Monthly targets for {monthLabel}
-          </p>
-          <div className="space-y-3">
-            {Object.entries(budgetEdits).map(([cat, value]) => (
-              <div key={cat} className="flex items-center gap-4">
-                <span className="w-36 shrink-0 truncate text-sm font-medium ink-secondary">
-                  {cat}
-                </span>
-                <div className="relative max-w-48 flex-1">
-                  <span className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-sm ink-muted">
-                    ₱
-                  </span>
-                  <input
-                    type="number"
-                    step="0.01"
-                    min="0"
-                    aria-label={`${cat} budget target`}
-                    value={value}
-                    onChange={(e) =>
-                      setBudgetEdits({ ...budgetEdits, [cat]: e.target.value })
-                    }
-                    className="tabular-money surface-card border-hairline ink-primary w-full rounded-lg border py-1.5 pl-8 pr-3 text-sm transition-colors focus-visible:border-[var(--accent-ring)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
-                  />
-                </div>
-              </div>
-            ))}
-          </div>
-          <div className="mt-4 flex justify-end gap-2">
-            <Button variant="ghost" size="sm" onClick={() => setEditingBudgets(false)}>
-              Cancel
-            </Button>
-            <Button variant="primary" size="sm" onClick={handleSaveBudgets}>
-              Save Budgets
-            </Button>
-          </div>
-        </div>
-      )}
+      <CategoryBreakdown />
     </div>
   );
 }
@@ -490,470 +464,55 @@ export function MonthlySummaryCard() {
 function LoadingSkeleton() {
   return (
     <div className="space-y-6">
-      {/* Month nav skeleton */}
-      <div className="flex items-center justify-start gap-4">
-        <div className="h-8 w-8 animate-pulse rounded bg-[var(--surface-subtle)]" />
-        <div className="h-6 w-48 animate-pulse rounded bg-[var(--surface-subtle)]" />
-        <div className="h-8 w-8 animate-pulse rounded bg-[var(--surface-subtle)]" />
-      </div>
-      {/* Hero + metric card skeletons */}
+      {/* Hero skeleton */}
       <div className="surface-card border-hairline rounded-xl border p-4 shadow-xs sm:p-6">
-        <div className="mb-4 h-10 w-44 animate-pulse rounded bg-[var(--surface-subtle)]" />
-        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="h-9 w-9 animate-pulse rounded bg-[var(--surface-subtle)]" />
+            <div className="space-y-2">
+              <div className="h-5 w-36 animate-pulse rounded bg-[var(--surface-subtle)]" />
+              <div className="h-3 w-28 animate-pulse rounded bg-[var(--surface-subtle)]" />
+            </div>
+            <div className="h-9 w-9 animate-pulse rounded bg-[var(--surface-subtle)]" />
+          </div>
+          <div className="h-10 w-36 animate-pulse rounded bg-[var(--surface-subtle)]" />
+        </div>
+        <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-4">
           {[...Array(4)].map((_, i) => (
-            <div key={i} className="h-20 animate-pulse rounded-lg bg-[var(--surface-subtle)]" />
+            <div key={i} className="h-16 animate-pulse rounded bg-[var(--surface-subtle)]" />
           ))}
         </div>
       </div>
-      {/* Accounts table skeleton */}
+
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        <div className="lg:col-span-7 lg:col-start-1 lg:row-start-1 xl:col-span-8">
+          <div className="surface-card border-hairline rounded-xl border p-4 shadow-xs sm:p-6">
+            <div className="mb-4 h-6 w-36 animate-pulse rounded bg-[var(--surface-subtle)]" />
+            <div className="h-40 animate-pulse rounded bg-[var(--surface-subtle)]" />
+          </div>
+        </div>
+        <div className="lg:col-span-12 lg:col-start-1 lg:row-start-2">
+          <div className="surface-card border-hairline rounded-xl border p-4 shadow-xs sm:p-6">
+            <div className="mb-4 h-6 w-24 animate-pulse rounded bg-[var(--surface-subtle)]" />
+            <div className="h-40 animate-pulse rounded bg-[var(--surface-subtle)]" />
+          </div>
+        </div>
+        <div className="space-y-6 lg:col-span-5 lg:col-start-8 lg:row-start-1 xl:col-span-4 xl:col-start-9">
+          <div className="surface-card border-hairline rounded-xl border p-4 shadow-xs sm:p-6">
+            <div className="mb-4 h-6 w-40 animate-pulse rounded bg-[var(--surface-subtle)]" />
+            <div className="h-32 animate-pulse rounded bg-[var(--surface-subtle)]" />
+          </div>
+          <div className="surface-card border-hairline rounded-xl border p-4 shadow-xs sm:p-6">
+            <div className="mb-4 h-6 w-32 animate-pulse rounded bg-[var(--surface-subtle)]" />
+            <div className="h-32 animate-pulse rounded bg-[var(--surface-subtle)]" />
+          </div>
+        </div>
+      </div>
+
       <div className="surface-card border-hairline rounded-xl border p-4 shadow-xs sm:p-6">
-        <div className="mb-4 h-6 w-24 animate-pulse rounded bg-[var(--surface-subtle)]" />
-        <div className="h-32 animate-pulse rounded bg-[var(--surface-subtle)]" />
+        <div className="mb-4 h-6 w-28 animate-pulse rounded bg-[var(--surface-subtle)]" />
+        <div className="h-40 animate-pulse rounded bg-[var(--surface-subtle)]" />
       </div>
-      {[1, 2].map((i) => (
-        <div
-          key={i}
-          className="surface-card border-hairline rounded-xl border p-4 shadow-xs sm:p-6"
-        >
-          <div className="mb-4 h-6 w-40 animate-pulse rounded bg-[var(--surface-subtle)]" />
-          <div className="h-32 animate-pulse rounded bg-[var(--surface-subtle)]" />
-        </div>
-      ))}
-    </div>
-  );
-}
-
-// ============================================================
-// Compact stat card (used in the metric row)
-// ============================================================
-
-interface StatCardProps {
-  label: string;
-  value: string;
-  sub: string;
-  color: string;
-}
-
-function StatCard({ label, value, sub, color }: StatCardProps) {
-  return (
-    <div className="surface-subtle border-hairline rounded-lg border p-3">
-      <p className="text-xs font-medium ink-muted">{label}</p>
-      <p className={`tabular-money mt-1 text-base font-semibold ${color}`}>{value}</p>
-      <p className="mt-0.5 text-xs ink-secondary">{sub}</p>
-    </div>
-  );
-}
-
-// ============================================================
-// Balance Sheet Strip
-// ============================================================
-
-interface BalanceSheetStripProps {
-  balanceSheet: BalanceSheetSummary;
-  totalIncome: number;
-  totalExpenses: number;
-  hideAmounts: boolean;
-}
-
-function BalanceSheetStrip({
-  balanceSheet,
-  totalIncome,
-  totalExpenses,
-  hideAmounts,
-}: BalanceSheetStripProps) {
-  const creditOwedWithLimitProp = (balanceSheet as BalanceSheetWithLimit).creditOwedWithLimit;
-  const creditOwedWithLimit =
-    typeof creditOwedWithLimitProp === 'number'
-      ? creditOwedWithLimitProp
-      : balanceSheet.creditOwed;
-  const utilizationPct =
-    balanceSheet.creditLimitTotal > 0
-      ? (creditOwedWithLimit / balanceSheet.creditLimitTotal) * 100
-      : null;
-  const unallocated = fromCentavos(
-    toCentavos(totalIncome) - toCentavos(totalExpenses) - toCentavos(balanceSheet.monthlySaved)
-  );
-  const hasCustodial = balanceSheet.custodialTotal !== 0;
-  const creditColorClass =
-    balanceSheet.creditOverpayment > 0
-      ? 'text-semantic-positive'
-      : utilizationPct !== null && utilizationPct >= 80
-        ? 'text-semantic-danger'
-        : utilizationPct !== null && utilizationPct >= 50
-          ? 'text-semantic-warning'
-          : 'ink-primary';
-
-  return (
-    <SectionCard title="Balance Sheet">
-      <div
-        className={`grid grid-cols-2 gap-3 lg:gap-4 ${
-          hasCustodial ? 'lg:grid-cols-5' : 'lg:grid-cols-4'
-        }`}
-      >
-        <StatCard
-          label="Spendable Cash"
-          value={formatSignedPhp(balanceSheet.spendableCash, { hideAmounts })}
-          sub="Cash, banks & e-wallets"
-          color="ink-primary"
-        />
-        <StatCard
-          label="Credit & Payables"
-          value={formatSignedPhp(balanceSheet.creditOwed, { hideAmounts })}
-          sub={
-            utilizationPct !== null
-              ? `${Math.round(utilizationPct)}% utilized`
-              : balanceSheet.creditOwed > 0
-                ? 'Amount owed'
-                : 'No credit owed'
-          }
-          color={creditColorClass}
-        />
-        <StatCard
-          label="Savings & Goals"
-          value={formatSignedPhp(balanceSheet.savingsAndGoals, { hideAmounts })}
-          sub="Savings, investments & receivables"
-          color="ink-primary"
-        />
-        {hasCustodial && (
-          <StatCard
-            label="Custodial / Shared"
-            value={formatSignedPhp(balanceSheet.custodialTotal, { hideAmounts })}
-            sub="Excluded from Net Worth"
-            color="ink-primary"
-          />
-        )}
-        <StatCard
-          label="Net Worth"
-          value={formatSignedPhp(balanceSheet.netWorth, {
-            showPlus: balanceSheet.netWorth > 0,
-            hideAmounts,
-          })}
-          sub="Assets minus liabilities"
-          color={balanceSheet.netWorth < 0 ? 'text-semantic-danger' : 'ink-primary'}
-        />
-      </div>
-
-      {balanceSheet.monthlySaved > 0 && (
-        <div className="border-hairline mt-4 border-t pt-3 text-xs ink-secondary">
-          <span className="font-semibold ink-primary">Saved this month:</span>{' '}
-          <span className="tabular-money">
-            Inflow {formatSignedPhp(totalIncome, { hideAmounts })} − Spending{' '}
-            {formatSignedPhp(totalExpenses, { hideAmounts })} − Saved{' '}
-            {formatSignedPhp(balanceSheet.monthlySaved, { hideAmounts })} = Unallocated{' '}
-            {formatSignedPhp(unallocated, { hideAmounts })}
-          </span>
-        </div>
-      )}
-    </SectionCard>
-  );
-}
-
-// ============================================================
-// Accounts table
-// ============================================================
-
-interface AccountRow {
-  accountId: string;
-  accountName: string;
-  startingBalance: number;
-  inflow: number;
-  outflow: number;
-  endingBalance: number;
-}
-
-interface AccountsTableProps {
-  rows: AccountRow[];
-  accounts: Account[];
-  balanceSheet: BalanceSheetSummary;
-  hideAmounts: boolean;
-}
-
-function AccountsTable({ rows, accounts, balanceSheet, hideAmounts }: AccountsTableProps) {
-  if (rows.length === 0) {
-    return (
-      <SectionCard title="Accounts">
-        <p className="py-4 text-center text-sm ink-muted">No accounts configured.</p>
-      </SectionCard>
-    );
-  }
-
-  const accountById = new Map(accounts.map((account) => [account.id, account]));
-  // Separate data rows from the TOTAL row
-  const dataRows = rows.filter((r) => r.accountId !== 'TOTAL');
-  const totalRow = rows.find((r) => r.accountId === 'TOTAL');
-
-  return (
-    <SectionCard title="Accounts">
-      <div className="relative">
-        <div className="overflow-x-auto pb-1">
-          <table className="w-full min-w-[640px] text-left text-sm">
-            <caption className="sr-only">Accounts summary</caption>
-            <thead>
-              <tr className="border-hairline border-b text-xs uppercase ink-muted">
-                <th scope="col" className="py-2 pr-4 font-medium">Account</th>
-                <th scope="col" className="py-2 px-2 text-right font-medium">Starting Balance</th>
-                <th scope="col" className="py-2 px-2 text-right font-medium">Inflow</th>
-                <th scope="col" className="py-2 px-2 text-right font-medium">Outflow</th>
-                <th scope="col" className="py-2 pl-2 text-right font-medium">Ending Balance</th>
-              </tr>
-            </thead>
-            <tbody>
-              {dataRows.map((row) => {
-                const account = accountById.get(row.accountId);
-                const meta = account ? normalizeAccountMetadata(account) : null;
-                const liability = meta ? isLiabilityAccount(meta) : false;
-                const liabilityDisplay =
-                  liability && meta ? toDisplayLiabilityBalance(row.endingBalance) : null;
-
-                return (
-                  <tr
-                    key={row.accountId}
-                    className="border-hairline border-b ink-primary last:border-0"
-                  >
-                    <td className="py-2 pr-4 font-medium">
-                      {row.accountId === '_orphaned' ? (
-                        row.accountName
-                      ) : (
-                        <Link
-                          href={`/accounts/detail/?id=${encodeURIComponent(row.accountId)}`}
-                          className="inline-flex items-center gap-1 py-1 font-medium ink-primary transition-colors hover:text-[var(--accent-text)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
-                        >
-                          <span>{row.accountName}</span>
-                          <svg
-                            aria-hidden="true"
-                            className="h-3.5 w-3.5 shrink-0 ink-muted"
-                            fill="none"
-                            viewBox="0 0 24 24"
-                            stroke="currentColor"
-                            strokeWidth={2}
-                          >
-                            <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
-                          </svg>
-                        </Link>
-                      )}
-                      {liability && meta && liabilityDisplay && (
-                        <span
-                          className={`ml-2 inline-flex items-center rounded-full px-1.5 py-0.5 text-xs font-medium ${
-                            liabilityDisplay.isOverpayment
-                              ? 'bg-semantic-positive-soft text-semantic-positive'
-                              : 'bg-[var(--surface-subtle)] ink-secondary'
-                          }`}
-                        >
-                          {ACCOUNT_TYPE_LABELS[meta.accountType]}
-                          {liabilityDisplay.amountOwed > 0
-                            ? ` · Owed ${formatSignedPhp(liabilityDisplay.amountOwed, { hideAmounts })}`
-                            : liabilityDisplay.isOverpayment
-                              ? ` · Credit ${formatSignedPhp(liabilityDisplay.overpaymentAmount, { hideAmounts })}`
-                              : ''}
-                        </span>
-                      )}
-                    </td>
-                    <td className="tabular-money py-2 px-2 text-right ink-secondary">
-                      {liability ? (
-                        <LiabilityBalanceValue
-                          signedBalance={row.startingBalance}
-                          hideAmounts={hideAmounts}
-                        />
-                      ) : (
-                        formatSignedPhp(row.startingBalance, { hideAmounts })
-                      )}
-                    </td>
-                    <td className="tabular-money py-2 px-2 text-right text-semantic-positive">
-                      {formatSignedPhp(row.inflow, { hideAmounts })}
-                    </td>
-                    <td className="tabular-money py-2 px-2 text-right ink-primary">
-                      {formatSignedPhp(row.outflow, { hideAmounts })}
-                    </td>
-                    <td
-                      className={`tabular-money py-2 pl-2 text-right font-semibold ${
-                        liability || row.endingBalance >= 0 ? 'ink-primary' : 'text-semantic-danger'
-                      }`}
-                    >
-                      {liability ? (
-                        <LiabilityBalanceValue
-                          signedBalance={row.endingBalance}
-                          hideAmounts={hideAmounts}
-                        />
-                      ) : (
-                        formatSignedPhp(row.endingBalance, { hideAmounts })
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
-              {balanceSheet.rollups.map((rollup) => (
-                <tr
-                  key={`rollup-${rollup.groupName}`}
-                  className="border-hairline surface-subtle border-b ink-secondary last:border-0"
-                >
-                  <td className="py-2 pr-4 font-medium">
-                    <span className="inline-flex items-center gap-2">
-                      <span className="rounded-full bg-[var(--surface-subtle)] px-1.5 py-0.5 text-xs font-semibold ink-secondary">
-                        Rollup
-                      </span>
-                      <span className="ink-primary">{rollup.groupName}</span>
-                    </span>
-                  </td>
-                <td className="tabular-money py-2 px-2 text-right">
-                  {formatSignedPhp(rollup.startingBalance, { hideAmounts })}
-                </td>
-                <td className="tabular-money py-2 px-2 text-right text-semantic-positive">
-                  {formatSignedPhp(rollup.inflow, { hideAmounts })}
-                </td>
-                <td className="tabular-money py-2 px-2 text-right">
-                  {formatSignedPhp(rollup.outflow, { hideAmounts })}
-                </td>
-                <td
-                  className={`tabular-money py-2 pl-2 text-right font-semibold ${
-                    rollup.endingBalance < 0 ? 'text-semantic-danger' : 'ink-primary'
-                  }`}
-                >
-                  {formatSignedPhp(rollup.endingBalance, { hideAmounts })}
-                </td>
-              </tr>
-            ))}
-            {totalRow && (
-              <tr className="border-hairline surface-subtle border-t-2 font-semibold">
-                <td className="py-2.5 pr-4 text-sm ink-primary">TOTAL</td>
-                <td className="tabular-money py-2.5 px-2 text-right ink-primary">
-                  {formatSignedPhp(totalRow.startingBalance, { hideAmounts })}
-                </td>
-                <td className="tabular-money py-2.5 px-2 text-right text-semantic-positive">
-                  {formatSignedPhp(totalRow.inflow, { hideAmounts })}
-                </td>
-                <td className="tabular-money py-2.5 px-2 text-right ink-primary">
-                  {formatSignedPhp(totalRow.outflow, { hideAmounts })}
-                </td>
-                <td
-                  className={`tabular-money py-2.5 pl-2 text-right ${
-                    totalRow.endingBalance < 0 ? 'text-semantic-danger' : 'ink-primary'
-                  }`}
-                >
-                  {formatSignedPhp(totalRow.endingBalance, { hideAmounts })}
-                </td>
-              </tr>
-            )}
-          </tbody>
-          </table>
-        </div>
-        <p className="mt-1 text-right text-xs ink-muted sm:hidden">
-          Swipe left to see all columns <span aria-hidden="true">&rarr;</span>
-        </p>
-      </div>
-      {balanceSheet.internalTransfersTotal > 0 && (
-        <p className="mt-3 text-xs ink-muted">
-          Internal transfers ({formatSignedPhp(balanceSheet.internalTransfersTotal, { hideAmounts })}) are
-          excluded from TOTAL inflow and outflow.
-        </p>
-      )}
-      {dataRows.some((row) => row.accountId === '_orphaned') && (
-        <p className="mt-3 text-sm">
-          <Link
-            href="/settings#orphan-review"
-            className="font-medium text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
-          >
-            Review deleted-account transactions
-          </Link>
-        </p>
-      )}
-    </SectionCard>
-  );
-}
-
-// ============================================================
-// Liability ending balance (neutral owed semantics)
-// ============================================================
-
-function LiabilityBalanceValue({
-  signedBalance,
-  hideAmounts,
-}: {
-  signedBalance: number;
-  hideAmounts: boolean;
-}) {
-  const display = toDisplayLiabilityBalance(signedBalance);
-  return (
-    <span className="inline-flex items-center justify-end gap-1.5">
-      <span className="tabular-money">
-        {formatSignedPhp(display.amountOwed, { hideAmounts })}
-      </span>
-      {display.isOverpayment && (
-        <span className="rounded-full bg-semantic-positive-soft px-1.5 py-0.5 text-xs font-semibold text-semantic-positive">
-          Credit {formatSignedPhp(display.overpaymentAmount, { hideAmounts })}
-        </span>
-      )}
-    </span>
-  );
-}
-
-// ============================================================
-// Income Breakdown table
-// ============================================================
-
-interface IncomeRow {
-  category: string;
-  amount: number;
-  percentage: number;
-}
-
-function IncomeBreakdownTable({ rows, hideAmounts }: { rows: IncomeRow[]; hideAmounts: boolean }) {
-  return (
-    <SectionCard title="Income Breakdown">
-      <div className="overflow-x-auto">
-        <table className="w-full text-left text-sm">
-          <caption className="sr-only">Income breakdown</caption>
-          <thead>
-            <tr className="border-hairline border-b text-xs uppercase ink-muted">
-              <th scope="col" className="py-2 pr-4 font-medium">Category</th>
-              <th scope="col" className="py-2 px-2 text-right font-medium">Amount</th>
-              <th scope="col" className="py-2 pl-2 text-right font-medium">% of Total</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((row) => {
-              const isTotal = row.category === 'Total';
-              const safePct = Number.isFinite(row.percentage) ? row.percentage : 0;
-              return (
-                <tr
-                  key={row.category}
-                  className={
-                    isTotal
-                      ? 'border-hairline surface-subtle border-t-2 font-semibold'
-                      : 'border-hairline border-b ink-primary last:border-0'
-                  }
-                >
-                  <td className="py-2 pr-4 ink-primary">
-                    {row.category}
-                  </td>
-                  <td
-                    className={`tabular-money py-2 px-2 text-right ${
-                      isTotal ? 'ink-primary' : 'text-semantic-positive'
-                    }`}
-                  >
-                    {formatSignedPhp(row.amount, { hideAmounts })}
-                  </td>
-                  <td className="tabular-money py-2 pl-2 text-right ink-secondary">
-                    {safePct.toFixed(1)}%
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
-    </SectionCard>
-  );
-}
-
-// ============================================================
-// Shared section card wrapper
-// ============================================================
-
-function SectionCard({ title, children }: { title: string; children: React.ReactNode }) {
-  return (
-    <div className="surface-card border-hairline rounded-xl border p-4 shadow-xs sm:p-6">
-      <h2 className="mb-4 text-base font-semibold ink-primary">{title}</h2>
-      {children}
     </div>
   );
 }

@@ -915,9 +915,12 @@ test('M1 desktop: neutral liability ending balance, Pay BNPL/Loan/Card labels an
   await page.goto('/');
 
   // Liability ending balance on Overview is neutral positive Owed, never crimson negative.
-  const visaRow = page.locator('tbody tr').filter({ hasText: 'BPI Visa' }).first();
+  const visaRow = page
+    .locator('[data-testid^="account-snapshot-row-"]')
+    .filter({ hasText: 'BPI Visa' })
+    .first();
   await expect(visaRow).toBeVisible();
-  const endingCell = visaRow.locator('td').nth(4);
+  const endingCell = visaRow.getByTestId('account-snapshot-ending');
   await expect(endingCell).toContainText('₱2,850.00');
   await expect(endingCell).not.toContainText('-₱2,850.00');
   await expect(visaRow).toContainText('Owed ₱2,850.00');

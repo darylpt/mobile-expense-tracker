@@ -2,8 +2,8 @@
 // E2E: Quick Add → Summary sync (§2.1)
 //
 // Verifies that adding an income, expense, refund, or transfer
-// via the Quick Add sheet correctly updates the summary cards,
-// recent transactions strip, and accounts table in real time.
+// via the Quick Add sheet correctly updates the Hero metric strip,
+// recent transactions strip, and accounts snapshot in real time.
 // ============================================================
 
 import { test, expect, type Page } from '@playwright/test';
@@ -35,16 +35,25 @@ function seedAccountName(accountId: string): string {
   return DEFAULT_SEED.accounts.find((account) => account.id === accountId)?.name ?? accountId;
 }
 
-/** Return the amount text from a summary card identified by its heading. */
-async function summaryCardAmount(page: Page, heading: string): Promise<string> {
-  const card = page.locator(`div.rounded-lg:has(p:text-is("${heading}"))`).first();
-  return (await card.locator('p.font-semibold').textContent()) ?? '';
+const SUMMARY_METRIC_TESTIDS = {
+  Income: 'overview-metric-income',
+  Expenses: 'overview-metric-expenses',
+  Transfers: 'overview-metric-transfers',
+  Saved: 'overview-metric-saved',
+} as const;
+
+type SummaryMetric = keyof typeof SUMMARY_METRIC_TESTIDS;
+
+/** Return the amount text from a Hero metric identified by its label. */
+async function summaryCardAmount(page: Page, heading: SummaryMetric): Promise<string> {
+  const card = page.getByTestId(SUMMARY_METRIC_TESTIDS[heading]);
+  return (await card.locator('.tabular-money').first().textContent()) ?? '';
 }
 
-/** Return the entry-count text from a summary card. */
-async function summaryCardCount(page: Page, heading: string): Promise<string> {
-  const card = page.locator(`div.rounded-lg:has(p:text-is("${heading}"))`).first();
-  return (await card.locator('p.text-xs').last().textContent()) ?? '';
+/** Return the entry-count/subtext from a Hero metric. */
+async function summaryCardCount(page: Page, heading: SummaryMetric): Promise<string> {
+  const card = page.getByTestId(SUMMARY_METRIC_TESTIDS[heading]);
+  return (await card.locator('p').last().textContent()) ?? '';
 }
 
 /**
@@ -119,15 +128,14 @@ async function addTransaction(
   await expect(dialog).toBeHidden();
 }
 
-/** Return a specific cell value from the Accounts table for a given account name and column index. */
-async function accountCell(page: Page, accountName: string, colIndex: number): Promise<string> {
-  const row = page
-    .locator('table')
-    .first()
-    .locator('tbody tr')
-    .filter({ has: page.locator('td:first-child').getByText(accountName, { exact: true }) })
-    .first();
-  return (await row.locator('td').nth(colIndex).textContent()) ?? '';
+/** Return a specific value from the compact Overview accounts snapshot row. */
+async function accountSnapshotValue(
+  page: Page,
+  accountId: string,
+  field: 'starting' | 'inflow' | 'outflow' | 'ending',
+): Promise<string> {
+  const row = page.getByTestId(`account-snapshot-row-${accountId}`);
+  return (await row.getByTestId(`account-snapshot-${field}`).textContent()) ?? '';
 }
 
 test.describe('Quick Add → Summary sync', () => {
@@ -155,7 +163,7 @@ test.describe('Quick Add → Summary sync', () => {
 
   test('add expense → Expenses card & account row update', async ({ page }) => {
     const initialExpAmount = parseCurrency(await summaryCardAmount(page, 'Expenses'));
-    const initialCashOutflow = parseCurrency(await accountCell(page, 'Cash', 3));
+    const initialCashOutflow = parseCurrency(await accountSnapshotValue(page, 'cash', 'outflow'));
 
     await addTransaction(page, {
       type: 'expense',
@@ -166,15 +174,15 @@ test.describe('Quick Add → Summary sync', () => {
     const newExpAmount = parseCurrency(await summaryCardAmount(page, 'Expenses'));
     expect(newExpAmount).toBe(initialExpAmount + 200);
 
-    const newCashOutflow = parseCurrency(await accountCell(page, 'Cash', 3));
+    const newCashOutflow = parseCurrency(await accountSnapshotValue(page, 'cash', 'outflow'));
     expect(newCashOutflow).toBe(initialCashOutflow + 200);
   });
 
   test('add transfer → both account rows update', async ({ page }) => {
-    const bankAInflow0 = parseCurrency(await accountCell(page, 'Bank A', 2));
-    const bankAOutflow0 = parseCurrency(await accountCell(page, 'Bank A', 3));
-    const bankBInflow0 = parseCurrency(await accountCell(page, 'Bank B', 2));
-    const bankBOutflow0 = parseCurrency(await accountCell(page, 'Bank B', 3));
+    const bankAInflow0 = parseCurrency(await accountSnapshotValue(page, 'bank-a', 'inflow'));
+    const bankAOutflow0 = parseCurrency(await accountSnapshotValue(page, 'bank-a', 'outflow'));
+    const bankBInflow0 = parseCurrency(await accountSnapshotValue(page, 'bank-b', 'inflow'));
+    const bankBOutflow0 = parseCurrency(await accountSnapshotValue(page, 'bank-b', 'outflow'));
 
     await addTransaction(page, {
       type: 'transaction',
@@ -183,16 +191,16 @@ test.describe('Quick Add → Summary sync', () => {
       toAccount: 'bank-b',
     });
 
-    const bankAOutflow1 = parseCurrency(await accountCell(page, 'Bank A', 3));
+    const bankAOutflow1 = parseCurrency(await accountSnapshotValue(page, 'bank-a', 'outflow'));
     expect(bankAOutflow1).toBe(bankAOutflow0 + 500);
 
-    const bankAInflow1 = parseCurrency(await accountCell(page, 'Bank A', 2));
+    const bankAInflow1 = parseCurrency(await accountSnapshotValue(page, 'bank-a', 'inflow'));
     expect(bankAInflow1).toBe(bankAInflow0);
 
-    const bankBInflow1 = parseCurrency(await accountCell(page, 'Bank B', 2));
+    const bankBInflow1 = parseCurrency(await accountSnapshotValue(page, 'bank-b', 'inflow'));
     expect(bankBInflow1).toBe(bankBInflow0 + 500);
 
-    const bankBOutflow1 = parseCurrency(await accountCell(page, 'Bank B', 3));
+    const bankBOutflow1 = parseCurrency(await accountSnapshotValue(page, 'bank-b', 'outflow'));
     expect(bankBOutflow1).toBe(bankBOutflow0);
   });
 
@@ -226,25 +234,26 @@ test.describe('Mobile accounts summary', () => {
     await openDashboard(page);
   });
 
-  test('accounts table renders below the md breakpoint with balances and flows', async ({ page }) => {
+  test('accounts snapshot renders below the md breakpoint with all four values', async ({ page }) => {
     test.skip((page.viewportSize()?.width ?? 0) >= 768, 'mobile viewport only');
 
     const main = page.locator('main');
     await expect(main.getByRole('heading', { name: 'Accounts', exact: true })).toBeVisible();
+    await expect(main.locator('table')).toHaveCount(0);
 
-    const accountsTable = main.locator('table').first();
-    await expect(accountsTable).toBeVisible();
-
-    const cashRow = accountsTable
-      .locator('tbody tr')
-      .filter({ has: page.getByRole('link', { name: 'Cash', exact: true }) });
+    const cashRow = page.getByTestId('account-snapshot-row-cash');
     await expect(cashRow).toBeVisible();
-    const cells = cashRow.locator('td');
-    await expect(cells).toHaveCount(5);
-    expect(parseCurrency((await cells.nth(1).textContent()) ?? '')).toBe(500);
-    expect(parseCurrency((await cells.nth(2).textContent()) ?? '')).toBe(0);
-    expect(parseCurrency((await cells.nth(3).textContent()) ?? '')).toBe(0);
-    expect(parseCurrency((await cells.nth(4).textContent()) ?? '')).toBe(500);
+    await expect(cashRow.getByRole('link', { name: 'Cash', exact: true })).toBeVisible();
+    expect(parseCurrency(await accountSnapshotValue(page, 'cash', 'starting'))).toBe(500);
+    expect(parseCurrency(await accountSnapshotValue(page, 'cash', 'inflow'))).toBe(0);
+    expect(parseCurrency(await accountSnapshotValue(page, 'cash', 'outflow'))).toBe(0);
+    expect(parseCurrency(await accountSnapshotValue(page, 'cash', 'ending'))).toBe(500);
+
+    const overflow = await page.evaluate(() => ({
+      docScroll: document.documentElement.scrollWidth,
+      docClient: document.documentElement.clientWidth,
+    }));
+    expect(overflow.docScroll).toBeLessThanOrEqual(overflow.docClient + 1);
   });
 });
 

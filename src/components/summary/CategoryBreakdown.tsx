@@ -93,14 +93,17 @@ export function CategoryBreakdown() {
 
   if (isLoading) {
     return (
-      <div className="surface-card border-hairline rounded-xl border p-4 shadow-xs sm:p-6">
+      <section
+        aria-label="Breakdown"
+        className="surface-card border-hairline rounded-xl border p-4 shadow-xs sm:p-6"
+      >
         <div className="h-6 w-40 animate-pulse rounded bg-[var(--surface-subtle)]" />
         <div className="mt-4 space-y-3">
           {[...Array(4)].map((_, i) => (
             <div key={i} className="h-10 animate-pulse rounded bg-[var(--surface-subtle)]" />
           ))}
         </div>
-      </div>
+      </section>
     );
   }
 
@@ -109,8 +112,11 @@ export function CategoryBreakdown() {
   }
 
   return (
-    <div className="surface-card border-hairline rounded-xl border p-4 shadow-xs sm:p-6">
-      <div className="mb-4 flex items-center justify-between">
+    <section
+      aria-label="Breakdown"
+      className="surface-card border-hairline rounded-xl border p-4 shadow-xs sm:p-6"
+    >
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-base font-semibold ink-primary">
           Breakdown
         </h2>
@@ -120,7 +126,7 @@ export function CategoryBreakdown() {
             type="button"
             onClick={() => setActiveTab('category')}
             aria-pressed={activeTab === 'category'}
-            className={`min-h-8 rounded-md px-3 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] ${
+            className={`inline-flex min-h-11 min-w-11 items-center justify-center rounded-md px-3 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] sm:min-h-9 sm:min-w-9 ${
               activeTab === 'category'
                 ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
                 : 'ink-secondary hover:text-[var(--ink-primary)]'
@@ -132,7 +138,7 @@ export function CategoryBreakdown() {
             type="button"
             onClick={() => setActiveTab('account')}
             aria-pressed={activeTab === 'account'}
-            className={`min-h-8 rounded-md px-3 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] ${
+            className={`inline-flex min-h-11 min-w-11 items-center justify-center rounded-md px-3 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] sm:min-h-9 sm:min-w-9 ${
               activeTab === 'account'
                 ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
                 : 'ink-secondary hover:text-[var(--ink-primary)]'
@@ -160,7 +166,7 @@ export function CategoryBreakdown() {
           )}
         </div>
       )}
-    </div>
+    </section>
   );
 }
 
@@ -175,7 +181,7 @@ interface BreakdownListProps {
 
 type GroupKey = TransactionType; // 'income' | 'expense' | 'transaction'
 
-const GROUP_ORDER: readonly GroupKey[] = ['income', 'expense', 'transaction'];
+const GROUP_ORDER: readonly GroupKey[] = ['expense', 'income', 'transaction'];
 
 const GROUP_LABEL: Record<GroupKey, string> = {
   income: 'Income',
@@ -228,7 +234,7 @@ function CategoryBreakdownList({ items, hideAmounts }: BreakdownListProps) {
         if (group.length === 0) return null;
         const maxAmount = Math.max(0, ...group.map((i) => (Number.isFinite(i.totalAmount) ? i.totalAmount : 0)));
         return (
-          <section key={type}>
+          <section key={type} aria-label={GROUP_LABEL[type]}>
             <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider ink-muted">
               {GROUP_LABEL[type]}
             </h3>

@@ -7,7 +7,7 @@
 
 ## 1. What This Is
 
-A **local-first personal finance PWA** that replaces a Google Sheets budget tracker. Data lives in IndexedDB on-device (works fully offline). Optional Supabase cloud sync for cross-device use. Actively used since June 2026; current release: `0.30.0` ([`APP_VERSION`](../src/lib/version.ts), IDB v20, migrations through `019`; `019` is reviewable local and **not applied to staging**).
+A **local-first personal finance PWA** that replaces a Google Sheets budget tracker. Data lives in IndexedDB on-device (works fully offline). Optional Supabase cloud sync for cross-device use. Actively used since June 2026; current release: `0.31.0` ([`APP_VERSION`](../src/lib/version.ts), IDB v20, migrations through `019`; `019` is reviewable local and **not applied to staging**).
 
 ---
 
@@ -40,6 +40,7 @@ The WSL local-only staging profile in [expense-integration.md](expense-integrati
 - **Phase 3 (`v0.27.0`):** Upgrades IndexedDB to **v19** and adds reviewable local migration `018_phase3_ledger_semantics.sql` (**not** applied to frozen staging) alongside the Household Assistant `contract-change` for `/summary` & `/ledger`. Adds contra-expense refunds (`entryKind: 'refund'`), atomic transfer fees (`feeAmount`, `feeCategory`, `feeCategoryId`), explicit inline-confirmed reconciliation adjustments (`entryKind: 'reconciliation_adjustment'`), category UUID identity (`categoryId` on transactions & budget targets with atomic rename propagation and UUID-safe delete guard), and aligned SQL/PWA budget target precedence. See [credit-debit-revamp.md](credit-debit-revamp.md).
 - **UI/UX & Accessibility Revamp (`v0.29.0`):** Closes the Design Checker audit (B1–B3, H1–H9, M1–M5, L1) on unchanged IndexedDB v19 and sync/auth contracts. Adds shared `useDialogBehavior` focus trap/scroll lock and styled `ConfirmDialog` (zero `window.confirm`; compact inline pair-confirmations remain for plan/bill rows and reconciliation adjustments), confirmed-dialog re-verification of verified scope/owner, accessible mobile menu/tabs/table captions/scopes/real passbook expand buttons, skip link + `<main id="main-content">` across app/auth/lock/loading states and single-owner bottom clearance, URL-synced Settings/Stocks sections, keyboard Move up/down reordering, AA contrast tokens + `color-scheme` + reduced motion, valid PNG PWA icons/manifest, neutral liability balance display (starting and ending) with positive-owed input mapped to canonical signed snapshots, typed Cash Wallet denominations on `/available-balance`, scoped save status, plain copy, 44px core touch targets, and 320px Stocks overflow fix. See [ui-ux-accessibility-revamp.md](ui-ux-accessibility-revamp.md).
 - **Hide Archived Accounts from Pickers (`v0.30.0`):** Upgrades IndexedDB to **v20** and adds reviewable local migration `019_account_archive_hide.sql` (**not** applied to frozen staging). Adds optional raw `Account.archived` / required normalized boolean with IDB v19→v20 backfill, sync/backup/CSV preservation, active-only new-entry pickers (QuickAdd, create transaction, new payout rows/targets, new installment bills) with per-reference `(Archived)` preservation on edits, QuickAdd loading-safe archived sanitization/error/submit guard, archived Accounts shortcut/prefill guards, Settings `Hide from pickers` checkbox and `Archived` badges, and unfiltered historical/reporting/reconciliation views. No bot/Expense Integration contract change. See [account-archive-hide.md](account-archive-hide.md).
+- **Overview Tab Redesign (`v0.31.0`):** Overview-only visual/UX hierarchy change on unchanged IndexedDB v20 and sync/auth contracts. Keeps `MonthlySummaryCard` as orchestrator and extracts `OverviewHero`, compact all-breakpoint `AccountsSnapshot` (all four values per account, archived accounts visible, no wide table; full width below the desktop top pair), moved `RecentTransactionsStrip` (non-truncating date), compact `BalanceSheetSummary` (no Saved-this-month formula memo; nowrap figures), unified Expense-first `CategoryBreakdown` on all viewports (named region + groups), and optional Overview-only `BudgetWatchlist` health summary + alert-first ordering + inline `Budget Targets` editor in the watchlist slot (focus-managed) with `/plan` defaults unchanged. Preserves month/budget/migration/empty/loading/hidden-amount/liability contracts with no new dependencies or math changes. See [overview-redesign.md](overview-redesign.md).
 
 
 ---
@@ -263,7 +264,7 @@ Invite-only model — no sign-up form. Users invited via Supabase dashboard.
 | Route | Purpose | Key Features |
 |---|---|---|
 | `/login`, `/login/` | Sign-in (Google OAuth + magic link) | Google primary, magic link fallback, invite-only, disabled when Supabase not configured; both exact path spellings are public to unauthenticated users |
-| `/` | Summary / Dashboard | Month nav, 4 metric cards, Accounts table, Income/Expenses breakdowns with budget targets, Category/Account breakdown charts. Mobile layout: see [Summary usage](../README.md) and the [accounts implementation spec](summary-accounts-mobile.md) |
+| `/` | Summary / Dashboard | Decision-first Overview orchestrated by `MonthlySummaryCard`: Hero month nav + single Net Cash Flow + Income/Expenses/Transfers/Saved metrics + optional prior-month context (mobile Net Cash Flow left-aligned when wrapped); Budget Watchlist with health summary/alert-first ordering and inline month-keyed editor replacing the watchlist while editing; compact Accounts Snapshot (all four values, no wide table, full width below the desktop pair); Recent Transactions strip (non-truncating date); compact Balance Sheet (nowrap figures); unified Expense-first Category/Account Breakdown on every viewport (named Breakdown region + groups). See [overview-redesign.md](overview-redesign.md) |
 | `/transactions` | Transaction List | URL search-param filtering (type, month, account, category, text), date grouping toggle, pagination (50/page), edit modal, inline delete. Query persistence is owned by the private `useTransactionFilterState` hook and follows the [transaction filter contract](transaction-filters.md). Mobile: card layout. Desktop: table layout |
 | `/available-balance` | Cash Reconciliation | Per-account expected balance to user-selected date. **Current** field computable from sub-split amounts (toggle via layers icon). Cash: denomination breakdown grid (₱1000→₱1). Difference column. Read-only |
 | `/payout` | Payout Calculator | Standalone calc (no ledger writes). Percentage/flat-amount mode. Savings sub-split. Validated saves are atomic, guarded against concurrent submissions, and expose pending/success/failure state. |
@@ -271,9 +272,9 @@ Invite-only model — no sign-up form. Users invited via Supabase dashboard.
 
 ### Responsive Layout
 
-- **Mobile (<768px):** Single column, fixed bottom tab bar (5 tabs + center `[+]` Quick Add FAB, z-20, safe-area-inset), card layouts for Settings, unified `QuickAddSheet` drawer; Summary details are owned by [Summary usage](../README.md)
+- **Mobile (<768px):** Single column, fixed bottom tab bar (5 tabs + center `[+]` Quick Add FAB, z-20, safe-area-inset), card layouts for Settings, unified `QuickAddSheet` drawer; Overview stacks Hero → Budget Watchlist/editor → Accounts Snapshot → Recent Transactions → Balance Sheet → unified Breakdown per [overview-redesign.md](overview-redesign.md)
 - **Tablet (md: 768px+):** Light adjustments (side-by-side fields)
-- **Desktop (lg: 1024px+):** Multi-column grids, wider max-width container (`max-w-7xl mx-auto`)
+- **Desktop (lg: 1024px+):** Multi-column grids inside the unified `max-w-6xl mx-auto` container; Overview uses Hero full width, top pair Budget/editor left / Recent + Balance Sheet right, full-width Accounts Snapshot below the pair, and full-width Breakdown below while preserving mobile DOM order per [overview-redesign.md](overview-redesign.md)
 
 ---
 
@@ -364,6 +365,7 @@ Date,Amount,Description,Type,Category,From Account,To Account
 | `src/lib/utils.test.ts` | Category breakdown aggregation, percentages, and ordering |
 | `src/lib/dividends.test.ts` | Legacy/expanded dividend sync compatibility |
 | `src/components/summary/PortfolioSummaryCard.test.tsx` | Portfolio summary rerender behavior and empty-state handling |
+| `src/components/summary/MonthlySummaryCard.test.tsx` | Overview redesign coverage: Hero metrics/previous-month context, BudgetWatchlist health/ordering/Plan defaults/no-ellipsis/focus ring, inline budget editor placement/focus/cancel-save, compact AccountsSnapshot values/liabilities/archived/rollup/TOTAL/orphan/hidden amounts (including liability badges/rollup/orphan/TOTAL masking), compact BalanceSheetSummary colors/proximity/nowrap/no memo, unified named Expense-first CategoryBreakdown, non-truncating Recent date, migration/empty/loading contracts |
 | `src/context/AuthContext.test.tsx` | Auth lifecycle, identity generations, sign-out recovery, PIN remount, and filter mirror gates |
 | `src/context/TransactionContext.test.tsx` | Startup read barrier, cached-identity verification, stale read/error/loading fences, and sync lifecycle |
 | `src/lib/transaction-filters.test.ts` | Persistable filter allowlist and query canonicalization |
@@ -375,7 +377,8 @@ Date,Amount,Description,Type,Category,From Account,To Account
 
 | File | Focus |
 |---|---|
-| `e2e/quick-add-summary.spec.ts` | Unified `QuickAddSheet` → Summary sync (desktop `+ Add` & mobile `[+]` FAB), Overview `RecentTransactionsStrip` Phase 3 Refund rendering, sheet accessibility/dismissal, mobile accounts summary, and empty-state setup guidance |
+| `e2e/quick-add-summary.spec.ts` | Unified `QuickAddSheet` → Overview Hero metric (`overview-metric-*`) and compact accounts snapshot sync (desktop `+ Add` & mobile `[+]` FAB), Overview `RecentTransactionsStrip` Phase 3 Refund rendering, sheet accessibility/dismissal, mobile accounts snapshot with all four values/zero overflow, and empty-state setup guidance |
+| `e2e/overview-redesign.spec.ts` | Overview locked section order + desktop two-column pair with full-width AccountsSnapshot below/mobile order, named unified Expense-first Breakdown, budget health summary + alert-first ordering, compact AccountsSnapshot all values/archived/large overpaid liability/44px link target/zero overflow at 320/390, full budget summary without ellipsis, nowrap balance figures, previous-month spending context and hide-amounts masking |
 | `e2e/cursor-affordance.spec.ts` | App-wide Tailwind v4 `@layer base` cursor policy (`pointer`, `not-allowed`, `text`, `default`) and clickable vs static row affordances across desktop and mobile |
 | `e2e/settings-delete-blocked.spec.ts` | Delete-blocked-if-in-use |
 | `e2e/payout-calculator.spec.ts` | Payout calculator flows |
@@ -417,6 +420,7 @@ Recorded validation metrics: [`state.yaml` metrics](./state.yaml).
 | UI Accessibility & Onboarding | ✅ Inert closed Quick Add, AA secondary text in both themes (including Settings empty accounts and no-categories messages, Input-owned peso and percent adornments in Quick Add, Settings, and Payout, the Stocks empty-state message in both themes, and the Payout selected mode and warning text), SVG Settings nav icons, hierarchical payout heading. See [feature contract](ui-accessibility-onboarding.md) |
 | UI/UX & Accessibility Revamp | ✅ Design Checker audit closed (B1–B3, H1–H9, M1–M5, L1) at `v0.29.0`: shared dialog focus trap/scroll lock + `ConfirmDialog`, Settings/Stocks URL sections, AA tokens/`color-scheme`/reduced motion, PNG icons/manifest, skip link/tables/menus/keyboard reorder, neutral liability + canonical snapshot mapping, 320px overflow and 44px targets. See [revamp spec](ui-ux-accessibility-revamp.md) |
 | Hide Archived Accounts from Pickers | ✅ Done locally at `v0.30.0`: IDB v20, optional raw/required normalized `archived` boolean, active-only pickers, per-reference `(Archived)` edit preservation, QuickAdd sanitization, shortcut guards, Settings checkbox/badge, backup/CSV/sync preservation, reviewable migration `019` (unapplied to staging), E2E + disposable SQL tests. See [archive spec](account-archive-hide.md) |
+| Overview Tab Redesign | ✅ Done at `v0.31.0`: decision-first Hero/Budget health/inline focused Budget Targets editor/Accounts Snapshot below desktop pair/Recent/Balance Sheet/unified Expense-first Breakdown, 320px legibility and touch-target fixes, preserved month/budget/migration/empty/loading contracts, no schema/sync change. See [overview redesign spec](overview-redesign.md) |
 | Seed Data Removal | ✅ App starts clean |
 | Category Reordering | ✅ sortOrder field, DB v6 migration |
 | Bottom Tab Bar | ✅ Mobile fixed bottom nav |
