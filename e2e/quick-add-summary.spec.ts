@@ -235,7 +235,9 @@ test.describe('Mobile accounts summary', () => {
     const accountsTable = main.locator('table').first();
     await expect(accountsTable).toBeVisible();
 
-    const cashRow = accountsTable.locator('tbody tr:has(td:first-child:text-is("Cash"))');
+    const cashRow = accountsTable
+      .locator('tbody tr')
+      .filter({ has: page.getByRole('link', { name: 'Cash', exact: true }) });
     await expect(cashRow).toBeVisible();
     const cells = cashRow.locator('td');
     await expect(cells).toHaveCount(5);

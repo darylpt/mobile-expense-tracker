@@ -1,9 +1,11 @@
 'use client';
 
-import React, { useState, useEffect, useCallback, useLayoutEffect, useRef } from 'react';
+import React, { Suspense, useState, useEffect, useCallback, useLayoutEffect, useRef } from 'react';
 import Link from 'next/link';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { Header } from '@/components/layout/Header';
 import { Button } from '@/components/common/Button';
+import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 import { HoldingsTable } from '@/components/stocks/HoldingsTable';
 import { TransactionLog } from '@/components/stocks/TransactionLog';
 import { DividendLog } from '@/components/stocks/DividendLog';
@@ -23,6 +25,12 @@ import { formatCurrency } from '@/lib/utils';
 import type { StockTransaction, Dividend } from '@/types';
 
 type Section = 'holdings' | 'transactions' | 'dividends';
+
+function parseSection(value: string | null): Section | null {
+  return value === 'holdings' || value === 'transactions' || value === 'dividends'
+    ? value
+    : null;
+}
 
 /** Identity of one page scope instance. Shape is irrelevant; only identity is. */
 interface StocksPageScopeToken {
@@ -63,14 +71,53 @@ function isScopeCurrent(
 }
 
 export default function StocksPage() {
+  return (
+    <div className="flex flex-1 flex-col surface-canvas">
+      <Header title="Stocks" />
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 focus:outline-none sm:px-6 sm:py-8"
+      >
+        <Suspense
+          fallback={
+            <div className="py-12 text-center text-sm text-[var(--ink-secondary)]">Loading…</div>
+          }
+        >
+          <StocksContent />
+        </Suspense>
+      </main>
+    </div>
+  );
+}
+
+function StocksContent() {
   const { stocks, isLoading: stocksLoading, refreshStocks, addStock, updateStock, deleteStock, moveStockTo } = useStocks();
   const { isScopeVerified } = useTransactionContext();
   const { state: authState, user, authGeneration = 0 } = useAuth();
-  const [activeSection, setActiveSection] = useState<Section>('holdings');
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const urlSection = parseSection(searchParams.get('section'));
+  const [activeSection, setActiveSection] = useState<Section>(urlSection ?? 'holdings');
   const [showTxForm, setShowTxForm] = useState(false);
   const [showDivForm, setShowDivForm] = useState(false);
   const [showManage, setShowManage] = useState(false);
+  const [pendingDeleteTxId, setPendingDeleteTxId] = useState<string | null>(null);
+  const [pendingDeleteDivId, setPendingDeleteDivId] = useState<string | null>(null);
+  const [isDeletingTx, setIsDeletingTx] = useState(false);
+  const [isDeletingDiv, setIsDeletingDiv] = useState(false);
   const mountedRef = useRef(true);
+
+  /* eslint-disable react-hooks/set-state-in-effect -- external URL state is read after hydration */
+  useEffect(() => {
+    setActiveSection(urlSection ?? 'holdings');
+  }, [urlSection]);
+  /* eslint-enable react-hooks/set-state-in-effect */
+
+  const selectSection = (section: Section) => {
+    setActiveSection(section);
+    router.replace(`/stocks?section=${section}`, { scroll: false });
+  };
 
   useEffect(() => {
     mountedRef.current = true;
@@ -262,17 +309,42 @@ export default function StocksPage() {
     await reloadData();
   };
 
-  const handleDeleteTx = async (id: string) => {
-    if (!canReadLocalData || !window.confirm('Delete this transaction?')) return;
+  const handleDeleteTx = (id: string) => {
+    if (!canReadLocalData) return;
+    setPendingDeleteTxId(id);
+  };
+
+  const confirmDeleteTx = async () => {
+    if (!canReadLocalData || !pendingDeleteTxId) return;
+    const id = pendingDeleteTxId;
     const token = scopeToken;
     const generation = authGeneration;
     const isCurrent = () =>
       mountedRef.current &&
       isScopeCurrent(token, generation, scopeTokenRef.current);
-    if (!isCurrent()) return;
-    await deleteStockTransaction(id);
-    if (!isCurrent()) return;
-    await reloadData();
+    if (!isCurrent()) {
+      if (mountedRef.current) setPendingDeleteTxId(null);
+      return;
+    }
+    updateBucket(token, { priceMsg: null });
+    setIsDeletingTx(true);
+    try {
+      await deleteStockTransaction(id);
+      if (!isCurrent()) return;
+      await reloadData();
+    } catch {
+      // Leave the row intact for a retry and surface the failure.
+      if (isCurrent() && mountedRef.current) {
+        updateBucket(token, {
+          priceMsg: 'Could not delete transaction. Please try again.',
+        });
+      }
+    } finally {
+      if (mountedRef.current) {
+        setIsDeletingTx(false);
+        setPendingDeleteTxId(null);
+      }
+    }
   };
 
   const handleAddDiv = async (d: Omit<Dividend, 'id' | 'createdAt' | 'updatedAt'>) => {
@@ -289,17 +361,42 @@ export default function StocksPage() {
     await reloadData();
   };
 
-  const handleDeleteDiv = async (id: string) => {
-    if (!canReadLocalData || !window.confirm('Delete this dividend record?')) return;
+  const handleDeleteDiv = (id: string) => {
+    if (!canReadLocalData) return;
+    setPendingDeleteDivId(id);
+  };
+
+  const confirmDeleteDiv = async () => {
+    if (!canReadLocalData || !pendingDeleteDivId) return;
+    const id = pendingDeleteDivId;
     const token = scopeToken;
     const generation = authGeneration;
     const isCurrent = () =>
       mountedRef.current &&
       isScopeCurrent(token, generation, scopeTokenRef.current);
-    if (!isCurrent()) return;
-    await deleteDividend(id);
-    if (!isCurrent()) return;
-    await reloadData();
+    if (!isCurrent()) {
+      if (mountedRef.current) setPendingDeleteDivId(null);
+      return;
+    }
+    updateBucket(token, { priceMsg: null });
+    setIsDeletingDiv(true);
+    try {
+      await deleteDividend(id);
+      if (!isCurrent()) return;
+      await reloadData();
+    } catch {
+      // Leave the row intact for a retry and surface the failure.
+      if (isCurrent() && mountedRef.current) {
+        updateBucket(token, {
+          priceMsg: 'Could not delete dividend. Please try again.',
+        });
+      }
+    } finally {
+      if (mountedRef.current) {
+        setIsDeletingDiv(false);
+        setPendingDeleteDivId(null);
+      }
+    }
   };
 
   const handleUpdateTx = async (id: string, updates: Partial<StockTransaction>) => {
@@ -332,178 +429,245 @@ export default function StocksPage() {
   const hasStocks = stocks.length > 0;
 
 
+  const handleTabKeyDown = (
+    event: React.KeyboardEvent<HTMLButtonElement>,
+    current: Section,
+  ) => {
+    const order: Section[] = ['holdings', 'transactions', 'dividends'];
+    const currentIndex = order.indexOf(current);
+    let next: Section | null = null;
+    if (event.key === 'ArrowRight') next = order[(currentIndex + 1) % order.length];
+    else if (event.key === 'ArrowLeft') next = order[(currentIndex - 1 + order.length) % order.length];
+    else if (event.key === 'Home') next = order[0];
+    else if (event.key === 'End') next = order[order.length - 1];
+    if (!next) return;
+    event.preventDefault();
+    selectSection(next);
+    document.getElementById(`stocks-tab-${next}`)?.focus();
+  };
+
   return (
-    <div className="flex min-h-screen flex-col surface-canvas">
-      <Header title="Stocks" />
+    <>
+      <div className="mb-5 flex items-center gap-2 text-xs font-medium text-[var(--ink-secondary)]">
+        <Link
+          href="/accounts"
+          className="inline-flex min-h-11 items-center gap-1 rounded-md px-2 py-1 transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
+        >
+          <span aria-hidden="true">←</span>
+          <span>Accounts</span>
+        </Link>
+        <span className="text-[var(--ink-muted)]">/</span>
+        <span className="text-[var(--ink-primary)]">Stocks</span>
+      </div>
 
-      <main className="mx-auto w-full max-w-6xl flex-1 px-4 pb-24 pt-6 sm:px-6 sm:pb-10 sm:pt-8">
-        <div className="mb-5 flex items-center gap-2 text-xs font-medium text-[var(--ink-secondary)]">
-          <Link
-            href="/accounts"
-            className="inline-flex items-center gap-1 rounded-md px-2 py-1 transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
-          >
-            <span aria-hidden="true">←</span>
-            <span>Accounts</span>
-          </Link>
-          <span className="text-[var(--ink-muted)]">/</span>
-          <span className="text-[var(--ink-primary)]">Stocks</span>
+      {isLoading || !canReadLocalData ? (
+        <div className="py-12 text-center text-sm text-[var(--ink-secondary)]">Loading…</div>
+      ) : !hasStocks ? (
+        /* Empty state — show manage tickers inline */
+        <div className="space-y-6">
+          <p className="text-center text-sm text-[var(--ink-muted)]">No stocks configured yet.</p>
+          <ManageTickers stocks={stocks} onAdd={addStock} onUpdate={updateStock} onDelete={deleteStock} onMoveTo={moveStockTo} />
         </div>
-
-        {isLoading || !canReadLocalData ? (
-          <div className="py-12 text-center text-sm text-[var(--ink-secondary)]">Loading…</div>
-        ) : !hasStocks ? (
-          /* Empty state — show manage tickers inline */
-          <div className="space-y-6">
-            <p className="text-center text-sm text-[var(--ink-muted)]">No stocks configured yet.</p>
-            <ManageTickers stocks={stocks} onAdd={addStock} onUpdate={updateStock} onDelete={deleteStock} onMoveTo={moveStockTo} />
+      ) : (
+        <div className="space-y-6">
+          {/* ── Price refresh bar ── */}
+          <div className="flex flex-wrap items-center gap-3">
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={handleRefreshPrices}
+              disabled={bucket.refreshing}
+              isLoading={bucket.refreshing}
+            >
+              {bucket.refreshing ? 'Refreshing…' : 'Refresh Prices'}
+            </Button>
+            <Button variant="ghost" size="sm" onClick={() => setShowManage(!showManage)}>
+              {showManage ? 'Close' : 'Manage Tickers'}
+            </Button>
+            <button
+              type="button"
+              onClick={() => {
+                if (!holdings || !canReadLocalData) return;
+                const token = scopeToken;
+                const generation = authGeneration;
+                const isCurrent = () =>
+                  mountedRef.current &&
+                  isScopeCurrent(token, generation, scopeTokenRef.current);
+                if (!isCurrent()) return;
+                const lines: string[] = [
+                  `My Portfolio (as of ${new Date().toLocaleDateString('en-US', { month: 'short', year: 'numeric' })})`,
+                  '',
+                  ...holdings.holdings.map(h => {
+                    const gl = h.unrealizedGainLoss;
+                    const glPct = h.unrealizedGainLossPct;
+                    const glStr = gl !== null
+                      ? `${gl >= 0 ? '+' : ''}${formatCurrency(gl)}${glPct !== null ? ` (${glPct >= 0 ? '+' : ''}${glPct.toFixed(2)}%)` : ''}`
+                      : '—';
+                    const val = h.marketValue !== null ? formatCurrency(h.marketValue) : '—';
+                    const hStock = stocks.find(s => s.id === h.stockId);
+                    const typeLabel = hStock?.type === 'fund' ? ' [Fund]' : '';
+                    return `${h.ticker}${typeLabel}  ${h.shares.toFixed(2)} shs  @ ${formatCurrency(h.avgCostPerShare)}  = ${val}  ${glStr}`;
+                  }),
+                  '',
+                  `Total Invested:      ${formatCurrency(holdings.totalCost)}`,
+                  `Total Market Value:  ${holdings.totalMarketValue !== null ? formatCurrency(holdings.totalMarketValue) : '—'}`,
+                  `Total Unrealized Gain / Loss: ${holdings.totalUnrealizedGainLoss !== null ? formatCurrency(holdings.totalUnrealizedGainLoss) : '—'}`,
+                  `Total Dividends:     ${formatCurrency(holdings.totalDividends)}`,
+                  `Total Realized Gain / Loss:  ${formatCurrency(holdings.totalRealizedGainLoss)}`,
+                ];
+                navigator.clipboard.writeText(lines.join('\n')).then(() => {
+                  if (isCurrent()) {
+                    updateBucket(token, { priceMsg: 'Portfolio summary copied!' });
+                  }
+                }).catch(() => {
+                  if (isCurrent()) {
+                    updateBucket(token, { priceMsg: 'Failed to copy' });
+                  }
+                });
+              }}
+              className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-1.5 text-xs font-medium text-[var(--ink-primary)] transition-colors hover:bg-[var(--surface-subtle)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
+              title="Copy portfolio summary as text for your AI assistant"
+            >
+              <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" aria-hidden="true" focusable="false">
+                <path strokeLinecap="round" strokeLinejoin="round" d="M15.75 17.25v3.375c0 .621-.504 1.125-1.125 1.125h-9.75a1.125 1.125 0 01-1.125-1.125V7.875c0-.621.504-1.125 1.125-1.125H6.75a9.06 9.06 0 011.5.124m7.5 10.376h3.375c.621 0 1.125-.504 1.125-1.125V11.25c0-4.46-3.243-8.161-7.5-8.876a9.06 9.06 0 00-1.5-.124H9.375c-.621 0-1.125.504-1.125 1.125v3.5m7.5 10.375H9.375a1.125 1.125 0 01-1.125-1.125v-9.25m12 6.625v-1.875a3.375 3.375 0 00-3.375-3.375h-1.5a1.125 1.125 0 01-1.125-1.125v-1.5a3.375 3.375 0 00-3.375-3.375H9.75" />
+              </svg>
+              <span>Copy Summary</span>
+            </button>
+            {priceMsg && (
+              <p role="status" aria-live="polite" className="text-sm text-[var(--ink-secondary)]">
+                {priceMsg}
+              </p>
+            )}
           </div>
-        ) : (
-          <div className="space-y-6">
-            {/* ── Price refresh bar ── */}
-            <div className="flex flex-wrap items-center gap-3">
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={handleRefreshPrices}
-                disabled={bucket.refreshing}
-                isLoading={bucket.refreshing}
-              >
-                {bucket.refreshing ? 'Refreshing…' : 'Refresh Prices'}
-              </Button>
-              <Button variant="ghost" size="sm" onClick={() => setShowManage(!showManage)}>
-                {showManage ? 'Close' : 'Manage Tickers'}
-              </Button>
+
+          {showManage && (
+            <ManageTickers
+              stocks={stocks}
+              onAdd={addStock}
+              onUpdate={updateStock}
+              onDelete={deleteStock}
+              onMoveTo={moveStockTo}
+            />
+          )}
+
+          {/* ── Portfolio summary card ── */}
+          <PortfolioSummaryCard holdings={holdings} />
+
+          {/* ── Section tabs ── */}
+          <div
+            role="tablist"
+            aria-label="Stock sections"
+            className="flex w-full gap-1 overflow-x-auto border-b border-[var(--border-hairline)]"
+          >
+            {(['holdings', 'transactions', 'dividends'] as Section[]).map((s) => (
               <button
-                onClick={() => {
-                  if (!holdings || !canReadLocalData) return;
-                  const token = scopeToken;
-                  const generation = authGeneration;
-                  const isCurrent = () =>
-                    mountedRef.current &&
-                    isScopeCurrent(token, generation, scopeTokenRef.current);
-                  if (!isCurrent()) return;
-                  const lines: string[] = [
-                    `My Portfolio (as of ${new Date().toLocaleDateString('en-US', { month: 'short', year: 'numeric' })})`,
-                    '',
-                    ...holdings.holdings.map(h => {
-                      const gl = h.unrealizedGainLoss;
-                      const glPct = h.unrealizedGainLossPct;
-                      const glStr = gl !== null
-                        ? `${gl >= 0 ? '+' : ''}${formatCurrency(gl)}${glPct !== null ? ` (${glPct >= 0 ? '+' : ''}${glPct.toFixed(2)}%)` : ''}`
-                        : '—';
-                      const val = h.marketValue !== null ? formatCurrency(h.marketValue) : '—';
-                      const hStock = stocks.find(s => s.id === h.stockId);
-                      const typeLabel = hStock?.type === 'fund' ? ' [Fund]' : '';
-                      return `${h.ticker}${typeLabel}  ${h.shares.toFixed(2)} shs  @ ${formatCurrency(h.avgCostPerShare)}  = ${val}  ${glStr}`;
-                    }),
-                    '',
-                    `Total Invested:      ${formatCurrency(holdings.totalCost)}`,
-                    `Total Market Value:  ${holdings.totalMarketValue !== null ? formatCurrency(holdings.totalMarketValue) : '—'}`,
-                    `Total Unrealized G/L: ${holdings.totalUnrealizedGainLoss !== null ? formatCurrency(holdings.totalUnrealizedGainLoss) : '—'}`,
-                    `Total Dividends:     ${formatCurrency(holdings.totalDividends)}`,
-                    `Total Realized G/L:  ${formatCurrency(holdings.totalRealizedGainLoss)}`,
-                  ];
-                  navigator.clipboard.writeText(lines.join('\n')).then(() => {
-                    if (isCurrent()) {
-                      updateBucket(token, { priceMsg: 'Portfolio summary copied!' });
-                    }
-                  }).catch(() => {
-                    if (isCurrent()) {
-                      updateBucket(token, { priceMsg: 'Failed to copy' });
-                    }
-                  });
-                }}
-                className="rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-1.5 text-xs font-medium text-[var(--ink-primary)] transition-colors hover:bg-[var(--surface-subtle)]"
-                title="Copy portfolio summary as text for your AI assistant"
+                key={s}
+                type="button"
+                role="tab"
+                id={`stocks-tab-${s}`}
+                aria-selected={activeSection === s}
+                aria-controls={activeSection === s ? `stocks-panel-${s}` : undefined}
+                tabIndex={activeSection === s ? 0 : -1}
+                onClick={() => selectSection(s)}
+                onKeyDown={(event) => handleTabKeyDown(event, s)}
+                className={`min-h-11 shrink-0 whitespace-nowrap px-2.5 py-2 text-sm font-medium capitalize transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] sm:px-4 ${
+                  activeSection === s
+                    ? 'border-b-2 border-[var(--accent-primary)] text-[var(--accent-text)]'
+                    : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+                }`}
               >
-                📋 Copy Summary
+                {s}
               </button>
-              {priceMsg && (
-                <p className="text-sm text-[var(--ink-secondary)]">{priceMsg}</p>
-              )}
-            </div>
-
-            {showManage && (
-              <ManageTickers
-                stocks={stocks}
-                onAdd={addStock}
-                onUpdate={updateStock}
-                onDelete={deleteStock}
-                onMoveTo={moveStockTo}
-              />
-            )}
-
-            {/* ── Portfolio summary card ── */}
-            <PortfolioSummaryCard holdings={holdings} />
-
-            {/* ── Section tabs ── */}
-            <div className="flex gap-1 border-b border-[var(--border-hairline)]">
-              {(['holdings', 'transactions', 'dividends'] as Section[]).map((s) => (
-                <button
-                  key={s}
-                  onClick={() => setActiveSection(s)}
-                  className={`px-4 py-2 text-sm font-medium capitalize transition-colors ${
-                    activeSection === s
-                      ? 'border-b-2 border-[var(--accent-primary)] text-[var(--accent-text)]'
-                      : 'text-[var(--ink-muted)] hover:text-[var(--ink-primary)]'
-                  }`}
-                >
-                  {s}
-                </button>
-              ))}
-            </div>
-
-            {/* ── Section content ── */}
-            {activeSection === 'holdings' && holdings && (
-              <HoldingsTable holdings={holdings} stocks={stocks} />
-            )}
-
-            {activeSection === 'transactions' && (
-              <div className="space-y-4">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-base font-semibold text-[var(--ink-primary)]">
-                    Transactions
-                  </h2>
-                  <Button variant="primary" size="sm" onClick={() => setShowTxForm(!showTxForm)}>
-                    {showTxForm ? 'Cancel' : '+ Add Transaction'}
-                  </Button>
-                </div>
-                {showTxForm && (
-                  <StockTransactionForm stocks={stocks} onSubmit={handleAddTx} />
-                )}
-                <TransactionLog
-                  transactions={transactions}
-                  stocks={stocks}
-                  onDelete={handleDeleteTx}
-                  onUpdate={handleUpdateTx}
-                />
-              </div>
-            )}
-
-            {activeSection === 'dividends' && (
-              <div className="space-y-4">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-base font-semibold text-[var(--ink-primary)]">
-                    Dividends
-                  </h2>
-                  <Button variant="primary" size="sm" onClick={() => setShowDivForm(!showDivForm)}>
-                    {showDivForm ? 'Cancel' : '+ Add Dividend'}
-                  </Button>
-                </div>
-                {showDivForm && (
-                  <DividendForm stocks={stocks} onSubmit={handleAddDiv} />
-                )}
-                <DividendLog
-                  dividends={dividends}
-                  stocks={stocks}
-                  onDelete={handleDeleteDiv}
-                  onUpdate={handleUpdateDiv}
-                />
-              </div>
-            )}
+            ))}
           </div>
-        )}
-      </main>
-    </div>
+
+          {/* ── Section content ── */}
+          {activeSection === 'holdings' && holdings && (
+            <div
+              id="stocks-panel-holdings"
+              role="tabpanel"
+              aria-labelledby="stocks-tab-holdings"
+            >
+              <HoldingsTable holdings={holdings} stocks={stocks} />
+            </div>
+          )}
+
+          {activeSection === 'transactions' && (
+            <div
+              id="stocks-panel-transactions"
+              role="tabpanel"
+              aria-labelledby="stocks-tab-transactions"
+              className="space-y-4"
+            >
+              <div className="flex items-center justify-between">
+                <h2 className="text-base font-semibold text-[var(--ink-primary)]">
+                  Transactions
+                </h2>
+                <Button variant="primary" size="sm" onClick={() => setShowTxForm(!showTxForm)}>
+                  {showTxForm ? 'Cancel' : '+ Add Transaction'}
+                </Button>
+              </div>
+              {showTxForm && (
+                <StockTransactionForm stocks={stocks} onSubmit={handleAddTx} />
+              )}
+              <TransactionLog
+                transactions={transactions}
+                stocks={stocks}
+                onDelete={handleDeleteTx}
+                onUpdate={handleUpdateTx}
+              />
+            </div>
+          )}
+
+          {activeSection === 'dividends' && (
+            <div
+              id="stocks-panel-dividends"
+              role="tabpanel"
+              aria-labelledby="stocks-tab-dividends"
+              className="space-y-4"
+            >
+              <div className="flex items-center justify-between">
+                <h2 className="text-base font-semibold text-[var(--ink-primary)]">
+                  Dividends
+                </h2>
+                <Button variant="primary" size="sm" onClick={() => setShowDivForm(!showDivForm)}>
+                  {showDivForm ? 'Cancel' : '+ Add Dividend'}
+                </Button>
+              </div>
+              {showDivForm && (
+                <DividendForm stocks={stocks} onSubmit={handleAddDiv} />
+              )}
+              <DividendLog
+                dividends={dividends}
+                stocks={stocks}
+                onDelete={handleDeleteDiv}
+                onUpdate={handleUpdateDiv}
+              />
+            </div>
+          )}
+        </div>
+      )}
+
+      <ConfirmDialog
+        open={pendingDeleteTxId !== null}
+        title="Delete Stock Transaction"
+        description="Delete this transaction?"
+        confirmLabel="Delete Stock Transaction"
+        variant="danger"
+        isLoading={isDeletingTx}
+        onConfirm={confirmDeleteTx}
+        onCancel={() => setPendingDeleteTxId(null)}
+      />
+      <ConfirmDialog
+        open={pendingDeleteDivId !== null}
+        title="Delete Dividend"
+        description="Delete this dividend record?"
+        confirmLabel="Delete Dividend"
+        variant="danger"
+        isLoading={isDeletingDiv}
+        onConfirm={confirmDeleteDiv}
+        onCancel={() => setPendingDeleteDivId(null)}
+      />
+    </>
   );
 }

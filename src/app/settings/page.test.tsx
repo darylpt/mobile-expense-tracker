@@ -8,6 +8,17 @@ import type { Account, Category, Transaction } from '@/types';
 import { THEME_STORAGE_KEY } from '@/lib/theme';
 
 let mockMarker: DatasetReplacementMarker | null;
+let mockAutoBackup: { backup: unknown; timestamp: number } | null = null;
+let mockIsScopeVerified = true;
+let mockAuthState: 'disabled' | 'loading' | 'authenticated' | 'unauthenticated' = 'authenticated';
+let mockUserId: string | null = 'user-1';
+let mockAuthGeneration = 0;
+const mockImportAllData = jest.fn(async () => {});
+const mockResyncAll = jest.fn(async () => {});
+let mockSearchParams = new URLSearchParams();
+const mockPush = jest.fn();
+const mockReplace = jest.fn();
+const mockRefreshNav = jest.fn();
 const mockRefresh = jest.fn(async () => {});
 const mockRecords: never[] = [];
 let mockTransactions: Transaction[] = [];
@@ -35,12 +46,17 @@ const mockDeleteCategory = jest.fn(async () => {});
 const mockMoveCategoryTo = jest.fn(async () => {});
 
 jest.mock('@/context/AuthContext', () => ({
-  useAuth: () => ({ state: 'authenticated', user: { id: 'user-1' } }),
+  useAuth: () => ({
+    state: mockAuthState,
+    user: mockUserId ? { id: mockUserId } : null,
+    authGeneration: mockAuthGeneration,
+  }),
 }));
 jest.mock('@/context/TransactionContext', () => ({
   useTransactionContext: () => ({
     transactions: mockTransactions,
     refreshTransactions: mockRefresh,
+    isScopeVerified: mockIsScopeVerified,
   }),
 }));
 jest.mock('@/hooks/useAccounts', () => ({
@@ -69,15 +85,26 @@ jest.mock('@/hooks/useStocks', () => ({
   useStocks: () => ({ stocks: mockRecords, isLoading: false }),
 }));
 jest.mock('next/navigation', () => ({
-  useRouter: () => ({ push: jest.fn(), replace: jest.fn(), refresh: jest.fn() }),
+  useRouter: () => ({
+    push: mockPush,
+    replace: mockReplace,
+    refresh: mockRefreshNav,
+    back: jest.fn(),
+  }),
   usePathname: () => '/settings',
+  useSearchParams: () => mockSearchParams,
 }));
 jest.mock('@/components/layout/Header', () => ({ Header: () => null }));
 jest.mock('@/components/stocks/ManageTickers', () => ({ ManageTickers: () => null }));
 jest.mock('@/lib/idb', () => ({
   getDatasetReplacementMarker: async () => mockMarker,
   getOrphanAccountGroups: async () => [],
-  getAutoBackup: () => null,
+  getAutoBackup: () => mockAutoBackup,
+  importAllData: (backup: unknown) => {
+    void backup;
+    return mockImportAllData();
+  },
+  resyncAll: () => mockResyncAll(),
   getSyncQueueCount: async () => 0,
   getAllTransactions: async () => mockTransactions,
   countTransactionsForCategory: (
@@ -111,16 +138,28 @@ jest.mock('@/lib/sync', () => ({
 }));
 
 beforeEach(() => {
+  mockSearchParams = new URLSearchParams();
+  mockPush.mockReset();
+  mockReplace.mockReset();
+  mockRefreshNav.mockReset();
   window.history.replaceState(null, '', '/settings');
   localStorage.removeItem('passbook_label_mode');
   localStorage.removeItem('last_sync_time');
   localStorage.removeItem(THEME_STORAGE_KEY);
   document.documentElement.classList.remove('dark');
   document.documentElement.removeAttribute('data-theme');
+  document.documentElement.style.colorScheme = '';
   mockRefresh.mockClear();
   mockAccounts = [];
   mockCategories = [];
   mockTransactions = [];
+  mockAutoBackup = null;
+  mockIsScopeVerified = true;
+  mockAuthState = 'authenticated';
+  mockUserId = 'user-1';
+  mockAuthGeneration = 0;
+  mockImportAllData.mockClear();
+  mockResyncAll.mockClear();
   mockAddAccount.mockClear();
   mockUpdateAccount.mockClear();
   mockDeleteAccount.mockClear();
@@ -231,6 +270,7 @@ it('defaults the Appearance selector to Light without the dark class', async () 
   expect(twilight.getAttribute('aria-checked')).toBe('false');
   expect(system.getAttribute('aria-checked')).toBe('false');
   expect(document.documentElement.classList.contains('dark')).toBe(false);
+  expect(document.documentElement.style.colorScheme).toBe('light');
   expect(localStorage.getItem(THEME_STORAGE_KEY)).toBeNull();
   expect(screen.getByTestId('theme-active-description').textContent).toBe(
     'Whisper Lavender & white cards (default)'
@@ -247,6 +287,7 @@ it('switches to Twilight, persists it, and adds the dark class to <html>', async
 
   expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('twilight');
   expect(document.documentElement.classList.contains('dark')).toBe(true);
+  expect(document.documentElement.style.colorScheme).toBe('dark');
   expect(twilight.getAttribute('aria-checked')).toBe('true');
   expect(within(group).getByTestId('theme-option-light').getAttribute('aria-checked')).toBe(
     'false'
@@ -268,6 +309,7 @@ it('switches back to Light, persists it, and removes the dark class', async () =
 
   expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('light');
   expect(document.documentElement.classList.contains('dark')).toBe(false);
+  expect(document.documentElement.style.colorScheme).toBe('light');
   expect(light.getAttribute('aria-checked')).toBe('true');
   expect(screen.getByTestId('theme-active-description').textContent).toBe(
     'Whisper Lavender & white cards (default)'
@@ -284,6 +326,7 @@ it('persists System preference from the Appearance selector', async () => {
 
   expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('system');
   expect(system.getAttribute('aria-checked')).toBe('true');
+  expect(document.documentElement.style.colorScheme).toBe('light');
   expect(screen.getByTestId('theme-active-description').textContent).toBe(
     'Match device Light / Dark setting'
   );
@@ -304,6 +347,7 @@ it('supports ArrowRight/ArrowLeft navigation in the Appearance radiogroup', asyn
   fireEvent.keyDown(light, { key: 'ArrowRight' });
 
   expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('twilight');
+  expect(document.documentElement.style.colorScheme).toBe('dark');
   expect(twilight.getAttribute('aria-checked')).toBe('true');
   expect(twilight.getAttribute('tabindex')).toBe('0');
   expect(light.getAttribute('tabindex')).toBe('-1');
@@ -315,6 +359,7 @@ it('supports ArrowRight/ArrowLeft navigation in the Appearance radiogroup', asyn
   expect(light.getAttribute('aria-checked')).toBe('true');
   expect(document.activeElement).toBe(light);
   expect(document.documentElement.classList.contains('dark')).toBe(false);
+  expect(document.documentElement.style.colorScheme).toBe('light');
 });
 
 it('updates localStorage passbook_label_mode cleanly from Passbook Statement Headers', async () => {
@@ -500,6 +545,101 @@ it('creates a Credit Card with liability metadata and negated starting owed, the
   });
 });
 
+it('defaults Hide from pickers unchecked, shows the Archived badge, and emits boolean archived on add/edit', async () => {
+  mockAccounts = [
+    {
+      id: 'acct-old',
+      name: 'Old GoTyme',
+      startingBalance: 100,
+      sortOrder: 0,
+      accountClass: 'asset',
+      accountType: 'ewallet',
+      includeInSpendableTotal: true,
+      creditLimit: null,
+      statementDay: null,
+      paymentDueDay: null,
+      rollupGroup: null,
+      archived: true,
+      createdAt: 1,
+      updatedAt: 1,
+    },
+  ];
+  render(<SettingsPage />);
+
+  expect(screen.getAllByText('Archived').length).toBeGreaterThanOrEqual(2);
+  const table = screen.getByRole('table');
+  expect(within(table).getByText('Archived')).toBeTruthy();
+
+  fireEvent.click(within(table).getByRole('button', { name: 'Edit' }));
+  const editRow = within(table).getByRole('button', { name: 'Save' }).closest('tr')!;
+  const editCheckbox = within(editRow).getByLabelText(
+    'Hide from pickers'
+  ) as HTMLInputElement;
+  expect(editCheckbox.checked).toBe(true);
+  expect(
+    within(editRow).getByText(
+      'Keeps this account out of new transaction, payout-plan, and installment pickers. History, balances, and reports stay visible.'
+    )
+  ).toBeTruthy();
+
+  fireEvent.click(editCheckbox);
+  fireEvent.click(within(editRow).getByRole('button', { name: 'Save' }));
+  await waitFor(() => {
+    expect(mockUpdateAccount).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 'acct-old',
+        archived: false,
+      })
+    );
+  });
+
+  fireEvent.click(screen.getByRole('button', { name: '+ Add Account' }));
+  const addRow = within(screen.getByRole('table'))
+    .getByRole('button', { name: 'Save' })
+    .closest('tr')!;
+  const addCheckbox = within(addRow).getByLabelText(
+    'Hide from pickers'
+  ) as HTMLInputElement;
+  expect(addCheckbox.checked).toBe(false);
+  fireEvent.change(within(addRow).getByLabelText('Account name'), {
+    target: { value: 'Retired Account' },
+  });
+  fireEvent.click(addCheckbox);
+  fireEvent.click(within(addRow).getByRole('button', { name: 'Save' }));
+
+  await waitFor(() => {
+    expect(mockAddAccount).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: 'Retired Account',
+        archived: true,
+      })
+    );
+  });
+});
+
+it('allows deleting an archived account with no transactions through ConfirmDialog', async () => {
+  mockAccounts = [
+    {
+      id: 'acct-archived-empty',
+      name: 'Retired Empty',
+      startingBalance: 0,
+      sortOrder: 0,
+      archived: true,
+      createdAt: 1,
+      updatedAt: 1,
+    },
+  ];
+  render(<SettingsPage />);
+
+  const table = screen.getByRole('table');
+  fireEvent.click(within(table).getByRole('button', { name: 'Delete' }));
+  await screen.findByRole('alertdialog');
+  fireEvent.click(screen.getByTestId('confirm-dialog-confirm'));
+  await waitFor(() =>
+    expect(mockDeleteAccount).toHaveBeenCalledWith('acct-archived-empty')
+  );
+});
+
 it('round-trips an overpaid liability starting balance without flipping its sign', async () => {
   mockAccounts = [
     {
@@ -650,9 +790,10 @@ it('blocks deleting a category referenced by categoryId even when the stored nam
   fireEvent.click(screen.getByRole('button', { name: 'Categories' }));
   const expenseGroup = screen.getByRole('heading', { name: 'Expense' }).parentElement!;
   const table = within(expenseGroup).getByRole('table');
-  fireEvent.click(within(table).getByRole('button', { name: 'Del' }));
+  fireEvent.click(within(table).getByRole('button', { name: 'Delete' }));
 
   expect(await screen.findByText(/Cannot delete "Food"/)).toBeTruthy();
+  expect(screen.queryByRole('alertdialog')).toBeNull();
   expect(mockDeleteCategory).not.toHaveBeenCalled();
 });
 
@@ -681,9 +822,10 @@ it('blocks deleting a category referenced by feeCategoryId on a transfer fee', a
   fireEvent.click(screen.getByRole('button', { name: 'Categories' }));
   const expenseGroup = screen.getByRole('heading', { name: 'Expense' }).parentElement!;
   const table = within(expenseGroup).getByRole('table');
-  fireEvent.click(within(table).getByRole('button', { name: 'Del' }));
+  fireEvent.click(within(table).getByRole('button', { name: 'Delete' }));
 
   expect(await screen.findByText(/Cannot delete "Bank Fees"/)).toBeTruthy();
+  expect(screen.queryByRole('alertdialog')).toBeNull();
   expect(mockDeleteCategory).not.toHaveBeenCalled();
 });
 
@@ -711,4 +853,199 @@ it('surfaces rename confirmation feedback and refreshes transactions/categories'
     await screen.findByText('Renamed category and updated linked transactions & budgets.')
   ).toBeTruthy();
   await waitFor(() => expect(mockRefresh).toHaveBeenCalled());
+});
+
+
+it('syncs settings sections with the URL, desktop replace, mobile push, and Back to hub', () => {
+  mockSearchParams = new URLSearchParams('section=categories');
+  render(<SettingsPage />);
+
+  expect(screen.getByRole('main').id).toBe('main-content');
+  expect(screen.getByRole('heading', { name: 'Categories' })).toBeTruthy();
+
+  const backButton = screen.getByRole('button', { name: /Back to Settings/ });
+  expect(backButton.getAttribute('type')).toBe('button');
+  expect(backButton.className).toContain('min-h-11');
+  fireEvent.click(backButton);
+  expect(mockPush).toHaveBeenCalledWith('/settings');
+
+  fireEvent.click(screen.getByRole('button', { name: 'Accounts' }));
+  expect(mockReplace).toHaveBeenCalledWith('/settings?section=accounts', { scroll: false });
+  expect(screen.getByRole('heading', { name: 'Accounts' })).toBeTruthy();
+});
+
+it('pushes ?section= from the mobile hub and returns to the hub', () => {
+  render(<SettingsPage />);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Category Mapping' }));
+  expect(mockPush).toHaveBeenCalledWith('/settings?section=categories');
+  expect(screen.getByRole('heading', { name: 'Categories' })).toBeTruthy();
+
+  fireEvent.click(screen.getByRole('button', { name: /Back to Settings/ }));
+  expect(mockPush).toHaveBeenLastCalledWith('/settings');
+  expect(screen.getByText('App Management')).toBeTruthy();
+});
+
+it('reorders accounts with keyboard Move up/down buttons beside drag handles', () => {
+  mockAccounts = [
+    {
+      id: 'acct-a',
+      name: 'Alpha Wallet',
+      startingBalance: 0,
+      sortOrder: 0,
+      createdAt: 1,
+      updatedAt: 1,
+    },
+    {
+      id: 'acct-b',
+      name: 'Beta Bank',
+      startingBalance: 0,
+      sortOrder: 1,
+      createdAt: 1,
+      updatedAt: 1,
+    },
+  ];
+  render(<SettingsPage />);
+
+  const alphaDown = screen.getAllByRole('button', { name: 'Move Alpha Wallet down' })[0];
+  const betaUp = screen.getAllByRole('button', { name: 'Move Beta Bank up' })[0];
+  expect(alphaDown.getAttribute('type')).toBe('button');
+  expect(alphaDown.className).toContain('h-11');
+  expect((screen.getAllByRole('button', { name: 'Move Alpha Wallet up' })[0] as HTMLButtonElement).disabled).toBe(true);
+  expect((screen.getAllByRole('button', { name: 'Move Beta Bank down' })[0] as HTMLButtonElement).disabled).toBe(true);
+
+  fireEvent.click(alphaDown);
+  expect(mockMoveAccountTo).toHaveBeenCalledWith('acct-a', 1);
+  fireEvent.click(betaUp);
+  expect(mockMoveAccountTo).toHaveBeenCalledWith('acct-b', 0);
+});
+
+it('confirms account deletion through ConfirmDialog with Cancel focused first', async () => {
+  mockAccounts = [
+    {
+      id: 'acct-del',
+      name: 'Old Wallet',
+      startingBalance: 100,
+      sortOrder: 0,
+      createdAt: 1,
+      updatedAt: 1,
+    },
+  ];
+  render(<SettingsPage />);
+
+  const table = screen.getByRole('table');
+  const deleteButton = within(table).getByRole('button', { name: 'Delete' });
+  expect(deleteButton.className).toContain('text-[var(--semantic-danger)]');
+  fireEvent.click(deleteButton);
+
+  const dialog = await screen.findByRole('alertdialog');
+  expect(dialog.textContent).toContain('Delete Account');
+  expect(dialog.textContent).toContain('Old Wallet');
+  expect(document.activeElement).toBe(screen.getByTestId('confirm-dialog-cancel'));
+  expect(screen.getByTestId('confirm-dialog-confirm').className).toContain('danger');
+
+  fireEvent.click(screen.getByTestId('confirm-dialog-cancel'));
+  expect(screen.queryByRole('alertdialog')).toBeNull();
+  expect(mockDeleteAccount).not.toHaveBeenCalled();
+
+  fireEvent.click(deleteButton);
+  await screen.findByRole('alertdialog');
+  fireEvent.click(screen.getByTestId('confirm-dialog-confirm'));
+  await waitFor(() => expect(mockDeleteAccount).toHaveBeenCalledWith('acct-del'));
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+});
+
+it('confirms category deletion through ConfirmDialog and supports Cancel', async () => {
+  mockCategories = [
+    { id: 'cat-food', name: 'Food', type: 'expense', createdAt: 1, updatedAt: 1 },
+  ];
+  render(<SettingsPage />);
+  fireEvent.click(screen.getByRole('button', { name: 'Categories' }));
+
+  const expenseGroup = screen.getByRole('heading', { name: 'Expense' }).parentElement!;
+  const table = within(expenseGroup).getByRole('table');
+  const deleteButton = within(table).getByRole('button', { name: 'Delete' });
+  expect(deleteButton.className).toContain('text-[var(--semantic-danger)]');
+
+  fireEvent.click(deleteButton);
+  const dialog = screen.getByRole('alertdialog');
+  expect(dialog.textContent).toContain('Delete Category');
+  expect(dialog.textContent).toContain('Food');
+  expect(document.activeElement).toBe(screen.getByTestId('confirm-dialog-cancel'));
+  fireEvent.click(screen.getByTestId('confirm-dialog-cancel'));
+  expect(mockDeleteCategory).not.toHaveBeenCalled();
+
+  fireEvent.click(deleteButton);
+  fireEvent.click(screen.getByTestId('confirm-dialog-confirm'));
+  await waitFor(() => expect(mockDeleteCategory).toHaveBeenCalledWith('cat-food'));
+});
+
+it('re-checks verified scope when confirming auto-backup restore', async () => {
+  mockAutoBackup = {
+    backup: { version: 1, data: {} },
+    timestamp: Date.now(),
+  };
+  const { rerender } = render(<SettingsPage />);
+  fireEvent.click(screen.getAllByRole('button', { name: /Data Tools|Import \/ Export Data/ })[0]);
+
+  const restoreButton = await screen.findByRole('button', { name: 'Restore from auto-backup' });
+  fireEvent.click(restoreButton);
+  expect(screen.getByRole('alertdialog').textContent).toContain('Restore Auto-Backup');
+
+  mockIsScopeVerified = false;
+  rerender(<SettingsPage />);
+  fireEvent.click(screen.getByTestId('confirm-dialog-confirm'));
+
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+  expect(mockImportAllData).not.toHaveBeenCalled();
+  expect(screen.getAllByText('Local data is locked to another account.').length).toBeGreaterThan(0);
+});
+
+it('re-checks verified scope when confirming cloud replacement', async () => {
+  mockMarker = {
+    ...mockMarker!,
+    status: 'conflict',
+    remoteGeneration: 2,
+    lastError: 'Local edits waiting.',
+  };
+  const { resolveReplacementConflict, backgroundSync } = jest.requireMock('@/lib/sync') as {
+    resolveReplacementConflict: jest.Mock;
+    backgroundSync: jest.Mock;
+  };
+  resolveReplacementConflict.mockClear();
+  backgroundSync.mockClear();
+
+  const { rerender } = render(<SettingsPage />);
+  fireEvent.click(screen.getAllByRole('button', { name: /Data Tools|Import \/ Export Data/ })[0]);
+
+  const replaceButton = await screen.findByRole('button', {
+    name: 'Replace cloud data with this snapshot',
+  });
+  fireEvent.click(replaceButton);
+  expect(screen.getByRole('alertdialog').textContent).toContain('Replace Cloud Data');
+
+  mockIsScopeVerified = false;
+  rerender(<SettingsPage />);
+  fireEvent.click(screen.getByTestId('confirm-dialog-confirm'));
+
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+  expect(resolveReplacementConflict).not.toHaveBeenCalled();
+  expect(backgroundSync).not.toHaveBeenCalled();
+  expect(screen.getAllByText('Local data is locked to another account.').length).toBeGreaterThan(0);
+});
+
+it('re-checks verified scope when confirming re-sync all', async () => {
+  const { rerender } = render(<SettingsPage />);
+  fireEvent.click(screen.getAllByRole('button', { name: /Preferences.*Sync/ })[0]);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Re-sync all' }));
+  expect(screen.getByRole('alertdialog').textContent).toContain('Re-sync All Data');
+
+  mockAuthGeneration = 1;
+  rerender(<SettingsPage />);
+  fireEvent.click(screen.getByTestId('confirm-dialog-confirm'));
+
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+  expect(mockResyncAll).not.toHaveBeenCalled();
+  expect(screen.getAllByText('Local data is locked to another account.').length).toBeGreaterThan(0);
 });

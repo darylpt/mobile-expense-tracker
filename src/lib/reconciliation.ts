@@ -5,7 +5,7 @@
 // based on transaction history. No side effects.
 // ============================================================
 
-import type { Transaction, Account } from '@/types';
+import type { Transaction, Account, AccountType } from '@/types';
 import { fromCentavos, subtractMoney, toCentavos } from './money';
 import { getTransferFeeAmount } from './transaction-semantics';
 
@@ -13,6 +13,8 @@ import { getTransferFeeAmount } from './transaction-semantics';
 export interface ExpectedBalanceRow {
   accountId: string;
   accountName: string;
+  /** Optional account subtype so callers can classify typed cash/liability rows. */
+  accountType?: AccountType;
   expected: number; // running balance as of the date
 }
 
@@ -128,6 +130,7 @@ export function calculateExpectedBalances(
   const rows: ExpectedBalanceRow[] = accounts.map((acct) => ({
     accountId: acct.id,
     accountName: acct.name,
+    accountType: acct.accountType,
     expected: fromCentavos(
       toCentavos(acct.startingBalance) + (netFlowCentavos.get(acct.id) ?? 0)
     ),

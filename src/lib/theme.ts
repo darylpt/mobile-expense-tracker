@@ -88,6 +88,8 @@ export function applyThemeToDocument(pref: ThemePreference): ResolvedTheme {
   if (typeof document !== 'undefined' && document.documentElement) {
     document.documentElement.classList.toggle('dark', resolved === 'twilight');
     document.documentElement.setAttribute('data-theme', resolved);
+    document.documentElement.style.colorScheme =
+      resolved === 'twilight' ? 'dark' : 'light';
     syncThemeColorMeta(resolved);
   }
   return resolved;

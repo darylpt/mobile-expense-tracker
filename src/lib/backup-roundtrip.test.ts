@@ -33,6 +33,7 @@ const RECORDS: Record<string, Record<string, unknown>> = {
     statementDay: 15,
     paymentDueDay: 5,
     rollupGroup: 'BPI Cards',
+    archived: false,
     createdAt: 1,
     updatedAt: 1,
   },
@@ -188,6 +189,7 @@ test('a legacy six-store file replaces only the stores it carries', async () => 
     statementDay: null,
     paymentDueDay: null,
     rollupGroup: null,
+    archived: false,
   });
   expect(await db.get(STORES.SYNC_QUEUE, 'q-1')).toEqual(RECORDS[STORES.SYNC_QUEUE]);
   expect(await db.get(STORES.SYNC_DELETIONS, 'del-1')).toEqual(RECORDS[STORES.SYNC_DELETIONS]);
@@ -220,4 +222,63 @@ test('a pre-v18 v2 backup that omits payoutPlans and installmentBills imports cl
   const exported = await exportAllData();
   expect(exported.data[STORES.PAYOUT_PLANS]).toEqual([]);
   expect(exported.data[STORES.INSTALLMENT_BILLS]).toEqual([]);
+});
+
+test('backup round-trips archived true and legacy/malformed accounts re-export as boolean false', async () => {
+  const archivedAccount = {
+    ...RECORDS[STORES.ACCOUNTS],
+    id: 'acct-archived',
+    name: 'Old GoTyme',
+    archived: true,
+  };
+  const legacyAccount = {
+    id: 'acct-legacy-no-flag',
+    name: 'Legacy No Flag',
+    startingBalance: 10,
+    sortOrder: 1,
+    createdAt: 1,
+    updatedAt: 1,
+  };
+  const malformedAccount = {
+    ...legacyAccount,
+    id: 'acct-malformed',
+    name: 'Malformed Flag',
+    archived: 'true',
+  };
+
+  const backup: BackupData = {
+    version: 2,
+    exportedAt: '2026-12-27T00:00:00.000Z',
+    data: {
+      [STORES.ACCOUNTS]: [archivedAccount, legacyAccount, malformedAccount],
+      [STORES.CATEGORIES]: [],
+      [STORES.TRANSACTIONS]: [],
+      [STORES.CASH_DENOMINATIONS]: [],
+      [STORES.PAYOUTS]: [],
+      [STORES.BUDGET_TARGETS]: [],
+    },
+  };
+
+  await importAllData(backup);
+
+  const db = await getDB();
+  expect(await db.get(STORES.ACCOUNTS, 'acct-archived')).toMatchObject({
+    archived: true,
+  });
+  expect(await db.get(STORES.ACCOUNTS, 'acct-legacy-no-flag')).toMatchObject({
+    archived: false,
+  });
+  expect(await db.get(STORES.ACCOUNTS, 'acct-malformed')).toMatchObject({
+    archived: false,
+  });
+
+  const exported = await exportAllData();
+  const exportedAccounts = exported.data[STORES.ACCOUNTS] as Array<Record<string, unknown>>;
+  expect(exportedAccounts.find((a) => a.id === 'acct-archived')?.archived).toBe(true);
+  expect(
+    exportedAccounts.find((a) => a.id === 'acct-legacy-no-flag')?.archived
+  ).toBe(false);
+  expect(exportedAccounts.find((a) => a.id === 'acct-malformed')?.archived).toBe(
+    false
+  );
 });

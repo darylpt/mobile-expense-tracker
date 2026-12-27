@@ -13,6 +13,7 @@ import { useQuickAdd, type QuickAddPrefill } from '@/context/QuickAddContext';
 import { useTransactions } from '@/hooks/useTransactions';
 import { useAccounts } from '@/hooks/useAccounts';
 import { useCategories } from '@/hooks/useCategories';
+import { useDialogBehavior } from '@/hooks/useDialogBehavior';
 import { NumericKeypad, evaluateAmountExpression } from './NumericKeypad';
 import {
   validateTransactionForm,
@@ -25,8 +26,30 @@ import {
 import { formatCurrency, getToday } from '@/lib/utils';
 import { DEFAULT_TRANSFER_FEE_CATEGORY } from '@/lib/constants';
 import { fromCentavos, toCentavos } from '@/lib/money';
-import { isLiabilityAccount } from '@/lib/account-types';
-import type { Category, TransactionEntryKind, TransactionType } from '@/types';
+import {
+  getAccountPickerAccounts,
+  isLiabilityAccount,
+  resolveActiveAccountId,
+} from '@/lib/account-types';
+import type { Account, Category, TransactionEntryKind, TransactionType } from '@/types';
+
+const ARCHIVED_ACCOUNT_ERROR =
+  'One or more selected accounts are archived or unavailable. Choose an active account.';
+
+function sanitizeAccountSlots(
+  form: FormState,
+  accounts: readonly Account[]
+): { form: FormState; cleared: boolean } {
+  const fromAccount = resolveActiveAccountId(accounts, form.fromAccount);
+  const toAccount = resolveActiveAccountId(accounts, form.toAccount);
+  if (fromAccount === form.fromAccount && toAccount === form.toAccount) {
+    return { form, cleared: false };
+  }
+  return {
+    form: { ...form, fromAccount, toAccount },
+    cleared: true,
+  };
+}
 
 const TYPE_OPTIONS: {
   value: TransactionType;
@@ -180,12 +203,37 @@ function applyPrefill(
   };
 }
 
+function ChipStrip({
+  label,
+  children,
+}: {
+  label: string;
+  children: React.ReactNode;
+}): React.JSX.Element {
+  return (
+    <div className="relative">
+      <div
+        role="group"
+        aria-label={label}
+        className="flex gap-2 overflow-x-auto overscroll-x-contain pb-1"
+      >
+        {children}
+      </div>
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-y-0 right-0 w-8 rounded-r-xl"
+        style={{ background: 'linear-gradient(to left, var(--surface-card), transparent)' }}
+      />
+    </div>
+  );
+}
+
 export function QuickAddSheet(): React.JSX.Element | null {
   const { isOpen, prefill, closeQuickAdd } = useQuickAdd();
   const { state: authState, user, authGeneration = 0 } = useAuth();
   const { isScopeVerified } = useTransactionContext();
   const { addTransaction, isLoading: isTxLoading } = useTransactions();
-  const { accounts } = useAccounts();
+  const { accounts, isLoading: accountsLoading } = useAccounts();
   const { categories, getCategoriesByType } = useCategories();
 
   const scopeKey = `${authState}\u0000${user?.id ?? ''}\u0000${authGeneration}\u0000${
@@ -197,6 +245,8 @@ export function QuickAddSheet(): React.JSX.Element | null {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [showKeypad, setShowKeypad] = useState(true);
   const submittingRef = useRef(false);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const amountInputRef = useRef<HTMLInputElement>(null);
 
   // Reset sticky form state and close sheet on auth/scope transitions
   const [prevScopeKey, setPrevScopeKey] = useState(scopeKey);
@@ -214,32 +264,55 @@ export function QuickAddSheet(): React.JSX.Element | null {
   // Sync open / prefill transitions during render (avoids setState-in-effect)
   const [prevOpen, setPrevOpen] = useState(false);
   const [prevPrefill, setPrevPrefill] = useState<QuickAddPrefill | null>(null);
+  const accountsSignature = accounts
+    .map((account) => `${account.id}:${account.archived === true ? '1' : '0'}`)
+    .join('|');
+  const [prevAccountsSignature, setPrevAccountsSignature] =
+    useState(accountsSignature);
+  const [prevAccountsLoading, setPrevAccountsLoading] = useState(accountsLoading);
 
-  if (isOpen && (!prevOpen || prefill !== prevPrefill)) {
-    const nextForm = applyPrefill(form, prefill, getCategoriesByType);
-    setPrevOpen(true);
-    setPrevPrefill(prefill);
-    setForm(nextForm);
-    setError(null);
-    setShowKeypad(true);
+  const openingOrPrefillChanged =
+    isOpen && (!prevOpen || prefill !== prevPrefill);
+  const accountsChangedWhileOpen =
+    isOpen &&
+    (prevAccountsSignature !== accountsSignature ||
+      prevAccountsLoading !== accountsLoading);
+
+  if (openingOrPrefillChanged || accountsChangedWhileOpen) {
+    let nextForm = form;
+    if (openingOrPrefillChanged) {
+      nextForm = applyPrefill(form, prefill, getCategoriesByType);
+    }
+    let accountCleared = false;
+    if (!accountsLoading) {
+      const sanitized = sanitizeAccountSlots(nextForm, accounts);
+      nextForm = sanitized.form;
+      accountCleared = sanitized.cleared;
+    }
+
+    if (openingOrPrefillChanged) {
+      setPrevOpen(true);
+      setPrevPrefill(prefill);
+      setShowKeypad(true);
+      setForm(nextForm);
+      setError(accountCleared ? ARCHIVED_ACCOUNT_ERROR : null);
+    } else if (accountCleared) {
+      setForm(nextForm);
+      setError(ARCHIVED_ACCOUNT_ERROR);
+    }
+    setPrevAccountsSignature(accountsSignature);
+    setPrevAccountsLoading(accountsLoading);
   } else if (!isOpen && prevOpen) {
     setPrevOpen(false);
     setPrevPrefill(null);
   }
 
-  // Escape key closes the sheet
-  useEffect(() => {
-    if (!isOpen) return;
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        closeQuickAdd();
-      }
-    };
-
-    document.addEventListener('keydown', handleKeyDown);
-    return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, closeQuickAdd]);
+  useDialogBehavior(dialogRef, {
+    isOpen,
+    onClose: closeQuickAdd,
+    canClose: !isSubmitting,
+    initialFocusRef: amountInputRef,
+  });
 
   const handleTypeChange = useCallback(
     (nextType: TransactionType) => {
@@ -324,8 +397,19 @@ export function QuickAddSheet(): React.JSX.Element | null {
   );
 
   const submitForm = async () => {
-    if (submittingRef.current || isSubmitting || isTxLoading) return;
+    if (submittingRef.current || isSubmitting || isTxLoading || accountsLoading) {
+      return;
+    }
     setError(null);
+
+    if (!accountsLoading) {
+      const accountCheck = sanitizeAccountSlots(form, accounts);
+      if (accountCheck.cleared) {
+        setForm(accountCheck.form);
+        setError(ARCHIVED_ACCOUNT_ERROR);
+        return;
+      }
+    }
 
     const evaluated = evaluateAmountExpression(form.amount);
     const resolvedAmountStr = evaluated.value !== null ? String(evaluated.value) : '';
@@ -440,6 +524,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
   const showToAccount =
     form.type === 'income' || form.type === 'transaction' || isRefund;
   const toAccountLabel = isRefund ? 'Refund To Account' : 'To Account';
+  const pickerAccounts = getAccountPickerAccounts(accounts);
 
   const selectedToAccount = accounts.find((acc) => acc.id === form.toAccount);
   const isLiabilityPayment =
@@ -476,14 +561,16 @@ export function QuickAddSheet(): React.JSX.Element | null {
       data-testid="quick-add-backdrop"
       className="fixed inset-0 z-50 cursor-default bg-black/50 backdrop-blur-[2px]"
       onClick={(e) => {
-        if (e.target === e.currentTarget) closeQuickAdd();
+        if (e.target === e.currentTarget && !isSubmitting) closeQuickAdd();
       }}
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-label="Quick Add Transaction"
-        className="fixed inset-x-0 bottom-0 z-50 max-h-[92dvh] overflow-y-auto rounded-t-2xl bg-[var(--surface-card)] p-5 shadow-2xl md:inset-auto md:top-1/2 md:left-1/2 md:w-full md:max-w-lg md:-translate-x-1/2 md:-translate-y-1/2 md:rounded-2xl md:p-6"
+        tabIndex={-1}
+        className="fixed inset-x-0 bottom-0 z-50 max-h-[92dvh] overflow-y-auto overscroll-contain rounded-t-2xl bg-[var(--surface-card)] p-5 shadow-2xl focus:outline-none md:inset-auto md:top-1/2 md:left-1/2 md:w-full md:max-w-lg md:-translate-x-1/2 md:-translate-y-1/2 md:rounded-2xl md:p-6"
       >
         {/* Drag handle on mobile */}
         <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-[var(--border-hairline)] md:hidden" />
@@ -495,11 +582,12 @@ export function QuickAddSheet(): React.JSX.Element | null {
           </h2>
           <button
             type="button"
-            onClick={closeQuickAdd}
+            onClick={() => { if (!isSubmitting) closeQuickAdd(); }}
+            disabled={isSubmitting}
             aria-label="Close"
-            className="rounded-lg p-1.5 text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)]"
+            className="inline-flex h-11 w-11 items-center justify-center rounded-lg text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:text-[var(--ink-disabled)]"
           >
-            <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <svg aria-hidden="true" className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path
                 strokeLinecap="round"
                 strokeLinejoin="round"
@@ -555,8 +643,8 @@ export function QuickAddSheet(): React.JSX.Element | null {
                   Refund / Reimbursement
                 </button>
                 {isRefund && (
-                  <span className="text-[11px] font-medium text-semantic-positive">
-                    Contra-expense
+                  <span className="text-xs font-medium text-semantic-positive">
+                    Reduces category spend
                   </span>
                 )}
               </div>
@@ -569,12 +657,13 @@ export function QuickAddSheet(): React.JSX.Element | null {
           )}
 
           {/* Amount Display + Direct Input */}
-          <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)]/60 px-4 py-3">
+          <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)]/60 px-4 py-3 transition focus-within:border-[var(--accent-ring)] focus-within:ring-2 focus-within:ring-[var(--accent-ring)]">
             <div className="flex items-baseline gap-2">
               <span className="font-mono text-2xl font-semibold text-[var(--ink-muted)]">
                 ₱
               </span>
               <input
+                ref={amountInputRef}
                 type="text"
                 inputMode="decimal"
                 aria-label="Amount"
@@ -590,7 +679,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
                 type="button"
                 onClick={() => setShowKeypad((prev) => !prev)}
                 aria-expanded={showKeypad}
-                className="shrink-0 rounded-lg px-2 py-1 text-xs font-medium text-[var(--ink-secondary)] hover:bg-[var(--surface-card)] hover:text-[var(--ink-primary)]"
+                className="shrink-0 rounded-lg px-2 py-1 text-xs font-medium text-[var(--ink-secondary)] hover:bg-[var(--surface-card)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
               >
                 {showKeypad ? 'Hide pad' : 'Keypad'}
               </button>
@@ -626,15 +715,11 @@ export function QuickAddSheet(): React.JSX.Element | null {
               <div className="mb-1.5 text-xs font-medium text-[var(--ink-muted)]">
                 From Account
               </div>
-              <div
-                role="group"
-                aria-label="From Account"
-                className="flex gap-2 overflow-x-auto pb-1"
-              >
-                {accounts.length === 0 ? (
+              <ChipStrip label="From Account">
+                {pickerAccounts.length === 0 ? (
                   <span className="text-xs text-[var(--ink-muted)]">No accounts available</span>
                 ) : (
-                  accounts.map((acc) => {
+                  pickerAccounts.map((acc) => {
                     const selected = form.fromAccount === acc.id;
                     return (
                       <button
@@ -652,7 +737,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
                     );
                   })
                 )}
-              </div>
+              </ChipStrip>
             </div>
           )}
 
@@ -661,20 +746,16 @@ export function QuickAddSheet(): React.JSX.Element | null {
               <div className="mb-1.5 flex items-center gap-2 text-xs font-medium text-[var(--ink-muted)]">
                 <span>{toAccountLabel}</span>
                 {isLiabilityPayment && (
-                  <span className="rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-[10px] font-semibold ink-secondary">
+                  <span className="rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-xs font-semibold ink-secondary">
                     Pay Card / Debt
                   </span>
                 )}
               </div>
-              <div
-                role="group"
-                aria-label={toAccountLabel}
-                className="flex gap-2 overflow-x-auto pb-1"
-              >
-                {accounts.length === 0 ? (
+              <ChipStrip label={toAccountLabel}>
+                {pickerAccounts.length === 0 ? (
                   <span className="text-xs text-[var(--ink-muted)]">No accounts available</span>
                 ) : (
-                  accounts.map((acc) => {
+                  pickerAccounts.map((acc) => {
                     const selected = form.toAccount === acc.id;
                     return (
                       <button
@@ -692,7 +773,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
                     );
                   })
                 )}
-              </div>
+              </ChipStrip>
             </div>
           )}
 
@@ -713,8 +794,8 @@ export function QuickAddSheet(): React.JSX.Element | null {
                 >
                   + Fee
                 </button>
-                <span className="text-[11px] text-[var(--ink-muted)]">
-                  Deducted from source on the same atomic entry
+                <span className="text-xs text-[var(--ink-muted)]">
+                  Deducted from source &middot; Recorded together with this transfer
                 </span>
               </div>
 
@@ -744,7 +825,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
                             feeAmount: e.target.value,
                           }));
                         }}
-                        className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-2 text-sm tabular-money text-[var(--ink-primary)] focus:border-[var(--accent-ring)] focus:outline-none"
+                        className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-2 text-sm tabular-money text-[var(--ink-primary)] focus-visible:border-[var(--accent-ring)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
                       />
                       <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                         <button
@@ -753,9 +834,9 @@ export function QuickAddSheet(): React.JSX.Element | null {
                             setError(null);
                             setForm((prev) => ({ ...prev, feeAmount: '15' }));
                           }}
-                          className="rounded-full bg-[var(--surface-card)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--ink-secondary)] ring-1 ring-inset ring-[var(--border-hairline)] hover:text-[var(--ink-primary)]"
+                          className="rounded-full bg-[var(--surface-card)] px-2.5 py-0.5 text-xs font-medium text-[var(--ink-secondary)] ring-1 ring-inset ring-[var(--border-hairline)] hover:text-[var(--ink-primary)]"
                         >
-                          ₱15 <span className="text-[10px] text-[var(--ink-muted)]">InstaPay</span>
+                          ₱15 <span className="text-xs text-[var(--ink-muted)]">InstaPay</span>
                         </button>
                         <button
                           type="button"
@@ -763,7 +844,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
                             setError(null);
                             setForm((prev) => ({ ...prev, feeAmount: '25' }));
                           }}
-                          className="rounded-full bg-[var(--surface-card)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--ink-secondary)] ring-1 ring-inset ring-[var(--border-hairline)] hover:text-[var(--ink-primary)]"
+                          className="rounded-full bg-[var(--surface-card)] px-2.5 py-0.5 text-xs font-medium text-[var(--ink-secondary)] ring-1 ring-inset ring-[var(--border-hairline)] hover:text-[var(--ink-primary)]"
                         >
                           ₱25
                         </button>
@@ -789,7 +870,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
                             feeCategory: e.target.value,
                           }));
                         }}
-                        className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-2 text-sm text-[var(--ink-primary)] focus:border-[var(--accent-ring)] focus:outline-none"
+                        className="w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-2 text-sm text-[var(--ink-primary)] focus-visible:border-[var(--accent-ring)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
                       >
                         {feeCategoryOptions.map((name) => (
                           <option key={name} value={name}>
@@ -823,11 +904,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
             <div className="mb-1.5 text-xs font-medium text-[var(--ink-muted)]">
               Category
             </div>
-            <div
-              role="group"
-              aria-label="Category"
-              className="flex gap-2 overflow-x-auto pb-1"
-            >
+            <ChipStrip label="Category">
               {filteredCategories.length === 0 ? (
                 <span className="text-xs text-[var(--ink-muted)]">No categories for this type</span>
               ) : (
@@ -846,7 +923,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
                   );
                 })
               )}
-            </div>
+            </ChipStrip>
           </div>
 
           {/* Compact Date & Note Row */}
@@ -866,7 +943,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
                   setError(null);
                   setForm((prev) => ({ ...prev, date: e.target.value }));
                 }}
-                className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-2 text-sm text-[var(--ink-primary)] focus:border-[var(--accent-ring)] focus:outline-none"
+                className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-2 text-sm text-[var(--ink-primary)] focus-visible:border-[var(--accent-ring)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
               />
             </div>
 
@@ -885,7 +962,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
                 onChange={(e) =>
                   setForm((prev) => ({ ...prev, description: e.target.value }))
                 }
-                className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-2 text-sm text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:border-[var(--accent-ring)] focus:outline-none"
+                className="w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-2 text-sm text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus-visible:border-[var(--accent-ring)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
               />
             </div>
           </div>
@@ -903,10 +980,10 @@ export function QuickAddSheet(): React.JSX.Element | null {
           {/* Submit Button */}
           <button
             type="submit"
-            disabled={isSubmitting || isTxLoading}
-            className={`w-full rounded-xl py-3 text-sm font-semibold transition focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-[var(--surface-card)] disabled:cursor-not-allowed disabled:opacity-50 ${activeTypeConfig.submitClass}`}
+            disabled={isSubmitting || isTxLoading || Boolean(accountsLoading)}
+            className={`w-full rounded-xl py-3 text-sm font-semibold transition focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-[var(--surface-card)] disabled:cursor-not-allowed disabled:bg-[var(--surface-disabled)] disabled:text-[var(--ink-disabled)] ${activeTypeConfig.submitClass}`}
           >
-            {isSubmitting ? 'Saving...' : activeTypeConfig.submitLabel}
+            {isSubmitting ? 'Saving…' : activeTypeConfig.submitLabel}
           </button>
         </form>
       </div>

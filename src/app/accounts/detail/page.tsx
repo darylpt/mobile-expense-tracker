@@ -20,8 +20,10 @@ import { useQuickAdd } from '@/context/QuickAddContext';
 import { buildAccountPassbook, toDisplayLiabilityBalance } from '@/lib/passbook';
 import { isCashAccount } from '@/lib/reconciliation';
 import { formatSignedPhp } from '@/lib/money';
+import { getPayLiabilityLabel } from '@/lib/account-labels';
 import {
   ACCOUNT_TYPE_LABELS,
+  isArchivedAccount,
   isLiabilityAccount,
   normalizeAccountMetadata,
 } from '@/lib/account-types';
@@ -102,7 +104,7 @@ function AccountDetailContent() {
         </p>
         <Link
           href="/accounts"
-          className="mt-5 inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-primary)] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[var(--accent-primary-hover)]"
+          className="mt-5 inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-[var(--accent-primary)] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[var(--accent-primary-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--surface-card)]"
         >
           <span aria-hidden="true">←</span>
           <span>Back to Accounts</span>
@@ -112,6 +114,7 @@ function AccountDetailContent() {
   }
 
   const cashBadge = isCashAccount(account);
+  const archived = isArchivedAccount(account);
   const meta = normalizeAccountMetadata(account);
   const liability = isLiabilityAccount(account);
   const liabilityDisplay = toDisplayLiabilityBalance(currentEndingBalance);
@@ -128,7 +131,7 @@ function AccountDetailContent() {
       <div className="flex items-center gap-2 text-xs font-medium text-[var(--ink-secondary)]">
         <Link
           href="/accounts"
-          className="inline-flex items-center gap-1 rounded-md px-2 py-1 transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
+          className="inline-flex min-h-11 items-center gap-1 rounded-md px-2 transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
         >
           <span aria-hidden="true">←</span>
           <span>Back to Accounts</span>
@@ -146,18 +149,23 @@ function AccountDetailContent() {
                 {account.name}
               </h2>
               {(typeLabel || cashBadge) && (
-                <span className="rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-[11px] font-semibold text-[var(--ink-secondary)]">
+                <span className="rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-xs font-semibold text-[var(--ink-secondary)]">
                   {typeLabel ?? 'Cash'}
                 </span>
               )}
               {liability && meta.statementDay !== null && (
-                <span className="rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--ink-secondary)]">
+                <span className="rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-xs font-medium text-[var(--ink-secondary)]">
                   Statement day {meta.statementDay}
                 </span>
               )}
               {liability && meta.paymentDueDay !== null && (
-                <span className="rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-[11px] font-semibold text-[var(--ink-secondary)]">
+                <span className="rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-xs font-semibold text-[var(--ink-secondary)]">
                   Due day {meta.paymentDueDay}
+                </span>
+              )}
+              {archived && (
+                <span className="rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-xs font-semibold text-[var(--ink-secondary)]">
+                  Archived
                 </span>
               )}
             </div>
@@ -178,13 +186,13 @@ function AccountDetailContent() {
                 : formatSignedPhp(currentEndingBalance, { hideAmounts })}
             </p>
             {liability && liabilityDisplay.isOverpayment && (
-              <span className="mt-1.5 inline-flex rounded-full bg-semantic-positive-soft px-2 py-0.5 text-[11px] font-semibold text-semantic-positive">
+              <span className="mt-1.5 inline-flex rounded-full bg-semantic-positive-soft px-2 py-0.5 text-xs font-semibold text-semantic-positive">
                 Credit balance {formatSignedPhp(liabilityDisplay.overpaymentAmount, { hideAmounts })}
               </span>
             )}
             {utilizationPct !== null && creditLimit !== null && (
               <div className="mt-3 max-w-xs">
-                <div className="mb-1 flex items-center justify-between text-[11px] text-[var(--ink-muted)]">
+                <div className="mb-1 flex items-center justify-between text-xs text-[var(--ink-muted)]">
                   <span>Credit utilization</span>
                   <span
                     className={`tabular-money font-semibold ${
@@ -223,27 +231,42 @@ function AccountDetailContent() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {archived && (
+              <span className="text-xs font-medium text-[var(--ink-muted)]">
+                Archived — no new entries.
+              </span>
+            )}
             {liability && (
               <button
                 type="button"
-                onClick={() =>
+                disabled={archived}
+                onClick={() => {
+                  if (archived) return;
                   openQuickAdd({
                     type: 'transaction',
                     toAccount: account.id,
                     category: transferCategory,
                     description: `Pay ${account.name}`,
-                  })
-                }
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-primary)] px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[var(--accent-primary-hover)]"
+                  });
+                }}
+                className="inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-[var(--accent-primary)] px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[var(--accent-primary-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--surface-card)] disabled:cursor-not-allowed disabled:bg-[var(--surface-disabled)] disabled:text-[var(--ink-disabled)] disabled:opacity-100"
               >
-                <span>Pay Card</span>
+                <span>{getPayLiabilityLabel(account.accountType)}</span>
               </button>
             )}
 
             <button
               type="button"
-              onClick={() => openQuickAdd({ fromAccount: account.id })}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-primary)] px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[var(--accent-primary-hover)]"
+              disabled={archived}
+              onClick={() => {
+                if (archived) return;
+                openQuickAdd({ fromAccount: account.id });
+              }}
+              className={
+                liability
+                  ? 'inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3.5 py-2 text-xs font-semibold text-[var(--ink-primary)] transition-colors hover:bg-[var(--surface-subtle)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:bg-[var(--surface-disabled)] disabled:text-[var(--ink-disabled)] disabled:opacity-100'
+                  : 'inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-[var(--accent-primary)] px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[var(--accent-primary-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--surface-card)] disabled:cursor-not-allowed disabled:bg-[var(--surface-disabled)] disabled:text-[var(--ink-disabled)] disabled:opacity-100'
+              }
             >
               <svg
                 xmlns="http://www.w3.org/2000/svg"
@@ -252,6 +275,7 @@ function AccountDetailContent() {
                 strokeWidth={2}
                 stroke="currentColor"
                 className="h-3.5 w-3.5"
+                aria-hidden="true"
               >
                 <path
                   strokeLinecap="round"
@@ -266,7 +290,7 @@ function AccountDetailContent() {
               type="button"
               onClick={() => setShowReconcile((open) => !open)}
               aria-expanded={showReconcile}
-              className={`inline-flex items-center gap-1.5 rounded-lg border px-3.5 py-2 text-xs font-semibold transition-colors ${
+              className={`inline-flex min-h-11 items-center gap-1.5 rounded-lg border px-3.5 py-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] ${
                 showReconcile
                   ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
                   : 'border-[var(--border-hairline)] bg-[var(--surface-card)] text-[var(--ink-primary)] hover:bg-[var(--surface-subtle)]'
@@ -294,10 +318,14 @@ function AccountDetailContent() {
 
 export default function AccountDetailPage() {
   return (
-    <div className="flex min-h-screen flex-col surface-canvas">
+    <div className="flex flex-1 flex-col surface-canvas">
       <Header title="Account Statement" />
 
-      <main className="mx-auto w-full max-w-6xl flex-1 px-4 pb-24 pt-6 sm:px-6 sm:pb-10">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="mx-auto w-full max-w-6xl flex-1 px-4 pt-6 sm:px-6 focus:outline-none"
+      >
         <Suspense fallback={<DetailLoadingFallback />}>
           <AccountDetailContent />
         </Suspense>

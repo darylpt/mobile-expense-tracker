@@ -4,7 +4,7 @@
 
 /** IDB database configuration */
 export const DB_NAME = 'expense-tracker-db';
-export const DB_VERSION = 19;
+export const DB_VERSION = 20;
 
 /** Default fee category label for atomic transfer fees. */
 export const DEFAULT_TRANSFER_FEE_CATEGORY = 'Bank Fees';

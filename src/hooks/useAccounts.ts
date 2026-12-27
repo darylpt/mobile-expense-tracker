@@ -32,6 +32,26 @@ interface AccountsScopeToken {
   readonly kind: 'accounts-scope';
 }
 
+/** Local notification so every mounted useAccounts instance stays in sync. */
+export const ACCOUNTS_CHANGED_EVENT = 'expense-tracker-accounts-changed';
+
+interface AccountsChangedDetail {
+  readonly sourceToken?: AccountsScopeToken;
+  readonly accounts?: Account[];
+}
+
+function notifyAccountsChanged(
+  sourceToken: AccountsScopeToken,
+  accounts: Account[],
+): void {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(
+    new CustomEvent<AccountsChangedDetail>(ACCOUNTS_CHANGED_EVENT, {
+      detail: { sourceToken, accounts },
+    }),
+  );
+}
+
 interface AccountsBucket {
   /** Auth descriptor this bucket belongs to. */
   readonly key: string;
@@ -146,27 +166,77 @@ export function useAccounts() {
     };
   }, [scopeToken, canReadLocalData, authGeneration, updateBucket]);
 
-  const refresh = useCallback(async () => {
+  const loadAccounts = useCallback(async (): Promise<Account[] | null> => {
     const isCurrent = () =>
       isScopeCurrent(scopeToken, authGeneration, scopeTokenRef.current);
 
     // A saved callback from an older scope is inert: it must not read or
     // publish into the current scope.
-    if (!canReadLocalData || !isCurrent()) return;
+    if (!canReadLocalData || !isCurrent()) return null;
 
     try {
       updateBucket(scopeToken, { error: null });
       const data = await getAllAccounts();
-      if (!isCurrent()) return;
+      if (!isCurrent()) return null;
       updateBucket(scopeToken, { accounts: data, isLoading: false, error: null });
+      return data;
     } catch (err) {
-      if (!isCurrent()) return;
+      if (!isCurrent()) return null;
       const message =
         err instanceof Error ? err.message : 'Failed to load accounts';
       updateBucket(scopeToken, { error: message });
       console.error('[useAccounts] Error loading accounts:', err);
+      return null;
     }
   }, [scopeToken, canReadLocalData, authGeneration, updateBucket]);
+
+  const refresh = useCallback(async (): Promise<void> => {
+    await loadAccounts();
+  }, [loadAccounts]);
+
+  // Every mounted consumer follows local account mutations from sibling
+  // instances (e.g. Settings -> globally mounted QuickAdd) using the fresh
+  // list published by the mutating hook, fenced to the current scope.
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleAccountsChanged = (event: Event) => {
+      const detail = (event as CustomEvent<AccountsChangedDetail>).detail;
+      if (!detail || detail.sourceToken === scopeToken) return;
+      if (!canReadLocalData) return;
+      if (!isScopeCurrent(scopeToken, authGeneration, scopeTokenRef.current)) {
+        return;
+      }
+      if (Array.isArray(detail.accounts)) {
+        updateBucket(scopeToken, {
+          accounts: detail.accounts,
+          isLoading: false,
+          error: null,
+        });
+      } else {
+        void refresh();
+      }
+    };
+    window.addEventListener(ACCOUNTS_CHANGED_EVENT, handleAccountsChanged);
+    return () =>
+      window.removeEventListener(ACCOUNTS_CHANGED_EVENT, handleAccountsChanged);
+  }, [
+    scopeToken,
+    canReadLocalData,
+    authGeneration,
+    refresh,
+    updateBucket,
+  ]);
+
+  // Remote sync pulls may change archived flags (or account metadata) without
+  // a local mutation; refresh this mounted scope when sync completes.
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleSyncComplete = () => {
+      void refresh();
+    };
+    window.addEventListener('sync-complete', handleSyncComplete);
+    return () => window.removeEventListener('sync-complete', handleSyncComplete);
+  }, [refresh]);
 
   const addAccount = useCallback(
     async (
@@ -183,8 +253,9 @@ export function useAccounts() {
         // finish after revocation, but its later publications are fenced.
         const id = await addAccountToDB(account);
         if (!isCurrent()) return id;
-        await refresh();
+        const nextAccounts = await loadAccounts();
         if (!isCurrent()) return id;
+        if (nextAccounts) notifyAccountsChanged(scopeToken, nextAccounts);
         await refreshTransactions();
         return id;
       } catch (err) {
@@ -198,7 +269,7 @@ export function useAccounts() {
       scopeToken,
       canReadLocalData,
       authGeneration,
-      refresh,
+      loadAccounts,
       refreshTransactions,
       updateBucket,
     ],
@@ -217,8 +288,9 @@ export function useAccounts() {
         }
         await updateAccountToDB(account);
         if (!isCurrent()) return;
-        await refresh();
+        const nextAccounts = await loadAccounts();
         if (!isCurrent()) return;
+        if (nextAccounts) notifyAccountsChanged(scopeToken, nextAccounts);
         await refreshTransactions();
       } catch (err) {
         const message =
@@ -231,7 +303,7 @@ export function useAccounts() {
       scopeToken,
       canReadLocalData,
       authGeneration,
-      refresh,
+      loadAccounts,
       refreshTransactions,
       updateBucket,
     ],
@@ -248,8 +320,9 @@ export function useAccounts() {
         }
         await deleteAccountFromDB(id);
         if (!isCurrent()) return;
-        await refresh();
+        const nextAccounts = await loadAccounts();
         if (!isCurrent()) return;
+        if (nextAccounts) notifyAccountsChanged(scopeToken, nextAccounts);
         await refreshTransactions();
       } catch (err) {
         const message =
@@ -262,7 +335,7 @@ export function useAccounts() {
       scopeToken,
       canReadLocalData,
       authGeneration,
-      refresh,
+      loadAccounts,
       refreshTransactions,
       updateBucket,
     ],
@@ -279,15 +352,16 @@ export function useAccounts() {
         }
         await moveAccountToInDB(id, targetIndex);
         if (!isCurrent()) return;
-        await refresh();
+        const nextAccounts = await loadAccounts();
         if (!isCurrent()) return;
+        if (nextAccounts) notifyAccountsChanged(scopeToken, nextAccounts);
       } catch (err) {
         const message =
           err instanceof Error ? err.message : 'Failed to reorder accounts';
         if (isCurrent()) updateBucket(scopeToken, { error: message });
       }
     },
-    [scopeToken, canReadLocalData, authGeneration, refresh, updateBucket],
+    [scopeToken, canReadLocalData, authGeneration, loadAccounts, updateBucket],
   );
 
   return {

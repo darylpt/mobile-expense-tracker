@@ -160,7 +160,7 @@ export function MonthlySummaryCard() {
         <button
           type="button"
           onClick={dismissMigrationNotice}
-          className="shrink-0 rounded-md px-2 py-1 text-xs font-semibold text-accent hover:bg-[var(--surface-card)] hover:underline"
+          className="shrink-0 rounded-md px-2 py-1 text-xs font-semibold text-accent hover:bg-[var(--surface-card)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
         >
           Dismiss
         </button>
@@ -315,7 +315,7 @@ export function MonthlySummaryCard() {
           </p>
           <Link
             href="/settings"
-            className="mt-4 rounded-lg bg-[var(--accent-primary)] px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[var(--accent-primary-hover)]"
+            className="mt-4 rounded-lg bg-[var(--accent-primary)] px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[var(--accent-primary-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
           >
             Open Settings
           </Link>
@@ -327,6 +327,11 @@ export function MonthlySummaryCard() {
   const monthLabel = formatMonthYear(monthYear);
   const totalTxCount = summary.incomeCount + summary.expenseCount + summary.transferCount;
   const netColorClass = summary.netBalance >= 0 ? 'text-semantic-positive' : 'text-semantic-danger';
+  let transferCentavos = 0;
+  for (const tx of monthTransactions) {
+    if (tx.type === 'transaction') transferCentavos += toCentavos(tx.amount);
+  }
+  const transferVolume = fromCentavos(transferCentavos);
 
   return (
     <div className="space-y-6">
@@ -334,7 +339,7 @@ export function MonthlySummaryCard() {
 
       {/* ── Month navigation — full width, left-aligned ── */}
       <div className="flex items-center justify-start gap-4">
-        <Button variant="ghost" size="sm" onClick={handlePrevMonth} aria-label="Previous month">
+        <Button variant="ghost" size="sm" onClick={handlePrevMonth} aria-label="Previous month" className="min-h-11 min-w-11 sm:min-h-8 sm:min-w-8">
           <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
           </svg>
@@ -342,7 +347,7 @@ export function MonthlySummaryCard() {
         <h2 className="text-base font-semibold ink-primary">
           {monthLabel}
         </h2>
-        <Button variant="ghost" size="sm" onClick={handleNextMonth} aria-label="Next month">
+        <Button variant="ghost" size="sm" onClick={handleNextMonth} aria-label="Next month" className="min-h-11 min-w-11 sm:min-h-8 sm:min-w-8">
           <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
           </svg>
@@ -384,17 +389,14 @@ export function MonthlySummaryCard() {
             color="ink-primary"
           />
           <StatCard
-            label="Net"
-            value={formatSignedPhp(summary.netBalance, {
-              showPlus: summary.netBalance > 0,
-              hideAmounts,
-            })}
+            label="Transfers"
+            value={formatSignedPhp(transferVolume, { hideAmounts })}
             sub={`${summary.transferCount} transfer${summary.transferCount !== 1 ? 's' : ''}`}
-            color={netColorClass}
+            color="ink-secondary"
           />
           <StatCard
-            label="Transactions"
-            value={String(totalTxCount)}
+            label="Saved"
+            value={formatSignedPhp(balanceSheetSummary.monthlySaved, { hideAmounts })}
             sub="this month"
             color="ink-primary"
           />
@@ -461,7 +463,7 @@ export function MonthlySummaryCard() {
                     onChange={(e) =>
                       setBudgetEdits({ ...budgetEdits, [cat]: e.target.value })
                     }
-                    className="tabular-money surface-card border-hairline ink-primary w-full rounded-lg border py-1.5 pl-8 pr-3 text-sm transition-colors focus:border-[var(--accent-ring)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)]/20"
+                    className="tabular-money surface-card border-hairline ink-primary w-full rounded-lg border py-1.5 pl-8 pr-3 text-sm transition-colors focus-visible:border-[var(--accent-ring)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
                   />
                 </div>
               </div>
@@ -682,100 +684,116 @@ function AccountsTable({ rows, accounts, balanceSheet, hideAmounts }: AccountsTa
 
   return (
     <SectionCard title="Accounts">
-      <div className="overflow-x-auto">
-        <table className="w-full text-left text-sm">
-          <thead>
-            <tr className="border-hairline border-b text-xs uppercase ink-muted">
-              <th scope="col" className="py-2 pr-4 font-medium">Account</th>
-              <th scope="col" className="py-2 px-2 text-right font-medium">Starting Balance</th>
-              <th scope="col" className="py-2 px-2 text-right font-medium">Inflow</th>
-              <th scope="col" className="py-2 px-2 text-right font-medium">Outflow</th>
-              <th scope="col" className="py-2 pl-2 text-right font-medium">Ending Balance</th>
-            </tr>
-          </thead>
-          <tbody>
-            {dataRows.map((row) => {
-              const account = accountById.get(row.accountId);
-              const meta = account ? normalizeAccountMetadata(account) : null;
-              const liability = meta ? isLiabilityAccount(meta) : false;
-              const liabilityDisplay =
-                liability && meta ? toDisplayLiabilityBalance(row.endingBalance) : null;
+      <div className="relative">
+        <div className="overflow-x-auto pb-1">
+          <table className="w-full min-w-[640px] text-left text-sm">
+            <caption className="sr-only">Accounts summary</caption>
+            <thead>
+              <tr className="border-hairline border-b text-xs uppercase ink-muted">
+                <th scope="col" className="py-2 pr-4 font-medium">Account</th>
+                <th scope="col" className="py-2 px-2 text-right font-medium">Starting Balance</th>
+                <th scope="col" className="py-2 px-2 text-right font-medium">Inflow</th>
+                <th scope="col" className="py-2 px-2 text-right font-medium">Outflow</th>
+                <th scope="col" className="py-2 pl-2 text-right font-medium">Ending Balance</th>
+              </tr>
+            </thead>
+            <tbody>
+              {dataRows.map((row) => {
+                const account = accountById.get(row.accountId);
+                const meta = account ? normalizeAccountMetadata(account) : null;
+                const liability = meta ? isLiabilityAccount(meta) : false;
+                const liabilityDisplay =
+                  liability && meta ? toDisplayLiabilityBalance(row.endingBalance) : null;
 
-              return (
+                return (
+                  <tr
+                    key={row.accountId}
+                    className="border-hairline border-b ink-primary last:border-0"
+                  >
+                    <td className="py-2 pr-4 font-medium">
+                      {row.accountId === '_orphaned' ? (
+                        row.accountName
+                      ) : (
+                        <Link
+                          href={`/accounts/detail/?id=${encodeURIComponent(row.accountId)}`}
+                          className="inline-flex items-center gap-1 py-1 font-medium ink-primary transition-colors hover:text-[var(--accent-text)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
+                        >
+                          <span>{row.accountName}</span>
+                          <svg
+                            aria-hidden="true"
+                            className="h-3.5 w-3.5 shrink-0 ink-muted"
+                            fill="none"
+                            viewBox="0 0 24 24"
+                            stroke="currentColor"
+                            strokeWidth={2}
+                          >
+                            <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
+                          </svg>
+                        </Link>
+                      )}
+                      {liability && meta && liabilityDisplay && (
+                        <span
+                          className={`ml-2 inline-flex items-center rounded-full px-1.5 py-0.5 text-xs font-medium ${
+                            liabilityDisplay.isOverpayment
+                              ? 'bg-semantic-positive-soft text-semantic-positive'
+                              : 'bg-[var(--surface-subtle)] ink-secondary'
+                          }`}
+                        >
+                          {ACCOUNT_TYPE_LABELS[meta.accountType]}
+                          {liabilityDisplay.amountOwed > 0
+                            ? ` · Owed ${formatSignedPhp(liabilityDisplay.amountOwed, { hideAmounts })}`
+                            : liabilityDisplay.isOverpayment
+                              ? ` · Credit ${formatSignedPhp(liabilityDisplay.overpaymentAmount, { hideAmounts })}`
+                              : ''}
+                        </span>
+                      )}
+                    </td>
+                    <td className="tabular-money py-2 px-2 text-right ink-secondary">
+                      {liability ? (
+                        <LiabilityBalanceValue
+                          signedBalance={row.startingBalance}
+                          hideAmounts={hideAmounts}
+                        />
+                      ) : (
+                        formatSignedPhp(row.startingBalance, { hideAmounts })
+                      )}
+                    </td>
+                    <td className="tabular-money py-2 px-2 text-right text-semantic-positive">
+                      {formatSignedPhp(row.inflow, { hideAmounts })}
+                    </td>
+                    <td className="tabular-money py-2 px-2 text-right ink-primary">
+                      {formatSignedPhp(row.outflow, { hideAmounts })}
+                    </td>
+                    <td
+                      className={`tabular-money py-2 pl-2 text-right font-semibold ${
+                        liability || row.endingBalance >= 0 ? 'ink-primary' : 'text-semantic-danger'
+                      }`}
+                    >
+                      {liability ? (
+                        <LiabilityBalanceValue
+                          signedBalance={row.endingBalance}
+                          hideAmounts={hideAmounts}
+                        />
+                      ) : (
+                        formatSignedPhp(row.endingBalance, { hideAmounts })
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+              {balanceSheet.rollups.map((rollup) => (
                 <tr
-                  key={row.accountId}
-                  className="border-hairline border-b ink-primary last:border-0"
+                  key={`rollup-${rollup.groupName}`}
+                  className="border-hairline surface-subtle border-b ink-secondary last:border-0"
                 >
                   <td className="py-2 pr-4 font-medium">
-                    {row.accountId === '_orphaned' ? (
-                      row.accountName
-                    ) : (
-                      <Link
-                        href={`/accounts/detail/?id=${encodeURIComponent(row.accountId)}`}
-                        className="inline-flex items-center gap-1 font-medium ink-primary transition-colors hover:text-[var(--accent-text)] hover:underline"
-                      >
-                        <span>{row.accountName}</span>
-                        <svg
-                          aria-hidden="true"
-                          className="h-3.5 w-3.5 shrink-0 ink-muted"
-                          fill="none"
-                          viewBox="0 0 24 24"
-                          stroke="currentColor"
-                          strokeWidth={2}
-                        >
-                          <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
-                        </svg>
-                      </Link>
-                    )}
-                    {liability && meta && liabilityDisplay && (
-                      <span
-                        className={`ml-2 inline-flex items-center rounded-full px-1.5 py-0.5 text-[10px] font-medium ${
-                          liabilityDisplay.isOverpayment
-                            ? 'bg-semantic-positive-soft text-semantic-positive'
-                            : 'bg-[var(--surface-subtle)] ink-secondary'
-                        }`}
-                      >
-                        {ACCOUNT_TYPE_LABELS[meta.accountType]}
-                        {liabilityDisplay.amountOwed > 0
-                          ? ` · Owed ${formatSignedPhp(liabilityDisplay.amountOwed, { hideAmounts })}`
-                          : liabilityDisplay.isOverpayment
-                            ? ` · Credit ${formatSignedPhp(liabilityDisplay.overpaymentAmount, { hideAmounts })}`
-                            : ''}
+                    <span className="inline-flex items-center gap-2">
+                      <span className="rounded-full bg-[var(--surface-subtle)] px-1.5 py-0.5 text-xs font-semibold ink-secondary">
+                        Rollup
                       </span>
-                    )}
-                  </td>
-                  <td className="tabular-money py-2 px-2 text-right ink-secondary">
-                    {formatSignedPhp(row.startingBalance, { hideAmounts })}
-                  </td>
-                  <td className="tabular-money py-2 px-2 text-right text-semantic-positive">
-                    {formatSignedPhp(row.inflow, { hideAmounts })}
-                  </td>
-                  <td className="tabular-money py-2 px-2 text-right ink-primary">
-                    {formatSignedPhp(row.outflow, { hideAmounts })}
-                  </td>
-                  <td
-                    className={`tabular-money py-2 pl-2 text-right font-semibold ${
-                      row.endingBalance < 0 ? 'text-semantic-danger' : 'ink-primary'
-                    }`}
-                  >
-                    {formatSignedPhp(row.endingBalance, { hideAmounts })}
-                  </td>
-                </tr>
-              );
-            })}
-            {balanceSheet.rollups.map((rollup) => (
-              <tr
-                key={`rollup-${rollup.groupName}`}
-                className="border-hairline surface-subtle border-b ink-secondary last:border-0"
-              >
-                <td className="py-2 pr-4 font-medium">
-                  <span className="inline-flex items-center gap-2">
-                    <span className="rounded-full bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[10px] font-semibold ink-secondary">
-                      Rollup
+                      <span className="ink-primary">{rollup.groupName}</span>
                     </span>
-                    <span className="ink-primary">{rollup.groupName}</span>
-                  </span>
-                </td>
+                  </td>
                 <td className="tabular-money py-2 px-2 text-right">
                   {formatSignedPhp(rollup.startingBalance, { hideAmounts })}
                 </td>
@@ -816,7 +834,11 @@ function AccountsTable({ rows, accounts, balanceSheet, hideAmounts }: AccountsTa
               </tr>
             )}
           </tbody>
-        </table>
+          </table>
+        </div>
+        <p className="mt-1 text-right text-xs ink-muted sm:hidden">
+          Swipe left to see all columns <span aria-hidden="true">&rarr;</span>
+        </p>
       </div>
       {balanceSheet.internalTransfersTotal > 0 && (
         <p className="mt-3 text-xs ink-muted">
@@ -828,13 +850,39 @@ function AccountsTable({ rows, accounts, balanceSheet, hideAmounts }: AccountsTa
         <p className="mt-3 text-sm">
           <Link
             href="/settings#orphan-review"
-            className="font-medium text-accent hover:underline"
+            className="font-medium text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
           >
             Review deleted-account transactions
           </Link>
         </p>
       )}
     </SectionCard>
+  );
+}
+
+// ============================================================
+// Liability ending balance (neutral owed semantics)
+// ============================================================
+
+function LiabilityBalanceValue({
+  signedBalance,
+  hideAmounts,
+}: {
+  signedBalance: number;
+  hideAmounts: boolean;
+}) {
+  const display = toDisplayLiabilityBalance(signedBalance);
+  return (
+    <span className="inline-flex items-center justify-end gap-1.5">
+      <span className="tabular-money">
+        {formatSignedPhp(display.amountOwed, { hideAmounts })}
+      </span>
+      {display.isOverpayment && (
+        <span className="rounded-full bg-semantic-positive-soft px-1.5 py-0.5 text-xs font-semibold text-semantic-positive">
+          Credit {formatSignedPhp(display.overpaymentAmount, { hideAmounts })}
+        </span>
+      )}
+    </span>
   );
 }
 
@@ -853,6 +901,7 @@ function IncomeBreakdownTable({ rows, hideAmounts }: { rows: IncomeRow[]; hideAm
     <SectionCard title="Income Breakdown">
       <div className="overflow-x-auto">
         <table className="w-full text-left text-sm">
+          <caption className="sr-only">Income breakdown</caption>
           <thead>
             <tr className="border-hairline border-b text-xs uppercase ink-muted">
               <th scope="col" className="py-2 pr-4 font-medium">Category</th>

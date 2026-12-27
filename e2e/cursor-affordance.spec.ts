@@ -210,10 +210,24 @@ for (const viewport of VIEWPORTS) {
 
       await page.goto('/accounts/detail/?id=acct-bank');
       await expect(page.getByRole('heading', { name: 'BPI Checking', exact: true })).toBeVisible();
-      const clickableRow = isDesktop
-        ? visible(page.locator('main table tbody tr[tabindex="0"]'))
-        : visible(page.locator('main [role="button"][aria-expanded]'));
-      await expectCursor(clickableRow, 'pointer');
+      if (isDesktop) {
+        const clickableRow = visible(
+          page
+            .locator('main table tbody tr')
+            .filter({ has: page.locator('button[aria-expanded]') })
+        );
+        const expandTrigger = clickableRow.locator('button[aria-expanded]').first();
+        await expect(clickableRow).toBeVisible();
+        await expectCursor(clickableRow, 'pointer');
+        await expect(expandTrigger).toHaveAttribute('aria-expanded', 'false');
+        await expect(expandTrigger).toHaveAttribute('aria-controls', /.+/);
+        await expectCursor(expandTrigger, 'pointer');
+        expect(await clickableRow.getAttribute('tabindex')).toBeNull();
+        expect(await clickableRow.getAttribute('aria-expanded')).toBeNull();
+      } else {
+        const clickableCard = visible(page.locator('main [role="button"][aria-expanded]'));
+        await expectCursor(clickableCard, 'pointer');
+      }
       await expectCursor(
         visible(page.getByRole('link', { name: /Back to Accounts/ })),
         'pointer'
@@ -281,10 +295,14 @@ for (const viewport of VIEWPORTS) {
       await expect(savePayout).toBeDisabled();
       await expectCursor(savePayout, 'not-allowed');
 
-      // ── Stocks: disabled fund checkbox and its wrapping label ──
+      // ── Stocks: section tabs + disabled fund checkbox and its wrapping label ──
       await page.goto('/stocks');
       await expect(page.getByRole('button', { name: 'Refresh Prices' })).toBeVisible();
-      await visible(page.getByRole('button', { name: /^transactions$/i })).click();
+      const transactionsTab = visible(page.getByRole('tab', { name: /^transactions$/i }));
+      await expectCursor(transactionsTab, 'pointer');
+      await transactionsTab.click();
+      await expect(transactionsTab).toHaveAttribute('aria-selected', 'true');
+      await expect.poll(() => new URL(page.url()).searchParams.get('section')).toBe('transactions');
       await visible(page.getByRole('button', { name: /\+ Add Transaction/ })).click();
 
       const stockSelect = visible(page.getByLabel('Stock', { exact: true }));

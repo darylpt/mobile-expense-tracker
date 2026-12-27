@@ -21,13 +21,19 @@ interface DropdownProps extends Omit<React.SelectHTMLAttributes<HTMLSelectElemen
 export function Dropdown({
   label,
   options,
-  placeholder = 'Select...',
+  placeholder = 'Select…',
   error,
   className = '',
   id,
+  'aria-describedby': ariaDescribedBy,
+  'aria-invalid': ariaInvalid,
   ...rest
 }: DropdownProps) {
-  const selectId = id || label?.toLowerCase().replace(/\s+/g, '-');
+  const generatedId = React.useId();
+  const selectId = id || label?.toLowerCase().replace(/\s+/g, '-') || generatedId;
+  const errorId = `${generatedId}-error`;
+  const describedBy =
+    [ariaDescribedBy, error ? errorId : null].filter(Boolean).join(' ') || undefined;
 
   return (
     <div className="flex flex-col gap-1.5">
@@ -41,12 +47,14 @@ export function Dropdown({
       )}
       <select
         id={selectId}
+        aria-invalid={error ? 'true' : ariaInvalid}
+        aria-describedby={describedBy}
         className={`
           w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-2 text-sm
           text-[var(--ink-primary)] transition-colors
-          focus:border-[var(--accent-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)]
-          disabled:cursor-not-allowed disabled:bg-[var(--surface-subtle)] disabled:text-[var(--ink-muted)]
-          ${error ? 'border-[var(--semantic-danger)] focus:border-[var(--semantic-danger)] focus:ring-[var(--semantic-danger)]' : ''}
+          focus-visible:border-[var(--accent-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]
+          disabled:cursor-not-allowed disabled:bg-[var(--surface-disabled)] disabled:text-[var(--ink-disabled)]
+          ${error ? 'border-[var(--semantic-danger)] focus-visible:border-[var(--semantic-danger)] focus-visible:ring-[var(--semantic-danger)]' : ''}
           ${className}
         `}
         {...rest}
@@ -61,7 +69,9 @@ export function Dropdown({
         ))}
       </select>
       {error && (
-        <p className="text-xs text-[var(--semantic-danger)]">{error}</p>
+        <p id={errorId} role="alert" className="text-xs text-[var(--semantic-danger)]">
+          {error}
+        </p>
       )}
     </div>
   );

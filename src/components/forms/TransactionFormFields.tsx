@@ -11,6 +11,10 @@ import React from 'react';
 import { Input } from '@/components/common/Input';
 import { Dropdown } from '@/components/common/Dropdown';
 import { DEFAULT_TRANSFER_FEE_CATEGORY } from '@/lib/constants';
+import {
+  getAccountPickerAccounts,
+  getAccountPickerLabel,
+} from '@/lib/account-types';
 import { formatSignedPhp, fromCentavos, toCentavos } from '@/lib/money';
 import type { TransactionEntryKind, TransactionType, Category, Account } from '@/types';
 
@@ -46,6 +50,8 @@ interface TransactionFormFieldsProps {
   error: string | null;
   categories: Category[];
   accounts: Account[];
+  /** Archived account ids preserved for the current record (edit mode only). */
+  preserveAccountIds?: readonly string[];
 }
 
 // ============================================================
@@ -159,6 +165,7 @@ export function TransactionFormFields({
   error,
   categories,
   accounts,
+  preserveAccountIds = [],
 }: TransactionFormFieldsProps) {
   const entryKind = normalizeEntryKind(form.entryKind);
   const isReconciliation = entryKind === 'reconciliation_adjustment';
@@ -172,9 +179,12 @@ export function TransactionFormFields({
     .filter((c) => c.type === form.type)
     .map((c) => ({ value: c.name, label: c.name }));
 
-  const accountOptions = accounts.map((a) => ({
+  const accountOptions = getAccountPickerAccounts(
+    accounts,
+    preserveAccountIds
+  ).map((a) => ({
     value: a.id,
-    label: a.name,
+    label: getAccountPickerLabel(a),
   }));
 
   const feeCategoryOptions = getFeeCategoryOptions(categories, form.feeCategory).map((name) => ({
@@ -285,8 +295,8 @@ export function TransactionFormFields({
                     Refund / Reimbursement
                   </button>
                   {isRefund && (
-                    <span className="text-[11px] font-medium text-semantic-positive">
-                      Contra-expense
+                    <span className="text-xs font-medium text-semantic-positive">
+                      Reduces category spend
                     </span>
                   )}
                 </div>
@@ -358,8 +368,8 @@ export function TransactionFormFields({
               >
                 + Fee
               </button>
-              <span className="text-[11px] text-[var(--ink-muted)]">
-                Add a transfer fee on the same atomic entry
+              <span className="text-xs text-[var(--ink-muted)]">
+                Add a transfer fee &middot; Recorded together with this transfer
               </span>
             </div>
 
@@ -383,14 +393,14 @@ export function TransactionFormFields({
                       <button
                         type="button"
                         onClick={() => onFieldChange('feeAmount', '15')}
-                        className="rounded-full bg-[var(--surface-card)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--ink-secondary)] ring-1 ring-inset ring-[var(--border-hairline)] hover:text-[var(--ink-primary)]"
+                        className="rounded-full bg-[var(--surface-card)] px-2.5 py-0.5 text-xs font-medium text-[var(--ink-secondary)] ring-1 ring-inset ring-[var(--border-hairline)] hover:text-[var(--ink-primary)]"
                       >
-                        ₱15 <span className="text-[10px] text-[var(--ink-muted)]">InstaPay</span>
+                        ₱15 <span className="text-xs text-[var(--ink-muted)]">InstaPay</span>
                       </button>
                       <button
                         type="button"
                         onClick={() => onFieldChange('feeAmount', '25')}
-                        className="rounded-full bg-[var(--surface-card)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--ink-secondary)] ring-1 ring-inset ring-[var(--border-hairline)] hover:text-[var(--ink-primary)]"
+                        className="rounded-full bg-[var(--surface-card)] px-2.5 py-0.5 text-xs font-medium text-[var(--ink-secondary)] ring-1 ring-inset ring-[var(--border-hairline)] hover:text-[var(--ink-primary)]"
                       >
                         ₱25
                       </button>
@@ -437,7 +447,10 @@ export function TransactionFormFields({
 
       {/* Error message */}
       {error && (
-        <div className="mt-3 rounded-lg bg-semantic-danger-soft p-3 text-sm text-semantic-danger">
+        <div
+          role="alert"
+          className="mt-3 rounded-lg bg-semantic-danger-soft p-3 text-sm text-semantic-danger"
+        >
           {error}
         </div>
       )}

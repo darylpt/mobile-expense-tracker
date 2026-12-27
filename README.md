@@ -180,7 +180,7 @@ Data on mobile). Choose Import from Google Sheets for a CSV export.
    NEXT_PUBLIC_SUPABASE_ANON_KEY=your-anon-key
    ```
 3. Run the migrations in `supabase/migrations/` via Supabase Dashboard →
-   SQL Editor (run every file in order: 001 through 013)
+   SQL Editor (run every file in order: 001 through 019)
    > **Cutover warning:** migration `007_dataset_generation.sql` revokes direct
    > INSERT/UPDATE/DELETE on the six CSV-managed tables (`accounts`,
    > `categories`, `transactions`, `cash_denominations`, `payouts`,

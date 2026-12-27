@@ -98,7 +98,7 @@ export function BudgetWatchlist({
           )}
         </div>
         {onEditBudgets && (
-          <Button variant="ghost" size="sm" onClick={onEditBudgets}>
+          <Button variant="ghost" size="sm" onClick={onEditBudgets} className="min-h-11 sm:min-h-9">
             Edit Budgets
           </Button>
         )}
@@ -107,19 +107,19 @@ export function BudgetWatchlist({
       {/* Planned / Actual / Difference summary strip */}
       <div className="surface-subtle border-hairline mb-5 grid grid-cols-3 gap-2 rounded-lg border p-3">
         <div className="min-w-0">
-          <p className="text-[11px] font-medium uppercase tracking-wide ink-muted">Planned</p>
+          <p className="text-xs font-medium uppercase tracking-wide ink-muted">Planned</p>
           <p className="tabular-money mt-0.5 truncate text-sm font-semibold ink-primary">
             {formatSignedPhp(totalPlanned, { hideAmounts })}
           </p>
         </div>
         <div className="min-w-0">
-          <p className="text-[11px] font-medium uppercase tracking-wide ink-muted">Actual</p>
+          <p className="text-xs font-medium uppercase tracking-wide ink-muted">Actual</p>
           <p className="tabular-money mt-0.5 truncate text-sm font-semibold ink-primary">
             {formatSignedPhp(totalSpent, { hideAmounts })}
           </p>
         </div>
         <div className="min-w-0 text-right">
-          <p className="text-[11px] font-medium uppercase tracking-wide ink-muted">Difference</p>
+          <p className="text-xs font-medium uppercase tracking-wide ink-muted">Difference</p>
           <p className={`tabular-money mt-0.5 truncate text-sm font-semibold ${totalDiffColor}`}>
             {formatSignedPhp(totalDifference, {
               showPlus: totalDifference > 0,
@@ -158,17 +158,17 @@ export function BudgetWatchlist({
                       {row.category}
                     </span>
                     {row.status === 'over' && (
-                      <span className="bg-semantic-danger-soft text-semantic-danger shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold">
+                      <span className="bg-semantic-danger-soft text-semantic-danger shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold">
                         Over
                       </span>
                     )}
                     {row.status === 'warn' && (
-                      <span className="bg-semantic-warning-soft text-semantic-warning shrink-0 rounded-full px-2 py-0.5 text-[11px] font-semibold">
+                      <span className="bg-semantic-warning-soft text-semantic-warning shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold">
                         {Math.round(row.percentUsed)}%
                       </span>
                     )}
                     {row.status === 'unbudgeted' && row.spent > 0 && (
-                      <span className="surface-subtle ink-muted shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium">
+                      <span className="surface-subtle ink-muted shrink-0 rounded-full px-2 py-0.5 text-xs font-medium">
                         Unbudgeted
                       </span>
                     )}
@@ -194,7 +194,7 @@ export function BudgetWatchlist({
                   className="surface-subtle h-2 w-full overflow-hidden rounded-full"
                 >
                   <div
-                    className={`h-full rounded-full transition-all duration-300 ${barColor}`}
+                    className={`h-full rounded-full transition-[width] duration-300 ${barColor}`}
                     style={{ width: `${barWidth}%` }}
                   />
                 </div>

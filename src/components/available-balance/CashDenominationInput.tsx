@@ -169,7 +169,7 @@ export function CashDenominationInput({
                 step={1}
                 value={counts[denom] ?? 0}
                 onChange={(e) => handleCountChange(denom, e.target.value)}
-                className="w-24 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-1.5 text-right text-sm tabular-money text-[var(--ink-primary)] transition-colors focus:border-[var(--accent-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)]"
+                className="min-h-11 w-24 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-1.5 text-right text-sm tabular-money text-[var(--ink-primary)] transition-colors focus:border-[var(--accent-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)] sm:min-h-9"
               />
             </div>
           );
@@ -190,7 +190,7 @@ export function CashDenominationInput({
         size="sm"
         onClick={handleSave}
         isLoading={saving}
-        className="w-full"
+        className="min-h-11 w-full sm:min-h-9"
       >
         {saved ? 'Saved!' : 'Save Snapshot'}
       </Button>

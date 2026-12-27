@@ -82,6 +82,7 @@ test('v15 -> v16 keeps existing records and adds the baseline store', async () =
     statementDay: null,
     paymentDueDay: null,
     rollupGroup: null,
+    archived: false,
   });
   expect(await db.get(STORES.SYNC_QUEUE, QUEUE_ENTRY.id)).toEqual(QUEUE_ENTRY);
   // The new store exists and starts empty rather than replacing anything.

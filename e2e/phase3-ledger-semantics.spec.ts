@@ -434,8 +434,9 @@ test('Journey 3 (desktop): category rename propagates to transactions and budget
 
   await expect(diningRow()).toBeVisible();
 
-  // Delete guard blocks category with linked transactions.
-  await diningRow().getByRole('button', { name: 'Del', exact: true }).click();
+  // Delete guard blocks category with linked transactions before confirmation.
+  await diningRow().getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(page.getByRole('alertdialog')).toHaveCount(0);
   await expect(
     page.getByRole('status').filter({ hasText: 'Cannot delete "Dining"' })
   ).toBeVisible();

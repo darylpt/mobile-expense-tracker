@@ -936,7 +936,7 @@ describe('TransactionList desktop passbook columns and accounting mode toggle', 
     expect(tableScope.getByRole('columnheader', { name: 'OUT (-)' })).toBeTruthy();
     expect(tableScope.getByRole('columnheader', { name: 'IN (+)' })).toBeTruthy();
 
-    fireEvent.click(screen.getByRole('button', { name: 'Accounting' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Debit / Credit' }));
 
     expect(tableScope.getByRole('columnheader', { name: 'Credit (Out)' })).toBeTruthy();
     expect(tableScope.getByRole('columnheader', { name: 'Debit (In)' })).toBeTruthy();
@@ -991,7 +991,7 @@ describe('TransactionList shared month sync', () => {
     expect(screen.getAllByText('May 2026').length).toBeGreaterThan(0);
     expect(screen.getAllByText('May lunch').length).toBeGreaterThan(0);
     expect(screen.queryByText('June lunch')).toBeNull();
-    expect(screen.getByText('Synced')).toBeTruthy();
+    expect(screen.getByText('Shared Month')).toBeTruthy();
   });
 
   test('offers a quick-sync button when URL month overrides shared monthYear', () => {
@@ -1139,5 +1139,96 @@ describe('TransactionList Phase 3 badges and KPI semantics', () => {
     expect(screen.getByText('Expenses').nextElementSibling?.textContent).toBe('₱215.00');
     expect(screen.getByText('Net').nextElementSibling?.textContent).toBe('+₱785.00');
     expect(screen.getByText('Transfers').nextElementSibling?.textContent).toBe('₱200.00');
+  });
+});
+
+
+describe('TransactionList accessible desktop table and mobile action menu', () => {
+  test('wraps the desktop table in an overflow-x-auto container with sr-only caption and scoped headers', () => {
+    mockUseTransactionContext.mockReturnValue(contextValue(makeTransactions(2)));
+    render(<TransactionList />);
+
+    const table = screen.getByRole('table');
+    expect(table.querySelector('caption')?.textContent).toBe('Transactions list');
+    expect(table.parentElement?.className).toContain('overflow-x-auto');
+    const headers = within(table).getAllByRole('columnheader');
+    expect(headers.length).toBeGreaterThan(0);
+    for (const header of headers) {
+      expect(header.getAttribute('scope')).toBe('col');
+    }
+  });
+
+  test('mobile action menu follows menu ARIA, supports arrow/Home/End keys, Escape/Tab focus restore, and outside pointer dismissal', () => {
+    mockUseTransactionContext.mockReturnValue(contextValue(makeTransactions(2)));
+    render(<TransactionList />);
+
+    const trigger = screen.getAllByRole('button', { name: 'Transaction actions' })[0];
+    expect(trigger.getAttribute('type')).toBe('button');
+    expect(trigger.getAttribute('aria-haspopup')).toBe('menu');
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    const controlsId = trigger.getAttribute('aria-controls');
+    expect(controlsId).toBeTruthy();
+    expect(screen.queryByRole('menu')).toBeNull();
+
+    fireEvent.click(trigger);
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    const menu = screen.getByRole('menu', { name: 'Transaction actions' });
+    expect(menu.getAttribute('id')).toBe(controlsId);
+    const editItem = within(menu).getByRole('menuitem', { name: 'Edit' });
+    const deleteItem = within(menu).getByRole('menuitem', { name: 'Delete' });
+    expect(document.activeElement).toBe(editItem);
+
+    fireEvent.keyDown(document, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(deleteItem);
+    fireEvent.keyDown(document, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(editItem);
+    fireEvent.keyDown(document, { key: 'ArrowUp' });
+    expect(document.activeElement).toBe(deleteItem);
+    fireEvent.keyDown(document, { key: 'Home' });
+    expect(document.activeElement).toBe(editItem);
+    fireEvent.keyDown(document, { key: 'End' });
+    expect(document.activeElement).toBe(deleteItem);
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+    expect(document.activeElement).toBe(trigger);
+
+    fireEvent.click(trigger);
+    expect(screen.getByRole('menu')).toBeTruthy();
+    fireEvent.keyDown(document, { key: 'Tab' });
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+
+    fireEvent.click(trigger);
+    expect(screen.getByRole('menu')).toBeTruthy();
+    fireEvent.pointerDown(document.body);
+    expect(screen.queryByRole('menu')).toBeNull();
+  });
+
+  test('Delete opens the themed ConfirmDialog with Cancel focused; cancel aborts and confirm deletes', async () => {
+    const ctx = contextValue(makeTransactions(1));
+    mockUseTransactionContext.mockReturnValue(ctx);
+    render(<TransactionList />);
+
+    const openMenu = () => {
+      const trigger = screen.getByRole('button', { name: 'Transaction actions' });
+      fireEvent.click(trigger);
+      fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Delete' }));
+    };
+
+    openMenu();
+    const alertDialog = screen.getByRole('alertdialog');
+    expect(alertDialog.textContent).toContain('Delete Transaction');
+    expect(document.activeElement).toBe(screen.getByTestId('confirm-dialog-cancel'));
+    fireEvent.click(screen.getByTestId('confirm-dialog-cancel'));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(ctx.deleteTransaction).not.toHaveBeenCalled();
+
+    openMenu();
+    expect(screen.getByRole('alertdialog')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('confirm-dialog-confirm'));
+    await waitFor(() => expect(ctx.deleteTransaction).toHaveBeenCalledWith('tx-0'));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
   });
 });

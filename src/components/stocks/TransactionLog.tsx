@@ -89,6 +89,7 @@ export function TransactionLog({ transactions, stocks, onDelete, onUpdate }: Tra
       {/* ── Desktop table ── */}
       <div className="hidden md:block overflow-x-auto">
         <table className="w-full text-sm">
+          <caption className="sr-only">Stock transactions</caption>
           <thead>
             <tr className="border-b border-[var(--border-hairline)] text-left text-xs font-medium uppercase text-[var(--ink-muted)]">
               <th scope="col" className="px-4 pb-3 pt-3">Date</th>
@@ -150,7 +151,7 @@ export function TransactionLog({ transactions, stocks, onDelete, onUpdate }: Tra
                       leading={<span>₱</span>}
                     />
                   </td>
-                  <td className="px-4 py-2 text-right tabular-nums text-[var(--ink-primary)]">
+                  <td className="px-4 py-2 text-right tabular-money text-[var(--ink-primary)]">
                     {formatCurrency(
                       (parseFloat(editForm.shares) || 0) * (parseFloat(editForm.pricePerShare) || 0) + (parseFloat(editForm.fees) || 0)
                     )}
@@ -167,7 +168,7 @@ export function TransactionLog({ transactions, stocks, onDelete, onUpdate }: Tra
                   key={tx.id}
                   className="border-b border-[var(--border-hairline)] transition-colors hover:bg-[var(--surface-subtle)]"
                 >
-                  <td className="whitespace-nowrap px-4 py-3 text-[var(--ink-muted)]">
+                  <td className="tabular-money whitespace-nowrap px-4 py-3 text-[var(--ink-muted)]">
                     {new Date(tx.date + 'T00:00:00').toLocaleDateString('en-US', {
                       month: 'short', day: 'numeric', year: 'numeric',
                     })}
@@ -186,13 +187,13 @@ export function TransactionLog({ transactions, stocks, onDelete, onUpdate }: Tra
                       {tx.type === 'buy' ? 'Buy' : 'Sell'}
                     </span>
                   </td>
-                  <td className="px-4 py-3 text-right tabular-nums text-[var(--ink-primary)]">
+                  <td className="px-4 py-3 text-right tabular-money text-[var(--ink-primary)]">
                     {tx.shares.toFixed(4)}
                   </td>
-                  <td className="px-4 py-3 text-right tabular-nums text-[var(--ink-primary)]">
+                  <td className="px-4 py-3 text-right tabular-money text-[var(--ink-primary)]">
                     {formatCurrency(tx.pricePerShare)}
                   </td>
-                  <td className="px-4 py-3 text-right tabular-nums text-[var(--ink-primary)]">
+                  <td className="px-4 py-3 text-right tabular-money text-[var(--ink-primary)]">
                     {formatCurrency(tx.totalAmount)}
                   </td>
                   <td className="whitespace-nowrap px-4 py-3 text-right">
@@ -280,7 +281,7 @@ export function TransactionLog({ transactions, stocks, onDelete, onUpdate }: Tra
                 leading={<span>₱</span>}
               />
               <div className="text-sm text-[var(--ink-secondary)]">
-                Total: <span className="font-semibold tabular-nums text-[var(--ink-primary)]">
+                Total: <span className="font-semibold tabular-money text-[var(--ink-primary)]">
                   {formatCurrency(
                     (parseFloat(editForm.shares) || 0) * (parseFloat(editForm.pricePerShare) || 0) + (parseFloat(editForm.fees) || 0)
                   )}
@@ -333,14 +334,14 @@ export function TransactionLog({ transactions, stocks, onDelete, onUpdate }: Tra
               <div className="mt-1 grid grid-cols-2 gap-1 text-xs">
                 <div>
                   <span className="text-[var(--ink-muted)]">Date </span>
-                  <span className="text-[var(--ink-primary)]">
+                  <span className="tabular-money text-[var(--ink-primary)]">
                     {new Date(tx.date + 'T00:00:00').toLocaleDateString('en-US', {
                       month: 'short', day: 'numeric', year: 'numeric',
                     })}
                   </span>
                 </div>
                 <div className="text-right">
-                  <span className="tabular-nums text-[var(--ink-primary)]">
+                  <span className="tabular-money text-[var(--ink-primary)]">
                     {formatCurrency(tx.totalAmount)}
                   </span>
                 </div>
@@ -348,16 +349,16 @@ export function TransactionLog({ transactions, stocks, onDelete, onUpdate }: Tra
               <div className="mt-0.5 grid grid-cols-2 gap-1 text-xs">
                 <div>
                   <span className="text-[var(--ink-muted)]">Shares </span>
-                  <span className="tabular-nums text-[var(--ink-primary)]">{tx.shares.toFixed(4)}</span>
+                  <span className="tabular-money text-[var(--ink-primary)]">{tx.shares.toFixed(4)}</span>
                 </div>
                 <div className="text-right">
                   <span className="text-[var(--ink-muted)]">@ </span>
-                  <span className="tabular-nums text-[var(--ink-primary)]">{formatCurrency(tx.pricePerShare)}</span>
+                  <span className="tabular-money text-[var(--ink-primary)]">{formatCurrency(tx.pricePerShare)}</span>
                 </div>
               </div>
               {tx.fees > 0 && (
                 <div className="mt-0.5 text-xs text-[var(--ink-muted)]">
-                  Fees: {formatCurrency(tx.fees)}
+                  Fees: <span className="tabular-money">{formatCurrency(tx.fees)}</span>
                 </div>
               )}
             </div>

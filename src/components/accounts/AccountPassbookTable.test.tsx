@@ -464,4 +464,32 @@ describe('AccountPassbookTable', () => {
 
     expect(screen.getAllByText('Food & Dining').length).toBeGreaterThan(0);
   });
+
+  it('uses a real button aria-expanded trigger for row details with no tabindex on table rows', () => {
+    render(<AccountPassbookTable account={BPI_ACCOUNT} />);
+
+    const table = screen.getByRole('table');
+    expect(table.querySelector('tbody tr[tabindex]')).toBeNull();
+    expect(table.querySelector('caption')?.textContent).toContain('BPI Savings passbook statement');
+
+    const toggle = within(table).getByRole('button', {
+      name: 'Toggle details for Top up wallet',
+    }) as HTMLButtonElement;
+    expect(toggle.tagName).toBe('BUTTON');
+    expect(toggle.getAttribute('type')).toBe('button');
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    const detailsId = toggle.getAttribute('aria-controls');
+    expect(detailsId).toBeTruthy();
+    expect(document.getElementById(detailsId!)).toBeNull();
+
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    const details = document.getElementById(detailsId!);
+    expect(details).toBeTruthy();
+    expect(details?.textContent).toContain('View in Ledger');
+
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(document.getElementById(detailsId!)).toBeNull();
+  });
 });

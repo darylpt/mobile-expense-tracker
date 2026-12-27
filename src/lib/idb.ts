@@ -754,6 +754,20 @@ async function openHydratedDB(): Promise<IDBPDatabase<ExpenseTrackerDB>> {
         }
       }
 
+      // ── Migration: v19 → v20 (archived account flag backfill) ──
+      if (oldVersion < 20 && db.objectStoreNames.contains(STORES.ACCOUNTS)) {
+        const acctStore = transaction.objectStore(STORES.ACCOUNTS);
+        let cursor = await acctStore.openCursor();
+        while (cursor) {
+          const existing = cursor.value as Account;
+          const archived = existing.archived === true;
+          if (existing.archived !== archived) {
+            await cursor.update({ ...existing, archived });
+          }
+          cursor = await cursor.continue();
+        }
+      }
+
     },
   });
 

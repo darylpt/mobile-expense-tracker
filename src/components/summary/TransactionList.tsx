@@ -1,9 +1,10 @@
 'use client';
 
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo, useEffect, useRef, useId } from 'react';
 import Link from 'next/link';
 import { useAuth } from '@/context/AuthContext';
 import { useTransactionContext } from '@/context/TransactionContext';
+import { useQuickAdd } from '@/context/QuickAddContext';
 import {
   formatMonthYear,
   getPreviousMonthYear,
@@ -22,8 +23,8 @@ import {
 import { getPassbookHeaders } from '@/lib/passbook';
 import { usePassbookMode } from '@/hooks/usePassbookMode';
 import { Button } from '@/components/common/Button';
+import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 import { EditTransactionModal } from '@/components/forms/EditTransactionModal';
-import { AddTransactionButton } from '@/components/summary/AddTransactionButton';
 import { useTransactionFilterState } from '@/components/summary/useTransactionFilterState';
 import type { Category, MonthYear, Transaction, TransactionType } from '@/types';
 import { DELETED_ACCOUNT_LABEL } from '@/lib/orphans';
@@ -81,6 +82,7 @@ export function TransactionList() {
   );
 
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [pendingDeleteId, setPendingDeleteId] = useState<string | null>(null);
   const [editingTx, setEditingTx] = useState<Transaction | null>(null);
   const [actionMenuId, setActionMenuId] = useState<string | null>(null);
   const [showFilters, setShowFilters] = useState(false);
@@ -325,8 +327,14 @@ export function TransactionList() {
   // Edit / Delete handlers
   // ==================================================================
 
-  const handleDelete = async (id: string) => {
-    if (!window.confirm('Delete this transaction?')) return;
+  const handleDelete = (id: string) => {
+    setActionMenuId(null);
+    setPendingDeleteId(id);
+  };
+
+  const handleConfirmDelete = async () => {
+    const id = pendingDeleteId;
+    if (!id || deletingId) return;
     setDeletingId(id);
     try {
       await ctx.deleteTransaction(id);
@@ -334,10 +342,17 @@ export function TransactionList() {
       // Error is handled in context
     } finally {
       setDeletingId(null);
+      setPendingDeleteId(null);
     }
   };
 
+  const handleCancelDelete = () => {
+    if (deletingId) return;
+    setPendingDeleteId(null);
+  };
+
   const handleEdit = (tx: Transaction) => {
+    setActionMenuId(null);
     setEditingTx(tx);
   };
 
@@ -395,14 +410,14 @@ export function TransactionList() {
           </h2>
           {isSyncedToSharedMonth && (
             <span
-              className="inline-flex items-center rounded-full bg-semantic-positive-soft px-2 py-0.5 text-[11px] font-medium text-semantic-positive"
+              className="inline-flex items-center rounded-full bg-semantic-positive-soft px-2 py-0.5 text-xs font-medium text-semantic-positive"
               title={`Synced with ${formatMonthYear(sharedMonthYear)}`}
             >
               {formatShortMonthYear(sharedMonthYear)}
             </span>
           )}
         </div>
-        <AddTransactionButton />
+        <LedgerAddButton />
       </div>
 
       {ctx.error && (
@@ -429,7 +444,7 @@ export function TransactionList() {
           </span>
         </h2>
         <div className="flex items-center gap-2">
-          <AddTransactionButton className="whitespace-nowrap" />
+          <LedgerAddButton className="whitespace-nowrap" />
 
           <div
             role="group"
@@ -440,10 +455,10 @@ export function TransactionList() {
               type="button"
               onClick={() => setPassbookMode('consumer')}
               aria-pressed={passbookMode === 'consumer'}
-              className={`rounded-md px-2 py-1 font-medium transition-colors ${
+              className={`min-h-8 rounded-md px-2 py-1 font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] ${
                 passbookMode === 'consumer'
                   ? 'bg-[var(--surface-card)] ink-primary shadow-xs'
-                  : 'ink-muted hover:text-[var(--ink-primary)]'
+                  : 'ink-secondary hover:text-[var(--ink-primary)]'
               }`}
             >
               OUT / IN
@@ -452,46 +467,47 @@ export function TransactionList() {
               type="button"
               onClick={() => setPassbookMode('accounting')}
               aria-pressed={passbookMode === 'accounting'}
-              className={`rounded-md px-2 py-1 font-medium transition-colors ${
+              className={`min-h-8 rounded-md px-2 py-1 font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] ${
                 passbookMode === 'accounting'
                   ? 'bg-[var(--surface-card)] ink-primary shadow-xs'
-                  : 'ink-muted hover:text-[var(--ink-primary)]'
+                  : 'ink-secondary hover:text-[var(--ink-primary)]'
               }`}
             >
-              Accounting
+              Debit / Credit
             </button>
           </div>
 
           <span className="h-5 w-px bg-[var(--border-hairline)]" />
 
-          <button onClick={goToPrevMonth} className="rounded p-1 ink-muted hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]" aria-label="Previous month">
-            <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" /></svg>
+          <button type="button" onClick={goToPrevMonth} className="inline-flex h-11 w-11 items-center justify-center rounded ink-secondary hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] sm:h-8 sm:w-8" aria-label="Previous month">
+            <svg aria-hidden="true" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" /></svg>
           </button>
           <span className="min-w-[140px] text-center text-sm font-medium ink-primary">
             {isAllMode ? 'All time' : formatMonthYear(displayMonthYear)}
           </span>
-          <button onClick={goToNextMonth} className="rounded p-1 ink-muted hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]" aria-label="Next month">
-            <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" /></svg>
+          <button type="button" onClick={goToNextMonth} className="inline-flex h-11 w-11 items-center justify-center rounded ink-secondary hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] sm:h-8 sm:w-8" aria-label="Next month">
+            <svg aria-hidden="true" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" /></svg>
           </button>
           <button
+            type="button"
             onClick={() => isAllMode ? removeParam('month') : setParam('month', 'all')}
-            className={`text-xs font-medium rounded px-2 py-1 transition-colors ${isAllMode ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]' : 'ink-secondary hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]'}`}
+            className={`inline-flex min-h-8 items-center rounded px-2 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] ${isAllMode ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]' : 'ink-secondary hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]'}`}
           >
             All time
           </button>
           {isSyncedToSharedMonth ? (
             <span
-              className="inline-flex items-center rounded-full bg-semantic-positive-soft px-2 py-0.5 text-[11px] font-medium text-semantic-positive"
+              className="inline-flex items-center rounded-full bg-semantic-positive-soft px-2 py-0.5 text-xs font-medium text-semantic-positive"
               title={`Synced with shared month (${formatMonthYear(sharedMonthYear)})`}
             >
-              Synced
+              Shared Month
             </span>
           ) : isDifferentFromSharedMonth ? (
             <button
               type="button"
               onClick={() => removeParam('month')}
               aria-label={`Sync to ${formatMonthYear(sharedMonthYear)}`}
-              className="inline-flex items-center rounded-full border border-[var(--border-hairline)] bg-[var(--surface-subtle)] px-2.5 py-0.5 text-[11px] font-medium ink-secondary transition-colors hover:text-[var(--ink-primary)]"
+              className="inline-flex min-h-8 items-center rounded-full border border-[var(--border-hairline)] bg-[var(--surface-subtle)] px-2.5 py-0.5 text-xs font-medium ink-secondary transition-colors hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
             >
               Sync {formatShortMonthYear(sharedMonthYear)}
             </button>
@@ -538,9 +554,10 @@ export function TransactionList() {
               return (
                 <button
                   key={type}
+                  type="button"
                   onClick={() => toggleType(type)}
                   aria-pressed={isActive}
-                  className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-colors ${
+                  className={`inline-flex min-h-11 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] ${
                     isActive ? activeClass : inactiveClass
                   }`}
                 >
@@ -552,8 +569,9 @@ export function TransactionList() {
           </div>
 
           <button
+            type="button"
             onClick={() => setParam('group', getGroupParam() ? null : 'date')}
-            className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-colors ring-1 ring-inset ${
+            className={`inline-flex min-h-11 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] ring-1 ring-inset ${
               getGroupParam()
                 ? 'bg-[var(--accent-soft)] text-[var(--accent-text)] ring-[var(--accent-ring)]/30'
                 : 'bg-[var(--surface-subtle)] ink-secondary ring-[var(--border-hairline)] hover:bg-[var(--border-hairline)]/60 hover:text-[var(--ink-primary)]'
@@ -569,7 +587,7 @@ export function TransactionList() {
             size="sm"
             onClick={() => setShowFilters(!showFilters)}
             aria-expanded={showFilters}
-            className="relative gap-1 lg:hidden"
+            className="relative min-h-11 gap-1 lg:hidden"
           >
             <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 4a1 1 0 011-1h16a1 1 0 011 1v2.586a1 1 0 01-.293.707l-6.414 6.414a1 1 0 00-.293.707V17l-4 4v-6.586a1 1 0 00-.293-.707L3.293 7.293A1 1 0 013 6.586V4z" />
@@ -602,26 +620,27 @@ export function TransactionList() {
         )}
 
         {totalActiveFilters >= 2 && (
-          <button onClick={clearFilters} className="text-xs font-medium text-accent hover:opacity-80">
+          <button type="button" onClick={clearFilters} className="inline-flex min-h-11 items-center text-xs font-medium text-accent hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]">
             Clear all
           </button>
         )}
 
-        <div className={`grid transition-all duration-200 ${showFilters ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'} lg:grid-rows-[1fr]`}>
+        <div className={`grid transition-[grid-template-rows] duration-200 ${showFilters ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'} lg:grid-rows-[1fr]`}>
           <div className="overflow-hidden min-h-0 space-y-3">
             <div className="flex flex-wrap items-center gap-2">
-              <Button variant="ghost" size="sm" onClick={goToPrevMonth} aria-label="Previous month">
+              <Button variant="ghost" size="sm" onClick={goToPrevMonth} aria-label="Previous month" className="min-h-11 min-w-11">
                 <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" /></svg>
               </Button>
               <span className="min-w-[140px] text-center text-sm font-medium ink-primary">
                 {isAllMode ? 'All time' : formatMonthYear(displayMonthYear)}
               </span>
-              <Button variant="ghost" size="sm" onClick={goToNextMonth} aria-label="Next month">
+              <Button variant="ghost" size="sm" onClick={goToNextMonth} aria-label="Next month" className="min-h-11 min-w-11">
                 <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" /></svg>
               </Button>
               <button
+                type="button"
                 onClick={() => isAllMode ? removeParam('month') : setParam('month', 'all')}
-                className={`text-xs font-medium ${isAllMode ? 'text-accent' : 'ink-secondary hover:text-[var(--ink-primary)]'}`}
+                className={`inline-flex min-h-11 items-center text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] ${isAllMode ? 'text-accent' : 'ink-secondary hover:text-[var(--ink-primary)]'}`}
               >
                 All time
               </button>
@@ -630,20 +649,20 @@ export function TransactionList() {
                   type="button"
                   onClick={() => removeParam('month')}
                   aria-label={`Sync to ${formatMonthYear(sharedMonthYear)}`}
-                  className="rounded-full border border-[var(--border-hairline)] bg-[var(--surface-subtle)] px-2 py-0.5 text-[11px] font-medium ink-secondary transition-colors hover:bg-[var(--border-hairline)]/60 hover:text-[var(--ink-primary)]"
+                  className="inline-flex min-h-11 items-center rounded-full border border-[var(--border-hairline)] bg-[var(--surface-subtle)] px-2 py-0.5 text-xs font-medium ink-secondary transition-colors hover:bg-[var(--border-hairline)]/60 hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
                 >
                   Sync {formatShortMonthYear(sharedMonthYear)}
                 </button>
               )}
             </div>
             <div className="flex flex-col gap-3 sm:flex-row">
-              <select value={getAccountParam() ?? ''} onChange={(e) => setParam('account', e.target.value || null)} aria-label="Filter by account" className="block w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-2 text-sm ink-primary focus:border-[var(--accent-ring)] focus:outline-none focus:ring-1 focus:ring-[var(--accent-ring)] sm:w-48">
+              <select value={getAccountParam() ?? ''} onChange={(e) => setParam('account', e.target.value || null)} aria-label="Filter by account" className="block min-h-11 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-2 text-sm ink-primary focus:border-[var(--accent-ring)] focus:outline-none focus:ring-1 focus:ring-[var(--accent-ring)] sm:w-48">
                 <option value="">All accounts</option>
                 {ctx.accounts.map(acct => (<option key={acct.id} value={acct.id}>{acct.name}</option>))}
               </select>
               <div className="relative flex-1">
                 <svg className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 ink-muted" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" /></svg>
-                <input type="text" value={searchValue} onChange={(e) => setSearchValue(e.target.value)} onBlur={(e) => commitSearch(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') commitSearch(searchValue); }} aria-label="Search transactions" placeholder="Search description or category..." className="block w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] py-2 pl-10 pr-3 text-sm ink-primary placeholder:text-[var(--ink-muted)] focus:border-[var(--accent-ring)] focus:outline-none focus:ring-1 focus:ring-[var(--accent-ring)]" />
+                <input type="text" value={searchValue} onChange={(e) => setSearchValue(e.target.value)} onBlur={(e) => commitSearch(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') commitSearch(searchValue); }} aria-label="Search transactions" placeholder="Search description or category..." className="block min-h-11 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] py-2 pl-10 pr-3 text-sm ink-primary placeholder:text-[var(--ink-muted)] focus:border-[var(--accent-ring)] focus:outline-none focus:ring-1 focus:ring-[var(--accent-ring)]" />
               </div>
             </div>
           </div>
@@ -659,9 +678,10 @@ export function TransactionList() {
             return (
               <button
                 key={type}
+                type="button"
                 onClick={() => toggleType(type)}
                 aria-pressed={isActive}
-                className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-colors ${
+                className={`inline-flex min-h-9 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] ${
                   isActive ? activeClass : inactiveClass
                 }`}
               >
@@ -676,8 +696,9 @@ export function TransactionList() {
 
         {/* ponytail: view toggle separated from type filters by a divider */}
         <button
+          type="button"
           onClick={() => setParam('group', getGroupParam() ? null : 'date')}
-          className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-medium transition-colors ring-1 ring-inset ${
+          className={`inline-flex min-h-9 items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] ring-1 ring-inset ${
             getGroupParam()
               ? 'bg-[var(--accent-soft)] text-[var(--accent-text)] ring-[var(--accent-ring)]/30'
               : 'bg-[var(--surface-subtle)] ink-secondary ring-[var(--border-hairline)] hover:bg-[var(--border-hairline)]/60 hover:text-[var(--ink-primary)]'
@@ -715,35 +736,35 @@ export function TransactionList() {
             {getTypeParam().length < 3 && getTypeParam().map(t => (
               <span key={t} className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 text-xs font-medium text-[var(--accent-text)]">
                 {t.charAt(0).toUpperCase() + t.slice(1)}
-                <button onClick={() => toggleType(t)} aria-label={`Remove ${t} filter`} className="ml-0.5 leading-none hover:opacity-75">×</button>
+                <button onClick={() => toggleType(t)} aria-label={`Remove ${t} filter`} className="inline-flex h-6 w-6 items-center justify-center rounded-full leading-none hover:bg-[var(--surface-subtle)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]">×</button>
               </span>
             ))}
             {getMonthParam() && getMonthParam() !== 'all' && (
               <span className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 text-xs font-medium text-[var(--accent-text)]">
                 {formatMonthYear(displayMonthYear)}
-                <button onClick={() => removeParam('month')} aria-label="Remove month filter" className="ml-0.5 leading-none hover:opacity-75">×</button>
+                <button onClick={() => removeParam('month')} aria-label="Remove month filter" className="inline-flex h-6 w-6 items-center justify-center rounded-full leading-none hover:bg-[var(--surface-subtle)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]">×</button>
               </span>
             )}
             {getAccountParam() && (
               <span className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 text-xs font-medium text-[var(--accent-text)]">
                 {getAccountParam()!.split(',').map(id => accountMap.get(id)).filter(Boolean).join(', ')}
-                <button onClick={() => removeParam('account')} aria-label="Remove account filter" className="ml-0.5 leading-none hover:opacity-75">×</button>
+                <button onClick={() => removeParam('account')} aria-label="Remove account filter" className="inline-flex h-6 w-6 items-center justify-center rounded-full leading-none hover:bg-[var(--surface-subtle)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]">×</button>
               </span>
             )}
             {getCatParam() && (
               <span className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 text-xs font-medium text-[var(--accent-text)]">
                 {getCatParam()}
-                <button onClick={() => removeParam('cat')} aria-label="Remove category filter" className="ml-0.5 leading-none hover:opacity-75">×</button>
+                <button onClick={() => removeParam('cat')} aria-label="Remove category filter" className="inline-flex h-6 w-6 items-center justify-center rounded-full leading-none hover:bg-[var(--surface-subtle)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]">×</button>
               </span>
             )}
             {getQParam() && (
               <span className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 text-xs font-medium text-[var(--accent-text)]">
                 &ldquo;{getQParam()}&rdquo;
-                <button onClick={() => removeParam('q')} aria-label="Remove search filter" className="ml-0.5 leading-none hover:opacity-75">×</button>
+                <button onClick={() => removeParam('q')} aria-label="Remove search filter" className="inline-flex h-6 w-6 items-center justify-center rounded-full leading-none hover:bg-[var(--surface-subtle)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]">×</button>
               </span>
             )}
             {totalActiveFilters >= 2 && (
-              <button onClick={clearFilters} className="text-xs font-medium text-accent hover:opacity-80">
+              <button type="button" onClick={clearFilters} className="inline-flex min-h-8 items-center text-xs font-medium text-accent hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]">
                 Clear all
               </button>
             )}
@@ -757,7 +778,7 @@ export function TransactionList() {
           role="note"
           className="hidden lg:flex lg:items-center lg:gap-2 mb-3 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-subtle)] px-3 py-1.5 text-xs ink-secondary"
         >
-          <span className="font-semibold ink-primary">Accounting mode:</span>
+          <span className="font-semibold ink-primary">Debit / Credit:</span>
           <span>{passbookHeaders.legend}</span>
         </div>
       )}
@@ -846,10 +867,12 @@ export function TransactionList() {
           )}
 
           {/* ---- Desktop: passbook table layout ---- */}
-          <table className="hidden lg:table w-full">
+          <div className="hidden overflow-x-auto pb-1 lg:block">
+          <table className="w-full min-w-[760px]">
+            <caption className="sr-only">Transactions list</caption>
             <thead>
               <tr className="border-b border-[var(--border-hairline)] text-left text-xs font-medium uppercase tracking-wide ink-muted">
-                <th scope="col" className="w-7 pb-2 pr-3" />
+                <th scope="col" className="w-7 pb-2 pr-3"><span className="sr-only">Type</span></th>
                 <th scope="col" className="pb-2 pr-4">Date</th>
                 <th scope="col" className="pb-2 pr-4">Description</th>
                 <th scope="col" className="pb-2 pr-4">Category</th>
@@ -896,6 +919,7 @@ export function TransactionList() {
               )}
             </tbody>
           </table>
+          </div>
         </>
       )}
 
@@ -927,6 +951,17 @@ export function TransactionList() {
         onClose={() => setEditingTx(null)}
         mode="edit"
       />
+
+      <ConfirmDialog
+        open={pendingDeleteId !== null}
+        title="Delete Transaction"
+        description="This transaction will be permanently removed. This action cannot be undone."
+        confirmLabel="Delete Transaction"
+        variant="danger"
+        isLoading={deletingId !== null}
+        onConfirm={handleConfirmDelete}
+        onCancel={handleCancelDelete}
+      />
     </div>
   );
 }
@@ -950,7 +985,7 @@ function AccountLink({
   return (
     <Link
       href={`/accounts/detail/?id=${encodeURIComponent(accountId)}`}
-      className="hover:text-[var(--accent-text)] hover:underline underline-offset-2 transition-colors"
+      className="inline-flex min-h-6 items-center rounded hover:text-[var(--accent-text)] hover:underline underline-offset-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
     >
       {name}
     </Link>
@@ -1069,6 +1104,72 @@ function MobileTransactionRow({
     isAdjustment ||
     feeAmount > 0;
 
+  const menuId = useId();
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const onCloseMenuRef = useRef(onCloseMenu);
+  useEffect(() => {
+    onCloseMenuRef.current = onCloseMenu;
+  }, [onCloseMenu]);
+
+  useEffect(() => {
+    if (!isMenuOpen) return;
+    const menu = menuRef.current;
+    const firstItem = menu?.querySelector<HTMLElement>('[role="menuitem"]');
+    firstItem?.focus();
+
+    const handlePointerDown = (event: PointerEvent) => {
+      const target = event.target as Node | null;
+      if (!target) return;
+      if (menuRef.current?.contains(target) || triggerRef.current?.contains(target)) {
+        return;
+      }
+      onCloseMenuRef.current();
+    };
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        onCloseMenuRef.current();
+        triggerRef.current?.focus();
+        return;
+      }
+      if (event.key === 'Tab') {
+        onCloseMenuRef.current();
+        triggerRef.current?.focus();
+        return;
+      }
+      const currentMenu = menuRef.current;
+      if (!currentMenu) return;
+      const items = Array.from(
+        currentMenu.querySelectorAll<HTMLElement>('[role="menuitem"]')
+      );
+      if (items.length === 0) return;
+      const active = document.activeElement as HTMLElement | null;
+      const currentIndex = active ? items.indexOf(active) : -1;
+      if (event.key === 'ArrowDown') {
+        event.preventDefault();
+        items[(currentIndex + 1 + items.length) % items.length]?.focus();
+      } else if (event.key === 'ArrowUp') {
+        event.preventDefault();
+        items[(currentIndex - 1 + items.length) % items.length]?.focus();
+      } else if (event.key === 'Home') {
+        event.preventDefault();
+        items[0]?.focus();
+      } else if (event.key === 'End') {
+        event.preventDefault();
+        items[items.length - 1]?.focus();
+      }
+    };
+
+    document.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isMenuOpen]);
+
   return (
     <div className="cursor-default py-2.5 transition-colors hover:bg-[var(--surface-subtle)]/50">
       <div className="flex items-center justify-between gap-2">
@@ -1084,32 +1185,46 @@ function MobileTransactionRow({
           </span>
           <div className="relative">
             <button
+              ref={triggerRef}
+              type="button"
               onClick={onToggleMenu}
-              className="rounded p-3 ink-muted hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
+              className="inline-flex h-11 w-11 items-center justify-center rounded-lg ink-secondary hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
               aria-label="Transaction actions"
+              aria-haspopup="menu"
+              aria-expanded={isMenuOpen}
+              aria-controls={menuId}
             >
-              <svg className="h-4 w-4" fill="currentColor" viewBox="0 0 20 20">
+              <svg aria-hidden="true" className="h-4 w-4" fill="currentColor" viewBox="0 0 20 20">
                 <path d="M10 6a2 2 0 110-4 2 2 0 010 4zM10 12a2 2 0 110-4 2 2 0 010 4zM10 18a2 2 0 110-4 2 2 0 010 4z" />
               </svg>
             </button>
             {isMenuOpen && (
-              <>
-                <div className="fixed inset-0 z-10" onClick={onCloseMenu} />
-                <div className="absolute right-0 top-full z-20 mt-1 w-32 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] py-1 shadow-lg">
-                  <button
-                    onClick={() => { onCloseMenu(); onEdit(); }}
-                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm ink-primary hover:bg-[var(--surface-subtle)]"
-                  >
-                    Edit
-                  </button>
-                  <button
-                    onClick={() => { onCloseMenu(); onDelete(); }}
-                    className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-sm text-semantic-danger hover:bg-[var(--surface-subtle)]"
-                  >
-                    Delete
-                  </button>
-                </div>
-              </>
+              <div
+                ref={menuRef}
+                id={menuId}
+                role="menu"
+                aria-label="Transaction actions"
+                className="absolute right-0 top-full z-20 mt-1 w-36 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] py-1 shadow-lg"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  tabIndex={-1}
+                  onClick={() => { onCloseMenu(); onEdit(); }}
+                  className="flex min-h-11 w-full items-center gap-2 px-3 py-2 text-left text-sm ink-primary hover:bg-[var(--surface-subtle)] focus-visible:bg-[var(--surface-subtle)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent-ring)]"
+                >
+                  Edit
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  tabIndex={-1}
+                  onClick={() => { onCloseMenu(); onDelete(); }}
+                  className="flex min-h-11 w-full items-center gap-2 px-3 py-2 text-left text-sm text-semantic-danger hover:bg-[var(--surface-subtle)] focus-visible:bg-[var(--surface-subtle)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent-ring)]"
+                >
+                  Delete
+                </button>
+              </div>
             )}
           </div>
         </div>
@@ -1123,24 +1238,24 @@ function MobileTransactionRow({
             <span className="font-medium ink-secondary">{displayCategory}</span>
           )}
           {isRefund && (
-            <span className="rounded-full bg-semantic-positive-soft px-1.5 py-0.5 text-[10px] font-semibold text-semantic-positive">
+            <span className="rounded-full bg-semantic-positive-soft px-1.5 py-0.5 text-xs font-semibold text-semantic-positive">
               Refund
             </span>
           )}
           {isAdjustment && (
-            <span className="rounded-full bg-semantic-warning-soft px-1.5 py-0.5 text-[10px] font-semibold text-semantic-warning">
+            <span className="rounded-full bg-semantic-warning-soft px-1.5 py-0.5 text-xs font-semibold text-semantic-warning">
               Adjustment
             </span>
           )}
           {tx.type === 'transaction' && (
-            <span className="rounded-full bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[10px] font-medium ink-secondary">
+            <span className="rounded-full bg-[var(--surface-subtle)] px-1.5 py-0.5 text-xs font-medium ink-secondary">
               Transfer
             </span>
           )}
           {feeAmount > 0 && (
             <span
               title={feeCategory ?? undefined}
-              className="text-[10px] font-medium text-[var(--ink-muted)] tabular-money"
+              className="text-xs font-medium text-[var(--ink-muted)] tabular-money"
             >
               + {formatSignedPhp(feeAmount, { hideAmounts })} fee
             </span>
@@ -1207,12 +1322,12 @@ function DesktopTransactionRow({
         <div className="flex flex-wrap items-center gap-1.5">
           <span>{displayCategory}</span>
           {isRefund && (
-            <span className="rounded-full bg-semantic-positive-soft px-2 py-0.5 text-[11px] font-semibold text-semantic-positive">
+            <span className="rounded-full bg-semantic-positive-soft px-2 py-0.5 text-xs font-semibold text-semantic-positive">
               Refund
             </span>
           )}
           {isAdjustment && (
-            <span className="rounded-full bg-semantic-warning-soft px-2 py-0.5 text-[11px] font-semibold text-semantic-warning">
+            <span className="rounded-full bg-semantic-warning-soft px-2 py-0.5 text-xs font-semibold text-semantic-warning">
               Adjustment
             </span>
           )}
@@ -1252,7 +1367,7 @@ function DesktopTransactionRow({
         <td colSpan={2} className="whitespace-nowrap py-2.5 pl-4 text-right text-sm tabular-money">
           <span className="inline-flex flex-col items-end gap-0.5">
             <span className="inline-flex items-center justify-end gap-2">
-              <span className="rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-[11px] font-medium ink-secondary">
+              <span className="rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-xs font-medium ink-secondary">
                 Transfer
               </span>
               <span className="font-medium ink-secondary">
@@ -1262,7 +1377,7 @@ function DesktopTransactionRow({
             {feeAmount > 0 && (
               <span
                 title={feeCategory ?? undefined}
-                className="text-[11px] font-medium text-[var(--ink-muted)] tabular-money"
+                className="text-xs font-medium text-[var(--ink-muted)] tabular-money"
               >
                 + {formatSignedPhp(feeAmount, { hideAmounts })} fee
               </span>
@@ -1272,20 +1387,22 @@ function DesktopTransactionRow({
       )}
       <td className="whitespace-nowrap py-2.5 pl-4 text-right">
         <button
+          type="button"
           onClick={onEdit}
-          className="rounded p-1.5 ink-muted hover:bg-[var(--surface-subtle)] hover:text-[var(--accent-text)]"
+          className="inline-flex h-8 w-8 items-center justify-center rounded-lg ink-secondary hover:bg-[var(--surface-subtle)] hover:text-[var(--accent-text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
           aria-label="Edit transaction"
         >
-          <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <svg aria-hidden="true" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
           </svg>
         </button>
         <button
+          type="button"
           onClick={onDelete}
-          className="rounded p-1.5 ink-muted hover:bg-[var(--surface-subtle)] hover:text-[var(--semantic-danger)]"
+          className="inline-flex h-8 w-8 items-center justify-center rounded-lg ink-secondary hover:bg-[var(--surface-subtle)] hover:text-[var(--semantic-danger)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
           aria-label="Delete transaction"
         >
-          <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <svg aria-hidden="true" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
           </svg>
         </button>
@@ -1317,28 +1434,42 @@ function FilterPills({
       {monthParam && monthParam !== 'all' && (
         <span className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 text-xs font-medium text-[var(--accent-text)]">
           {formatMonthYear(displayMonthYear)}
-          <button onClick={onRemoveMonth} aria-label="Remove month filter" className="ml-0.5 leading-none hover:opacity-75">×</button>
+          <button onClick={onRemoveMonth} aria-label="Remove month filter" className="inline-flex h-11 w-11 items-center justify-center rounded-full leading-none hover:bg-[var(--surface-subtle)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]">×</button>
         </span>
       )}
       {accountParam && (
         <span className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 text-xs font-medium text-[var(--accent-text)]">
           {accountParam.split(',').map(id => accountMap.get(id)).filter(Boolean).join(', ')}
-          <button onClick={onRemoveAccount} aria-label="Remove account filter" className="ml-0.5 leading-none hover:opacity-75">×</button>
+          <button onClick={onRemoveAccount} aria-label="Remove account filter" className="inline-flex h-11 w-11 items-center justify-center rounded-full leading-none hover:bg-[var(--surface-subtle)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]">×</button>
         </span>
       )}
       {catParam && (
         <span className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 text-xs font-medium text-[var(--accent-text)]">
           {catParam}
-          <button onClick={onRemoveCat} aria-label="Remove category filter" className="ml-0.5 leading-none hover:opacity-75">×</button>
+          <button onClick={onRemoveCat} aria-label="Remove category filter" className="inline-flex h-11 w-11 items-center justify-center rounded-full leading-none hover:bg-[var(--surface-subtle)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]">×</button>
         </span>
       )}
       {qParam && (
         <span className="inline-flex items-center gap-1 rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 text-xs font-medium text-[var(--accent-text)]">
           &ldquo;{qParam}&rdquo;
-          <button onClick={onRemoveQ} aria-label="Remove search filter" className="ml-0.5 leading-none hover:opacity-75">×</button>
+          <button onClick={onRemoveQ} aria-label="Remove search filter" className="inline-flex h-11 w-11 items-center justify-center rounded-full leading-none hover:bg-[var(--surface-subtle)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]">×</button>
         </span>
       )}
     </div>
+  );
+}
+
+function LedgerAddButton({ className = '' }: { className?: string }) {
+  const { openQuickAdd } = useQuickAdd();
+  return (
+    <Button
+      variant="secondary"
+      size="sm"
+      onClick={() => openQuickAdd()}
+      className={`min-h-9 focus-visible:ring-[var(--accent-ring)] ${className}`.trim()}
+    >
+      + Add
+    </Button>
   );
 }
 

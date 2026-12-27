@@ -7,7 +7,7 @@
 
 ## 1. What This Is
 
-A **local-first personal finance PWA** that replaces a Google Sheets budget tracker. Data lives in IndexedDB on-device (works fully offline). Optional Supabase cloud sync for cross-device use. Actively used since June 2026; current release: [`APP_VERSION`](../src/lib/version.ts).
+A **local-first personal finance PWA** that replaces a Google Sheets budget tracker. Data lives in IndexedDB on-device (works fully offline). Optional Supabase cloud sync for cross-device use. Actively used since June 2026; current release: `0.30.0` ([`APP_VERSION`](../src/lib/version.ts), IDB v20, migrations through `019`; `019` is reviewable local and **not applied to staging**).
 
 ---
 
@@ -38,6 +38,8 @@ The WSL local-only staging profile in [expense-integration.md](expense-integrati
 - **Phase 2A (`v0.25.0`):** Upgrades IndexedDB to **v17** and adds reviewable local migration `016_typed_accounts_and_rollups.sql` (**not** applied to frozen `homelog-expense-staging`). Adds typed `Account` metadata (`accountClass`, `accountType`, `includeInSpendableTotal`, `creditLimit`, `statementDay`, `paymentDueDay`, `rollupGroup`), enforces custodial & liability spendable exclusion, separates Spendable Cash / Savings & Goals / Custodial / Credit Owed (`creditOwedWithLimit` utilization) / Net Worth, adds 1-tap `Pay Card` transfers and liability passbook headers (`Charge | Payment | Owed`), excludes internal transfers from aggregate `TOTAL` inflow/outflow, retires `hasDestinationAccount` writes, and migrates legacy `expense` + `toAccount` rows to `transaction` with sync-queue enqueue and a one-time `scopeKey`-safe notice.
 - **Phase 2B (`v0.26.0`):** Upgrades IndexedDB to **v18** (16 stores) and adds reviewable local migration `017_payout_plans_and_installments.sql` (**not** applied to frozen staging; zero changes to the 6 CSV-managed tables or bot API). Adds `payoutPlans` and `installmentBills` stores synced via `apply_revision_write` CAS, centavo-exact `payout-plan.ts` engine, fail-closed `usePayoutPlans` / `useInstallmentBills` hooks, rolling `/plan?tab=payout` multi-payout board (account-grouped bills, live `÷4` linked installment sinking, clamped `max(0, net)` savings splits, `+7d` cycle clone, transfer checklist + 1-tap `Prefill Transfer`), and `/plan?tab=bills` CC/BNPL installment tracker (`+1 Paid`, half/shared totals), preserving legacy `/payout`.
 - **Phase 3 (`v0.27.0`):** Upgrades IndexedDB to **v19** and adds reviewable local migration `018_phase3_ledger_semantics.sql` (**not** applied to frozen staging) alongside the Household Assistant `contract-change` for `/summary` & `/ledger`. Adds contra-expense refunds (`entryKind: 'refund'`), atomic transfer fees (`feeAmount`, `feeCategory`, `feeCategoryId`), explicit inline-confirmed reconciliation adjustments (`entryKind: 'reconciliation_adjustment'`), category UUID identity (`categoryId` on transactions & budget targets with atomic rename propagation and UUID-safe delete guard), and aligned SQL/PWA budget target precedence. See [credit-debit-revamp.md](credit-debit-revamp.md).
+- **UI/UX & Accessibility Revamp (`v0.29.0`):** Closes the Design Checker audit (B1–B3, H1–H9, M1–M5, L1) on unchanged IndexedDB v19 and sync/auth contracts. Adds shared `useDialogBehavior` focus trap/scroll lock and styled `ConfirmDialog` (zero `window.confirm`; compact inline pair-confirmations remain for plan/bill rows and reconciliation adjustments), confirmed-dialog re-verification of verified scope/owner, accessible mobile menu/tabs/table captions/scopes/real passbook expand buttons, skip link + `<main id="main-content">` across app/auth/lock/loading states and single-owner bottom clearance, URL-synced Settings/Stocks sections, keyboard Move up/down reordering, AA contrast tokens + `color-scheme` + reduced motion, valid PNG PWA icons/manifest, neutral liability balance display (starting and ending) with positive-owed input mapped to canonical signed snapshots, typed Cash Wallet denominations on `/available-balance`, scoped save status, plain copy, 44px core touch targets, and 320px Stocks overflow fix. See [ui-ux-accessibility-revamp.md](ui-ux-accessibility-revamp.md).
+- **Hide Archived Accounts from Pickers (`v0.30.0`):** Upgrades IndexedDB to **v20** and adds reviewable local migration `019_account_archive_hide.sql` (**not** applied to frozen staging). Adds optional raw `Account.archived` / required normalized boolean with IDB v19→v20 backfill, sync/backup/CSV preservation, active-only new-entry pickers (QuickAdd, create transaction, new payout rows/targets, new installment bills) with per-reference `(Archived)` preservation on edits, QuickAdd loading-safe archived sanitization/error/submit guard, archived Accounts shortcut/prefill guards, Settings `Hide from pickers` checkbox and `Archived` badges, and unfiltered historical/reporting/reconciliation views. No bot/Expense Integration contract change. See [account-archive-hide.md](account-archive-hide.md).
 
 
 ---
@@ -65,7 +67,7 @@ The WSL local-only staging profile in [expense-integration.md](expense-integrati
 | `syncMeta` | `storeName:recordId` | Last observed server revision per record, used as the compare-and-set token |
 | `datasetMarkers` | userId | Durable CSV replacement snapshot/state (`local` when cloud is disabled) |
 
-**DB version:** 19 (current). Migrations v2→v19 handled in `idb.ts` upgrade callback (v17 backfills typed `Account` defaults and migrates legacy `expense` + `toAccount` rows to `transaction` with sync enqueue; v18 creates `payoutPlans` and `installmentBills`; v19 backfills Phase 3 `entryKind`/`feeAmount` defaults and unambiguous `categoryId` links on transactions and budget targets without flooding `syncQueue`).
+**DB version:** 20 (current). Migrations v2→v20 handled in `idb.ts` upgrade callback (v17 backfills typed `Account` defaults and migrates legacy `expense` + `toAccount` rows to `transaction` with sync enqueue; v18 creates `payoutPlans` and `installmentBills`; v19 backfills Phase 3 `entryKind`/`feeAmount` defaults and unambiguous `categoryId` links on transactions and budget targets without flooding `syncQueue`; v20 backfills the boolean `archived` account flag without touching `updatedAt` or the sync queue).
 
 ### 3.2 Transaction Record
 
@@ -109,6 +111,7 @@ The WSL local-only staging profile in [expense-integration.md](expense-integrati
 | statementDay | integer \| null | Optional `1–28` billing day (liabilities only) |
 | paymentDueDay | integer \| null | Optional `1–28` due day (liabilities only) |
 | rollupGroup | string \| null | Optional custom rollup label (`<= 64` chars) |
+| archived | boolean | Required normalized boolean (`archived === true` only); raw/legacy records may omit it and normalize to `false`. Hides the account from new-entry pickers while history/balances/reports stay visible (v20 / migration `019`) |
 | createdAt, updatedAt | number | |
 
 ### 3.4 Category Record
@@ -160,9 +163,9 @@ The WSL local-only staging profile in [expense-integration.md](expense-integrati
 
 ## 4. Supabase Schema
 
-The 10 application data stores map 1:1 to Supabase Postgres tables; `syncQueue` and `datasetMarkers` are local-only. The six CSV-managed tables carry `dataset_generation`; authenticated clients can read but not write them directly. Every remote table has `user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE` and `created_at TIMESTAMPTZ`; mutable tables add `updated_at TIMESTAMPTZ` (LWW trigger) and `deleted_at TIMESTAMPTZ` (soft-delete). RLS is per-user (`auth.uid() = user_id`), but the policy set differs:
+The 12 application data stores map 1:1 to Supabase Postgres tables; the local-only safety stores are `syncQueue`, `syncDeletions`, `syncMeta`, and `datasetMarkers`. The six CSV-managed tables carry `dataset_generation`; authenticated clients can read but not write them directly. Every remote table has `user_id UUID NOT NULL REFERENCES auth.users(id) ON DELETE CASCADE` and `created_at TIMESTAMPTZ`; mutable tables add `updated_at TIMESTAMPTZ` (LWW trigger) and `deleted_at TIMESTAMPTZ` (soft-delete). RLS is per-user (`auth.uid() = user_id`), but the policy set differs:
 - **Managed tables** (`accounts`, `categories`, `transactions`, `cash_denominations`, `payouts`, `budget_targets`): SELECT only. All INSERT/UPDATE/DELETE goes through the `apply_managed_write` and `replace_user_dataset` RPCs, and a trigger drops rows whose `dataset_generation` is not the current generation.
-- **Remaining synced tables** (`stocks`, `stock_transactions`, `dividends`, `balance_snapshots`): SELECT/INSERT/UPDATE/DELETE, gated on `auth.uid() = user_id`.
+- **Remaining synced tables** (`payout_plans`, `installment_bills`, `stocks`, `stock_transactions`, `dividends`, `balance_snapshots`): gated on `auth.uid() = user_id`; `payout_plans` and `installment_bills` use `apply_revision_write`, while the others use SELECT/INSERT/UPDATE/DELETE.
 - **`dataset_generations`**: SELECT only; the RPCs update it.
 
 Dividend sync retains the legacy `date` and `amount` columns while also storing the expanded `ex_date`, `pay_date`, `qty`, `rate`, `fee`, and `dividend_yield` fields. Legacy rows are normalized to the v13 local shape during pull.
@@ -197,6 +200,7 @@ $$;
 16. `016_typed_accounts_and_rollups.sql` — typed asset/liability/custodial account columns, CHECK constraints (including custodial spendable exclusion, finite positive credit limit, 64-char rollup group), backward-compatible `apply_managed_write` (preserving omitted columns on update) and `replace_user_dataset` updates, and re-enforced `REVOKE ALL FROM PUBLIC` / `GRANT EXECUTE TO authenticated` (reviewable local migration; **not** applied to frozen staging)
 17. `017_payout_plans_and_installments.sql` — non-managed `payout_plans` and `installment_bills` tables with per-user RLS, CHECK constraints, revision/LWW triggers, hardened `apply_revision_write` (whitelist extension, monotonic `updated_at`, forced server-owned create fields, tombstone non-resurrection, native JSONB updates, SHA-256 fingerprint replay), and strict `authenticated`-only grants (reviewable local migration; **not** applied to frozen staging)
 18. `018_phase3_ledger_semantics.sql` — Phase 3 `entry_kind`, `fee_amount`, `fee_category`, `category_id`, `fee_category_id` on `transactions` and `category_id` on `budget_targets`, strict consistency CHECKs, backward-compatible `apply_managed_write` & `replace_user_dataset`, and updated `expense_integration.summary_snapshot` & `dispatch` (refund netting, fee inclusion, adjustment exclusion, aligned `category_id` budget precedence, `category_id` create persistence, and `entry_kind`/`fee_amount`/`fee_category` ledger fields) with zero new writer privileges (reviewable local migration; **not** applied to frozen staging)
+19. `019_account_archive_hide.sql` — adds `accounts.archived BOOLEAN NOT NULL DEFAULT false`, fails closed without 018 prerequisites, replaces `apply_managed_write` and `replace_user_dataset` from the 018 bodies so creates/updates/replacements persist `archived` and preserve omitted existing flags (explicit `false` unarchives), keeps signatures/ACL/SECURITY DEFINER/search_path/PostgREST notify identical, and changes no `expense_integration` function (reviewable local migration; **not** applied to frozen staging)
 ---
 
 ## 5. Sync Architecture (Outbox Pattern)
@@ -343,10 +347,12 @@ Date,Amount,Description,Type,Category,From Account,To Account
 | `server/staging/non-superuser.integration.test.ts` | Non-superuser CREATEROLE migration creator membership and real writer startup |
 | `src/lib/aggregations.test.ts` | Account balance computation, income/expense breakdowns, and duplicate current category-name planned totals |
 | `src/lib/idb.test.ts` | IDB CRUD operations, sync queue, migrations |
+| `src/lib/idb-upgrade-v20.test.ts` | v19→v20 archived account backfill (missing/malformed false, true preserved, timestamps and sync queue untouched) |
 | `src/lib/idb-import.test.ts` | Atomic replacement, marker snapshot, obsolete local-marker removal, re-import convergence, failure rollback, explicit relinking |
 | `src/lib/idb-first-open-generation.test.ts` | First-open hydration barrier: a queue entry started during initialization carries the persisted generation |
 | `src/lib/idb-import-uuid-snapshot.test.ts` | UUID migration after an import: no duplicate account, local references and balance snapshot follow, every persisted marker snapshot is remapped, a preexisting `uuid_migration_done` key does not suppress the correctly versioned rerun, and a failed migration leaves `uuid_migration_v2_done` unset |
 | `src/lib/dataset-replacement.test.ts` | Account identity, ID retention, generation sequencing |
+| `src/lib/account-types.test.ts` | Account metadata normalization, archived boolean coercion, picker filtering/labels/active-ID resolution |
 | `src/lib/orphans.test.ts` | Missing-account grouping, safe labels, reference-only relinking |
 | `src/lib/sync.test.ts` | Replacement retry/idempotency, auth-rejection lock recovery, user-tagged completion events, stale cache-owner pull rejection, managed-write RPC, generation gate, and fenced-push conflict retention |
 | `src/lib/outbox-safety.test.ts` | Owner stamping and adoption, foreign-owner blocking, pause/retry, read-back acknowledgement, baseline compare-and-set, tombstone archive, queued-row pull protection, and nondestructive resync |
@@ -376,7 +382,9 @@ Date,Amount,Description,Type,Category,From Account,To Account
 | `e2e/budget-target-persistence.spec.ts` | Budget target reload persistence |
 | `e2e/transaction-filter-persistence.spec.ts` | Filter selection, direct-URL selection/clearing, tab restore, and full-load/reload restore against dev and the static export |
 | `e2e/settings-orphan-review-deeplink.spec.ts` | Orphan-review deep link hydration and scroll |
-| `e2e/settings-manual-blocked.spec.ts` | Manual-blocked sync review, verified discard confirmation, revision-block preservation, and Header badge (`playwright.manual-blocked.config.ts`) |
+| `e2e/settings-manual-blocked.spec.ts` | Manual-blocked sync review, verified discard confirmation, revision-block preservation, Header badge, and login brand/CTA hierarchy (`playwright.manual-blocked.config.ts`) |
+| `e2e/accessibility-revamp.spec.ts` | Dialog focus trap/scroll lock/restore, desktop Settings sidebar + mobile URL/Back behavior, mobile ARIA action menu, `ConfirmDialog` flow, typed Cash Wallet + liability canonical snapshots, skip link/table/passbook semantics, 320px Stocks tabs/overflow, PNG icons/manifest/color-scheme, empty-state/plain-copy checks |
+| `e2e/account-archive-hide.spec.ts` | Archive from Settings → badge/QuickAdd hide/history stays visible/unarchive restores; archived entry shortcuts disabled and existing transaction edit preserves only referenced `(Archived)` options (also in static-export suite) |
 
 `e2e/fixtures.ts` seeds through the running app: `seedIndexedDB` opens `/`, waits for the empty state so IndexedDB initializes at the current version, then writes fixtures without pinning an older version.
 
@@ -407,6 +415,8 @@ Recorded validation metrics: [`state.yaml` metrics](./state.yaml).
 | Codebase Audit | ✅ 21 findings resolved |
 | Empty State / Onboarding | ✅ Accurate manual setup guidance plus `Open Settings` on Dashboard, Transactions, and Available Balance. See [UI accessibility and onboarding](ui-accessibility-onboarding.md) |
 | UI Accessibility & Onboarding | ✅ Inert closed Quick Add, AA secondary text in both themes (including Settings empty accounts and no-categories messages, Input-owned peso and percent adornments in Quick Add, Settings, and Payout, the Stocks empty-state message in both themes, and the Payout selected mode and warning text), SVG Settings nav icons, hierarchical payout heading. See [feature contract](ui-accessibility-onboarding.md) |
+| UI/UX & Accessibility Revamp | ✅ Design Checker audit closed (B1–B3, H1–H9, M1–M5, L1) at `v0.29.0`: shared dialog focus trap/scroll lock + `ConfirmDialog`, Settings/Stocks URL sections, AA tokens/`color-scheme`/reduced motion, PNG icons/manifest, skip link/tables/menus/keyboard reorder, neutral liability + canonical snapshot mapping, 320px overflow and 44px targets. See [revamp spec](ui-ux-accessibility-revamp.md) |
+| Hide Archived Accounts from Pickers | ✅ Done locally at `v0.30.0`: IDB v20, optional raw/required normalized `archived` boolean, active-only pickers, per-reference `(Archived)` edit preservation, QuickAdd sanitization, shortcut guards, Settings checkbox/badge, backup/CSV/sync preservation, reviewable migration `019` (unapplied to staging), E2E + disposable SQL tests. See [archive spec](account-archive-hide.md) |
 | Seed Data Removal | ✅ App starts clean |
 | Category Reordering | ✅ sortOrder field, DB v6 migration |
 | Bottom Tab Bar | ✅ Mobile fixed bottom nav |

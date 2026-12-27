@@ -18,7 +18,7 @@ import type { Account, TransactionType } from '@/types';
 type BreakdownTab = 'category' | 'account';
 
 export function CategoryBreakdown() {
-  const { categoryBreakdown, accountBreakdown, isLoading } = useTransactions();
+  const { categoryBreakdown, accountBreakdown, monthTransactions, isLoading } = useTransactions();
   const { categories } = useCategories();
   const { accounts } = useAccounts();
   const { hideAmounts } = useTransactionContext();
@@ -104,6 +104,10 @@ export function CategoryBreakdown() {
     );
   }
 
+  if (monthTransactions.length === 0) {
+    return null;
+  }
+
   return (
     <div className="surface-card border-hairline rounded-xl border p-4 shadow-xs sm:p-6">
       <div className="mb-4 flex items-center justify-between">
@@ -115,7 +119,8 @@ export function CategoryBreakdown() {
           <button
             type="button"
             onClick={() => setActiveTab('category')}
-            className={`rounded-md px-3 py-1 text-xs font-medium transition-colors ${
+            aria-pressed={activeTab === 'category'}
+            className={`min-h-8 rounded-md px-3 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] ${
               activeTab === 'category'
                 ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
                 : 'ink-secondary hover:text-[var(--ink-primary)]'
@@ -126,7 +131,8 @@ export function CategoryBreakdown() {
           <button
             type="button"
             onClick={() => setActiveTab('account')}
-            className={`rounded-md px-3 py-1 text-xs font-medium transition-colors ${
+            aria-pressed={activeTab === 'account'}
+            className={`min-h-8 rounded-md px-3 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] ${
               activeTab === 'account'
                 ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
                 : 'ink-secondary hover:text-[var(--ink-primary)]'
@@ -146,7 +152,7 @@ export function CategoryBreakdown() {
             <p className="mt-3 text-sm">
               <Link
                 href="/settings#orphan-review"
-                className="font-medium text-accent hover:underline"
+                className="font-medium text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
               >
                 Review deleted-account transactions
               </Link>
@@ -251,7 +257,7 @@ function CategoryBreakdownList({ items, hideAmounts }: BreakdownListProps) {
                     {/* Progress bar */}
                     <div className="surface-subtle h-2 w-full overflow-hidden rounded-full">
                       <div
-                        className={`h-full rounded-full transition-all duration-300 ${BAR_CLASS[type]}`}
+                        className={`h-full rounded-full transition-[width] duration-300 ${BAR_CLASS[type]}`}
                         style={{ width: `${widthPct}%` }}
                       />
                     </div>

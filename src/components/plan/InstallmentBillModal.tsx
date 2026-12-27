@@ -8,13 +8,19 @@
 
 'use client';
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { ACCOUNT_TYPE_LABELS, isLiabilityAccount } from '@/lib/account-types';
+import {
+  ACCOUNT_TYPE_LABELS,
+  getAccountPickerLabel,
+  isArchivedAccount,
+  isLiabilityAccount,
+} from '@/lib/account-types';
 import { formatSignedPhp } from '@/lib/money';
 import { validateInstallmentBill } from '@/lib/payout-plan';
 import { getToday } from '@/lib/utils';
 import type { Account, InstallmentBill } from '@/types';
+import { useDialogBehavior } from '@/hooks/useDialogBehavior';
 
 export interface InstallmentBillModalProps {
   open: boolean;
@@ -61,12 +67,27 @@ export function InstallmentBillModal({
   onClose,
   onSave,
 }: InstallmentBillModalProps): React.JSX.Element | null {
-  const liabilityAccounts = useMemo(
-    () => accounts.filter((account) => isLiabilityAccount(account)),
+  const activeAccounts = useMemo(
+    () => accounts.filter((account) => !isArchivedAccount(account)),
     [accounts],
   );
-  const hasLiabilityAccounts = liabilityAccounts.length > 0;
-  const selectableAccounts = hasLiabilityAccounts ? liabilityAccounts : accounts;
+  const activeLiabilityAccounts = useMemo(
+    () => activeAccounts.filter((account) => isLiabilityAccount(account)),
+    [activeAccounts],
+  );
+  const availableLiabilityAccounts = useMemo(() => {
+    if (!bill) return activeLiabilityAccounts;
+    const billAccount = accounts.find((account) => account.id === bill.accountId);
+    if (!billAccount) return activeLiabilityAccounts;
+    if (activeLiabilityAccounts.some((account) => account.id === billAccount.id)) {
+      return activeLiabilityAccounts;
+    }
+    return [...activeLiabilityAccounts, billAccount];
+  }, [accounts, activeLiabilityAccounts, bill]);
+  const hasLiabilityAccounts = availableLiabilityAccounts.length > 0;
+  const selectableAccounts = hasLiabilityAccounts
+    ? availableLiabilityAccounts
+    : activeAccounts;
 
   const initialAccountId = useMemo(() => {
     if (bill) return bill.accountId;
@@ -112,22 +133,14 @@ export function InstallmentBillModal({
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const dialogRef = useRef<HTMLDivElement>(null);
+  const accountSelectRef = useRef<HTMLSelectElement>(null);
 
-  // Escape to close + initial focus while open (locked while saving)
-  useEffect(() => {
-    if (!open) return;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !isSubmitting) {
-        event.preventDefault();
-        onClose();
-      }
-    };
-    document.addEventListener('keydown', handleKeyDown);
-    const firstField =
-      dialogRef.current?.querySelector<HTMLElement>('select, input, textarea');
-    firstField?.focus();
-    return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [open, isSubmitting, onClose]);
+  useDialogBehavior(dialogRef, {
+    isOpen: open,
+    onClose,
+    canClose: !isSubmitting,
+    initialFocusRef: accountSelectRef,
+  });
 
   if (!open) return null;
 
@@ -228,7 +241,8 @@ export function InstallmentBillModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="installment-bill-modal-title"
-        className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-t-2xl border border-[var(--border-hairline)] bg-[var(--surface-card)] shadow-xl sm:rounded-2xl"
+        tabIndex={-1}
+        className="max-h-[92dvh] w-full max-w-lg overflow-y-auto overscroll-contain rounded-t-2xl border border-[var(--border-hairline)] bg-[var(--surface-card)] shadow-xl outline-none sm:rounded-2xl"
       >
         <form onSubmit={handleSubmit} noValidate className="space-y-4 p-5">
           <div className="flex items-start justify-between gap-3">
@@ -250,9 +264,20 @@ export function InstallmentBillModal({
               }}
               disabled={isSubmitting}
               aria-label="Close"
-              className="rounded-lg px-2 py-1 text-sm ink-muted hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] disabled:cursor-not-allowed disabled:opacity-40"
+              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-[var(--ink-muted)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:opacity-40"
             >
-              ✕
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 20 20"
+                fill="currentColor"
+                className="h-5 w-5"
+              >
+                <path
+                  fillRule="evenodd"
+                  d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z"
+                  clipRule="evenodd"
+                />
+              </svg>
             </button>
           </div>
 
@@ -265,13 +290,14 @@ export function InstallmentBillModal({
               {selectedAccount && (
                 <span
                   data-testid="selected-account-type-pill"
-                  className="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-[11px] font-semibold text-[var(--accent-text)]"
+                  className="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 text-xs font-semibold text-[var(--accent-text)]"
                 >
                   {getAccountTypeLabel(selectedAccount)}
                 </span>
               )}
             </div>
             <select
+              ref={accountSelectRef}
               id="installment-bill-account"
               value={accountId}
               onChange={(event) => handleAccountChange(event.target.value)}
@@ -282,7 +308,7 @@ export function InstallmentBillModal({
               )}
               {selectableAccounts.map((account) => (
                 <option key={account.id} value={account.id}>
-                  {account.name} — {getAccountTypeLabel(account)}
+                  {getAccountPickerLabel(account)} — {getAccountTypeLabel(account)}
                 </option>
               ))}
             </select>
@@ -292,7 +318,10 @@ export function InstallmentBillModal({
                 className="rounded-lg bg-[var(--semantic-warning-soft)] px-3 py-2 text-xs text-semantic-warning"
               >
                 No liability accounts yet — showing all accounts as a fallback.{' '}
-                <Link href="/settings" className="font-semibold underline">
+                <Link
+                  href="/settings"
+                  className="rounded font-semibold underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
+                >
                   Add a Credit Card, BNPL, or Loan in Settings
                 </Link>
                 .
@@ -313,12 +342,12 @@ export function InstallmentBillModal({
                 max={28}
                 step={1}
                 inputMode="numeric"
-                placeholder="e.g. 5"
+                placeholder="Day 1–28"
                 value={billingDay}
                 onChange={(event) => setBillingDay(event.target.value)}
                 className={`${inputClass} tabular-money`}
               />
-              <p className="text-[11px] ink-muted">
+              <p className="text-xs ink-muted">
                 Day of month 1–28 (e.g. 5 for &ldquo;Every 5th&rdquo;).
               </p>
             </div>
@@ -412,7 +441,7 @@ export function InstallmentBillModal({
                     String(Math.round(previewMonthly * 100) / 100),
                   )
                 }
-                className="rounded-md border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2 py-1 text-[11px] font-semibold ink-secondary hover:text-[var(--ink-primary)]"
+                className="inline-flex min-h-11 items-center justify-center rounded-md border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2 py-1 text-xs font-semibold ink-secondary hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] sm:min-h-9"
               >
                 Use monthly amount
               </button>
@@ -463,7 +492,7 @@ export function InstallmentBillModal({
                 type="button"
                 aria-pressed={isPresetFull}
                 onClick={() => setSharedSplitRatio('1')}
-                className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                className={`inline-flex min-h-11 items-center justify-center rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] sm:min-h-9 ${
                   isPresetFull
                     ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
                     : 'border-[var(--border-hairline)] bg-[var(--surface-card)] ink-secondary hover:text-[var(--ink-primary)]'
@@ -475,7 +504,7 @@ export function InstallmentBillModal({
                 type="button"
                 aria-pressed={isPresetHalf}
                 onClick={() => setSharedSplitRatio('0.5')}
-                className={`rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors ${
+                className={`inline-flex min-h-11 items-center justify-center rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] sm:min-h-9 ${
                   isPresetHalf
                     ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
                     : 'border-[var(--border-hairline)] bg-[var(--surface-card)] ink-secondary hover:text-[var(--ink-primary)]'
@@ -486,7 +515,7 @@ export function InstallmentBillModal({
               <div className="flex items-center gap-1.5">
                 <label
                   htmlFor="installment-bill-custom-ratio"
-                  className="text-[11px] ink-muted"
+                  className="text-xs ink-muted"
                 >
                   Custom ratio
                 </label>
@@ -504,7 +533,7 @@ export function InstallmentBillModal({
                 />
               </div>
             </div>
-            <p className="text-[11px] ink-muted">
+            <p className="text-xs ink-muted">
               1.0 = full household share, 0.5 = 50/50 split (0.01–1.0).
             </p>
           </fieldset>
@@ -526,7 +555,7 @@ export function InstallmentBillModal({
 
           {/* Active */}
           <label
-            className={`flex items-center gap-2 text-sm text-[var(--ink-secondary)] transition-colors ${
+            className={`flex min-h-11 items-center gap-2 text-sm text-[var(--ink-secondary)] transition-colors ${
               isSubmitting
                 ? 'cursor-not-allowed opacity-60'
                 : 'cursor-pointer hover:text-[var(--ink-primary)]'
@@ -538,7 +567,7 @@ export function InstallmentBillModal({
               checked={active}
               onChange={(event) => setActive(event.target.checked)}
               disabled={isSubmitting}
-              className="h-4 w-4 rounded border-[var(--border-hairline)] accent-[var(--accent-primary)] disabled:cursor-not-allowed disabled:opacity-50"
+              className="h-5 w-5 rounded border-[var(--border-hairline)] accent-[var(--accent-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:opacity-50"
             />
             Active
           </label>
@@ -558,14 +587,14 @@ export function InstallmentBillModal({
               type="button"
               onClick={onClose}
               disabled={isSubmitting}
-              className="rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-2 text-sm font-medium ink-secondary hover:text-[var(--ink-primary)] disabled:opacity-50"
+              className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-2 text-sm font-medium ink-secondary hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:opacity-50 sm:min-h-9"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={isSubmitting}
-              className="rounded-lg bg-[var(--accent-primary)] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[var(--accent-primary-hover)] disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex min-h-11 items-center justify-center rounded-lg bg-[var(--accent-primary)] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[var(--accent-primary-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-9"
             >
               {isSubmitting
                 ? 'Saving…'

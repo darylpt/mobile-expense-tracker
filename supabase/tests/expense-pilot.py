@@ -1899,7 +1899,8 @@ def main():
                 verify_migration_018(ledger)
                 for sql_file in ('010_expense_integration_test.sql',
                                  '015_integration_ledger_test.sql',
-                                 '018_phase3_ledger_semantics_test.sql'):
+                                 '018_phase3_ledger_semantics_test.sql',
+                                 '019_account_archive_hide_test.sql'):
                     sql_evidence = ledger.sql(file=ROOT / 'supabase/tests' / sql_file)
                     if sql_evidence:
                         print(sql_evidence)

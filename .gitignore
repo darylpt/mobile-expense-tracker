@@ -54,6 +54,7 @@ supabase/.temp/
 
 # e2e screenshots
 *.png
+!public/icons/*.png
 
 # obsidian
 /.obsidian/

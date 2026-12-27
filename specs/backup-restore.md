@@ -19,10 +19,11 @@ One-click export of every store as a single portable JSON file.
 
 ### Stores included
 
-Every IndexedDB store the app owns (14 at DB v16): the ten financial stores —
+Every IndexedDB store the app owns (16 at DB v20): the twelve financial/planning stores —
 `transactions`, `accounts`, `categories`, `cashDenominations`, `payouts`,
-`budgetTargets`, `balanceSnapshots`, `stocks`, `stockTransactions`, `dividends`
-— plus the safety stores `syncQueue`, `syncDeletions`, `syncMeta`, and `datasetMarkers`.
+`payoutPlans`, `installmentBills`, `budgetTargets`, `balanceSnapshots`, `stocks`,
+`stockTransactions`, `dividends` — plus the safety stores `syncQueue`,
+`syncDeletions`, `syncMeta`, and `datasetMarkers`.
 
 ### File format
 
@@ -92,6 +93,12 @@ Full restore from a previously exported JSON file.
    cannot wipe the outbox or deletion archive it never captured.
 4. Restored financial records are re-enqueued for upload.
 5. User is prompted to reload the page for changes to take effect.
+
+Account records are normalized on import: `archived: true` survives export/import,
+legacy or malformed/missing `archived` values import as boolean `false`, and the
+next export writes a materialized boolean (`false`/`true`) for every account.
+Backup format version remains `2`; no store or version migration is needed for
+legacy files.
 
 ### Implementation
 

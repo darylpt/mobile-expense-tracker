@@ -16,8 +16,25 @@ interface InputProps extends React.InputHTMLAttributes<HTMLInputElement> {
 }
 
 export const Input = React.forwardRef<HTMLInputElement, InputProps>(
-  ({ label, error, leading, trailing, className = '', id, ...rest }, ref) => {
-    const inputId = id || label?.toLowerCase().replace(/\s+/g, '-');
+  (
+    {
+      label,
+      error,
+      leading,
+      trailing,
+      className = '',
+      id,
+      'aria-describedby': ariaDescribedBy,
+      'aria-invalid': ariaInvalid,
+      ...rest
+    },
+    ref
+  ) => {
+    const generatedId = React.useId();
+    const inputId = id || label?.toLowerCase().replace(/\s+/g, '-') || generatedId;
+    const errorId = `${generatedId}-error`;
+    const describedBy =
+      [ariaDescribedBy, error ? errorId : null].filter(Boolean).join(' ') || undefined;
 
     return (
       <div className="flex flex-col gap-1.5">
@@ -38,14 +55,16 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
           <input
             ref={ref}
             id={inputId}
+            aria-invalid={error ? 'true' : ariaInvalid}
+            aria-describedby={describedBy}
             className={`
               w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-2 text-sm
               text-[var(--ink-primary)] transition-colors placeholder:text-[var(--ink-muted)]
-              focus:border-[var(--accent-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)]
-              disabled:cursor-not-allowed disabled:bg-[var(--surface-subtle)] disabled:text-[var(--ink-muted)]
+              focus-visible:border-[var(--accent-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]
+              disabled:cursor-not-allowed disabled:bg-[var(--surface-disabled)] disabled:text-[var(--ink-disabled)]
               ${leading ? 'pl-8' : ''}
               ${trailing ? 'pr-8' : ''}
-              ${error ? 'border-[var(--semantic-danger)] focus:border-[var(--semantic-danger)] focus:ring-[var(--semantic-danger)]' : ''}
+              ${error ? 'border-[var(--semantic-danger)] focus-visible:border-[var(--semantic-danger)] focus-visible:ring-[var(--semantic-danger)]' : ''}
               ${className}
             `}
             {...rest}
@@ -57,7 +76,9 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(
           )}
         </div>
         {error && (
-          <p className="text-xs text-[var(--semantic-danger)]">{error}</p>
+          <p id={errorId} role="alert" className="text-xs text-[var(--semantic-danger)]">
+            {error}
+          </p>
         )}
       </div>
     );

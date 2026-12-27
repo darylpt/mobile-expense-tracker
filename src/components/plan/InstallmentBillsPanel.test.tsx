@@ -174,6 +174,7 @@ function renderPanel(
 describe('InstallmentBillsPanel', () => {
   afterEach(() => {
     cleanup();
+    document.body.style.overflow = '';
     jest.restoreAllMocks();
   });
 
@@ -190,6 +191,10 @@ describe('InstallmentBillsPanel', () => {
 
     const panel = screen.getByTestId('installment-bills-panel');
     expect(panel).toBeTruthy();
+    expect(panel.getAttribute('aria-label')).toBe('Installment Bills');
+    expect(within(panel).getByRole('heading', { name: 'Installment Bills' })).toBeTruthy();
+    expect(within(panel).getByText('Your Monthly Share')).toBeTruthy();
+    expect(within(panel).getByText('Shared Monthly Total')).toBeTruthy();
 
     // Combined KPI strip: active bills only (phone 1000 + groceries 500)
     expect(screen.getByTestId('combined-monthly-total').textContent).toContain(
@@ -216,7 +221,7 @@ describe('InstallmentBillsPanel', () => {
     // Per-account footer: monthly 1000, half 500, weekly 250
     expect(cardGroup.textContent).toContain('Account Monthly Total');
     expect(cardGroup.textContent).toContain('Half (50%)');
-    expect(cardGroup.textContent).toContain('Weekly Sinking (÷4)');
+    expect(cardGroup.textContent).toContain('Weekly Set-Aside (÷4)');
     expect(
       screen.getByTestId('account-monthly-total-acct-card').textContent,
     ).toContain('₱1,000.00');
@@ -250,6 +255,19 @@ describe('InstallmentBillsPanel', () => {
     ).toBeTruthy();
 
     // BNPL group: Every 10th, recurring term, weekly 125
+    const phoneActionRow = screen.getByTestId('btn-mark-term-paid-bill-phone').parentElement!;
+    expect(phoneActionRow.className).toContain('gap-2');
+    for (const testId of [
+      'btn-mark-term-paid-bill-phone',
+      'btn-toggle-active-bill-phone',
+      'btn-edit-bill-bill-phone',
+      'btn-delete-bill-bill-phone',
+    ]) {
+      const button = screen.getByTestId(testId);
+      expect(button.className).toContain('min-h-11');
+      expect(button.className).toContain('sm:min-h-9');
+    }
+
     const bnplGroup = screen.getByTestId('account-bills-group-acct-bnpl');
     expect(bnplGroup.textContent).toContain('SPayLater');
     expect(bnplGroup.textContent).toContain('BNPL');
@@ -390,6 +408,11 @@ describe('InstallmentBillsPanel', () => {
     fireEvent.click(screen.getByTestId('btn-add-bill'));
     const dialog = screen.getByRole('dialog');
     expect(dialog.getAttribute('aria-modal')).toBe('true');
+    expect(dialog.className).toContain('overscroll-contain');
+    expect(document.body.style.overflow).toBe('hidden');
+    const closeModalButton = within(dialog).getByRole('button', { name: 'Close' });
+    expect(closeModalButton.className).toContain('h-11 w-11');
+    expect(document.activeElement).toBe(screen.getByLabelText(/liability account/i));
 
     const billingDayInput = screen.getByLabelText(
       /billing day/i,
@@ -447,6 +470,7 @@ describe('InstallmentBillsPanel', () => {
       }),
     );
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(document.body.style.overflow).toBe('');
   });
 
   it('auto-fills billingDay from paymentDueDay and falls back to all accounts with Settings note when no liability accounts exist', () => {
@@ -491,6 +515,81 @@ describe('InstallmentBillsPanel', () => {
     expect(
       screen.getByRole('option', { name: /BPI Savings/ }),
     ).toBeTruthy();
+  });
+
+  it('offers only active liability accounts for new bills and active fallback accounts when none are liabilities', () => {
+    const archivedCard: Account = { ...CARD_ACCOUNT, id: 'acct-old-card', name: 'Old Card', archived: true };
+    const archivedSavings: Account = {
+      ...SAVINGS_ACCOUNT,
+      id: 'acct-old-savings',
+      name: 'Old Savings',
+      archived: true,
+    };
+    renderPanel({
+      accounts: [CARD_ACCOUNT, archivedCard, SAVINGS_ACCOUNT, archivedSavings],
+      bills: [],
+    });
+
+    fireEvent.click(screen.getByTestId('btn-add-bill'));
+    const select = screen.getByLabelText(/liability account/i) as HTMLSelectElement;
+    const labels = Array.from(select.options).map((option) => option.textContent);
+    expect(labels).toEqual(
+      expect.arrayContaining(['BPI Credit Card — Credit Card']),
+    );
+    expect(labels.some((label) => label?.includes('Old Card'))).toBe(false);
+    expect(labels.some((label) => label?.includes('Old Savings'))).toBe(false);
+    expect(labels.some((label) => label?.includes('BPI Savings'))).toBe(false);
+    fireEvent.keyDown(document, { key: 'Escape' });
+
+    cleanup();
+    renderPanel({
+      accounts: [SAVINGS_ACCOUNT, archivedCard, archivedSavings],
+      bills: [],
+    });
+    fireEvent.click(screen.getByTestId('btn-add-bill'));
+    const fallbackSelect = screen.getByLabelText(/liability account/i) as HTMLSelectElement;
+    const fallbackLabels = Array.from(fallbackSelect.options).map(
+      (option) => option.textContent,
+    );
+    expect(fallbackLabels).toEqual(
+      expect.arrayContaining(['BPI Savings — Savings']),
+    );
+    expect(fallbackLabels.some((label) => label?.includes('Old Card'))).toBe(false);
+    expect(fallbackLabels.some((label) => label?.includes('Old Savings'))).toBe(
+      false,
+    );
+  });
+
+  it('preserves an archived account on an existing bill without the fallback warning and saves it unchanged', async () => {
+    const archivedCard: Account = {
+      ...CARD_ACCOUNT,
+      archived: true,
+    };
+    const { onUpdateBill } = renderPanel({
+      accounts: [archivedCard],
+      bills: [PHONE_BILL],
+    });
+
+    fireEvent.click(screen.getByTestId('btn-edit-bill-bill-phone'));
+    const dialog = screen.getByRole('dialog');
+    expect(
+      within(dialog).queryByTestId('modal-no-liability-note'),
+    ).toBeNull();
+
+    const select = within(dialog).getByLabelText(
+      /liability account/i,
+    ) as HTMLSelectElement;
+    expect(select.value).toBe(archivedCard.id);
+    const selectedOption = select.options[select.selectedIndex];
+    expect(selectedOption.textContent).toContain('BPI Credit Card (Archived)');
+    expect(selectedOption.textContent).toContain('Credit Card');
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }));
+    await waitFor(() => expect(onUpdateBill).toHaveBeenCalledTimes(1));
+    expect(onUpdateBill).toHaveBeenCalledWith(
+      'bill-phone',
+      expect.objectContaining({ accountId: archivedCard.id }),
+    );
   });
 
   it('surfaces validation errors for invalid billingDay and paidTerms > totalTerms', () => {

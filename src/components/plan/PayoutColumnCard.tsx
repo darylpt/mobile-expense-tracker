@@ -20,6 +20,7 @@ import type {
   PayoutPlanSummary,
 } from '@/lib/payout-plan';
 import { formatSignedPhp } from '@/lib/money';
+import { isArchivedAccount } from '@/lib/account-types';
 import { useQuickAdd } from '@/context/QuickAddContext';
 
 export interface PayoutColumnCardProps {
@@ -80,13 +81,13 @@ interface AllocationGroup {
 }
 
 const MINI_BUTTON_CLASS =
-  'rounded-md border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2 py-1 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] disabled:cursor-not-allowed disabled:opacity-50';
+  'inline-flex min-h-11 items-center justify-center rounded-md border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2 py-1 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-9';
 
 const MENU_ITEM_CLASS =
-  'flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] focus:bg-[var(--surface-subtle)] focus:text-[var(--ink-primary)] focus:outline-none disabled:cursor-not-allowed disabled:opacity-50';
+  'flex min-h-11 w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] focus:bg-[var(--surface-subtle)] focus:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:opacity-50';
 
 const MENU_DANGER_ITEM_CLASS =
-  'flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-semantic-danger transition-colors hover:bg-semantic-danger-soft focus:bg-semantic-danger-soft focus:outline-none disabled:cursor-not-allowed disabled:opacity-50';
+  'flex min-h-11 w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-semantic-danger transition-colors hover:bg-semantic-danger-soft focus:bg-semantic-danger-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:opacity-50';
 
 export function PayoutColumnCard({
   plan,
@@ -265,8 +266,12 @@ export function PayoutColumnCard({
     ? `Transfer to ${transferAccountName}`
     : 'Transfer Checklist';
 
+  const transferTargetArchived =
+    transferAccount !== undefined && isArchivedAccount(transferAccount);
   const canPrefillTransfer =
-    !readOnly && summary.transferChecklistTotal > 0;
+    !readOnly &&
+    summary.transferChecklistTotal > 0 &&
+    !transferTargetArchived;
 
   const headerTitle = plan.label?.trim() || formatPayoutDateLabel(plan.payoutDate);
   const netSavingsNegative = summary.netSavings < 0;
@@ -304,14 +309,14 @@ export function PayoutColumnCard({
               {isDeleting ? (
                 <span
                   data-testid="payout-status-pill"
-                  className="rounded-full bg-semantic-danger-soft px-1.5 py-0.5 text-[10px] font-semibold text-semantic-danger"
+                  className="rounded-full bg-semantic-danger-soft px-1.5 py-0.5 text-xs font-semibold text-semantic-danger"
                 >
                   Deleting…
                 </span>
               ) : isCloning ? (
                 <span
                   data-testid="payout-status-pill"
-                  className="rounded-full bg-[var(--accent-soft)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--accent-text)]"
+                  className="rounded-full bg-[var(--accent-soft)] px-1.5 py-0.5 text-xs font-semibold text-[var(--accent-text)]"
                 >
                   Cloning…
                 </span>
@@ -338,7 +343,7 @@ export function PayoutColumnCard({
                   setConfirmDelete(false);
                   setMenuOpen(true);
                 }}
-                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)] disabled:opacity-50"
+                className="inline-flex h-11 w-11 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:opacity-50 sm:h-9 sm:w-9"
               >
                 <svg
                   aria-hidden="true"
@@ -367,6 +372,7 @@ export function PayoutColumnCard({
                       data-testid="btn-edit-payout"
                       disabled={isDeleting}
                       onClick={() => {
+                        menuTriggerRef.current?.focus();
                         setMenuOpen(false);
                         setConfirmDelete(false);
                         onEdit(plan);
@@ -446,7 +452,7 @@ export function PayoutColumnCard({
                   setConfirmDelete(false);
                   onDelete(plan);
                 }}
-                className="rounded-md border border-[var(--semantic-danger)] bg-[var(--semantic-danger-soft)] px-2.5 py-1 text-xs font-semibold text-semantic-danger transition-opacity hover:opacity-85 disabled:cursor-not-allowed disabled:opacity-50"
+                className="inline-flex min-h-11 items-center justify-center rounded-md border border-[var(--semantic-danger)] bg-[var(--semantic-danger-soft)] px-2.5 py-1 text-xs font-semibold text-semantic-danger transition-opacity hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-9"
               >
                 {isDeleting ? 'Deleting…' : 'Confirm'}
               </button>
@@ -462,7 +468,7 @@ export function PayoutColumnCard({
       <div className="flex flex-1 flex-col gap-4 p-4">
         {/* ── Income ── */}
         <section aria-label="Income sources">
-          <h4 className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-[var(--ink-muted)]">
+          <h4 className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-[var(--ink-muted)]">
             Income
           </h4>
           {plan.incomeSources.length === 0 ? (
@@ -497,7 +503,7 @@ export function PayoutColumnCard({
 
         {/* ── Account-grouped bill allocations ── */}
         <section aria-label="Bill allocations">
-          <h4 className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-[var(--ink-muted)]">
+          <h4 className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-[var(--ink-muted)]">
             Bills &amp; Allocations
           </h4>
           {groupedAllocations.length === 0 ? (
@@ -514,63 +520,68 @@ export function PayoutColumnCard({
                   <ul className="divide-y divide-[var(--border-hairline)] rounded-lg border border-[var(--border-hairline)]">
                     {group.items.map((item) => {
                       return (
-                        <li
-                          key={item.id}
-                          className={`flex items-start gap-2 px-2.5 py-2 ${
-                            item.checked ? 'bg-[var(--surface-subtle)]' : ''
-                          }`}
-                        >
-                          <input
-                            type="checkbox"
-                            data-testid={`allocation-check-${item.id}`}
-                            aria-label={`Mark ${item.label || 'allocation'} as done`}
-                            checked={item.checked}
-                            disabled={readOnly || allocationsLocked}
-                            onChange={() =>
-                              onToggleAllocationCheck?.(plan, item.id)
-                            }
-                            className="mt-0.5 h-4 w-4 shrink-0 rounded border-[var(--border-hairline)] accent-[var(--accent-primary)] disabled:cursor-not-allowed disabled:opacity-50"
-                          />
-                          <div className="min-w-0 flex-1">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span
-                                className={`min-w-0 break-words text-sm ${
-                                  item.checked
-                                    ? 'line-through text-[var(--ink-muted)]'
-                                    : 'text-[var(--ink-primary)]'
-                                }`}
-                              >
-                                {item.label || 'Allocation'}
-                              </span>
-                              {item.checked && (
+                        <li key={item.id}>
+                          <label
+                            className={`flex min-h-11 w-full items-start gap-2 px-2.5 py-2 ${
+                              item.checked ? 'bg-[var(--surface-subtle)]' : ''
+                            } ${
+                              readOnly || allocationsLocked
+                                ? 'cursor-not-allowed'
+                                : 'cursor-pointer'
+                            }`}
+                          >
+                            <input
+                              type="checkbox"
+                              data-testid={`allocation-check-${item.id}`}
+                              aria-label={`Mark ${item.label || 'allocation'} as done`}
+                              checked={item.checked}
+                              disabled={readOnly || allocationsLocked}
+                              onChange={() =>
+                                onToggleAllocationCheck?.(plan, item.id)
+                              }
+                              className="mt-0.5 h-5 w-5 shrink-0 rounded border-[var(--border-hairline)] accent-[var(--accent-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:opacity-50"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <div className="flex flex-wrap items-center gap-1.5">
                                 <span
-                                  data-testid={`allocation-done-${item.id}`}
-                                  className="text-semantic-positive text-xs font-bold"
-                                  aria-hidden="true"
+                                  className={`min-w-0 break-words text-sm ${
+                                    item.checked
+                                      ? 'line-through text-[var(--ink-muted)]'
+                                      : 'text-[var(--ink-primary)]'
+                                  }`}
                                 >
-                                  /
+                                  {item.label || 'Allocation'}
                                 </span>
-                              )}
-                              {item.fractionLabel && (
-                                <span className="tabular-money rounded-full bg-[var(--surface-subtle)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--ink-secondary)]">
-                                  {item.fractionLabel}
-                                </span>
-                              )}
-                              {typeof item.dueDay === 'number' && (
-                                <span className="rounded-full bg-[var(--semantic-warning-soft)] px-1.5 py-0.5 text-[10px] font-semibold text-[var(--semantic-warning)]">
-                                  Due {ordinalDay(item.dueDay)}
-                                </span>
-                              )}
-                              {item.isLinked && (
-                                <span className="rounded-full bg-[var(--semantic-positive-soft)] px-1.5 py-0.5 text-[10px] font-semibold text-semantic-positive">
-                                  Linked CC/BNPL (÷4)
-                                </span>
-                              )}
+                                {item.checked && (
+                                  <span
+                                    data-testid={`allocation-done-${item.id}`}
+                                    className="text-semantic-positive text-xs font-bold"
+                                    aria-hidden="true"
+                                  >
+                                    /
+                                  </span>
+                                )}
+                                {item.fractionLabel && (
+                                  <span className="tabular-money rounded-full bg-[var(--surface-subtle)] px-1.5 py-0.5 text-xs font-semibold text-[var(--ink-secondary)]">
+                                    {item.fractionLabel}
+                                  </span>
+                                )}
+                                {typeof item.dueDay === 'number' && (
+                                  <span className="rounded-full bg-[var(--semantic-warning-soft)] px-1.5 py-0.5 text-xs font-semibold text-[var(--semantic-warning)]">
+                                    Due {ordinalDay(item.dueDay)}
+                                  </span>
+                                )}
+                                {item.isLinked && (
+                                  <span className="rounded-full bg-[var(--semantic-positive-soft)] px-1.5 py-0.5 text-xs font-semibold text-semantic-positive">
+                                    Linked CC/BNPL (÷4)
+                                  </span>
+                                )}
+                              </div>
                             </div>
-                          </div>
-                          <span className="tabular-money shrink-0 text-right text-sm font-medium text-[var(--ink-primary)]">
-                            {formatSignedPhp(item.effectiveAmount, { hideAmounts })}
-                          </span>
+                            <span className="tabular-money shrink-0 text-right text-sm font-medium text-[var(--ink-primary)]">
+                              {formatSignedPhp(item.effectiveAmount, { hideAmounts })}
+                            </span>
+                          </label>
                         </li>
                       );
                     })}
@@ -622,13 +633,13 @@ export function PayoutColumnCard({
 
           <div className="mt-3">
             <div className="mb-1.5 flex items-center justify-between gap-2">
-              <h4 className="text-[11px] font-semibold uppercase tracking-wide text-[var(--ink-muted)]">
+              <h4 className="text-xs font-semibold uppercase tracking-wide text-[var(--ink-muted)]">
                 Auto-Split Savings
               </h4>
               {summary.savingsSplitPctTotal > 100 && (
                 <span
                   data-testid="savings-over-100-warning"
-                  className="rounded-full bg-[var(--semantic-warning-soft)] px-2 py-0.5 text-[10px] font-semibold text-[var(--semantic-warning)]"
+                  className="rounded-full bg-[var(--semantic-warning-soft)] px-2 py-0.5 text-xs font-semibold text-[var(--semantic-warning)]"
                 >
                   Splits total {summary.savingsSplitPctTotal}% (&gt;100%)
                 </span>
@@ -648,36 +659,41 @@ export function PayoutColumnCard({
                   const targetName =
                     account?.name || split.label?.trim() || 'Unassigned';
                   return (
-                    <li
-                      key={split.id}
-                      className="flex items-center gap-2 text-sm"
-                    >
-                      <input
-                        type="checkbox"
-                        data-testid={`savings-check-${split.id}`}
-                        aria-label={`Mark ${targetName} savings done`}
-                        checked={split.checked}
-                        disabled={readOnly || savingsLocked}
-                        onChange={() =>
-                          onToggleSavingsCheck?.(plan, split.id)
-                        }
-                        className="h-4 w-4 shrink-0 rounded border-[var(--border-hairline)] accent-[var(--accent-primary)] disabled:cursor-not-allowed disabled:opacity-50"
-                      />
-                      <span
-                        className={`min-w-0 flex-1 truncate text-sm ${
-                          split.checked
-                            ? 'line-through text-[var(--ink-muted)]'
-                            : 'text-[var(--ink-primary)]'
+                    <li key={split.id}>
+                      <label
+                        className={`flex min-h-11 w-full items-center gap-2 text-sm ${
+                          readOnly || savingsLocked
+                            ? 'cursor-not-allowed'
+                            : 'cursor-pointer'
                         }`}
                       >
-                        {targetName}
-                      </span>
-                      <span className="tabular-money shrink-0 text-xs text-[var(--ink-muted)]">
-                        {split.pct}%
-                      </span>
-                      <span className="tabular-money shrink-0 text-right text-sm font-medium text-[var(--ink-primary)]">
-                        {formatSignedPhp(split.amount, { hideAmounts })}
-                      </span>
+                        <input
+                          type="checkbox"
+                          data-testid={`savings-check-${split.id}`}
+                          aria-label={`Mark ${targetName} savings done`}
+                          checked={split.checked}
+                          disabled={readOnly || savingsLocked}
+                          onChange={() =>
+                            onToggleSavingsCheck?.(plan, split.id)
+                          }
+                          className="h-5 w-5 shrink-0 rounded border-[var(--border-hairline)] accent-[var(--accent-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:opacity-50"
+                        />
+                        <span
+                          className={`min-w-0 flex-1 truncate text-sm ${
+                            split.checked
+                              ? 'line-through text-[var(--ink-muted)]'
+                              : 'text-[var(--ink-primary)]'
+                          }`}
+                        >
+                          {targetName}
+                        </span>
+                        <span className="tabular-money shrink-0 text-xs text-[var(--ink-muted)]">
+                          {split.pct}%
+                        </span>
+                        <span className="tabular-money shrink-0 text-right text-sm font-medium text-[var(--ink-primary)]">
+                          {formatSignedPhp(split.amount, { hideAmounts })}
+                        </span>
+                      </label>
                     </li>
                   );
                 })}
@@ -739,12 +755,14 @@ export function PayoutColumnCard({
             data-testid="btn-prefill-transfer"
             disabled={!canPrefillTransfer}
             onClick={handlePrefillTransfer}
-            className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-lg bg-[var(--accent-primary)] px-3 py-2 text-sm font-semibold text-white transition-colors hover:bg-[var(--accent-primary-hover)] disabled:cursor-not-allowed disabled:opacity-45"
+            className="mt-3 inline-flex min-h-11 w-full items-center justify-center gap-1.5 rounded-lg bg-[var(--accent-primary)] px-3 py-2 text-sm font-semibold text-white transition-colors enabled:hover:bg-[var(--accent-primary-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:bg-[var(--surface-disabled)] disabled:text-[var(--ink-disabled)] disabled:opacity-100"
           >
             Prefill Transfer
           </button>
-          <p className="mt-1.5 text-[11px] text-[var(--ink-muted)]">
-            Opens Quick Add prefilled — nothing is posted until you confirm.
+          <p className="mt-1.5 text-xs text-[var(--ink-muted)]">
+            {transferTargetArchived
+              ? 'This transfer target is archived. Edit the plan to choose an active account before prefilling.'
+              : 'Opens Quick Add prefilled — nothing is posted until you confirm.'}
           </p>
         </section>
       </div>

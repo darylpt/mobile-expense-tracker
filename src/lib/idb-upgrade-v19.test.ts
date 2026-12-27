@@ -199,7 +199,7 @@ test('v18 -> v19 backfills transaction/budget semantics and categoryId without e
   const db = await getDB();
   try {
     expect(db.version).toBe(DB_VERSION);
-    expect(DB_VERSION).toBe(19);
+    expect(DB_VERSION).toBe(20);
 
     const food = await db.get(STORES.TRANSACTIONS, 'tx-food');
     expect(food).toMatchObject({

@@ -59,6 +59,7 @@ const FIELD_MAP: Record<string, string> = {
   statementDay: 'statement_day',
   paymentDueDay: 'payment_due_day',
   rollupGroup: 'rollup_group',
+  archived: 'archived',
   totalAmount: 'total_amount',
   splitMode: 'split_mode',
   savingsSubSplit: 'savings_sub_split',
