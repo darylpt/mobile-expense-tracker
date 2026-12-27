@@ -122,6 +122,40 @@ describe('importFromCsv replacement marker', () => {
     expect(await db.get(STORES.BALANCE_SNAPSHOTS, 'acct-cash')).toBeDefined();
   });
 
+  it('retains archived metadata for matched accounts and marks new CSV accounts active in the marker snapshot', async () => {
+    const db = await getDB();
+    await db.put(
+      STORES.ACCOUNTS,
+      account({ id: 'acct-cash', name: 'Cash', archived: true })
+    );
+    const csv = [
+      HEADER,
+      '1/5/2026,₱100.00,Savings,Transfer,Savings Transfer,Cash,GoTyme',
+    ].join('\n');
+
+    const parsed = await importFromCsv(csv);
+
+    const accounts = await db.getAll(STORES.ACCOUNTS);
+    const cash = accounts.find((item) => item.name === 'Cash');
+    const gotyme = accounts.find((item) => item.name === 'GoTyme');
+    expect(cash).toMatchObject({ id: 'acct-cash', archived: true });
+    expect(gotyme).toMatchObject({ archived: false });
+    expect(parsed.accounts.every((item) => typeof item.archived === 'boolean')).toBe(true);
+
+    const marker = await getDatasetReplacementMarker(LOCAL_DATASET_OWNER);
+    expect(marker?.snapshot?.accounts.find((item) => item.id === 'acct-cash')?.archived).toBe(
+      true
+    );
+    expect(marker?.snapshot?.accounts.find((item) => item.name === 'GoTyme')?.archived).toBe(
+      false
+    );
+
+    // A re-import of the same CSV keeps the retained account archived.
+    await importFromCsv(csv);
+    const reimported = await db.getAll(STORES.ACCOUNTS);
+    expect(reimported.find((item) => item.id === 'acct-cash')?.archived).toBe(true);
+  });
+
   it('writes the replacement marker under the authenticated user id', async () => {
     const csv = [
       HEADER,

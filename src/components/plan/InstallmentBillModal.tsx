@@ -10,7 +10,12 @@
 
 import React, { useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
-import { ACCOUNT_TYPE_LABELS, isLiabilityAccount } from '@/lib/account-types';
+import {
+  ACCOUNT_TYPE_LABELS,
+  getAccountPickerLabel,
+  isArchivedAccount,
+  isLiabilityAccount,
+} from '@/lib/account-types';
 import { formatSignedPhp } from '@/lib/money';
 import { validateInstallmentBill } from '@/lib/payout-plan';
 import { getToday } from '@/lib/utils';
@@ -62,12 +67,27 @@ export function InstallmentBillModal({
   onClose,
   onSave,
 }: InstallmentBillModalProps): React.JSX.Element | null {
-  const liabilityAccounts = useMemo(
-    () => accounts.filter((account) => isLiabilityAccount(account)),
+  const activeAccounts = useMemo(
+    () => accounts.filter((account) => !isArchivedAccount(account)),
     [accounts],
   );
-  const hasLiabilityAccounts = liabilityAccounts.length > 0;
-  const selectableAccounts = hasLiabilityAccounts ? liabilityAccounts : accounts;
+  const activeLiabilityAccounts = useMemo(
+    () => activeAccounts.filter((account) => isLiabilityAccount(account)),
+    [activeAccounts],
+  );
+  const availableLiabilityAccounts = useMemo(() => {
+    if (!bill) return activeLiabilityAccounts;
+    const billAccount = accounts.find((account) => account.id === bill.accountId);
+    if (!billAccount) return activeLiabilityAccounts;
+    if (activeLiabilityAccounts.some((account) => account.id === billAccount.id)) {
+      return activeLiabilityAccounts;
+    }
+    return [...activeLiabilityAccounts, billAccount];
+  }, [accounts, activeLiabilityAccounts, bill]);
+  const hasLiabilityAccounts = availableLiabilityAccounts.length > 0;
+  const selectableAccounts = hasLiabilityAccounts
+    ? availableLiabilityAccounts
+    : activeAccounts;
 
   const initialAccountId = useMemo(() => {
     if (bill) return bill.accountId;
@@ -288,7 +308,7 @@ export function InstallmentBillModal({
               )}
               {selectableAccounts.map((account) => (
                 <option key={account.id} value={account.id}>
-                  {account.name} — {getAccountTypeLabel(account)}
+                  {getAccountPickerLabel(account)} — {getAccountTypeLabel(account)}
                 </option>
               ))}
             </select>

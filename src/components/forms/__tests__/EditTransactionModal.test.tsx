@@ -16,6 +16,30 @@ const ACCOUNTS: Account[] = [
   { id: 'acc-cash', name: 'Cash', startingBalance: 1000, createdAt: 1, updatedAt: 1 },
   { id: 'acc-bpi', name: 'BPI', startingBalance: 5000, createdAt: 1, updatedAt: 1 },
   { id: 'acc-gcash', name: 'GCash', startingBalance: 2000, createdAt: 1, updatedAt: 1 },
+  {
+    id: 'acc-archived-from',
+    name: 'Old From',
+    startingBalance: 0,
+    archived: true,
+    createdAt: 1,
+    updatedAt: 1,
+  },
+  {
+    id: 'acc-archived-to',
+    name: 'Old To',
+    startingBalance: 0,
+    archived: true,
+    createdAt: 1,
+    updatedAt: 1,
+  },
+  {
+    id: 'acc-archived-other',
+    name: 'Other Retired',
+    startingBalance: 0,
+    archived: true,
+    createdAt: 1,
+    updatedAt: 1,
+  },
 ];
 
 jest.mock('@/hooks/useTransactions', () => ({
@@ -157,5 +181,58 @@ describe('EditTransactionModal', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(mockUpdateTransaction).toHaveBeenCalledTimes(1);
     expect(document.body.style.overflow).toBe('');
+  });
+
+  test('edit mode preserves only referenced archived accounts, labels them, and allows switching to active', async () => {
+    const archivedTransfer: Transaction = {
+      ...TRANSFER_TX,
+      fromAccount: 'acc-archived-from',
+      toAccount: 'acc-archived-to',
+    };
+    render(
+      <EditTransactionModal transaction={archivedTransfer} onClose={jest.fn()} />,
+    );
+
+    const fromSelect = screen.getByLabelText('From Account') as HTMLSelectElement;
+    const toSelect = screen.getByLabelText('To Account') as HTMLSelectElement;
+
+    const fromOptions = Array.from(fromSelect.options).map((option) => option.textContent);
+    expect(fromOptions).toContain('Old From (Archived)');
+    expect(fromOptions).toContain('Old To (Archived)');
+    expect(fromOptions).toContain('Cash');
+    expect(fromOptions).not.toContain('Other Retired (Archived)');
+    expect(fromOptions).not.toContain('Other Retired');
+
+    const toOptions = Array.from(toSelect.options).map((option) => option.textContent);
+    expect(toOptions).toContain('Old From (Archived)');
+    expect(toOptions).toContain('Old To (Archived)');
+    expect(toOptions).not.toContain('Other Retired (Archived)');
+
+    expect(fromSelect.value).toBe('acc-archived-from');
+    expect(toSelect.value).toBe('acc-archived-to');
+
+    fireEvent.change(fromSelect, { target: { value: 'acc-cash' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }));
+    await waitFor(() => expect(mockUpdateTransaction).toHaveBeenCalledTimes(1));
+    expect(mockUpdateTransaction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        fromAccount: 'acc-cash',
+        toAccount: 'acc-archived-to',
+      }),
+    );
+  });
+
+  test('create mode offers active accounts only', () => {
+    render(
+      <EditTransactionModal transaction={null} mode="create" onClose={jest.fn()} />,
+    );
+    const fromSelect = screen.getByLabelText('From Account') as HTMLSelectElement;
+    const labels = Array.from(fromSelect.options).map((option) => option.textContent);
+    expect(labels).toEqual(
+      expect.arrayContaining(['Cash', 'BPI', 'GCash']),
+    );
+    expect(labels.some((label) => label?.includes('Archived'))).toBe(false);
+    expect(labels).not.toContain('Old From');
+    expect(labels).not.toContain('Old To');
   });
 });

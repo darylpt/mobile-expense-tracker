@@ -487,6 +487,7 @@ function createAccountFormValues(): Record<string, string> {
     statementDay: '',
     paymentDueDay: '',
     rollupGroup: '',
+    archived: 'false',
   };
 }
 
@@ -507,6 +508,7 @@ function accountToFormValues(account: Account): Record<string, string> {
     statementDay: meta.statementDay !== null ? String(meta.statementDay) : '',
     paymentDueDay: meta.paymentDueDay !== null ? String(meta.paymentDueDay) : '',
     rollupGroup: meta.rollupGroup ?? '',
+    archived: String(meta.archived),
   };
 }
 
@@ -550,6 +552,7 @@ function buildAccountPayload(values: Record<string, string>) {
     statementDay,
     paymentDueDay,
     rollupGroup: rollupRaw.length > 0 ? rollupRaw : null,
+    archived: values.archived === 'true',
   };
 }
 
@@ -595,6 +598,7 @@ function AccountFormFields({
   values: Record<string, string>;
   onPatch: (patch: Record<string, string>) => void;
 }) {
+  const archivedHelpId = React.useId();
   const accountType = (values.accountType as AccountType) || 'cash';
   const accountClass = getAccountClassForType(accountType);
   const liability = accountClass === 'liability';
@@ -691,6 +695,29 @@ function AccountFormFields({
         placeholder="e.g. BPI 1145 total"
         aria-label="Rollup Group"
       />
+      <div className="sm:col-span-2">
+        <label className="flex items-start gap-2 text-sm text-[var(--ink-secondary)] transition-colors hover:text-[var(--ink-primary)]">
+          <input
+            type="checkbox"
+            aria-label="Hide from pickers"
+            aria-describedby={archivedHelpId}
+            checked={(values.archived ?? 'false') === 'true'}
+            onChange={(e) =>
+              onPatch({ archived: e.target.checked ? 'true' : 'false' })
+            }
+            className="mt-0.5 rounded border-[var(--border-hairline)] text-[var(--accent-text)] focus:ring-[var(--accent-ring)]"
+          />
+          <span>
+            <span className="font-medium text-[var(--ink-primary)]">
+              Hide from pickers
+            </span>
+            <span id={archivedHelpId} className="mt-0.5 block text-xs text-[var(--ink-muted)]">
+              Keeps this account out of new transaction, payout-plan, and
+              installment pickers. History, balances, and reports stay visible.
+            </span>
+          </span>
+        </label>
+      </div>
     </div>
   );
 }
@@ -906,6 +933,11 @@ function AccountsSection({ accounts, onAdd, onUpdate, onDelete, onMoveTo }: Acco
                       <span className="rounded-full bg-[var(--surface-subtle)] px-1.5 py-0.5 text-xs font-medium text-[var(--ink-secondary)]">
                         {typeLabel}
                       </span>
+                      {meta.archived && (
+                        <span className="rounded-full bg-[var(--surface-subtle)] px-1.5 py-0.5 text-xs font-semibold text-[var(--ink-secondary)]">
+                          Archived
+                        </span>
+                      )}
                       {meta.rollupGroup && (
                         <span
                           title={`Rollup Group: ${meta.rollupGroup}`}
@@ -1004,6 +1036,11 @@ function AccountsSection({ accounts, onAdd, onUpdate, onDelete, onMoveTo }: Acco
                     <span className="rounded-full bg-[var(--surface-subtle)] px-1.5 py-0.5 text-xs font-medium text-[var(--ink-secondary)]">
                       {typeLabel}
                     </span>
+                    {meta.archived && (
+                      <span className="rounded-full bg-[var(--surface-subtle)] px-1.5 py-0.5 text-xs font-semibold text-[var(--ink-secondary)]">
+                        Archived
+                      </span>
+                    )}
                     {meta.rollupGroup && (
                       <span
                         title={`Rollup Group: ${meta.rollupGroup}`}

@@ -109,6 +109,8 @@ The per-row transaction type comes from the CSV's `Type` column directly, not fr
 7. Remap every transaction `fromAccount` / `toAccount` to the retained or new account ID
 8. Write all accounts to IndexedDB
 
+Account archive metadata: parser-created accounts start with boolean `archived: false`. A matched retained account inherits its normalized archived metadata, so a CSV re-import keeps an existing archived account archived while new/unmatched accounts stay active. The durable replacement-marker snapshot carries the same materialized booleans; archived accounts remain valid on historical CSV rows and in OrphanReview relinking.
+
 ### Category creation
 
 1. Collect all unique category names (excluding `Carry Over`)
@@ -270,6 +272,7 @@ The [empty-state onboarding contract](ui-accessibility-onboarding.md#empty-state
 13. On the first open, every concurrent caller awaits one shared initialization that hydrates the persisted generation before any sync entry is stamped; a failed open or hydration leaves no usable singleton and a later call retries
 14. The UUID migration replaces account and category primary keys without leaving duplicate rows, and every persisted replacement-marker snapshot, transaction reference, balance snapshot, and queue entry follows the new IDs in the same transaction; the versioned completion flag `uuid_migration_v2_done` is written only after it commits, and a leftover `uuid_migration_done` key never suppresses this migration
 15. Every empty screen shows accurate setup guidance with import reachable through the described Settings path, with no plain `/settings` link labelled as a direct Import route
+16. New CSV accounts materialize `archived: false`; matched retained accounts preserve `archived: true`/`false` through re-import and the marker snapshot
 
 ## Key Decisions
 

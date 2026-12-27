@@ -381,6 +381,13 @@ export function EditTransactionModal({ transaction, onClose, mode = 'edit' }: Ed
           error={error}
           categories={categories}
           accounts={accounts}
+          preserveAccountIds={
+            mode === 'edit' && transaction
+              ? [transaction.fromAccount, transaction.toAccount].filter(
+                  (id): id is string => typeof id === 'string' && id.length > 0
+                )
+              : []
+          }
         />
 
         {/* Action buttons */}

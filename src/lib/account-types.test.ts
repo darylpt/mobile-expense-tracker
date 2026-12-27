@@ -5,11 +5,15 @@ import {
   ASSET_ACCOUNT_TYPES,
   LIABILITY_ACCOUNT_TYPES,
   getAccountClassForType,
+  getAccountPickerAccounts,
+  getAccountPickerLabel,
   getDefaultIncludeInSpendable,
+  isArchivedAccount,
   isCustodialAccount,
   isLiabilityAccount,
   isSavingsOrGoalAccount,
   normalizeAccountMetadata,
+  resolveActiveAccountId,
   validateAccountMetadata,
 } from './account-types';
 
@@ -90,7 +94,21 @@ describe('normalizeAccountMetadata', () => {
       statementDay: null,
       paymentDueDay: null,
       rollupGroup: null,
+      archived: false,
     });
+  });
+
+  it('materializes archived as a strict boolean, preserving only true', () => {
+    expect(normalizeAccountMetadata(makeAccount()).archived).toBe(false);
+    expect(normalizeAccountMetadata(makeAccount({ archived: false })).archived).toBe(false);
+    expect(normalizeAccountMetadata(makeAccount({ archived: true })).archived).toBe(true);
+    for (const malformed of ['true', 'false', 1, 0, null, undefined, {}, []]) {
+      expect(
+        normalizeAccountMetadata(
+          makeAccount({ archived: malformed as unknown as boolean })
+        ).archived
+      ).toBe(false);
+    }
   });
 
   it('respects explicit asset subtype defaults when includeInSpendableTotal is omitted', () => {
@@ -167,6 +185,7 @@ describe('normalizeAccountMetadata', () => {
       statementDay: 15,
       paymentDueDay: 5,
       rollupGroup: null,
+      archived: false,
     });
 
     expect(
@@ -245,9 +264,61 @@ describe('classification predicates', () => {
   });
 });
 
+describe('archived account helpers', () => {
+  const active = makeAccount({ id: 'active', name: 'Cash', archived: false });
+  const omitted = makeAccount({ id: 'omitted', name: 'Legacy' });
+  const archived = makeAccount({ id: 'archived', name: 'GoTyme', archived: true });
+  const malformed = makeAccount({
+    id: 'malformed',
+    name: 'Odd',
+    archived: 'true' as unknown as boolean,
+  });
+  const accounts = [active, omitted, archived, malformed];
+
+  it('treats only archived === true as archived', () => {
+    expect(isArchivedAccount(active)).toBe(false);
+    expect(isArchivedAccount(omitted)).toBe(false);
+    expect(isArchivedAccount(archived)).toBe(true);
+    expect(isArchivedAccount(malformed)).toBe(false);
+  });
+
+  it('keeps active accounts plus explicitly preserved archived accounts in input order', () => {
+    const picker = getAccountPickerAccounts(accounts);
+    expect(picker.map((a) => a.id)).toEqual(['active', 'omitted', 'malformed']);
+    expect(accounts.map((a) => a.id)).toEqual(['active', 'omitted', 'archived', 'malformed']);
+
+    const preserved = getAccountPickerAccounts(accounts, ['archived', 'unknown']);
+    expect(preserved.map((a) => a.id)).toEqual([
+      'active',
+      'omitted',
+      'archived',
+      'malformed',
+    ]);
+  });
+
+  it('appends (Archived) only for archived accounts', () => {
+    expect(getAccountPickerLabel(active)).toBe('Cash');
+    expect(getAccountPickerLabel(omitted)).toBe('Legacy');
+    expect(getAccountPickerLabel(archived)).toBe('GoTyme (Archived)');
+  });
+
+  it('resolves only active account ids and clears archived or unknown ids', () => {
+    expect(resolveActiveAccountId(accounts, 'active')).toBe('active');
+    expect(resolveActiveAccountId(accounts, 'omitted')).toBe('omitted');
+    expect(resolveActiveAccountId(accounts, 'archived')).toBe('');
+    expect(resolveActiveAccountId(accounts, 'missing')).toBe('');
+    expect(resolveActiveAccountId(accounts, '')).toBe('');
+  });
+});
+
 describe('validateAccountMetadata', () => {
   it('returns null for valid asset and liability inputs', () => {
     expect(validateAccountMetadata({})).toBeNull();
+    expect(validateAccountMetadata({ archived: true })).toBeNull();
+    expect(validateAccountMetadata({ archived: false })).toBeNull();
+    expect(
+      validateAccountMetadata({ archived: 'malformed' as unknown as boolean })
+    ).toBeNull();
     expect(
       validateAccountMetadata({
         accountClass: 'asset',

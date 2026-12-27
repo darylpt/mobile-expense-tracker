@@ -172,7 +172,9 @@ describe('parseCsv', () => {
       statementDay: null,
       paymentDueDay: null,
       rollupGroup: null,
+      archived: false,
     });
+    expect(result.accounts.every((account) => account.archived === false)).toBe(true);
   });
 
   it('should not double-count a mid-year account funded by transfers before its first Carry over row', () => {

@@ -208,6 +208,55 @@ describe('idb — typed accounts & retired category hasDestinationAccount', () =
     });
   });
 
+  it('persists archived booleans on addAccount and updateAccount, preserving when omitted', async () => {
+    const defaultId = await addAccount({ name: 'Default Active', startingBalance: 0 });
+    const archivedId = await addAccount({
+      name: 'Retired Wallet',
+      startingBalance: 0,
+      archived: true,
+    });
+    let accounts = await getAllAccounts();
+    expect(accounts.find((a) => a.id === defaultId)?.archived).toBe(false);
+    expect(accounts.find((a) => a.id === archivedId)?.archived).toBe(true);
+
+    await updateAccount({ id: archivedId, name: 'Retired Wallet Renamed' });
+    accounts = await getAllAccounts();
+    expect(accounts.find((a) => a.id === archivedId)).toMatchObject({
+      name: 'Retired Wallet Renamed',
+      archived: true,
+    });
+
+    await updateAccount({ id: defaultId, archived: true });
+    accounts = await getAllAccounts();
+    expect(accounts.find((a) => a.id === defaultId)?.archived).toBe(true);
+
+    await updateAccount({ id: defaultId, archived: false });
+    accounts = await getAllAccounts();
+    expect(accounts.find((a) => a.id === defaultId)?.archived).toBe(false);
+
+    await updateAccount({
+      id: defaultId,
+      archived: 'true' as unknown as boolean,
+    });
+    accounts = await getAllAccounts();
+    expect(accounts.find((a) => a.id === defaultId)?.archived).toBe(false);
+  });
+
+  it('keeps archived accounts in getAllAccounts and reorder', async () => {
+    const activeId = await addAccount({ name: 'Active', startingBalance: 10, sortOrder: 0 });
+    const archivedId = await addAccount({
+      name: 'Archived',
+      startingBalance: 20,
+      sortOrder: 1000,
+      archived: true,
+    });
+    const { moveAccountTo } = await import('./idb');
+    await moveAccountTo(archivedId, 0);
+    const accounts = await getAllAccounts();
+    expect(accounts.map((a) => a.id)).toEqual([archivedId, activeId]);
+    expect(accounts.map((a) => a.archived)).toEqual([true, false]);
+  });
+
   it('rejects invalid account metadata on addAccount and updateAccount', async () => {
     await expect(
       addAccount({ name: 'Bad Limit', startingBalance: 0, creditLimit: 0 })

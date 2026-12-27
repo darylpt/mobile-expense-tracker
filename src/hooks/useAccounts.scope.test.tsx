@@ -245,6 +245,7 @@ type MoveAccountToCallback = (
 
 interface ProbeRender {
   readonly accountNames: readonly string[];
+  readonly accounts: readonly Account[];
   readonly isLoading: boolean;
   readonly error: string | null;
   readonly refreshAccounts: () => Promise<void>;
@@ -272,6 +273,7 @@ function AccountsProbe({
   } = useAccounts();
   onRender({
     accountNames: accounts.map((account) => account.name),
+    accounts,
     isLoading,
     error,
     refreshAccounts,
@@ -930,5 +932,69 @@ describe('useAccounts auth-scope isolation', () => {
 
     expect(mockGetAllAccounts).not.toHaveBeenCalled();
     expect(screen.queryByText(ACCOUNT_A_NAME)).toBeNull();
+  });
+
+  it('publishes local account updates to sibling mounted consumers without reload', async () => {
+    const accountA = makeOwnerAAccount();
+    const archivedA: Account = { ...accountA, archived: true };
+    mockGetAllAccounts.mockResolvedValue([accountA]);
+    mockUpdateAccount.mockResolvedValue(undefined);
+    mockPublishScope(OWNER_A);
+    const rendersA: ProbeRender[] = [];
+    const rendersB: ProbeRender[] = [];
+
+    render(
+      <>
+        <AccountsProbe onRender={(probeRender) => rendersA.push(probeRender)} />
+        <AccountsProbe onRender={(probeRender) => rendersB.push(probeRender)} />
+      </>,
+    );
+
+    await waitFor(() =>
+      expect(rendersB[rendersB.length - 1]?.accountNames).toEqual([
+        ACCOUNT_A_NAME,
+      ]),
+    );
+    expect(rendersB[rendersB.length - 1]?.accounts[0]?.archived).toBeUndefined();
+
+    const mutating = rendersA[rendersA.length - 1];
+    const readsBefore = mockGetAllAccounts.mock.calls.length;
+    mockGetAllAccounts.mockResolvedValue([archivedA]);
+
+    await act(async () => {
+      await mutating.updateAccount({ id: accountA.id, archived: true });
+    });
+
+    expect(mockUpdateAccount).toHaveBeenCalledWith({
+      id: accountA.id,
+      archived: true,
+    });
+    expect(rendersB[rendersB.length - 1]?.accounts[0]?.archived).toBe(true);
+    expect(mockGetAllAccounts).toHaveBeenCalledTimes(readsBefore + 1);
+  });
+
+  it('refreshes a mounted account consumer when sync-complete fires', async () => {
+    const accountA = makeOwnerAAccount();
+    const archivedA: Account = { ...accountA, archived: true };
+    mockGetAllAccounts.mockResolvedValue([accountA]);
+    mockPublishScope(OWNER_A);
+    const renders: ProbeRender[] = [];
+
+    render(<AccountsProbe onRender={(probeRender) => renders.push(probeRender)} />);
+    await waitFor(() =>
+      expect(renders[renders.length - 1]?.accountNames).toEqual([
+        ACCOUNT_A_NAME,
+      ]),
+    );
+    expect(renders[renders.length - 1]?.accounts[0]?.archived).toBeUndefined();
+
+    mockGetAllAccounts.mockResolvedValue([archivedA]);
+    act(() => {
+      window.dispatchEvent(new Event('sync-complete'));
+    });
+
+    await waitFor(() =>
+      expect(renders[renders.length - 1]?.accounts[0]?.archived).toBe(true),
+    );
   });
 });

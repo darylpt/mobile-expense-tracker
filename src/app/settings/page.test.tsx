@@ -545,6 +545,101 @@ it('creates a Credit Card with liability metadata and negated starting owed, the
   });
 });
 
+it('defaults Hide from pickers unchecked, shows the Archived badge, and emits boolean archived on add/edit', async () => {
+  mockAccounts = [
+    {
+      id: 'acct-old',
+      name: 'Old GoTyme',
+      startingBalance: 100,
+      sortOrder: 0,
+      accountClass: 'asset',
+      accountType: 'ewallet',
+      includeInSpendableTotal: true,
+      creditLimit: null,
+      statementDay: null,
+      paymentDueDay: null,
+      rollupGroup: null,
+      archived: true,
+      createdAt: 1,
+      updatedAt: 1,
+    },
+  ];
+  render(<SettingsPage />);
+
+  expect(screen.getAllByText('Archived').length).toBeGreaterThanOrEqual(2);
+  const table = screen.getByRole('table');
+  expect(within(table).getByText('Archived')).toBeTruthy();
+
+  fireEvent.click(within(table).getByRole('button', { name: 'Edit' }));
+  const editRow = within(table).getByRole('button', { name: 'Save' }).closest('tr')!;
+  const editCheckbox = within(editRow).getByLabelText(
+    'Hide from pickers'
+  ) as HTMLInputElement;
+  expect(editCheckbox.checked).toBe(true);
+  expect(
+    within(editRow).getByText(
+      'Keeps this account out of new transaction, payout-plan, and installment pickers. History, balances, and reports stay visible.'
+    )
+  ).toBeTruthy();
+
+  fireEvent.click(editCheckbox);
+  fireEvent.click(within(editRow).getByRole('button', { name: 'Save' }));
+  await waitFor(() => {
+    expect(mockUpdateAccount).toHaveBeenCalledWith(
+      expect.objectContaining({
+        id: 'acct-old',
+        archived: false,
+      })
+    );
+  });
+
+  fireEvent.click(screen.getByRole('button', { name: '+ Add Account' }));
+  const addRow = within(screen.getByRole('table'))
+    .getByRole('button', { name: 'Save' })
+    .closest('tr')!;
+  const addCheckbox = within(addRow).getByLabelText(
+    'Hide from pickers'
+  ) as HTMLInputElement;
+  expect(addCheckbox.checked).toBe(false);
+  fireEvent.change(within(addRow).getByLabelText('Account name'), {
+    target: { value: 'Retired Account' },
+  });
+  fireEvent.click(addCheckbox);
+  fireEvent.click(within(addRow).getByRole('button', { name: 'Save' }));
+
+  await waitFor(() => {
+    expect(mockAddAccount).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: 'Retired Account',
+        archived: true,
+      })
+    );
+  });
+});
+
+it('allows deleting an archived account with no transactions through ConfirmDialog', async () => {
+  mockAccounts = [
+    {
+      id: 'acct-archived-empty',
+      name: 'Retired Empty',
+      startingBalance: 0,
+      sortOrder: 0,
+      archived: true,
+      createdAt: 1,
+      updatedAt: 1,
+    },
+  ];
+  render(<SettingsPage />);
+
+  const table = screen.getByRole('table');
+  fireEvent.click(within(table).getByRole('button', { name: 'Delete' }));
+  await screen.findByRole('alertdialog');
+  fireEvent.click(screen.getByTestId('confirm-dialog-confirm'));
+  await waitFor(() =>
+    expect(mockDeleteAccount).toHaveBeenCalledWith('acct-archived-empty')
+  );
+});
+
 it('round-trips an overpaid liability starting balance without flipping its sign', async () => {
   mockAccounts = [
     {

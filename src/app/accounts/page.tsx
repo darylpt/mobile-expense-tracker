@@ -48,6 +48,7 @@ import {
 import { formatSignedPhp } from '@/lib/money';
 import {
   ACCOUNT_TYPE_LABELS,
+  isArchivedAccount,
   isCustodialAccount,
   isLiabilityAccount,
   isSavingsOrGoalAccount,
@@ -129,6 +130,7 @@ function AccountCard({
 }) {
   const meta = normalizeAccountMetadata(account);
   const liability = isLiabilityAccount(meta);
+  const archived = isArchivedAccount(account);
   const custodial = isCustodialAccount(meta);
   const display = toDisplayLiabilityBalance(row.endingBalance);
   const isCash = isCashAccount(account);
@@ -332,12 +334,18 @@ function AccountCard({
             Reconcile
           </Link>
         </div>
-        <div className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center justify-end gap-1.5">
+          {archived && (
+            <span className="text-xs font-medium text-[var(--ink-muted)]">
+              Archived — no new entries.
+            </span>
+          )}
           {liability && (
             <button
               type="button"
               onClick={() => onPayCard(account)}
-              className="inline-flex min-h-11 items-center gap-1 rounded-md bg-[var(--accent-primary)] px-3 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-primary-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--surface-card)]"
+              disabled={archived}
+              className="inline-flex min-h-11 items-center gap-1 rounded-md bg-[var(--accent-primary)] px-3 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-primary-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--surface-card)] disabled:cursor-not-allowed disabled:bg-[var(--surface-disabled)] disabled:text-[var(--ink-disabled)] disabled:opacity-100"
             >
               {getPayLiabilityLabel(account.accountType)}
             </button>
@@ -345,7 +353,8 @@ function AccountCard({
           <button
             type="button"
             onClick={() => onQuickAdd(account)}
-            className="inline-flex min-h-11 items-center gap-1 rounded-md bg-[var(--surface-card)] px-3 text-xs font-semibold text-[var(--ink-primary)] ring-1 ring-[var(--border-hairline)] transition-colors hover:bg-[var(--surface-subtle)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
+            disabled={archived}
+            className="inline-flex min-h-11 items-center gap-1 rounded-md bg-[var(--surface-card)] px-3 text-xs font-semibold text-[var(--ink-primary)] ring-1 ring-[var(--border-hairline)] transition-colors hover:bg-[var(--surface-subtle)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:bg-[var(--surface-disabled)] disabled:text-[var(--ink-disabled)] disabled:opacity-100"
           >
             + Add
           </button>
@@ -591,6 +600,7 @@ function AccountsHubContent() {
 
   const handleQuickAddAccount = useCallback(
     (account: Account) => {
+      if (isArchivedAccount(account)) return;
       openQuickAdd({ fromAccount: account.id });
     },
     [openQuickAdd]
@@ -598,6 +608,7 @@ function AccountsHubContent() {
 
   const handlePayCard = useCallback(
     (account: Account) => {
+      if (isArchivedAccount(account)) return;
       openQuickAdd({
         type: 'transaction',
         toAccount: account.id,

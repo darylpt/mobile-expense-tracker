@@ -11,7 +11,11 @@
 
 import React, { useMemo, useRef, useState } from 'react';
 import type { Account, PayoutAllocationItem, PayoutPlan } from '@/types';
-import { isLiabilityAccount } from '@/lib/account-types';
+import {
+  getAccountPickerLabel,
+  isArchivedAccount,
+  isLiabilityAccount,
+} from '@/lib/account-types';
 import { validatePayoutPlan } from '@/lib/payout-plan';
 import type { InstallmentBillsSummary } from '@/lib/payout-plan';
 import { getToday } from '@/lib/utils';
@@ -198,7 +202,9 @@ export function PayoutPlanEditorModal({
 
   const assetAccounts = useMemo(() => {
     return accounts
-      .filter((account) => !isLiabilityAccount(account))
+      .filter(
+        (account) => !isLiabilityAccount(account) && !isArchivedAccount(account)
+      )
       .sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0));
   }, [accounts]);
 
@@ -208,7 +214,9 @@ export function PayoutPlanEditorModal({
       if (group.activeBills.length > 0) activeIds.add(group.accountId);
     }
     return accounts
-      .filter(isLiabilityAccount)
+      .filter(
+        (account) => isLiabilityAccount(account) && !isArchivedAccount(account)
+      )
       .sort((a, b) => {
         const activeDiff =
           Number(activeIds.has(b.id)) - Number(activeIds.has(a.id));
@@ -222,12 +230,30 @@ export function PayoutPlanEditorModal({
       account.accountType === 'savings' || account.accountType === 'investment'
         ? 0
         : 1;
-    return [...accounts].sort((a, b) => {
-      const diff = rank(a) - rank(b);
-      if (diff !== 0) return diff;
-      return (a.sortOrder ?? 0) - (b.sortOrder ?? 0);
-    });
+    return accounts
+      .filter((account) => !isArchivedAccount(account))
+      .sort((a, b) => {
+        const diff = rank(a) - rank(b);
+        if (diff !== 0) return diff;
+        return (a.sortOrder ?? 0) - (b.sortOrder ?? 0);
+      });
   }, [accounts]);
+
+  const preserveSelectedAccount = (
+    list: Account[],
+    selectedId: string,
+  ): Account[] => {
+    if (!selectedId || list.some((account) => account.id === selectedId)) {
+      return list;
+    }
+    const selected = accounts.find((account) => account.id === selectedId);
+    return selected ? [...list, selected] : list;
+  };
+
+  const transferAccountOptions = preserveSelectedAccount(
+    assetAccounts,
+    transferAccountId,
+  );
 
   const savingsPctTotal = useMemo(() => {
     let total = 0;
@@ -546,9 +572,9 @@ export function PayoutPlanEditorModal({
                 className={FIELD_CLASS}
               >
                 <option value="">None</option>
-                {assetAccounts.map((account) => (
+                {transferAccountOptions.map((account) => (
                   <option key={account.id} value={account.id}>
-                    {account.name}
+                    {getAccountPickerLabel(account)}
                   </option>
                 ))}
               </select>
@@ -640,6 +666,19 @@ export function PayoutPlanEditorModal({
             <h3 className={SECTION_LABEL_CLASS}>Bill Allocations</h3>
             {allocations.map((row, index) => {
               const isLinked = row.linkedInstallmentAccountId !== '';
+              const selectedAllocationAccount = row.accountId
+                ? accounts.find((account) => account.id === row.accountId)
+                : undefined;
+              const allocationAssetOptions =
+                selectedAllocationAccount &&
+                !isLiabilityAccount(selectedAllocationAccount)
+                  ? preserveSelectedAccount(assetAccounts, row.accountId)
+                  : assetAccounts;
+              const allocationLiabilityOptions =
+                selectedAllocationAccount &&
+                isLiabilityAccount(selectedAllocationAccount)
+                  ? preserveSelectedAccount(liabilityAccounts, row.accountId)
+                  : liabilityAccounts;
               return (
                 <div
                   key={row.id}
@@ -696,17 +735,17 @@ export function PayoutPlanEditorModal({
                           </option>
                         )}
                       <optgroup label="Assets">
-                        {assetAccounts.map((account) => (
+                        {allocationAssetOptions.map((account) => (
                           <option key={account.id} value={account.id}>
-                            {account.name}
+                            {getAccountPickerLabel(account)}
                           </option>
                         ))}
                       </optgroup>
-                      {liabilityAccounts.length > 0 && (
+                      {allocationLiabilityOptions.length > 0 && (
                         <optgroup label="Credit Cards / Liabilities">
-                          {liabilityAccounts.map((account) => (
+                          {allocationLiabilityOptions.map((account) => (
                             <option key={account.id} value={account.id}>
-                              {account.name}
+                              {getAccountPickerLabel(account)}
                             </option>
                           ))}
                         </optgroup>
@@ -740,9 +779,12 @@ export function PayoutPlanEditorModal({
                       className={FIELD_CLASS}
                     >
                       <option value="">Fixed amount</option>
-                      {liabilityAccounts.map((account) => (
+                      {preserveSelectedAccount(
+                        liabilityAccounts,
+                        row.linkedInstallmentAccountId
+                      ).map((account) => (
                         <option key={account.id} value={account.id}>
-                          {account.name} (÷4)
+                          {getAccountPickerLabel(account)} (÷4)
                         </option>
                       ))}
                     </select>
@@ -847,9 +889,12 @@ export function PayoutPlanEditorModal({
                     className={FIELD_CLASS}
                   >
                     <option value="">Unassigned (use fallback label)</option>
-                    {savingsFirstAccounts.map((account) => (
+                    {preserveSelectedAccount(
+                      savingsFirstAccounts,
+                      row.accountId
+                    ).map((account) => (
                       <option key={account.id} value={account.id}>
-                        {account.name}
+                        {getAccountPickerLabel(account)}
                         {account.accountType === 'savings' ||
                         account.accountType === 'investment'
                           ? ' • Savings'

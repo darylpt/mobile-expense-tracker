@@ -236,6 +236,7 @@ test('v16 -> v17 backfills account metadata and migrates legacy expense+toAccoun
       statementDay: null,
       paymentDueDay: null,
       rollupGroup: null,
+      archived: false,
     });
     expect(await db.get(STORES.ACCOUNTS, 'acct-savings')).toEqual({
       ...savingsAccount,
@@ -246,6 +247,7 @@ test('v16 -> v17 backfills account metadata and migrates legacy expense+toAccoun
       statementDay: null,
       paymentDueDay: null,
       rollupGroup: null,
+      archived: false,
     });
 
     // Legacy expense+toAccount rows become type='transaction' with updatedAt bumped

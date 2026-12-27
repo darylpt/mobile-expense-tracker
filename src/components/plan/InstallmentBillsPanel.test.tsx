@@ -517,6 +517,81 @@ describe('InstallmentBillsPanel', () => {
     ).toBeTruthy();
   });
 
+  it('offers only active liability accounts for new bills and active fallback accounts when none are liabilities', () => {
+    const archivedCard: Account = { ...CARD_ACCOUNT, id: 'acct-old-card', name: 'Old Card', archived: true };
+    const archivedSavings: Account = {
+      ...SAVINGS_ACCOUNT,
+      id: 'acct-old-savings',
+      name: 'Old Savings',
+      archived: true,
+    };
+    renderPanel({
+      accounts: [CARD_ACCOUNT, archivedCard, SAVINGS_ACCOUNT, archivedSavings],
+      bills: [],
+    });
+
+    fireEvent.click(screen.getByTestId('btn-add-bill'));
+    const select = screen.getByLabelText(/liability account/i) as HTMLSelectElement;
+    const labels = Array.from(select.options).map((option) => option.textContent);
+    expect(labels).toEqual(
+      expect.arrayContaining(['BPI Credit Card — Credit Card']),
+    );
+    expect(labels.some((label) => label?.includes('Old Card'))).toBe(false);
+    expect(labels.some((label) => label?.includes('Old Savings'))).toBe(false);
+    expect(labels.some((label) => label?.includes('BPI Savings'))).toBe(false);
+    fireEvent.keyDown(document, { key: 'Escape' });
+
+    cleanup();
+    renderPanel({
+      accounts: [SAVINGS_ACCOUNT, archivedCard, archivedSavings],
+      bills: [],
+    });
+    fireEvent.click(screen.getByTestId('btn-add-bill'));
+    const fallbackSelect = screen.getByLabelText(/liability account/i) as HTMLSelectElement;
+    const fallbackLabels = Array.from(fallbackSelect.options).map(
+      (option) => option.textContent,
+    );
+    expect(fallbackLabels).toEqual(
+      expect.arrayContaining(['BPI Savings — Savings']),
+    );
+    expect(fallbackLabels.some((label) => label?.includes('Old Card'))).toBe(false);
+    expect(fallbackLabels.some((label) => label?.includes('Old Savings'))).toBe(
+      false,
+    );
+  });
+
+  it('preserves an archived account on an existing bill without the fallback warning and saves it unchanged', async () => {
+    const archivedCard: Account = {
+      ...CARD_ACCOUNT,
+      archived: true,
+    };
+    const { onUpdateBill } = renderPanel({
+      accounts: [archivedCard],
+      bills: [PHONE_BILL],
+    });
+
+    fireEvent.click(screen.getByTestId('btn-edit-bill-bill-phone'));
+    const dialog = screen.getByRole('dialog');
+    expect(
+      within(dialog).queryByTestId('modal-no-liability-note'),
+    ).toBeNull();
+
+    const select = within(dialog).getByLabelText(
+      /liability account/i,
+    ) as HTMLSelectElement;
+    expect(select.value).toBe(archivedCard.id);
+    const selectedOption = select.options[select.selectedIndex];
+    expect(selectedOption.textContent).toContain('BPI Credit Card (Archived)');
+    expect(selectedOption.textContent).toContain('Credit Card');
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Save Changes' }));
+    await waitFor(() => expect(onUpdateBill).toHaveBeenCalledTimes(1));
+    expect(onUpdateBill).toHaveBeenCalledWith(
+      'bill-phone',
+      expect.objectContaining({ accountId: archivedCard.id }),
+    );
+  });
+
   it('surfaces validation errors for invalid billingDay and paidTerms > totalTerms', () => {
     const { onAddBill } = renderPanel({
       accounts: [CARD_ACCOUNT],

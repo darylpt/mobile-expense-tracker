@@ -372,6 +372,7 @@ export function parseCsv(text: string): ParsedCsv {
       statementDay: null,
       paymentDueDay: null,
       rollupGroup: null,
+      archived: false,
       createdAt: now,
       updatedAt: now,
     });

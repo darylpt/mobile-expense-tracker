@@ -26,8 +26,30 @@ import {
 import { formatCurrency, getToday } from '@/lib/utils';
 import { DEFAULT_TRANSFER_FEE_CATEGORY } from '@/lib/constants';
 import { fromCentavos, toCentavos } from '@/lib/money';
-import { isLiabilityAccount } from '@/lib/account-types';
-import type { Category, TransactionEntryKind, TransactionType } from '@/types';
+import {
+  getAccountPickerAccounts,
+  isLiabilityAccount,
+  resolveActiveAccountId,
+} from '@/lib/account-types';
+import type { Account, Category, TransactionEntryKind, TransactionType } from '@/types';
+
+const ARCHIVED_ACCOUNT_ERROR =
+  'One or more selected accounts are archived or unavailable. Choose an active account.';
+
+function sanitizeAccountSlots(
+  form: FormState,
+  accounts: readonly Account[]
+): { form: FormState; cleared: boolean } {
+  const fromAccount = resolveActiveAccountId(accounts, form.fromAccount);
+  const toAccount = resolveActiveAccountId(accounts, form.toAccount);
+  if (fromAccount === form.fromAccount && toAccount === form.toAccount) {
+    return { form, cleared: false };
+  }
+  return {
+    form: { ...form, fromAccount, toAccount },
+    cleared: true,
+  };
+}
 
 const TYPE_OPTIONS: {
   value: TransactionType;
@@ -211,7 +233,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
   const { state: authState, user, authGeneration = 0 } = useAuth();
   const { isScopeVerified } = useTransactionContext();
   const { addTransaction, isLoading: isTxLoading } = useTransactions();
-  const { accounts } = useAccounts();
+  const { accounts, isLoading: accountsLoading } = useAccounts();
   const { categories, getCategoriesByType } = useCategories();
 
   const scopeKey = `${authState}\u0000${user?.id ?? ''}\u0000${authGeneration}\u0000${
@@ -242,14 +264,44 @@ export function QuickAddSheet(): React.JSX.Element | null {
   // Sync open / prefill transitions during render (avoids setState-in-effect)
   const [prevOpen, setPrevOpen] = useState(false);
   const [prevPrefill, setPrevPrefill] = useState<QuickAddPrefill | null>(null);
+  const accountsSignature = accounts
+    .map((account) => `${account.id}:${account.archived === true ? '1' : '0'}`)
+    .join('|');
+  const [prevAccountsSignature, setPrevAccountsSignature] =
+    useState(accountsSignature);
+  const [prevAccountsLoading, setPrevAccountsLoading] = useState(accountsLoading);
 
-  if (isOpen && (!prevOpen || prefill !== prevPrefill)) {
-    const nextForm = applyPrefill(form, prefill, getCategoriesByType);
-    setPrevOpen(true);
-    setPrevPrefill(prefill);
-    setForm(nextForm);
-    setError(null);
-    setShowKeypad(true);
+  const openingOrPrefillChanged =
+    isOpen && (!prevOpen || prefill !== prevPrefill);
+  const accountsChangedWhileOpen =
+    isOpen &&
+    (prevAccountsSignature !== accountsSignature ||
+      prevAccountsLoading !== accountsLoading);
+
+  if (openingOrPrefillChanged || accountsChangedWhileOpen) {
+    let nextForm = form;
+    if (openingOrPrefillChanged) {
+      nextForm = applyPrefill(form, prefill, getCategoriesByType);
+    }
+    let accountCleared = false;
+    if (!accountsLoading) {
+      const sanitized = sanitizeAccountSlots(nextForm, accounts);
+      nextForm = sanitized.form;
+      accountCleared = sanitized.cleared;
+    }
+
+    if (openingOrPrefillChanged) {
+      setPrevOpen(true);
+      setPrevPrefill(prefill);
+      setShowKeypad(true);
+      setForm(nextForm);
+      setError(accountCleared ? ARCHIVED_ACCOUNT_ERROR : null);
+    } else if (accountCleared) {
+      setForm(nextForm);
+      setError(ARCHIVED_ACCOUNT_ERROR);
+    }
+    setPrevAccountsSignature(accountsSignature);
+    setPrevAccountsLoading(accountsLoading);
   } else if (!isOpen && prevOpen) {
     setPrevOpen(false);
     setPrevPrefill(null);
@@ -345,8 +397,19 @@ export function QuickAddSheet(): React.JSX.Element | null {
   );
 
   const submitForm = async () => {
-    if (submittingRef.current || isSubmitting || isTxLoading) return;
+    if (submittingRef.current || isSubmitting || isTxLoading || accountsLoading) {
+      return;
+    }
     setError(null);
+
+    if (!accountsLoading) {
+      const accountCheck = sanitizeAccountSlots(form, accounts);
+      if (accountCheck.cleared) {
+        setForm(accountCheck.form);
+        setError(ARCHIVED_ACCOUNT_ERROR);
+        return;
+      }
+    }
 
     const evaluated = evaluateAmountExpression(form.amount);
     const resolvedAmountStr = evaluated.value !== null ? String(evaluated.value) : '';
@@ -461,6 +524,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
   const showToAccount =
     form.type === 'income' || form.type === 'transaction' || isRefund;
   const toAccountLabel = isRefund ? 'Refund To Account' : 'To Account';
+  const pickerAccounts = getAccountPickerAccounts(accounts);
 
   const selectedToAccount = accounts.find((acc) => acc.id === form.toAccount);
   const isLiabilityPayment =
@@ -652,10 +716,10 @@ export function QuickAddSheet(): React.JSX.Element | null {
                 From Account
               </div>
               <ChipStrip label="From Account">
-                {accounts.length === 0 ? (
+                {pickerAccounts.length === 0 ? (
                   <span className="text-xs text-[var(--ink-muted)]">No accounts available</span>
                 ) : (
-                  accounts.map((acc) => {
+                  pickerAccounts.map((acc) => {
                     const selected = form.fromAccount === acc.id;
                     return (
                       <button
@@ -688,10 +752,10 @@ export function QuickAddSheet(): React.JSX.Element | null {
                 )}
               </div>
               <ChipStrip label={toAccountLabel}>
-                {accounts.length === 0 ? (
+                {pickerAccounts.length === 0 ? (
                   <span className="text-xs text-[var(--ink-muted)]">No accounts available</span>
                 ) : (
-                  accounts.map((acc) => {
+                  pickerAccounts.map((acc) => {
                     const selected = form.toAccount === acc.id;
                     return (
                       <button
@@ -916,7 +980,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
           {/* Submit Button */}
           <button
             type="submit"
-            disabled={isSubmitting || isTxLoading}
+            disabled={isSubmitting || isTxLoading || Boolean(accountsLoading)}
             className={`w-full rounded-xl py-3 text-sm font-semibold transition focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-[var(--surface-card)] disabled:cursor-not-allowed disabled:bg-[var(--surface-disabled)] disabled:text-[var(--ink-disabled)] ${activeTypeConfig.submitClass}`}
           >
             {isSubmitting ? 'Saving…' : activeTypeConfig.submitLabel}

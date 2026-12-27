@@ -29,7 +29,7 @@ Transaction flow rules:
 - **Expense:** `fromAccount` gets `−amount`; if `toAccount` exists it gets `+amount`
 - **Transfer:** `fromAccount` gets `−amount`, `toAccount` gets `+amount`
 
-Every account is included (even zero-balance) so all accounts can be reconciled. Results are sorted by the account's `sortOrder` (same order as Settings).
+Every account is included (even zero-balance) so all accounts can be reconciled. Results are sorted by the account's `sortOrder` (same order as Settings). Archived accounts remain included and fully reconcilable, including reconciliation adjustments; archiving only hides an account from new-entry pickers and entry shortcuts.
 
 ### Current Balance
 

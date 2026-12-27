@@ -106,6 +106,8 @@ Dashboard separates:
 Per-account inflow/outflow may include internal transfers; aggregate `TOTAL` inflow/outflow and monthly income/expense
 summaries exclude internal and savings transfers.
 
+- **Archived accounts (v0.30.0, IDB v20, migration `019`):** typed accounts can be hidden from new-entry pickers with persisted/synced `archived` metadata; see [account-archive-hide.md](account-archive-hide.md).
+
 ### D3. Credit cards and card payments use existing transfer semantics (Phase 2A)
 
 - Credit card purchase: `type='expense'`, `fromAccount=<credit_card>`, `category=<expense category>`.

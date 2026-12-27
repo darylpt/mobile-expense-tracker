@@ -23,6 +23,7 @@ import { formatSignedPhp } from '@/lib/money';
 import { getPayLiabilityLabel } from '@/lib/account-labels';
 import {
   ACCOUNT_TYPE_LABELS,
+  isArchivedAccount,
   isLiabilityAccount,
   normalizeAccountMetadata,
 } from '@/lib/account-types';
@@ -113,6 +114,7 @@ function AccountDetailContent() {
   }
 
   const cashBadge = isCashAccount(account);
+  const archived = isArchivedAccount(account);
   const meta = normalizeAccountMetadata(account);
   const liability = isLiabilityAccount(account);
   const liabilityDisplay = toDisplayLiabilityBalance(currentEndingBalance);
@@ -159,6 +161,11 @@ function AccountDetailContent() {
               {liability && meta.paymentDueDay !== null && (
                 <span className="rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-xs font-semibold text-[var(--ink-secondary)]">
                   Due day {meta.paymentDueDay}
+                </span>
+              )}
+              {archived && (
+                <span className="rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-xs font-semibold text-[var(--ink-secondary)]">
+                  Archived
                 </span>
               )}
             </div>
@@ -224,18 +231,25 @@ function AccountDetailContent() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {archived && (
+              <span className="text-xs font-medium text-[var(--ink-muted)]">
+                Archived — no new entries.
+              </span>
+            )}
             {liability && (
               <button
                 type="button"
-                onClick={() =>
+                disabled={archived}
+                onClick={() => {
+                  if (archived) return;
                   openQuickAdd({
                     type: 'transaction',
                     toAccount: account.id,
                     category: transferCategory,
                     description: `Pay ${account.name}`,
-                  })
-                }
-                className="inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-[var(--accent-primary)] px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[var(--accent-primary-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--surface-card)]"
+                  });
+                }}
+                className="inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-[var(--accent-primary)] px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[var(--accent-primary-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--surface-card)] disabled:cursor-not-allowed disabled:bg-[var(--surface-disabled)] disabled:text-[var(--ink-disabled)] disabled:opacity-100"
               >
                 <span>{getPayLiabilityLabel(account.accountType)}</span>
               </button>
@@ -243,11 +257,15 @@ function AccountDetailContent() {
 
             <button
               type="button"
-              onClick={() => openQuickAdd({ fromAccount: account.id })}
+              disabled={archived}
+              onClick={() => {
+                if (archived) return;
+                openQuickAdd({ fromAccount: account.id });
+              }}
               className={
                 liability
-                  ? 'inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3.5 py-2 text-xs font-semibold text-[var(--ink-primary)] transition-colors hover:bg-[var(--surface-subtle)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]'
-                  : 'inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-[var(--accent-primary)] px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[var(--accent-primary-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--surface-card)]'
+                  ? 'inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3.5 py-2 text-xs font-semibold text-[var(--ink-primary)] transition-colors hover:bg-[var(--surface-subtle)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:bg-[var(--surface-disabled)] disabled:text-[var(--ink-disabled)] disabled:opacity-100'
+                  : 'inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-[var(--accent-primary)] px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[var(--accent-primary-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--surface-card)] disabled:cursor-not-allowed disabled:bg-[var(--surface-disabled)] disabled:text-[var(--ink-disabled)] disabled:opacity-100'
               }
             >
               <svg

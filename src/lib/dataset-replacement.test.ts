@@ -29,6 +29,7 @@ function parsed(overrides: Partial<ParsedCsv> = {}): ParsedCsv {
         name: 'Cash',
         startingBalance: 0,
         sortOrder: 0,
+        archived: false,
         createdAt: 10,
         updatedAt: 10,
       },
@@ -37,6 +38,7 @@ function parsed(overrides: Partial<ParsedCsv> = {}): ParsedCsv {
         name: 'Bank',
         startingBalance: 0,
         sortOrder: 1000,
+        archived: false,
         createdAt: 10,
         updatedAt: 10,
       },
@@ -170,10 +172,11 @@ describe('retainExistingAccountIds', () => {
       statementDay: null,
       paymentDueDay: null,
       rollupGroup: null,
+      archived: false,
     });
   });
 
-  it('retains all 7 typed metadata fields from matched existing accounts during CSV replacement', () => {
+  it('retains all typed metadata fields from matched existing accounts during CSV replacement', () => {
     const result = retainExistingAccountIds(parsed(), [
       account({
         id: 'existing-cash',
@@ -185,6 +188,7 @@ describe('retainExistingAccountIds', () => {
         statementDay: null,
         paymentDueDay: null,
         rollupGroup: 'Shared Pool',
+        archived: true,
       }),
       account({
         id: 'existing-bank',
@@ -211,6 +215,7 @@ describe('retainExistingAccountIds', () => {
       statementDay: null,
       paymentDueDay: null,
       rollupGroup: 'Shared Pool',
+      archived: true,
     });
     expect(bank).toMatchObject({
       id: 'existing-bank',
@@ -221,6 +226,22 @@ describe('retainExistingAccountIds', () => {
       statementDay: 14,
       paymentDueDay: 4,
       rollupGroup: 'BPI 1145 total',
+      archived: false,
+    });
+  });
+
+  it('keeps matched archived accounts archived while new CSV accounts start active', () => {
+    const result = retainExistingAccountIds(parsed(), [
+      account({ id: 'existing-cash', name: 'Cash', archived: true }),
+    ]);
+
+    expect(result.accounts.find((a) => a.name === 'Cash')).toMatchObject({
+      id: 'existing-cash',
+      archived: true,
+    });
+    expect(result.accounts.find((a) => a.name === 'Bank')).toMatchObject({
+      id: 'parsed-bank',
+      archived: false,
     });
   });
 });

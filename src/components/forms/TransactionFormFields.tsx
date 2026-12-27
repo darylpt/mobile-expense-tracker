@@ -11,6 +11,10 @@ import React from 'react';
 import { Input } from '@/components/common/Input';
 import { Dropdown } from '@/components/common/Dropdown';
 import { DEFAULT_TRANSFER_FEE_CATEGORY } from '@/lib/constants';
+import {
+  getAccountPickerAccounts,
+  getAccountPickerLabel,
+} from '@/lib/account-types';
 import { formatSignedPhp, fromCentavos, toCentavos } from '@/lib/money';
 import type { TransactionEntryKind, TransactionType, Category, Account } from '@/types';
 
@@ -46,6 +50,8 @@ interface TransactionFormFieldsProps {
   error: string | null;
   categories: Category[];
   accounts: Account[];
+  /** Archived account ids preserved for the current record (edit mode only). */
+  preserveAccountIds?: readonly string[];
 }
 
 // ============================================================
@@ -159,6 +165,7 @@ export function TransactionFormFields({
   error,
   categories,
   accounts,
+  preserveAccountIds = [],
 }: TransactionFormFieldsProps) {
   const entryKind = normalizeEntryKind(form.entryKind);
   const isReconciliation = entryKind === 'reconciliation_adjustment';
@@ -172,9 +179,12 @@ export function TransactionFormFields({
     .filter((c) => c.type === form.type)
     .map((c) => ({ value: c.name, label: c.name }));
 
-  const accountOptions = accounts.map((a) => ({
+  const accountOptions = getAccountPickerAccounts(
+    accounts,
+    preserveAccountIds
+  ).map((a) => ({
     value: a.id,
-    label: a.name,
+    label: getAccountPickerLabel(a),
   }));
 
   const feeCategoryOptions = getFeeCategoryOptions(categories, form.feeCategory).map((name) => ({

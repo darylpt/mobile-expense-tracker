@@ -66,6 +66,39 @@ const ACCOUNTS: Account[] = [
     createdAt: 1,
     updatedAt: 1,
   },
+  {
+    id: 'old-gotyme',
+    name: 'Old GoTyme',
+    startingBalance: 0,
+    accountClass: 'asset',
+    accountType: 'savings',
+    sortOrder: 5,
+    archived: true,
+    createdAt: 1,
+    updatedAt: 1,
+  },
+  {
+    id: 'old-card',
+    name: 'Old Card',
+    startingBalance: 0,
+    accountClass: 'liability',
+    accountType: 'credit_card',
+    sortOrder: 6,
+    archived: true,
+    createdAt: 1,
+    updatedAt: 1,
+  },
+  {
+    id: 'old-other',
+    name: 'Old Other',
+    startingBalance: 0,
+    accountClass: 'asset',
+    accountType: 'bank',
+    sortOrder: 7,
+    archived: true,
+    createdAt: 1,
+    updatedAt: 1,
+  },
 ];
 
 const BILLS: InstallmentBill[] = [
@@ -265,6 +298,44 @@ describe('PayoutPlanBoard', () => {
     expect(col1.getByText('Transfer to GoTyme')).toBeTruthy();
     expect(col1.getByTestId('transfer-checklist-count').textContent).toBe('1 / 2');
     expect(col1.getByTestId('transfer-checklist-total').textContent).toBe('₱9,000.00');
+  });
+
+  it('disables Prefill Transfer with explanatory copy when the plan target is archived, while keeping the target visible', () => {
+    const archivedTargetPlan = makePlan({
+      id: 'p-archived-target',
+      transferChecklistAccountId: 'old-gotyme',
+    });
+    renderBoard({ plans: [archivedTargetPlan] });
+
+    const col = within(screen.getByTestId('payout-column-p-archived-target'));
+    expect(col.getByText('Transfer to Old GoTyme')).toBeTruthy();
+    const prefill = col.getByTestId('btn-prefill-transfer') as HTMLButtonElement;
+    expect(prefill.disabled).toBe(true);
+    fireEvent.click(prefill);
+    expect(mockOpenQuickAdd).not.toHaveBeenCalled();
+    expect(col.getByText(/archived/i).textContent).toContain(
+      'This transfer target is archived.',
+    );
+  });
+
+  it('keeps plans without a transfer target prefilling as before', () => {
+    const noTargetPlan = makePlan({
+      id: 'p-no-target',
+      transferChecklistAccountId: null,
+    });
+    renderBoard({ plans: [noTargetPlan] });
+
+    const col = within(screen.getByTestId('payout-column-p-no-target'));
+    const prefill = col.getByTestId('btn-prefill-transfer') as HTMLButtonElement;
+    expect(prefill.disabled).toBe(false);
+    fireEvent.click(prefill);
+    expect(mockOpenQuickAdd).toHaveBeenCalledTimes(1);
+    expect(mockOpenQuickAdd).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'transaction',
+        toAccount: undefined,
+      }),
+    );
   });
 
   it('clamps negative net savings savings splits to ₱0.00 and warns when splits exceed 100%', () => {
@@ -564,6 +635,88 @@ describe('PayoutPlanBoard', () => {
     expect(alert.textContent).toContain('Savings split percentages');
     expect(onAddPlan).not.toHaveBeenCalled();
     expect(screen.getByTestId('payout-editor-modal')).toBeTruthy();
+  });
+
+  it('excludes archived accounts from new payout rows and target choices', () => {
+    renderBoard({ plans: [] });
+    fireEvent.click(screen.getByTestId('btn-new-payout'));
+
+    const optionLabels = (testId: string) => {
+      const select = screen.getByTestId(testId) as HTMLSelectElement;
+      return Array.from(select.options).map((option) => option.textContent ?? '');
+    };
+
+    expect(optionLabels('payout-transfer-account-select')).not.toEqual(
+      expect.arrayContaining([expect.stringMatching(/Old GoTyme|Old Other|Old Card/)]),
+    );
+    expect(optionLabels('allocation-account-0')).not.toEqual(
+      expect.arrayContaining([expect.stringMatching(/Old GoTyme|Old Other|Old Card/)]),
+    );
+    expect(optionLabels('allocation-link-0')).not.toEqual(
+      expect.arrayContaining([expect.stringMatching(/Old Card/)]),
+    );
+
+    fireEvent.click(screen.getByTestId('btn-add-savings'));
+    expect(optionLabels('savings-account-0')).not.toEqual(
+      expect.arrayContaining([expect.stringMatching(/Old GoTyme|Old Other|Old Card/)]),
+    );
+    expect(optionLabels('payout-transfer-account-select')).toContain('Cash');
+  });
+
+  it('preserves current archived references per row and labels them in edit mode', () => {
+    const archivedPlan = makePlan({
+      id: 'p-archived-refs',
+      allocations: [
+        {
+          id: 'a-archived',
+          label: 'Old rent',
+          accountId: 'old-gotyme',
+          amount: 1000,
+          checked: false,
+          linkedInstallmentAccountId: 'old-card',
+        },
+      ],
+      savingsSplits: [
+        { id: 's-archived', accountId: 'old-gotyme', pct: 20, checked: false },
+      ],
+      transferChecklistAccountId: 'old-gotyme',
+    });
+    renderBoard({ plans: [archivedPlan] });
+    fireEvent.click(screen.getByTestId('btn-payout-actions'));
+    fireEvent.click(screen.getByTestId('btn-edit-payout'));
+
+    const transfer = screen.getByTestId(
+      'payout-transfer-account-select'
+    ) as HTMLSelectElement;
+    expect(transfer.value).toBe('old-gotyme');
+    expect(transfer.options[transfer.selectedIndex].textContent).toBe(
+      'Old GoTyme (Archived)'
+    );
+
+    const allocation = screen.getByTestId(
+      'allocation-account-0'
+    ) as HTMLSelectElement;
+    expect(allocation.value).toBe('old-gotyme');
+    expect(allocation.options[allocation.selectedIndex].textContent).toBe(
+      'Old GoTyme (Archived)'
+    );
+
+    const link = screen.getByTestId('allocation-link-0') as HTMLSelectElement;
+    expect(link.value).toBe('old-card');
+    expect(link.options[link.selectedIndex].textContent).toBe(
+      'Old Card (Archived) (÷4)'
+    );
+
+    const savings = screen.getByTestId('savings-account-0') as HTMLSelectElement;
+    expect(savings.value).toBe('old-gotyme');
+    expect(savings.options[savings.selectedIndex].textContent).toBe(
+      'Old GoTyme (Archived) • Savings'
+    );
+
+    for (const select of [transfer, allocation, link, savings]) {
+      const texts = Array.from(select.options).map((option) => option.textContent ?? '');
+      expect(texts.some((text) => text.includes('Old Other'))).toBe(false);
+    }
   });
 
   it('closes the editor modal on Escape and restores body scroll lock', () => {

@@ -12,8 +12,9 @@ import type { Account, Category, TransactionType } from '@/types';
 
 const mockAddTransaction = jest.fn();
 let mockTransactionsLoading = false;
+let mockAccountsLoading = false;
 
-const mockAccounts: Account[] = [
+const BASE_MOCK_ACCOUNTS: Account[] = [
   { id: 'acc-cash', name: 'Cash', startingBalance: 1000, createdAt: 1, updatedAt: 1 },
   { id: 'acc-bpi', name: 'BPI', startingBalance: 5000, createdAt: 1, updatedAt: 1 },
   { id: 'acc-gcash', name: 'GCash', startingBalance: 2000, createdAt: 1, updatedAt: 1 },
@@ -27,7 +28,16 @@ const mockAccounts: Account[] = [
     createdAt: 1,
     updatedAt: 1,
   },
+  {
+    id: 'acc-archived',
+    name: 'Old GoTyme',
+    startingBalance: 100,
+    archived: true,
+    createdAt: 1,
+    updatedAt: 1,
+  },
 ];
+let mockAccounts: Account[] = BASE_MOCK_ACCOUNTS;
 
 const mockCategories: Category[] = [
   { id: 'cat-food', name: 'Food', type: 'expense', createdAt: 1, updatedAt: 1 },
@@ -68,7 +78,7 @@ jest.mock('@/hooks/useTransactions', () => ({
 jest.mock('@/hooks/useAccounts', () => ({
   useAccounts: () => ({
     accounts: mockAccounts,
-    isLoading: false,
+    isLoading: mockAccountsLoading,
   }),
 }));
 
@@ -103,6 +113,8 @@ function TestHarness({ prefill }: { prefill?: QuickAddPrefill }) {
 describe('QuickAddSheet', () => {
   beforeEach(() => {
     mockTransactionsLoading = false;
+    mockAccountsLoading = false;
+    mockAccounts = BASE_MOCK_ACCOUNTS;
     mockAddTransaction.mockReset();
     mockAddTransaction.mockResolvedValue('tx-new');
   });
@@ -709,5 +721,135 @@ describe('QuickAddSheet dialog behavior and revised copy', () => {
 
     resolveAdd('tx-new');
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+});
+
+describe('QuickAddSheet archived account pickers', () => {
+  beforeEach(() => {
+    mockTransactionsLoading = false;
+    mockAccountsLoading = false;
+    mockAccounts = BASE_MOCK_ACCOUNTS;
+    mockAddTransaction.mockReset();
+    mockAddTransaction.mockResolvedValue('tx-new');
+  });
+
+  test('hides archived accounts from from/to chips while keeping active accounts', () => {
+    render(
+      <QuickAddProvider>
+        <TestHarness />
+      </QuickAddProvider>
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Open Empty' }));
+
+    const fromGroup = screen.getByRole('group', { name: 'From Account' });
+    expect(within(fromGroup).getByRole('button', { name: 'Cash' })).toBeTruthy();
+    expect(within(fromGroup).queryByRole('button', { name: /Old GoTyme/ })).toBeNull();
+
+    const typeGroup = screen.getByRole('group', { name: 'Transaction type' });
+    fireEvent.click(within(typeGroup).getByRole('button', { name: 'Transfer' }));
+    const toGroup = screen.getByRole('group', { name: 'To Account' });
+    expect(within(toGroup).getByRole('button', { name: 'BPI' })).toBeTruthy();
+    expect(within(toGroup).queryByRole('button', { name: /Old GoTyme/ })).toBeNull();
+  });
+
+  test('blocks submit for archived prefill, clears it with an inline error, and never calls addTransaction', () => {
+    render(
+      <QuickAddProvider>
+        <TestHarness
+          prefill={{
+            type: 'expense',
+            fromAccount: 'acc-archived',
+            category: 'Food',
+          }}
+        />
+      </QuickAddProvider>
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Open Prefilled' }));
+
+    expect(screen.getByRole('alert').textContent).toBe(
+      'One or more selected accounts are archived or unavailable. Choose an active account.'
+    );
+    const fromGroup = screen.getByRole('group', { name: 'From Account' });
+    expect(
+      within(fromGroup).getByRole('button', { name: 'Cash' }).getAttribute('aria-pressed')
+    ).toBe('false');
+
+    fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '50' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Outflow' }));
+    expect(mockAddTransaction).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog')).toBeTruthy();
+  });
+
+  test('keeps a valid prefill while accounts load, then clears only the archived slot once loaded', () => {
+    mockAccountsLoading = true;
+    const renderTree = () => (
+      <QuickAddProvider>
+        <TestHarness
+          prefill={{
+            type: 'transaction',
+            fromAccount: 'acc-cash',
+            toAccount: 'acc-archived',
+            category: 'Transfer',
+          }}
+        />
+      </QuickAddProvider>
+    );
+    const { rerender } = render(renderTree());
+    fireEvent.click(screen.getByRole('button', { name: 'Open Prefilled' }));
+
+    // Still loading: do not clear the valid prefill or show an error yet.
+    expect(screen.queryByRole('alert')).toBeNull();
+
+    mockAccountsLoading = false;
+    rerender(renderTree());
+
+    expect(screen.getByRole('alert').textContent).toBe(
+      'One or more selected accounts are archived or unavailable. Choose an active account.'
+    );
+    const fromGroup = screen.getByRole('group', { name: 'From Account' });
+    const toGroup = screen.getByRole('group', { name: 'To Account' });
+    // Active source survives; only the archived destination slot is cleared.
+    expect(
+      within(fromGroup).getByRole('button', { name: 'Cash' }).getAttribute('aria-pressed')
+    ).toBe('true');
+    expect(
+      within(toGroup).getByRole('button', { name: 'BPI' }).getAttribute('aria-pressed')
+    ).toBe('false');
+    expect(within(toGroup).queryByRole('button', { name: /Old GoTyme/ })).toBeNull();
+
+    fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '100' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Transfer' }));
+    expect(mockAddTransaction).not.toHaveBeenCalled();
+  });
+
+  test('clears a sticky account that becomes archived while the sheet is open', () => {
+    const renderTree = () => (
+      <QuickAddProvider>
+        <TestHarness />
+      </QuickAddProvider>
+    );
+    const { rerender } = render(renderTree());
+    fireEvent.click(screen.getByRole('button', { name: 'Open Empty' }));
+    const fromGroup = screen.getByRole('group', { name: 'From Account' });
+    fireEvent.click(within(fromGroup).getByRole('button', { name: 'Cash' }));
+    expect(
+      within(fromGroup).getByRole('button', { name: 'Cash' }).getAttribute('aria-pressed')
+    ).toBe('true');
+
+    mockAccounts = mockAccounts.map((account) =>
+      account.id === 'acc-cash' ? { ...account, archived: true } : account
+    );
+    rerender(renderTree());
+
+    expect(screen.getByRole('alert').textContent).toBe(
+      'One or more selected accounts are archived or unavailable. Choose an active account.'
+    );
+    const nextFromGroup = screen.getByRole('group', { name: 'From Account' });
+    expect(within(nextFromGroup).queryByRole('button', { name: 'Cash' })).toBeNull();
+    fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '10' } });
+    const categoryGroup = screen.getByRole('group', { name: 'Category' });
+    fireEvent.click(within(categoryGroup).getByRole('button', { name: 'Food' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save Outflow' }));
+    expect(mockAddTransaction).not.toHaveBeenCalled();
   });
 });

@@ -1372,7 +1372,7 @@ describe('same-generation managed write conflicts', () => {
 });
 
 describe('typed account metadata sync round-trip', () => {
-  it('pushes all 7 typed account fields as snake_case via apply_managed_write and replace_user_dataset', async () => {
+  it('pushes all typed account fields including archived as snake_case via apply_managed_write and replace_user_dataset', async () => {
     const typedAccount: Account = {
       id: 'a2222222-2222-4222-8222-222222222222',
       name: 'BPI Visa',
@@ -1385,6 +1385,7 @@ describe('typed account metadata sync round-trip', () => {
       statementDay: 15,
       paymentDueDay: 5,
       rollupGroup: 'BPI 1145 total',
+      archived: true,
       createdAt: 1000,
       updatedAt: 2000,
     };
@@ -1408,6 +1409,7 @@ describe('typed account metadata sync round-trip', () => {
       statement_day: 15,
       payment_due_day: 5,
       rollup_group: 'BPI 1145 total',
+      archived: true,
     });
 
     // 2. Outbound via replace_user_dataset
@@ -1430,6 +1432,7 @@ describe('typed account metadata sync round-trip', () => {
       statement_day: 15,
       payment_due_day: 5,
       rollup_group: 'BPI 1145 total',
+      archived: true,
     });
   });
 
@@ -1449,6 +1452,7 @@ describe('typed account metadata sync round-trip', () => {
         statement_day: null,
         payment_due_day: null,
         rollup_group: 'Total savings',
+        archived: true,
         dataset_generation: 1,
         created_at: iso(1000),
         updated_at: iso(5000),
@@ -1481,6 +1485,7 @@ describe('typed account metadata sync round-trip', () => {
       statementDay: null,
       paymentDueDay: null,
       rollupGroup: 'Total savings',
+      archived: true,
     });
     expect(await db.get(STORES.ACCOUNTS, 'remote-legacy')).toMatchObject({
       id: 'remote-legacy',
@@ -1492,7 +1497,54 @@ describe('typed account metadata sync round-trip', () => {
       statementDay: null,
       paymentDueDay: null,
       rollupGroup: null,
+      archived: false,
     });
+  });
+
+  it('maps archived to snake_case outbound and normalizes malformed remote values to false', async () => {
+    expect(
+      preparePayloadForRemote({ id: 'acct-1', name: 'Old', archived: true }).archived
+    ).toBe(true);
+    expect(
+      preparePayloadForRemote({ id: 'acct-1', name: 'Old', archived: false }).archived
+    ).toBe(false);
+
+    await putDatasetReplacementMarker(marker({ status: 'applied', generation: 1, snapshot: null }));
+    state.remoteGeneration = 1;
+    state.pulls[STORES.ACCOUNTS] = [
+      {
+        id: 'remote-archived-false',
+        name: 'Active Remote',
+        starting_balance: 0,
+        sort_order: 0,
+        archived: false,
+        dataset_generation: 1,
+        created_at: iso(1000),
+        updated_at: iso(5000),
+        deleted_at: null,
+        user_id: USER,
+      },
+      {
+        id: 'remote-archived-malformed',
+        name: 'Malformed Remote',
+        starting_balance: 0,
+        sort_order: 1000,
+        archived: 'true',
+        dataset_generation: 1,
+        created_at: iso(1000),
+        updated_at: iso(5000),
+        deleted_at: null,
+        user_id: USER,
+      },
+    ];
+
+    await pullStore(STORES.ACCOUNTS, USER, 1);
+
+    const db = await getDB();
+    expect((await db.get(STORES.ACCOUNTS, 'remote-archived-false'))?.archived).toBe(false);
+    expect((await db.get(STORES.ACCOUNTS, 'remote-archived-malformed'))?.archived).toBe(
+      false
+    );
   });
 });
 

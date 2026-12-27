@@ -20,6 +20,7 @@ import type {
   PayoutPlanSummary,
 } from '@/lib/payout-plan';
 import { formatSignedPhp } from '@/lib/money';
+import { isArchivedAccount } from '@/lib/account-types';
 import { useQuickAdd } from '@/context/QuickAddContext';
 
 export interface PayoutColumnCardProps {
@@ -265,8 +266,12 @@ export function PayoutColumnCard({
     ? `Transfer to ${transferAccountName}`
     : 'Transfer Checklist';
 
+  const transferTargetArchived =
+    transferAccount !== undefined && isArchivedAccount(transferAccount);
   const canPrefillTransfer =
-    !readOnly && summary.transferChecklistTotal > 0;
+    !readOnly &&
+    summary.transferChecklistTotal > 0 &&
+    !transferTargetArchived;
 
   const headerTitle = plan.label?.trim() || formatPayoutDateLabel(plan.payoutDate);
   const netSavingsNegative = summary.netSavings < 0;
@@ -755,7 +760,9 @@ export function PayoutColumnCard({
             Prefill Transfer
           </button>
           <p className="mt-1.5 text-xs text-[var(--ink-muted)]">
-            Opens Quick Add prefilled — nothing is posted until you confirm.
+            {transferTargetArchived
+              ? 'This transfer target is archived. Edit the plan to choose an active account before prefilling.'
+              : 'Opens Quick Add prefilled — nothing is posted until you confirm.'}
           </p>
         </section>
       </div>

@@ -10,6 +10,7 @@ export interface SeedAccount {
   id: string;
   name: string;
   startingBalance: number;
+  archived?: boolean;
 }
 
 export interface SeedCategory {
@@ -112,7 +113,10 @@ export async function seedIndexedDB(page: Page, data: SeedData): Promise<void> {
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(['accounts', 'categories', 'transactions'], 'readwrite');
       for (const a of seedData.accounts) {
-        tx.objectStore('accounts').add(a);
+        tx.objectStore('accounts').add({
+          ...a,
+          archived: a.archived === true,
+        });
       }
       for (const c of seedData.categories) {
         tx.objectStore('categories').add(c);

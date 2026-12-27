@@ -71,6 +71,8 @@ export interface Account {
   paymentDueDay?: number | null;
   /** Optional user-defined rollup group name (e.g. "BPI 1145 total", "Total savings"). */
   rollupGroup?: string | null;
+  /** Hidden from new-entry pickers while history, balances, and reports stay visible. */
+  archived?: boolean;
   createdAt: number;      // Timestamp for creation (e.g., Date.now())
   updatedAt: number;      // Timestamp for last update
 }

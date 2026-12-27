@@ -99,6 +99,7 @@ export type NormalizedAccountMetadata = Required<
   statementDay: number | null;
   paymentDueDay: number | null;
   rollupGroup: string | null;
+  archived: boolean;
 };
 
 /**
@@ -174,7 +175,46 @@ export function normalizeAccountMetadata(account: Partial<Account>): NormalizedA
     statementDay,
     paymentDueDay,
     rollupGroup,
+    archived: account.archived === true,
   };
+}
+
+/** True only for an explicitly archived account (`archived === true`). */
+export function isArchivedAccount(account: Pick<Account, 'archived'>): boolean {
+  return account.archived === true;
+}
+
+/**
+ * Accounts offered by new-entry pickers: active accounts plus any archived
+ * account whose id is explicitly preserved for an existing reference.
+ * Preserves input order, ignores unknown ids, and never mutates the input.
+ */
+export function getAccountPickerAccounts(
+  accounts: readonly Account[],
+  preserveIds: readonly string[] = []
+): Account[] {
+  const preserved = new Set(preserveIds);
+  return accounts.filter(
+    (account) => !isArchivedAccount(account) || preserved.has(account.id)
+  );
+}
+
+/** Picker label: appends " (Archived)" only for archived accounts. */
+export function getAccountPickerLabel(account: Pick<Account, 'name' | 'archived'>): string {
+  return isArchivedAccount(account) ? `${account.name} (Archived)` : account.name;
+}
+
+/**
+ * Resolve an account id only when it names an active account.
+ * Unknown and archived ids both resolve to ''.
+ */
+export function resolveActiveAccountId(
+  accounts: readonly Account[],
+  id: string
+): string {
+  if (!id) return '';
+  const account = accounts.find((candidate) => candidate.id === id);
+  return account && !isArchivedAccount(account) ? account.id : '';
 }
 
 /** True when the account is a liability (credit_card, bnpl, loan, or accountClass === 'liability'). */
