@@ -52,6 +52,7 @@ Single source of truth for what's built, what's in progress, and what's next. Up
 | [`auto-backup.md`](./auto-backup.md) | ✅ Done | Daily localStorage snapshot triggered on app load. Settings → Restore from auto-backup. |
 | [`codebase-audit-backlog.md`](./codebase-audit-backlog.md) | ✅ Done | Comprehensive 2026-07-10 audit. All P1 fixed 2026-07-10. All P2 resolved 2026-07-11. Full-codebase critic review: 18 fixes (sync correctness, React performance, a11y, CSV validation, a11y), 3 won't-fix. All 21 items resolved. |
 | [`ui-accessibility-onboarding.md`](./ui-accessibility-onboarding.md) | ✅ Done | Mobile disclosure accessibility, empty-state setup guidance, contrast, Settings icons, and Payout headings. |
+| [`ui-ux-accessibility-revamp.md`](./ui-ux-accessibility-revamp.md) | ✅ Done (`v0.29.0`) | Design Checker audit closed (B1–B3, H1–H9, M1–M5, L1): shared modal focus/scroll lock + `ConfirmDialog` (zero `window.confirm`), Settings/Stocks URL sync + ARIA tabs/menus, AA tokens + `color-scheme` + reduced motion, PNG PWA icons/manifest, skip link/tables/keyboard reorder, neutral liability display mapped to canonical signed snapshots, typed Cash Wallet denominations, 320px overflow and 44px targets. No IDB/schema/sync/auth change. |
 | [`summary-accounts-mobile.md`](./summary-accounts-mobile.md) | ✅ Done | Mobile accounts summary; see the linked spec for implementation and acceptance criteria. |
 
 **Legend:** ✅ Done · 🟡 Ready to hand off · 🟣 Proposed · ⚪ Not yet scoped · 🔵 Deferred

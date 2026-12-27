@@ -174,6 +174,7 @@ describe('applyThemeToDocument', () => {
     expect(resolved).toBe('twilight');
     expect(document.documentElement.classList.contains('dark')).toBe(true);
     expect(document.documentElement.getAttribute('data-theme')).toBe('twilight');
+    expect(document.documentElement.style.colorScheme).toBe('dark');
     expect(ensureThemeColorMeta().getAttribute('content')).toBe(
       TWILIGHT_THEME_COLOR,
     );
@@ -185,6 +186,7 @@ describe('applyThemeToDocument', () => {
     expect(resolved).toBe('light');
     expect(document.documentElement.classList.contains('dark')).toBe(false);
     expect(document.documentElement.getAttribute('data-theme')).toBe('light');
+    expect(document.documentElement.style.colorScheme).toBe('light');
     expect(ensureThemeColorMeta().getAttribute('content')).toBe(
       LIGHT_THEME_COLOR,
     );
@@ -194,10 +196,12 @@ describe('applyThemeToDocument', () => {
     installMatchMedia(true);
     expect(applyThemeToDocument('system')).toBe('twilight');
     expect(document.documentElement.classList.contains('dark')).toBe(true);
+    expect(document.documentElement.style.colorScheme).toBe('dark');
 
     installMatchMedia(false);
     expect(applyThemeToDocument('system')).toBe('light');
     expect(document.documentElement.classList.contains('dark')).toBe(false);
+    expect(document.documentElement.style.colorScheme).toBe('light');
   });
 
   test('creates a theme-color meta tag if one is missing', () => {
@@ -223,6 +227,7 @@ describe('setThemePreference', () => {
     expect(resolved).toBe('twilight');
     expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('twilight');
     expect(document.documentElement.classList.contains('dark')).toBe(true);
+    expect(document.documentElement.style.colorScheme).toBe('dark');
     expect(listener).toHaveBeenCalledTimes(1);
     const event = listener.mock.calls[0][0] as CustomEvent;
     expect(event.detail).toEqual({
@@ -238,6 +243,7 @@ describe('setThemePreference', () => {
     const resolved = setThemePreference('light');
     expect(resolved).toBe('light');
     expect(document.documentElement.classList.contains('dark')).toBe(false);
+    expect(document.documentElement.style.colorScheme).toBe('light');
   });
 });
 
@@ -253,6 +259,7 @@ describe('THEME_INIT_SCRIPT', () => {
     runInitScript();
     expect(document.documentElement.classList.contains('dark')).toBe(false);
     expect(document.documentElement.getAttribute('data-theme')).toBe('light');
+    expect(document.documentElement.style.colorScheme).toBe('light');
     expect(ensureThemeColorMeta().getAttribute('content')).toBe(
       LIGHT_THEME_COLOR,
     );
@@ -264,6 +271,7 @@ describe('THEME_INIT_SCRIPT', () => {
     runInitScript();
     expect(document.documentElement.classList.contains('dark')).toBe(true);
     expect(document.documentElement.getAttribute('data-theme')).toBe('twilight');
+    expect(document.documentElement.style.colorScheme).toBe('dark');
     expect(ensureThemeColorMeta().getAttribute('content')).toBe(
       TWILIGHT_THEME_COLOR,
     );
@@ -333,6 +341,21 @@ describe('useThemePreference', () => {
     expect(second.result.current.resolvedTheme).toBe('twilight');
     expect(window.localStorage.getItem(THEME_STORAGE_KEY)).toBe('twilight');
     expect(document.documentElement.classList.contains('dark')).toBe(true);
+  });
+
+  test('syncs documentElement.style.colorScheme on mount and when toggled', () => {
+    const { result } = renderHook(() => useThemePreference());
+    expect(document.documentElement.style.colorScheme).toBe('light');
+
+    act(() => {
+      result.current.setPreference('twilight');
+    });
+    expect(document.documentElement.style.colorScheme).toBe('dark');
+
+    act(() => {
+      result.current.setPreference('light');
+    });
+    expect(document.documentElement.style.colorScheme).toBe('light');
   });
 
   test('explicit light does not flip when the OS changes to dark', () => {

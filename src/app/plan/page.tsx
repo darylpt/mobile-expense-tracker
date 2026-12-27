@@ -44,9 +44,13 @@ type PlanTab = 'budgets' | 'payout' | 'bills';
 
 export default function PlanPage() {
   return (
-    <div className="flex min-h-screen flex-col surface-canvas">
+    <div className="flex flex-1 flex-col surface-canvas">
       <Header title="Plan" />
-      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="mx-auto w-full max-w-6xl flex-1 px-4 py-6 sm:px-6"
+      >
         <Suspense fallback={<PlanLoadingSkeleton />}>
           <PlanContent />
         </Suspense>
@@ -92,7 +96,7 @@ function PlanContent() {
             aria-selected={activeTab === 'budgets'}
             aria-controls="plan-panel-budgets"
             onClick={() => handleSelectTab('budgets')}
-            className={`flex-1 rounded-lg px-4 py-2 text-sm font-semibold transition-colors sm:flex-initial ${
+            className={`min-h-11 flex-1 rounded-lg px-4 py-2 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] sm:flex-initial ${
               activeTab === 'budgets'
                 ? 'bg-[var(--accent-soft)] text-[var(--accent-text)] shadow-xs'
                 : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
@@ -107,7 +111,7 @@ function PlanContent() {
             aria-selected={activeTab === 'payout'}
             aria-controls="plan-panel-payout"
             onClick={() => handleSelectTab('payout')}
-            className={`flex-1 rounded-lg px-4 py-2 text-sm font-semibold transition-colors sm:flex-initial ${
+            className={`min-h-11 flex-1 rounded-lg px-4 py-2 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] sm:flex-initial ${
               activeTab === 'payout'
                 ? 'bg-[var(--accent-soft)] text-[var(--accent-text)] shadow-xs'
                 : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
@@ -122,7 +126,7 @@ function PlanContent() {
             aria-selected={activeTab === 'bills'}
             aria-controls="plan-panel-bills"
             onClick={() => handleSelectTab('bills')}
-            className={`flex-1 rounded-lg px-4 py-2 text-sm font-semibold transition-colors sm:flex-initial ${
+            className={`min-h-11 flex-1 rounded-lg px-4 py-2 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] sm:flex-initial ${
               activeTab === 'bills'
                 ? 'bg-[var(--accent-soft)] text-[var(--accent-text)] shadow-xs'
                 : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
@@ -393,6 +397,7 @@ function BudgetsTab() {
             size="sm"
             onClick={handlePrevMonth}
             aria-label="Previous month"
+            className="min-h-11 min-w-11 sm:min-h-8 sm:min-w-8"
           >
             <svg
               className="h-4 w-4"
@@ -417,6 +422,7 @@ function BudgetsTab() {
             size="sm"
             onClick={handleNextMonth}
             aria-label="Next month"
+            className="min-h-11 min-w-11 sm:min-h-8 sm:min-w-8"
           >
             <svg
               className="h-4 w-4"
@@ -563,7 +569,7 @@ function BudgetsTab() {
           </p>
           <Link
             href="/settings"
-            className="mt-4 inline-flex items-center rounded-lg bg-[var(--accent-primary)] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[var(--accent-primary-hover)]"
+            className="mt-4 inline-flex min-h-11 items-center rounded-lg bg-[var(--accent-primary)] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[var(--accent-primary-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
           >
             Open Settings
           </Link>
@@ -631,7 +637,7 @@ function PayoutTab() {
         </div>
         <Link
           href="/payout"
-          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-2 text-xs font-semibold text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
+          className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-2 text-xs font-semibold text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
         >
           Open Legacy Calculator
         </Link>

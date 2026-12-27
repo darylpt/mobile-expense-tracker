@@ -83,7 +83,7 @@ function RecentTransactionsStrip() {
         <h2 className="text-base font-semibold ink-primary">Recent Transactions</h2>
         <Link
           href="/transactions"
-          className="text-xs font-medium text-accent transition-opacity hover:underline sm:text-sm"
+          className="inline-flex min-h-6 items-center py-1 text-xs font-medium text-accent transition-opacity hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] sm:text-sm"
         >
           View all in Ledger
         </Link>
@@ -95,7 +95,7 @@ function RecentTransactionsStrip() {
           <button
             type="button"
             onClick={() => openQuickAdd()}
-            className="text-xs font-medium text-accent hover:underline"
+            className="inline-flex min-h-6 items-center text-xs font-medium text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
           >
             Add a transaction
           </button>
@@ -167,19 +167,19 @@ function RecentTransactionsStrip() {
                         {headline}
                       </p>
                       {isRefund && (
-                        <span className="shrink-0 rounded-full bg-semantic-positive-soft px-2 py-0.5 text-[11px] font-semibold text-semantic-positive">
+                        <span className="shrink-0 rounded-full bg-semantic-positive-soft px-2 py-0.5 text-xs font-semibold text-semantic-positive">
                           Refund
                         </span>
                       )}
                       {isAdjustment && (
-                        <span className="shrink-0 rounded-full bg-semantic-warning-soft px-2 py-0.5 text-[11px] font-semibold text-semantic-warning">
+                        <span className="shrink-0 rounded-full bg-semantic-warning-soft px-2 py-0.5 text-xs font-semibold text-semantic-warning">
                           Adjustment
                         </span>
                       )}
                       {feeAmount > 0 && (
                         <span
                           title={feeCategory ?? undefined}
-                          className="shrink-0 rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-[11px] font-medium ink-muted tabular-money"
+                          className="shrink-0 rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-xs font-medium ink-muted tabular-money"
                         >
                           +{formatSignedPhp(feeAmount, { hideAmounts })} fee
                         </span>
@@ -207,10 +207,14 @@ function RecentTransactionsStrip() {
 
 export default function Home() {
   return (
-    <div className="surface-canvas flex min-h-screen flex-col">
+    <div className="surface-canvas flex flex-1 flex-col">
       <Header />
 
-      <main className="mx-auto w-full max-w-6xl flex-1 space-y-6 px-4 py-6 pb-24 sm:px-6 md:pb-6">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="mx-auto w-full max-w-6xl flex-1 space-y-6 px-4 py-6 focus:outline-none sm:px-6"
+      >
         {/* Overview Summary, Accounts & Shared Budget Watchlist */}
         <section>
           <MonthlySummaryCard />

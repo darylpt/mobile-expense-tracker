@@ -25,6 +25,8 @@ import {
 import { buildReconciliationAdjustmentDraft } from '@/lib/transaction-semantics';
 import { formatSignedPhp, toCentavos } from '@/lib/money';
 import { getToday } from '@/lib/utils';
+import { isLiabilityAccount } from '@/lib/account-types';
+import { toDisplayLiabilityBalance } from '@/lib/passbook';
 import { Header } from '@/components/layout/Header';
 import { CashDenominationInput } from '@/components/available-balance/CashDenominationInput';
 
@@ -54,6 +56,43 @@ function isScopeCurrent(
   liveToken: BalanceScopeToken,
 ): boolean {
   return getAuthGeneration() === generation && liveToken === token;
+}
+
+/** Canonical signed liability snapshots store owed as negative; UI shows owed positive. */
+function toDisplayOwedValue(signedValue: number): number {
+  return signedValue === 0 ? 0 : -signedValue;
+}
+
+/** Map the positive-owed input value back to the canonical signed snapshot value. */
+function toCanonicalSignedValue(displayValue: number): number {
+  return displayValue === 0 ? 0 : -displayValue;
+}
+
+function isRowLiability(row: ExpectedBalanceRow): boolean {
+  return isLiabilityAccount({ accountType: row.accountType });
+}
+
+/** Neutral liability Amount Owed / Credit value (never crimson negative). */
+function LiabilityBalanceValue({
+  signedBalance,
+  hideAmounts,
+}: {
+  signedBalance: number;
+  hideAmounts: boolean;
+}) {
+  const display = toDisplayLiabilityBalance(signedBalance);
+  return (
+    <span className="inline-flex items-center justify-end gap-1.5">
+      <span className="tabular-money">
+        {formatSignedPhp(display.amountOwed, { hideAmounts })}
+      </span>
+      {display.isOverpayment && (
+        <span className="rounded-full bg-semantic-positive-soft px-1.5 py-0.5 text-xs font-semibold text-semantic-positive">
+          Credit {formatSignedPhp(display.overpaymentAmount, { hideAmounts })}
+        </span>
+      )}
+    </span>
+  );
 }
 
 export default function AvailableBalancePage() {
@@ -111,10 +150,40 @@ export default function AvailableBalancePage() {
   const currentBalances = bucket.balances;
   const phase = bucket.phase;
 
+  // Scope-fenced save indicator state, reset on scope transitions.
+  const [saveState, setSaveState] = useState<{
+    key: string;
+    token: BalanceScopeToken;
+    status: 'idle' | 'saving' | 'saved' | 'failed';
+    seq: number;
+  }>({
+    key: scopeKey,
+    token: scopeToken,
+    status: 'idle',
+    seq: 0,
+  });
+  let save = saveState;
+  if (saveState.key !== scopeKey || saveState.token !== scopeToken) {
+    save = {
+      key: scopeKey,
+      token: scopeToken,
+      status: 'idle',
+      seq: 0,
+    };
+    setSaveState(save);
+  }
+
   // Latest committed scope token, readable from async continuations.
   const scopeTokenRef = useRef(scopeToken);
+  // Monotonic user-edit sequence already handled per scope instance.
+  const lastHandledEditSeqRef = useRef(0);
+  const handledEditTokenRef = useRef(scopeToken);
   useLayoutEffect(() => {
     scopeTokenRef.current = scopeToken;
+    if (handledEditTokenRef.current !== scopeToken) {
+      handledEditTokenRef.current = scopeToken;
+      lastHandledEditSeqRef.current = 0;
+    }
   }, [scopeToken]);
 
   // Per-account explicit post-adjustment UI state, reset on scope transitions.
@@ -225,16 +294,60 @@ export default function AvailableBalancePage() {
       isScopeCurrent(token, generation, scopeTokenRef.current);
 
     if (!isCurrent()) return;
+    const entries = Object.entries(currentBalances);
+    if (entries.length === 0) return;
+    const editSeq = save.seq;
+    const hasPendingEdit = editSeq > lastHandledEditSeqRef.current;
+
     // ponytail: upsert all — the overhead is tiny for < 10 accounts
-    for (const [accountId, entry] of Object.entries(currentBalances)) {
-      if (!isCurrent()) return;
-      upsertBalanceSnapshot(accountId, {
-        value: entry.value,
-        useSubSplit: entry.useSubSplit,
-        subSplits: entry.subSplits,
-      }).catch(() => {}); // fire-and-forget, best-effort persistence
+    const writes: Promise<void>[] = [];
+    for (const [accountId, entry] of entries) {
+      if (!isCurrent()) break;
+      writes.push(
+        upsertBalanceSnapshot(accountId, {
+          value: entry.value,
+          useSubSplit: entry.useSubSplit,
+          subSplits: entry.subSplits,
+        }),
+      ); // fire-and-forget, best-effort persistence
     }
-  }, [phase, currentBalances, scopeToken, canReadLocalData, authGeneration]);
+
+    const settled: Promise<unknown> =
+      writes.length === 1 ? writes[0] : Promise.all(writes);
+
+    if (!hasPendingEdit) {
+      // Observe write failures without surfacing hydration/passive persistence.
+      void settled.catch(() => {});
+      return;
+    }
+    lastHandledEditSeqRef.current = editSeq;
+
+    void settled.then(
+      () => {
+        if (!isCurrent()) return;
+        setSaveState((previous) =>
+          previous.token === token && previous.seq === editSeq
+            ? { ...previous, status: 'saved' }
+            : previous,
+        );
+      },
+      () => {
+        if (!isCurrent()) return;
+        setSaveState((previous) =>
+          previous.token === token && previous.seq === editSeq
+            ? { ...previous, status: 'failed' }
+            : previous,
+        );
+      },
+    );
+  }, [
+    phase,
+    currentBalances,
+    scopeToken,
+    canReadLocalData,
+    authGeneration,
+    save.seq,
+  ]);
 
   const [cashUseDenominations, setCashUseDenominations] = useState(true);
   // ponytail: toggling plain→denomination mode abandons the plain-number value
@@ -258,28 +371,52 @@ export default function AvailableBalancePage() {
     setAdjustConfirmAccountId((prev) => (prev === accountId ? null : prev));
   }, []);
 
-  const handleCurrentChange = useCallback((accountId: string, value: string) => {
-    if (!canReadLocalData || getAuthGeneration() !== authGeneration) {
-      return;
-    }
-    clearAdjustConfirmation(accountId);
-    const num = parseFloat(value);
-    updateBucketBalances(scopeToken, (balances) => ({
-      ...balances,
-      [accountId]: { value: isNaN(num) ? 0 : num, updatedAt: Date.now() },
-    }));
-  }, [canReadLocalData, scopeToken, authGeneration, updateBucketBalances, clearAdjustConfirmation]);
+  const beginUserEdit = useCallback(() => {
+    setSaveState((previous) =>
+      previous.token === scopeToken
+        ? {
+            ...previous,
+            status: 'saving',
+            seq: previous.seq + 1,
+          }
+        : previous,
+    );
+  }, [scopeToken]);
 
-  const handleCashTotalChange = useCallback((accountId: string, total: number) => {
+  const handleCurrentChange = useCallback((accountId: string, value: string, liability = false) => {
     if (!canReadLocalData || getAuthGeneration() !== authGeneration) {
       return;
     }
     clearAdjustConfirmation(accountId);
+    beginUserEdit();
+    const num = parseFloat(value);
+    const displayValue = Number.isFinite(num) ? num : 0;
+    const storedValue = liability
+      ? toCanonicalSignedValue(displayValue)
+      : displayValue === 0
+        ? 0
+        : displayValue;
     updateBucketBalances(scopeToken, (balances) => ({
       ...balances,
-      [accountId]: { value: total, updatedAt: Date.now() },
+      [accountId]: { value: storedValue, updatedAt: Date.now() },
     }));
-  }, [canReadLocalData, scopeToken, authGeneration, updateBucketBalances, clearAdjustConfirmation]);
+  }, [canReadLocalData, scopeToken, authGeneration, updateBucketBalances, clearAdjustConfirmation, beginUserEdit]);
+
+  const handleCashTotalChange = useCallback(
+    (accountId: string, total: number, meta?: { source: 'load' | 'edit' }) => {
+      if (!canReadLocalData || getAuthGeneration() !== authGeneration) {
+        return;
+      }
+      clearAdjustConfirmation(accountId);
+      const isHydration = meta?.source === 'load';
+      if (!isHydration) beginUserEdit();
+      updateBucketBalances(scopeToken, (balances) => ({
+        ...balances,
+        [accountId]: { value: total === 0 ? 0 : total, updatedAt: Date.now() },
+      }));
+    },
+    [canReadLocalData, scopeToken, authGeneration, updateBucketBalances, clearAdjustConfirmation, beginUserEdit]
+  );
 
   // ponytail: sub-split handlers — stable via useCallback, functional updater avoids closure deps
   const handleSubSplitToggle = useCallback((accountId: string) => {
@@ -287,6 +424,7 @@ export default function AvailableBalancePage() {
       return;
     }
     clearAdjustConfirmation(accountId);
+    beginUserEdit();
     updateBucketBalances(scopeToken, (balances) => {
       const entry = balances[accountId];
       if (entry?.useSubSplit) {
@@ -312,14 +450,21 @@ export default function AvailableBalancePage() {
         },
       };
     });
-  }, [canReadLocalData, scopeToken, authGeneration, updateBucketBalances, clearAdjustConfirmation]);
+  }, [canReadLocalData, scopeToken, authGeneration, updateBucketBalances, clearAdjustConfirmation, beginUserEdit]);
 
   const handleSubSplitChange = useCallback(
-    (accountId: string, subId: string, field: 'label' | 'amount', value: string) => {
+    (
+      accountId: string,
+      subId: string,
+      field: 'label' | 'amount',
+      value: string,
+      liability = false
+    ) => {
       if (!canReadLocalData || getAuthGeneration() !== authGeneration) {
         return;
       }
       clearAdjustConfirmation(accountId);
+      beginUserEdit();
       updateBucketBalances(scopeToken, (balances) => {
         const entry = balances[accountId];
         if (!entry?.useSubSplit || !entry.subSplits) return balances;
@@ -329,13 +474,14 @@ export default function AvailableBalancePage() {
             : s
         );
         const sum = newSubSplits.reduce((a, s) => a + s.amount, 0);
+        const nextValue = liability ? toCanonicalSignedValue(sum) : sum === 0 ? 0 : sum;
         return {
           ...balances,
-          [accountId]: { ...entry, subSplits: newSubSplits, value: sum, updatedAt: Date.now() },
+          [accountId]: { ...entry, subSplits: newSubSplits, value: nextValue, updatedAt: Date.now() },
         };
       });
     },
-    [canReadLocalData, scopeToken, authGeneration, updateBucketBalances, clearAdjustConfirmation]
+    [canReadLocalData, scopeToken, authGeneration, updateBucketBalances, clearAdjustConfirmation, beginUserEdit]
   );
 
   const handleAddSubSplit = useCallback((accountId: string) => {
@@ -343,6 +489,7 @@ export default function AvailableBalancePage() {
       return;
     }
     clearAdjustConfirmation(accountId);
+    beginUserEdit();
     updateBucketBalances(scopeToken, (balances) => {
       const entry = balances[accountId];
       if (!entry?.useSubSplit) return balances;
@@ -355,24 +502,29 @@ export default function AvailableBalancePage() {
         },
       };
     });
-  }, [canReadLocalData, scopeToken, authGeneration, updateBucketBalances, clearAdjustConfirmation]);
+  }, [canReadLocalData, scopeToken, authGeneration, updateBucketBalances, clearAdjustConfirmation, beginUserEdit]);
 
-  const handleRemoveSubSplit = useCallback((accountId: string, subId: string) => {
-    if (!canReadLocalData || getAuthGeneration() !== authGeneration) {
-      return;
-    }
-    clearAdjustConfirmation(accountId);
-    updateBucketBalances(scopeToken, (balances) => {
-      const entry = balances[accountId];
-      if (!entry?.useSubSplit || !entry.subSplits) return balances;
-      const newSubSplits = entry.subSplits.filter((s) => s.id !== subId);
-      const sum = newSubSplits.reduce((a, s) => a + s.amount, 0);
-      return {
-        ...balances,
-        [accountId]: { ...entry, subSplits: newSubSplits, value: sum, updatedAt: Date.now() },
-      };
-    });
-  }, [canReadLocalData, scopeToken, authGeneration, updateBucketBalances, clearAdjustConfirmation]);
+  const handleRemoveSubSplit = useCallback(
+    (accountId: string, subId: string, liability = false) => {
+      if (!canReadLocalData || getAuthGeneration() !== authGeneration) {
+        return;
+      }
+      clearAdjustConfirmation(accountId);
+      beginUserEdit();
+      updateBucketBalances(scopeToken, (balances) => {
+        const entry = balances[accountId];
+        if (!entry?.useSubSplit || !entry.subSplits) return balances;
+        const newSubSplits = entry.subSplits.filter((s) => s.id !== subId);
+        const sum = newSubSplits.reduce((a, s) => a + s.amount, 0);
+        const nextValue = liability ? toCanonicalSignedValue(sum) : sum === 0 ? 0 : sum;
+        return {
+          ...balances,
+          [accountId]: { ...entry, subSplits: newSubSplits, value: nextValue, updatedAt: Date.now() },
+        };
+      });
+    },
+    [canReadLocalData, scopeToken, authGeneration, updateBucketBalances, clearAdjustConfirmation, beginUserEdit]
+  );
 
   const handleRequestAdjustment = useCallback((accountId: string) => {
     if (!canReadLocalData || !isScopeVerified || getAuthGeneration() !== authGeneration) {
@@ -446,9 +598,13 @@ export default function AvailableBalancePage() {
   // loading branch: header only, no account rows, amounts or child editors.
   if (isLoading || !canReadLocalData) {
     return (
-      <div className="flex min-h-screen flex-col surface-canvas">
+      <div className="flex flex-1 flex-col surface-canvas">
         <Header title="Available Balance" />
-        <main className="mx-auto w-full max-w-6xl flex-1 px-4 pb-20 pt-6 sm:px-6 sm:pb-8 sm:pt-8">
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="mx-auto w-full max-w-6xl flex-1 px-4 pt-6 focus:outline-none sm:px-6 sm:pt-8"
+        >
           <LoadingSkeleton />
         </main>
       </div>
@@ -457,9 +613,13 @@ export default function AvailableBalancePage() {
 
   if (accounts.length === 0) {
     return (
-      <div className="flex min-h-screen flex-col surface-canvas">
+      <div className="flex flex-1 flex-col surface-canvas">
         <Header title="Available Balance" />
-        <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col items-center justify-center px-4 pb-20 pt-16 text-center sm:px-6 sm:pb-8 sm:pt-16">
+        <main
+          id="main-content"
+          tabIndex={-1}
+          className="mx-auto flex w-full max-w-6xl flex-1 flex-col items-center justify-center px-4 pt-16 text-center focus:outline-none sm:px-6 sm:pt-16"
+        >
           <p className="text-base font-medium text-[var(--ink-primary)]">
             No data yet
           </p>
@@ -470,7 +630,7 @@ export default function AvailableBalancePage() {
           </p>
           <Link
             href="/settings"
-            className="mt-4 rounded-lg bg-[var(--accent-primary)] px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[var(--accent-primary-hover)]"
+            className="mt-4 inline-flex min-h-11 items-center rounded-lg bg-[var(--accent-primary)] px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[var(--accent-primary-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--surface-canvas)]"
           >
             Open Settings
           </Link>
@@ -480,18 +640,36 @@ export default function AvailableBalancePage() {
   }
 
   const todayIso = getToday();
+  const saveLabel =
+    save.status === 'saving'
+      ? 'Saving…'
+      : save.status === 'saved'
+        ? 'Saved'
+        : save.status === 'failed'
+          ? 'Save failed'
+          : '';
+  const saveColorClass =
+    save.status === 'failed'
+      ? 'text-semantic-danger'
+      : save.status === 'saved'
+        ? 'text-semantic-positive'
+        : 'text-[var(--ink-secondary)]';
 
   return (
-    <div className="flex min-h-screen flex-col surface-canvas">
+    <div className="flex flex-1 flex-col surface-canvas">
       <Header title="Available Balance" />
 
-      <main className="mx-auto w-full max-w-6xl flex-1 px-4 pb-24 pt-6 sm:px-6 sm:pb-10 sm:pt-8">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="mx-auto w-full max-w-6xl flex-1 px-4 pt-6 focus:outline-none sm:px-6 sm:pt-8"
+      >
         {/* Top bar: breadcrumb + as-of date picker */}
         <div className="mb-5 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2 text-xs font-medium text-[var(--ink-secondary)]">
             <Link
               href="/accounts"
-              className="inline-flex items-center gap-1 rounded-md px-2 py-1 transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
+              className="inline-flex min-h-11 items-center gap-1 rounded-md px-2 transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
             >
               <span aria-hidden="true">←</span>
               <span>Accounts</span>
@@ -500,7 +678,15 @@ export default function AvailableBalancePage() {
             <span className="text-[var(--ink-primary)]">Reconcile</span>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <span
+              role="status"
+              aria-live="polite"
+              data-testid="save-status"
+              className={`text-xs font-medium ${saveColorClass}`}
+            >
+              {saveLabel}
+            </span>
             <label
               htmlFor="reconcile-as-of-date"
               className="text-xs font-medium text-[var(--ink-secondary)]"
@@ -513,13 +699,13 @@ export default function AvailableBalancePage() {
               value={asOfDate}
               onChange={(e) => setAsOfDate(e.target.value || getToday())}
               aria-label="As of date"
-              className="rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2.5 py-1.5 text-xs tabular-money text-[var(--ink-primary)] focus:border-[var(--accent-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)]"
+              className="min-h-11 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2.5 py-1.5 text-xs tabular-money text-[var(--ink-primary)] focus-visible:border-[var(--accent-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] sm:min-h-9"
             />
             {asOfDate !== todayIso && (
               <button
                 type="button"
                 onClick={() => setAsOfDate(todayIso)}
-                className="rounded-md px-2 py-1 text-xs font-medium text-[var(--accent-text)] hover:bg-[var(--accent-soft)]"
+                className="inline-flex min-h-11 items-center rounded-md px-2 text-xs font-medium text-[var(--accent-text)] hover:bg-[var(--accent-soft)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
               >
                 Today
               </button>
@@ -533,12 +719,13 @@ export default function AvailableBalancePage() {
           <div className="passbook-card shadow-xs">
             <div className="overflow-x-auto">
               <table className="w-full text-left text-sm">
+                <caption className="sr-only">Available balance reconciliation</caption>
                 <thead>
                   <tr className="border-b border-[var(--border-hairline)] text-xs uppercase text-[var(--ink-muted)]">
-                    <th className="py-3 pl-4 pr-4 font-medium sm:pl-6">Account</th>
-                    <th className="py-3 px-2 text-right font-medium">Expected</th>
-                    <th className="py-3 px-2 text-right font-medium">Current</th>
-                    <th className="py-3 pr-4 pl-2 text-right font-medium sm:pr-6">Difference</th>
+                    <th scope="col" className="py-3 pl-4 pr-4 font-medium sm:pl-6">Account</th>
+                    <th scope="col" className="py-3 px-2 text-right font-medium">Expected</th>
+                    <th scope="col" className="py-3 px-2 text-right font-medium">Current</th>
+                    <th scope="col" className="py-3 pr-4 pl-2 text-right font-medium sm:pr-6">Difference</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -549,9 +736,11 @@ export default function AvailableBalancePage() {
                       row.expected
                     );
                     const updatedAt = currentBalances[row.accountId]?.updatedAt;
+                    const isLiability = isRowLiability(row);
                     const isCash = isCashAccount({
                       id: row.accountId,
                       name: row.accountName,
+                      accountType: row.accountType,
                     });
                     const diffColorClass =
                       status === 'surplus'
@@ -568,13 +757,23 @@ export default function AvailableBalancePage() {
                         <td className="py-3 pl-4 pr-4 font-medium sm:pl-6">
                           <Link
                             href={`/accounts/detail/?id=${encodeURIComponent(row.accountId)}`}
-                            className="hover:text-[var(--accent-text)] hover:underline"
+                            className="inline-flex min-h-11 items-center rounded hover:text-[var(--accent-text)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
                           >
                             {row.accountName}
                           </Link>
                         </td>
                         <td className="py-3 px-2 text-right tabular-money">
-                          {formatSignedPhp(row.expected, { hideAmounts })}
+                          {isLiability ? (
+                            <div className="flex flex-col items-end gap-0.5">
+                              <span className="text-xs text-[var(--ink-muted)]">Amount Owed</span>
+                              <LiabilityBalanceValue
+                                signedBalance={row.expected}
+                                hideAmounts={hideAmounts}
+                              />
+                            </div>
+                          ) : (
+                            formatSignedPhp(row.expected, { hideAmounts })
+                          )}
                         </td>
                         <td className="py-3 px-2 text-right">
                           {isCash ? (
@@ -584,8 +783,8 @@ export default function AvailableBalancePage() {
                                   date={asOfDate}
                                   accountId={row.accountId}
                                   hideAmounts={hideAmounts}
-                                  onTotalChange={(total) =>
-                                    handleCashTotalChange(row.accountId, total)
+                                  onTotalChange={(total, meta) =>
+                                    handleCashTotalChange(row.accountId, total, meta)
                                   }
                                 />
                               ) : (() => {
@@ -594,28 +793,42 @@ export default function AvailableBalancePage() {
                                 return (
                                   <>
                                     <div className="flex items-center gap-2">
-                                      {cashIsSubSplit ? (
-                                        <span className="tabular-money font-medium text-[var(--ink-primary)]">
-                                          {formatSignedPhp(cashEntry!.value, { hideAmounts })}
-                                        </span>
+                                          {cashIsSubSplit ? (
+                                        isLiability ? (
+                                          <LiabilityBalanceValue
+                                            signedBalance={cashEntry!.value}
+                                            hideAmounts={hideAmounts}
+                                          />
+                                        ) : (
+                                          <span className="tabular-money font-medium text-[var(--ink-primary)]">
+                                            {formatSignedPhp(cashEntry!.value, { hideAmounts })}
+                                          </span>
+                                        )
                                       ) : (
                                         <CurrencyInput
-                                          value={current}
-                                          onChange={(v) => handleCurrentChange(row.accountId, v)}
-                                          ariaLabel={`Current balance for ${row.accountName}`}
+                                          value={isLiability ? toDisplayOwedValue(current) : current}
+                                          onChange={(v) =>
+                                            handleCurrentChange(row.accountId, v, isLiability)
+                                          }
+                                          ariaLabel={
+                                            isLiability
+                                              ? `Current owed for ${row.accountName}`
+                                              : `Current balance for ${row.accountName}`
+                                          }
+                                          allowNegative={isLiability}
                                         />
                                       )}
                                       <button
                                         type="button"
                                         onClick={() => handleSubSplitToggle(row.accountId)}
-                                        className={`flex h-9 w-9 items-center justify-center rounded-md transition-colors ${
+                                        className={`flex h-11 w-11 items-center justify-center rounded-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] ${
                                           cashIsSubSplit
                                             ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
                                             : 'text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-secondary)]'
                                         }`}
                                         aria-label={cashIsSubSplit ? 'Disable sub-split' : 'Enable sub-split'}
                                       >
-                                        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="h-5 w-5">
+                                        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" className="h-5 w-5">
                                           <path d="M3.196 12.87l-.825.483a.75.75 0 000 1.294l7.25 4.25a.75.75 0 00.758 0l7.25-4.25a.75.75 0 000-1.294l-.825-.484-5.666 3.322a2.25 2.25 0 01-2.276 0L3.196 12.87z" />
                                           <path d="M3.196 8.87l-.825.483a.75.75 0 000 1.294l7.25 4.25a.75.75 0 00.758 0l7.25-4.25a.75.75 0 000-1.294l-.825-.484-5.666 3.322a2.25 2.25 0 01-2.276 0L3.196 8.87z" />
                                           <path d="M10.38 1.103a.75.75 0 00-.76 0l-7.25 4.25a.75.75 0 000 1.294l7.25 4.25a.75.75 0 00.76 0l7.25-4.25a.75.75 0 000-1.294l-7.25-4.25z" />
@@ -626,14 +839,16 @@ export default function AvailableBalancePage() {
                                       <SubSplitEditor
                                         subSplits={cashEntry!.subSplits!}
                                         onSubSplitChange={(subId, field, val) =>
-                                          handleSubSplitChange(row.accountId, subId, field, val)
+                                          handleSubSplitChange(row.accountId, subId, field, val, isLiability)
                                         }
                                         onAddSubSplit={() => handleAddSubSplit(row.accountId)}
-                                        onRemoveSubSplit={(subId) => handleRemoveSubSplit(row.accountId, subId)}
+                                        onRemoveSubSplit={(subId) =>
+                                          handleRemoveSubSplit(row.accountId, subId, isLiability)
+                                        }
                                       />
                                     )}
                                     {updatedAt && (
-                                      <span className="text-[10px] text-[var(--ink-muted)]">
+                                      <span className="text-xs text-[var(--ink-muted)]">
                                         Updated: {new Date(updatedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
                                       </span>
                                     )}
@@ -643,7 +858,7 @@ export default function AvailableBalancePage() {
                               <button
                                 type="button"
                                 onClick={() => setCashUseDenominations((v) => !v)}
-                                className="text-xs font-medium text-[var(--accent-text)] hover:underline"
+                                className="inline-flex min-h-11 items-center rounded-md px-1 text-xs font-medium text-[var(--accent-text)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
                               >
                                 {cashUseDenominations ? 'Enter total instead' : 'Use denominations'}
                               </button>
@@ -655,45 +870,66 @@ export default function AvailableBalancePage() {
                               <div className="flex flex-col items-end gap-0.5">
                                 <div className="flex items-center gap-2">
                                   {ncIsSubSplit ? (
-                                    <span className="tabular-money font-medium text-[var(--ink-primary)]">
-                                      {formatSignedPhp(ncEntry!.value, { hideAmounts })}
-                                    </span>
+                                    isLiability ? (
+                                      <LiabilityBalanceValue
+                                        signedBalance={ncEntry!.value}
+                                        hideAmounts={hideAmounts}
+                                      />
+                                    ) : (
+                                      <span className="tabular-money font-medium text-[var(--ink-primary)]">
+                                        {formatSignedPhp(ncEntry!.value, { hideAmounts })}
+                                      </span>
+                                    )
                                   ) : (
                                     <CurrencyInput
-                                      value={current}
-                                      onChange={(v) => handleCurrentChange(row.accountId, v)}
-                                      ariaLabel={`Current balance for ${row.accountName}`}
+                                      value={isLiability ? toDisplayOwedValue(current) : current}
+                                      onChange={(v) =>
+                                        handleCurrentChange(row.accountId, v, isLiability)
+                                      }
+                                      ariaLabel={
+                                        isLiability
+                                          ? `Current owed for ${row.accountName}`
+                                          : `Current balance for ${row.accountName}`
+                                      }
+                                      allowNegative={isLiability}
                                     />
                                   )}
                                   <button
                                     type="button"
                                     onClick={() => handleSubSplitToggle(row.accountId)}
-                                    className={`flex h-9 w-9 items-center justify-center rounded-md transition-colors ${
+                                    className={`flex h-11 w-11 items-center justify-center rounded-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] ${
                                       ncIsSubSplit
                                         ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
                                         : 'text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-secondary)]'
                                     }`}
                                     aria-label={ncIsSubSplit ? 'Disable sub-split' : 'Enable sub-split'}
                                   >
-                                    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="h-5 w-5">
+                                    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" className="h-5 w-5">
                                       <path d="M3.196 12.87l-.825.483a.75.75 0 000 1.294l7.25 4.25a.75.75 0 00.758 0l7.25-4.25a.75.75 0 000-1.294l-.825-.484-5.666 3.322a2.25 2.25 0 01-2.276 0L3.196 12.87z" />
                                       <path d="M3.196 8.87l-.825.483a.75.75 0 000 1.294l7.25 4.25a.75.75 0 00.758 0l7.25-4.25a.75.75 0 000-1.294l-.825-.484-5.666 3.322a2.25 2.25 0 01-2.276 0L3.196 8.87z" />
                                       <path d="M10.38 1.103a.75.75 0 00-.76 0l-7.25 4.25a.75.75 0 000 1.294l7.25 4.25a.75.75 0 00.76 0l7.25-4.25a.75.75 0 000-1.294l-7.25-4.25z" />
                                     </svg>
                                   </button>
                                 </div>
+                                {isLiability && !ncIsSubSplit && (
+                                  <span className="text-xs text-[var(--ink-muted)]">
+                                    Enter owed as positive; overpaid credit as negative.
+                                  </span>
+                                )}
                                 {ncIsSubSplit && (
                                   <SubSplitEditor
                                     subSplits={ncEntry!.subSplits!}
                                     onSubSplitChange={(subId, field, val) =>
-                                      handleSubSplitChange(row.accountId, subId, field, val)
+                                      handleSubSplitChange(row.accountId, subId, field, val, isLiability)
                                     }
                                     onAddSubSplit={() => handleAddSubSplit(row.accountId)}
-                                    onRemoveSubSplit={(subId) => handleRemoveSubSplit(row.accountId, subId)}
+                                    onRemoveSubSplit={(subId) =>
+                                      handleRemoveSubSplit(row.accountId, subId, isLiability)
+                                    }
                                   />
                                 )}
                                 {updatedAt && (
-                                  <span className="text-[10px] text-[var(--ink-muted)]">
+                                  <span className="text-xs text-[var(--ink-muted)]">
                                     Updated: {new Date(updatedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
                                   </span>
                                 )}
@@ -751,9 +987,11 @@ export default function AvailableBalancePage() {
               row.expected
             );
             const updatedAt = currentBalances[row.accountId]?.updatedAt;
+            const isLiability = isRowLiability(row);
             const isCash = isCashAccount({
               id: row.accountId,
               name: row.accountName,
+              accountType: row.accountType,
             });
             const diffColorClass =
               status === 'surplus'
@@ -771,7 +1009,7 @@ export default function AvailableBalancePage() {
                 <div className="text-sm font-semibold text-[var(--ink-primary)]">
                   <Link
                     href={`/accounts/detail/?id=${encodeURIComponent(row.accountId)}`}
-                    className="hover:text-[var(--accent-text)] hover:underline"
+                    className="inline-flex min-h-11 items-center rounded hover:text-[var(--accent-text)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
                   >
                     {row.accountName}
                   </Link>
@@ -780,33 +1018,44 @@ export default function AvailableBalancePage() {
                 <div className="mt-3 space-y-1.5">
                   {/* Expected */}
                   <div className="flex items-center justify-between text-sm">
-                    <span className="text-[var(--ink-secondary)]">Expected</span>
+                    <span className="text-[var(--ink-secondary)]">
+                      {isLiability ? 'Expected Owed' : 'Expected'}
+                    </span>
                     <span className="tabular-money text-[var(--ink-primary)]">
-                      {formatSignedPhp(row.expected, { hideAmounts })}
+                      {isLiability ? (
+                        <LiabilityBalanceValue
+                          signedBalance={row.expected}
+                          hideAmounts={hideAmounts}
+                        />
+                      ) : (
+                        formatSignedPhp(row.expected, { hideAmounts })
+                      )}
                     </span>
                   </div>
 
                   {/* Current */}
                   {isCash && cashUseDenominations ? (
                     <div className="space-y-2">
-                      <div className="text-sm text-[var(--ink-secondary)]">Current</div>
+                      <div className="text-sm text-[var(--ink-secondary)]">
+                        {isLiability ? 'Current Owed' : 'Current'}
+                      </div>
                       <CashDenominationInput
                         date={asOfDate}
                         accountId={row.accountId}
                         hideAmounts={hideAmounts}
-                        onTotalChange={(total) =>
-                          handleCashTotalChange(row.accountId, total)
+                        onTotalChange={(total, meta) =>
+                          handleCashTotalChange(row.accountId, total, meta)
                         }
                       />
                       {updatedAt && (
-                        <span className="block text-right text-[10px] text-[var(--ink-muted)]">
+                        <span className="block text-right text-xs text-[var(--ink-muted)]">
                           Updated: {new Date(updatedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
                         </span>
                       )}
                       <button
                         type="button"
                         onClick={() => setCashUseDenominations((v) => !v)}
-                        className="text-xs font-medium text-[var(--accent-text)] hover:underline"
+                        className="inline-flex min-h-11 items-center rounded-md px-1 text-xs font-medium text-[var(--accent-text)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
                       >
                         Enter total instead
                       </button>
@@ -814,27 +1063,43 @@ export default function AvailableBalancePage() {
                   ) : (
                     <>
                       <div className="flex items-center justify-between gap-3 text-sm">
-                        <span className="shrink-0 text-[var(--ink-secondary)]">Current</span>
+                        <span className="shrink-0 text-[var(--ink-secondary)]">
+                          {isLiability ? 'Current Owed' : 'Current'}
+                        </span>
                         <div className="flex items-center gap-2">
                           {(() => {
                             const mEntry = currentBalances[row.accountId];
                             const mIsSubSplit = mEntry?.useSubSplit;
                             return mIsSubSplit ? (
-                              <span className="tabular-money font-medium text-[var(--ink-primary)]">
-                                {formatSignedPhp(mEntry!.value, { hideAmounts })}
-                              </span>
+                              isLiability ? (
+                                <LiabilityBalanceValue
+                                  signedBalance={mEntry!.value}
+                                  hideAmounts={hideAmounts}
+                                />
+                              ) : (
+                                <span className="tabular-money font-medium text-[var(--ink-primary)]">
+                                  {formatSignedPhp(mEntry!.value, { hideAmounts })}
+                                </span>
+                              )
                             ) : (
                               <CurrencyInput
-                                value={current}
-                                onChange={(v) => handleCurrentChange(row.accountId, v)}
-                                ariaLabel={`Current balance for ${row.accountName}`}
+                                value={isLiability ? toDisplayOwedValue(current) : current}
+                                onChange={(v) =>
+                                  handleCurrentChange(row.accountId, v, isLiability)
+                                }
+                                ariaLabel={
+                                  isLiability
+                                    ? `Current owed for ${row.accountName}`
+                                    : `Current balance for ${row.accountName}`
+                                }
+                                allowNegative={isLiability}
                               />
                             );
                           })()}
                           <button
                             type="button"
                             onClick={() => handleSubSplitToggle(row.accountId)}
-                            className={`flex h-9 w-9 items-center justify-center rounded-md transition-colors ${
+                            className={`flex h-11 w-11 items-center justify-center rounded-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] ${
                               currentBalances[row.accountId]?.useSubSplit
                                 ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
                                 : 'text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-secondary)]'
@@ -843,7 +1108,7 @@ export default function AvailableBalancePage() {
                               currentBalances[row.accountId]?.useSubSplit ? 'Disable sub-split' : 'Enable sub-split'
                             }
                           >
-                            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="h-5 w-5">
+                            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" className="h-5 w-5">
                               <path d="M3.196 12.87l-.825.483a.75.75 0 000 1.294l7.25 4.25a.75.75 0 00.758 0l7.25-4.25a.75.75 0 000-1.294l-.825-.484-5.666 3.322a2.25 2.25 0 01-2.276 0L3.196 12.87z" />
                               <path d="M3.196 8.87l-.825.483a.75.75 0 000 1.294l7.25 4.25a.75.75 0 00.758 0l7.25-4.25a.75.75 0 000-1.294l-.825-.484-5.666 3.322a2.25 2.25 0 01-2.276 0L3.196 8.87z" />
                               <path d="M10.38 1.103a.75.75 0 00-.76 0l-7.25 4.25a.75.75 0 000 1.294l7.25 4.25a.75.75 0 00.76 0l7.25-4.25a.75.75 0 000-1.294l-7.25-4.25z" />
@@ -853,27 +1118,34 @@ export default function AvailableBalancePage() {
                             <button
                               type="button"
                               onClick={() => setCashUseDenominations((v) => !v)}
-                              className="whitespace-nowrap text-xs font-medium text-[var(--accent-text)] hover:underline"
+                              className="inline-flex min-h-11 items-center whitespace-nowrap rounded-md px-1 text-xs font-medium text-[var(--accent-text)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
                             >
                               Use denominations
                             </button>
                           )}
                         </div>
                       </div>
+                      {isLiability && !currentBalances[row.accountId]?.useSubSplit && (
+                        <div className="text-right text-xs text-[var(--ink-muted)]">
+                          Enter owed as positive; overpaid credit as negative.
+                        </div>
+                      )}
                       {currentBalances[row.accountId]?.useSubSplit && (
                         <div className="mt-1.5">
                           <SubSplitEditor
                             subSplits={currentBalances[row.accountId]!.subSplits!}
                             onSubSplitChange={(subId, field, val) =>
-                              handleSubSplitChange(row.accountId, subId, field, val)
+                              handleSubSplitChange(row.accountId, subId, field, val, isLiability)
                             }
                             onAddSubSplit={() => handleAddSubSplit(row.accountId)}
-                            onRemoveSubSplit={(subId) => handleRemoveSubSplit(row.accountId, subId)}
+                            onRemoveSubSplit={(subId) =>
+                              handleRemoveSubSplit(row.accountId, subId, isLiability)
+                            }
                           />
                         </div>
                       )}
                       {updatedAt && (
-                        <div className="text-right text-[10px] text-[var(--ink-muted)]">
+                        <div className="text-right text-xs text-[var(--ink-muted)]">
                           Updated: {new Date(updatedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
                         </div>
                       )}
@@ -958,7 +1230,7 @@ function PostAdjustmentControl({
     <div className="flex flex-col items-end gap-1">
       {canPost && (
         isPosting ? (
-          <span className="text-[11px] font-medium text-[var(--ink-muted)]">
+          <span className="text-xs font-medium text-[var(--ink-muted)]">
             Posting…
           </span>
         ) : isConfirming ? (
@@ -967,14 +1239,14 @@ function PostAdjustmentControl({
               type="button"
               data-testid="btn-confirm-adjustment"
               onClick={onConfirm}
-              className="rounded-md bg-[var(--accent-primary)] px-2.5 py-1 text-[11px] font-semibold text-white transition-colors hover:bg-[var(--accent-primary-hover)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)]"
+              className="inline-flex min-h-11 items-center justify-center rounded-md bg-[var(--accent-primary)] px-2.5 py-1 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-primary-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] sm:min-h-9"
             >
               Confirm
             </button>
             <button
               type="button"
               onClick={onCancel}
-              className="rounded-md px-2.5 py-1 text-[11px] font-medium text-[var(--ink-secondary)] transition hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
+              className="inline-flex min-h-11 items-center justify-center rounded-md px-2.5 py-1 text-xs font-medium text-[var(--ink-secondary)] transition hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] sm:min-h-9"
             >
               Cancel
             </button>
@@ -984,7 +1256,7 @@ function PostAdjustmentControl({
             type="button"
             data-testid="btn-post-adjustment"
             onClick={onRequest}
-            className="rounded-md border border-[var(--accent-primary)] px-2.5 py-1 text-[11px] font-semibold text-[var(--accent-text)] transition-colors hover:bg-[var(--accent-soft)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)]"
+            className="inline-flex min-h-11 items-center justify-center rounded-md border border-[var(--accent-primary)] px-2.5 py-1 text-xs font-semibold text-[var(--accent-text)] transition-colors hover:bg-[var(--accent-soft)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] sm:min-h-9"
           >
             Post Adjustment
           </button>
@@ -993,7 +1265,7 @@ function PostAdjustmentControl({
       {message && (
         <span
           role="status"
-          className={`max-w-[200px] text-right text-[11px] font-medium ${
+          className={`max-w-[200px] text-right text-xs font-medium ${
             message.kind === 'posted' ? 'text-semantic-positive' : 'text-semantic-danger'
           }`}
         >
@@ -1008,19 +1280,29 @@ function PostAdjustmentControl({
 // CurrencyInput — number input with ₱ prefix (matches Add Transaction modal)
 // ============================================================
 
-function CurrencyInput({ value, onChange, ariaLabel }: { value: number; onChange: (v: string) => void; ariaLabel: string }) {
+function CurrencyInput({
+  value,
+  onChange,
+  ariaLabel,
+  allowNegative = false,
+}: {
+  value: number;
+  onChange: (v: string) => void;
+  ariaLabel: string;
+  allowNegative?: boolean;
+}) {
   return (
     <div className="flex items-center rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] transition-colors focus-within:border-[var(--accent-primary)] focus-within:ring-2 focus-within:ring-[var(--accent-ring)]">
       <span className="pl-3 text-sm text-[var(--ink-muted)]">₱</span>
       <input
         type="number"
         step="any"
-        min="0"
+        min={allowNegative ? undefined : 0}
         placeholder="0.00"
         value={value || ''}
         onChange={(e) => onChange(e.target.value)}
         aria-label={ariaLabel}
-        className="w-24 bg-transparent px-2 py-1.5 text-right text-sm text-[var(--ink-primary)] outline-none"
+        className="min-h-11 w-24 bg-transparent px-2 py-1.5 text-right text-sm text-[var(--ink-primary)] outline-none sm:min-h-9"
       />
     </div>
   );
@@ -1090,10 +1372,10 @@ function SubSplitEditor({
           <button
             type="button"
             onClick={() => onRemoveSubSplit(ss.id)}
-            className="flex h-5 w-5 items-center justify-center rounded text-[var(--ink-muted)] transition-colors hover:bg-[var(--semantic-danger-soft)] hover:text-[var(--semantic-danger)]"
+            className="flex h-8 w-8 items-center justify-center rounded text-[var(--ink-muted)] transition-colors hover:bg-[var(--semantic-danger-soft)] hover:text-[var(--semantic-danger)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
             aria-label="Remove sub-split"
           >
-            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="h-3.5 w-3.5">
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" className="h-3.5 w-3.5">
               <path d="M6.28 5.22a.75.75 0 00-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 101.06 1.06L10 11.06l3.72 3.72a.75.75 0 101.06-1.06L11.06 10l3.72-3.72a.75.75 0 00-1.06-1.06L10 8.94 6.28 5.22z" />
             </svg>
           </button>
@@ -1103,7 +1385,7 @@ function SubSplitEditor({
         <button
           type="button"
           onClick={onAddSubSplit}
-          className="text-xs font-medium text-[var(--accent-text)] hover:underline"
+          className="inline-flex min-h-11 items-center rounded-md px-1 text-xs font-medium text-[var(--accent-text)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
         >
           + Add sub-split
         </button>

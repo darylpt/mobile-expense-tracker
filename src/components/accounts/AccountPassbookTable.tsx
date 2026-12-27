@@ -124,7 +124,7 @@ function LiabilityBalanceValue({
         {formatSignedPhp(display.amountOwed, { hideAmounts })}
       </span>
       {display.isOverpayment && (
-        <span className="rounded-full bg-semantic-positive-soft px-1.5 py-0.5 text-[10px] font-semibold text-semantic-positive">
+        <span className="rounded-full bg-semantic-positive-soft px-1.5 py-0.5 text-xs font-semibold text-semantic-positive">
           Credit {formatSignedPhp(display.overpaymentAmount, { hideAmounts })}
         </span>
       )}
@@ -197,7 +197,7 @@ export function AccountPassbookTable({
               type="button"
               onClick={() => setScope('month')}
               aria-pressed={scope === 'month'}
-              className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
+              className={`min-h-11 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] ${
                 scope === 'month'
                   ? 'bg-[var(--accent-soft)] text-[var(--accent-text)] shadow-xs'
                   : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
@@ -209,7 +209,7 @@ export function AccountPassbookTable({
               type="button"
               onClick={() => setScope('all')}
               aria-pressed={scope === 'all'}
-              className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
+              className={`min-h-11 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] ${
                 scope === 'all'
                   ? 'bg-[var(--accent-soft)] text-[var(--accent-text)] shadow-xs'
                   : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
@@ -228,7 +228,7 @@ export function AccountPassbookTable({
                     txHook.setMonthYear(getPreviousMonthYear(activeMonthYear))
                   }
                   aria-label="Previous month"
-                  className="rounded p-1 text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
+                  className="inline-flex h-11 w-11 items-center justify-center rounded text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
                 >
                   <svg
                     xmlns="http://www.w3.org/2000/svg"
@@ -254,7 +254,7 @@ export function AccountPassbookTable({
                     txHook.setMonthYear(getNextMonthYear(activeMonthYear))
                   }
                   aria-label="Next month"
-                  className="rounded p-1 text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
+                  className="inline-flex h-11 w-11 items-center justify-center rounded text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
                 >
                   <svg
                     xmlns="http://www.w3.org/2000/svg"
@@ -284,7 +284,7 @@ export function AccountPassbookTable({
             type="button"
             onClick={() => setMode('consumer')}
             aria-pressed={mode === 'consumer'}
-            className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
+            className={`min-h-11 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] ${
               mode === 'consumer'
                 ? 'bg-[var(--accent-soft)] text-[var(--accent-text)] shadow-xs'
                 : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
@@ -296,7 +296,7 @@ export function AccountPassbookTable({
             type="button"
             onClick={() => setMode('accounting')}
             aria-pressed={mode === 'accounting'}
-            className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors ${
+            className={`min-h-11 rounded-md px-3 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] ${
               mode === 'accounting'
                 ? 'bg-[var(--accent-soft)] text-[var(--accent-text)] shadow-xs'
                 : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
@@ -313,7 +313,7 @@ export function AccountPassbookTable({
           role="note"
           className="flex items-start gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-subtle)] px-3.5 py-2.5 text-xs text-[var(--ink-secondary)]"
         >
-          <span className="mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[var(--surface-card)] text-[10px] font-bold text-[var(--ink-primary)]">
+          <span className="mt-0.5 inline-flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[var(--surface-card)] text-xs font-bold text-[var(--ink-primary)]">
             i
           </span>
           <span>{headers.legend}</span>
@@ -323,7 +323,7 @@ export function AccountPassbookTable({
       {/* Statement Summary Bar */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <div className="passbook-card p-3.5">
-          <p className="text-[11px] font-medium uppercase tracking-wider text-[var(--ink-muted)]">
+          <p className="text-xs font-medium uppercase tracking-wider text-[var(--ink-muted)]">
             {effectiveIsLiability ? 'Opening Owed' : 'Opening Balance'}
           </p>
           <p
@@ -347,7 +347,7 @@ export function AccountPassbookTable({
         </div>
 
         <div className="passbook-card p-3.5">
-          <p className="text-[11px] font-medium uppercase tracking-wider text-[var(--ink-muted)]">
+          <p className="text-xs font-medium uppercase tracking-wider text-[var(--ink-muted)]">
             {effectiveIsLiability ? 'Payments' : 'Inflow'}
           </p>
           <p className="mt-1 text-base font-bold tabular-money text-semantic-positive">
@@ -359,7 +359,7 @@ export function AccountPassbookTable({
         </div>
 
         <div className="passbook-card p-3.5">
-          <p className="text-[11px] font-medium uppercase tracking-wider text-[var(--ink-muted)]">
+          <p className="text-xs font-medium uppercase tracking-wider text-[var(--ink-muted)]">
             {effectiveIsLiability ? 'Charges' : 'Outflow'}
           </p>
           <p className="mt-1 text-base font-bold tabular-money text-[var(--ink-primary)]">
@@ -368,7 +368,7 @@ export function AccountPassbookTable({
         </div>
 
         <div className="passbook-card p-3.5">
-          <p className="text-[11px] font-medium uppercase tracking-wider text-[var(--ink-muted)]">
+          <p className="text-xs font-medium uppercase tracking-wider text-[var(--ink-muted)]">
             {effectiveIsLiability ? 'Closing Owed' : 'Closing Balance'}
           </p>
           <p
@@ -396,14 +396,17 @@ export function AccountPassbookTable({
       <div className="hidden overflow-hidden passbook-card md:block">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
+            <caption className="sr-only">
+              {account.name} passbook statement
+            </caption>
             <thead>
-              <tr className="border-b border-[var(--border-hairline)] bg-[var(--surface-subtle)]/70 text-[11px] font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
-                <th className="py-3 pl-4 pr-3">Date</th>
-                <th className="py-3 px-3">Particulars &amp; Category</th>
-                <th className="py-3 px-3">Counterparty</th>
-                <th className="py-3 px-3 text-right">{headers.outLabel}</th>
-                <th className="py-3 px-3 text-right">{headers.inLabel}</th>
-                <th className="py-3 pl-3 pr-4 text-right">{headers.balanceLabel}</th>
+              <tr className="border-b border-[var(--border-hairline)] bg-[var(--surface-subtle)]/70 text-xs font-semibold uppercase tracking-wider text-[var(--ink-muted)]">
+                <th scope="col" className="py-3 pl-4 pr-3">Date</th>
+                <th scope="col" className="py-3 px-3">Particulars &amp; Category</th>
+                <th scope="col" className="py-3 px-3">Counterparty</th>
+                <th scope="col" className="py-3 px-3 text-right">{headers.outLabel}</th>
+                <th scope="col" className="py-3 px-3 text-right">{headers.inLabel}</th>
+                <th scope="col" className="py-3 pl-3 pr-4 text-right">{headers.balanceLabel}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[var(--border-hairline)]">
@@ -428,6 +431,7 @@ export function AccountPassbookTable({
                     displayCategory
                   );
                   const isExpanded = expandedRowId === row.id;
+                  const detailsId = `passbook-details-${row.id}`;
                   const counterpartyText = row.counterpartyAccountName
                     ? row.outflow !== null && row.inflow === null
                       ? `→ ${row.counterpartyAccountName}`
@@ -438,43 +442,60 @@ export function AccountPassbookTable({
                     <React.Fragment key={row.id}>
                       <tr
                         onClick={() => handleRowSelect(row)}
-                        tabIndex={0}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === ' ') {
-                            e.preventDefault();
-                            handleRowSelect(row);
-                          }
-                        }}
-                        aria-expanded={isExpanded}
-                        className="cursor-pointer transition-colors hover:bg-[var(--surface-subtle)]/60 focus:bg-[var(--surface-subtle)]/60 focus:outline-none"
+                        className="cursor-pointer transition-colors hover:bg-[var(--surface-subtle)]/60"
                       >
                         <td className="whitespace-nowrap py-3 pl-4 pr-3 text-xs tabular-money text-[var(--ink-secondary)]">
                           {formatPassbookDate(row.date)}
                         </td>
                         <td className="py-3 px-3">
                           <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleRowSelect(row);
+                              }}
+                              aria-expanded={isExpanded}
+                              aria-controls={detailsId}
+                              aria-label={`Toggle details for ${headline}`}
+                              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
+                            >
+                              <svg
+                                xmlns="http://www.w3.org/2000/svg"
+                                viewBox="0 0 20 20"
+                                fill="currentColor"
+                                aria-hidden="true"
+                                className={`h-4 w-4 ${isExpanded ? 'rotate-180' : ''}`}
+                              >
+                                <path
+                                  fillRule="evenodd"
+                                  d="M5.23 7.21a.75.75 0 011.06.02L10 11.17l3.71-3.94a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z"
+                                  clipRule="evenodd"
+                                />
+                              </svg>
+                            </button>
                             <span className="font-medium text-[var(--ink-primary)]">
                               {headline}
                             </span>
                             {showCategoryBadge && (
-                              <span className="rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--ink-secondary)]">
+                              <span className="rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-xs font-medium text-[var(--ink-secondary)]">
                                 {displayCategory}
                               </span>
                             )}
                             {row.entryKind === 'refund' && (
-                              <span className="rounded-full bg-semantic-positive-soft px-2 py-0.5 text-[11px] font-semibold text-semantic-positive">
+                              <span className="rounded-full bg-semantic-positive-soft px-2 py-0.5 text-xs font-semibold text-semantic-positive">
                                 Refund
                               </span>
                             )}
                             {row.entryKind === 'reconciliation_adjustment' && (
-                              <span className="rounded-full bg-semantic-warning-soft px-2 py-0.5 text-[11px] font-semibold text-semantic-warning">
+                              <span className="rounded-full bg-semantic-warning-soft px-2 py-0.5 text-xs font-semibold text-semantic-warning">
                                 Adjustment
                               </span>
                             )}
                             {row.feeAmount > 0 && (
                               <span
                                 title={row.feeCategory ?? undefined}
-                                className="rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--ink-muted)]"
+                                className="rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-xs font-medium text-[var(--ink-muted)]"
                               >
                                 {row.outflow !== null
                                   ? `incl. ${formatSignedPhp(row.feeAmount, { hideAmounts })} fee`
@@ -520,7 +541,7 @@ export function AccountPassbookTable({
                       </tr>
 
                       {isExpanded && (
-                        <tr className="bg-[var(--surface-subtle)]/40">
+                        <tr id={detailsId} className="bg-[var(--surface-subtle)]/40">
                           <td colSpan={6} className="px-4 py-3 text-xs text-[var(--ink-secondary)]">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
@@ -567,7 +588,7 @@ export function AccountPassbookTable({
                               <Link
                                 href="/transactions"
                                 onClick={(e) => e.stopPropagation()}
-                                className="font-semibold text-[var(--accent-text)] hover:underline"
+                                className="inline-flex min-h-11 items-center rounded-sm font-semibold text-[var(--accent-text)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
                               >
                                 View in Ledger →
                               </Link>
@@ -674,11 +695,11 @@ export function AccountPassbookTable({
                   }
                 }}
                 aria-expanded={isExpanded}
-                className="passbook-card cursor-pointer p-3.5 transition-colors hover:border-[var(--accent-ring)]/40 hover:bg-[var(--surface-subtle)]/70 active:bg-[var(--surface-subtle)]/70"
+                className="passbook-card cursor-pointer p-3.5 transition-colors hover:border-[var(--accent-ring)]/40 hover:bg-[var(--surface-subtle)]/70 active:bg-[var(--surface-subtle)]/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
               >
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0 flex-1">
-                    <div className="text-[11px] font-medium text-[var(--ink-muted)]">
+                    <div className="text-xs font-medium text-[var(--ink-muted)]">
                       {formatPassbookDate(row.date)}
                     </div>
                     <div className="mt-0.5 truncate text-sm font-semibold text-[var(--ink-primary)]">
@@ -686,24 +707,24 @@ export function AccountPassbookTable({
                     </div>
                     <div className="mt-1 flex flex-wrap items-center gap-1.5">
                       {showCategoryBadge && (
-                        <span className="rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--ink-secondary)]">
+                        <span className="rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-xs font-medium text-[var(--ink-secondary)]">
                           {displayCategory}
                         </span>
                       )}
                       {row.entryKind === 'refund' && (
-                        <span className="rounded-full bg-semantic-positive-soft px-2 py-0.5 text-[11px] font-semibold text-semantic-positive">
+                        <span className="rounded-full bg-semantic-positive-soft px-2 py-0.5 text-xs font-semibold text-semantic-positive">
                           Refund
                         </span>
                       )}
                       {row.entryKind === 'reconciliation_adjustment' && (
-                        <span className="rounded-full bg-semantic-warning-soft px-2 py-0.5 text-[11px] font-semibold text-semantic-warning">
+                        <span className="rounded-full bg-semantic-warning-soft px-2 py-0.5 text-xs font-semibold text-semantic-warning">
                           Adjustment
                         </span>
                       )}
                       {row.feeAmount > 0 && (
                         <span
                           title={row.feeCategory ?? undefined}
-                          className="rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-[11px] font-medium text-[var(--ink-muted)]"
+                          className="rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-xs font-medium text-[var(--ink-muted)]"
                         >
                           {row.outflow !== null
                             ? `incl. ${formatSignedPhp(row.feeAmount, { hideAmounts })} fee`
@@ -711,7 +732,7 @@ export function AccountPassbookTable({
                         </span>
                       )}
                       {row.counterpartyAccountName && (
-                        <span className="text-[11px] text-[var(--ink-muted)]">
+                        <span className="text-xs text-[var(--ink-muted)]">
                           {row.outflow !== null && row.inflow === null ? '→' : '←'}{' '}
                           {row.counterpartyAccountName}
                         </span>
@@ -765,7 +786,7 @@ export function AccountPassbookTable({
                     <Link
                       href="/transactions"
                       onClick={(e) => e.stopPropagation()}
-                      className="font-semibold text-[var(--accent-text)]"
+                      className="inline-flex min-h-11 items-center rounded-sm font-semibold text-[var(--accent-text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
                     >
                       View in Ledger →
                     </Link>
@@ -782,7 +803,7 @@ export function AccountPassbookTable({
             <div className="text-xs font-semibold text-[var(--ink-primary)]">
               {effectiveIsLiability ? 'Opening Owed' : 'Opening Balance'}
             </div>
-            <div className="text-[11px] text-[var(--ink-muted)]">
+            <div className="text-xs text-[var(--ink-muted)]">
               {openingCaption}
             </div>
           </div>

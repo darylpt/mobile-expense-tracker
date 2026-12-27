@@ -166,6 +166,53 @@ describe('calculateExpectedBalances', () => {
     expect(ids).toEqual(expectedIds);
   });
 
+
+  it('populates ExpectedBalanceRow.accountType and classifies a typed Cash Wallet', () => {
+    const accounts: Account[] = [
+      {
+        id: 'uuid-cash-wallet',
+        name: 'Main Wallet',
+        startingBalance: 250,
+        sortOrder: 0,
+        accountClass: 'asset',
+        accountType: 'cash',
+        includeInSpendableTotal: true,
+        createdAt: 0,
+        updatedAt: 0,
+      },
+      {
+        id: 'uuid-card',
+        name: 'Credit Card',
+        startingBalance: -500,
+        sortOrder: 1,
+        accountClass: 'liability',
+        accountType: 'credit_card',
+        includeInSpendableTotal: false,
+        createdAt: 0,
+        updatedAt: 0,
+      },
+    ];
+    const result = calculateExpectedBalances([], accounts, '2026-06-28');
+    const cashRow = result.find((r) => r.accountId === 'uuid-cash-wallet')!;
+    const cardRow = result.find((r) => r.accountId === 'uuid-card')!;
+
+    expect(cashRow.accountType).toBe('cash');
+    expect(cardRow.accountType).toBe('credit_card');
+    expect(
+      isCashAccount({
+        id: cashRow.accountId,
+        name: cashRow.accountName,
+        accountType: cashRow.accountType,
+      })
+    ).toBe(true);
+    expect(
+      isCashAccount({
+        id: cardRow.accountId,
+        name: cardRow.accountName,
+        accountType: cardRow.accountType,
+      })
+    ).toBe(false);
+  });
   it('uses centavo rounding so fractional sums do not drift', () => {
     const accts: Account[] = [
       { id: 'gotyme', name: 'GoTyme', startingBalance: 0.1, createdAt: 0, updatedAt: 0 },

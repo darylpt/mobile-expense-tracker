@@ -155,6 +155,12 @@ test.beforeEach(async ({ page, context }) => {
 });
 
 test('manual-blocked sync work requires confirmation and preserves revision work', async ({ page }) => {
+  const nativeDialogs: string[] = [];
+  page.on('dialog', async (dialog) => {
+    nativeDialogs.push(dialog.message());
+    await dialog.dismiss();
+  });
+
   await openSyncSection(page);
 
   await expect(page.getByText(/1 upload need manual reconciliation/)).toBeVisible();
@@ -163,12 +169,16 @@ test('manual-blocked sync work requires confirmation and preserves revision work
   await expect(visibleStuckBadge(page)).toHaveAttribute('title', /1 need manual reconciliation/);
   await expect(visibleStuckBadge(page)).toContainText('2');
 
-  const dismiss = page.waitForEvent('dialog').then(async (dialog) => {
-    expect(dialog.message()).toContain('Discard 1 upload');
-    await dialog.dismiss();
-  });
+  // Cancel through the themed alertdialog: local manual work stays queued.
   await page.getByRole('button', { name: 'Discard 1 manual', exact: true }).click();
-  await dismiss;
+  const confirmDialog = page.getByRole('alertdialog');
+  await expect(confirmDialog).toBeVisible();
+  await expect(page.getByTestId('confirm-dialog')).toBeVisible();
+  await expect(confirmDialog).toContainText('Discard Manual Uploads');
+  await expect(confirmDialog).toContainText('Discard 1 upload');
+  await expect(page.getByTestId('confirm-dialog-cancel')).toBeFocused();
+  await page.getByTestId('confirm-dialog-cancel').click();
+  await expect(confirmDialog).toBeHidden();
 
   await expect(page.getByText(/1 upload need manual reconciliation/)).toBeVisible();
   await expect(page.getByRole('button', { name: 'Discard 1 manual', exact: true })).toBeVisible();
@@ -178,12 +188,12 @@ test('manual-blocked sync work requires confirmation and preserves revision work
   expect((await readBlockedQueue(page)).filter((entry) => entry.blockReason === 'manual'))
     .toHaveLength(1);
 
-  const accept = page.waitForEvent('dialog').then(async (dialog) => {
-    expect(dialog.message()).toContain('Discard 1 upload');
-    await dialog.accept();
-  });
+  // Confirm through the alertdialog: only manual work is discarded.
   await page.getByRole('button', { name: 'Discard 1 manual', exact: true }).click();
-  await accept;
+  await expect(confirmDialog).toBeVisible();
+  await expect(page.getByTestId('confirm-dialog-confirm')).toContainText('Discard Manual Uploads');
+  await page.getByTestId('confirm-dialog-confirm').click();
+  await expect(confirmDialog).toBeHidden();
 
   await expect(page.getByText('Discarded 1 manual upload.')).toBeVisible();
   await expect(page.getByText(/need manual reconciliation/)).toHaveCount(0);
@@ -195,4 +205,45 @@ test('manual-blocked sync work requires confirmation and preserves revision work
   const queue = await readBlockedQueue(page);
   expect(queue).toHaveLength(1);
   expect(queue[0].blockReason).toBe('revision');
+  expect(nativeDialogs).toEqual([]);
+});
+
+test('login screen uses Expense Tracker branding, primary Google CTA, secondary magic link and Sending… copy', async ({
+  browser,
+  page,
+}) => {
+  const origin = new URL(page.url()).origin;
+  const releaseRequest = Promise.withResolvers<void>();
+  const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+  try {
+    await context.route(`${SUPABASE_ORIGIN}/**`, async (route) => {
+      await releaseRequest.promise;
+      await route.abort();
+    });
+    const login = await context.newPage();
+    await login.goto(`${origin}/login`);
+
+    await expect(login.getByRole('heading', { level: 1, name: 'Expense Tracker' })).toBeVisible();
+    await expect(
+      login.getByText('Sign in to sync your local ledger across devices.')
+    ).toBeVisible();
+
+    const google = login.getByRole('button', { name: /Continue with Google/ });
+    const magic = login.getByRole('button', { name: 'Send magic link', exact: true });
+    await expect(google).toBeVisible();
+    await expect(magic).toBeVisible();
+    await expect(google).toHaveClass(/accent-primary/);
+    await expect(magic).toHaveClass(/surface-subtle/);
+
+    await login.getByLabel('Email address').fill('synthetic@example.invalid');
+    await magic.click();
+    await expect(login.getByRole('button', { name: /Sending…/ })).toBeVisible();
+    await expect(login.getByLabel('Email address')).toBeDisabled();
+
+    releaseRequest.resolve();
+    await expect(login.getByRole('button', { name: 'Send magic link', exact: true })).toBeVisible();
+  } finally {
+    releaseRequest.resolve();
+    await context.close();
+  }
 });

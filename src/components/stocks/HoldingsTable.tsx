@@ -40,6 +40,7 @@ export function HoldingsTable({ holdings, stocks }: HoldingsTableProps) {
           </div>
           <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-sm">
+              <caption className="sr-only">Stock holdings</caption>
               <thead>
                 <tr className="border-b border-[var(--border-hairline)] text-left text-xs font-medium uppercase text-[var(--ink-muted)]">
                   <th scope="col" className="px-4 pb-3 pt-3">Ticker</th>
@@ -76,6 +77,7 @@ export function HoldingsTable({ holdings, stocks }: HoldingsTableProps) {
           </div>
           <div className="hidden md:block overflow-x-auto">
             <table className="w-full text-sm">
+              <caption className="sr-only">Fund holdings</caption>
               <thead>
                 <tr className="border-b border-[var(--border-hairline)] text-left text-xs font-medium uppercase text-[var(--ink-muted)]">
                   <th scope="col" className="px-4 pb-3 pt-3">Ticker</th>
@@ -115,19 +117,19 @@ function FundRowDesktop({ row }: { row: HoldingRow }) {
         {row.ticker}
         <span className="ml-1.5 text-xs font-normal text-[var(--ink-muted)]">{row.name}</span>
       </td>
-      <td className="px-4 py-3 text-right tabular-nums text-[var(--ink-primary)]">
+      <td className="px-4 py-3 text-right tabular-money text-[var(--ink-primary)]">
         {row.shares.toFixed(4)}
       </td>
-      <td className="px-4 py-3 text-right tabular-nums text-[var(--ink-primary)]">
+      <td className="px-4 py-3 text-right tabular-money text-[var(--ink-primary)]">
         {formatCurrency(row.avgCostPerShare)}
       </td>
-      <td className="px-4 py-3 text-right tabular-nums text-[var(--ink-primary)]">
+      <td className="px-4 py-3 text-right tabular-money text-[var(--ink-primary)]">
         {row.currentPrice !== null ? formatCurrency(row.currentPrice) : '—'}
       </td>
-      <td className="px-4 py-3 text-right tabular-nums text-[var(--ink-primary)]">
+      <td className="px-4 py-3 text-right tabular-money text-[var(--ink-primary)]">
         {row.marketValue !== null ? formatCurrency(row.marketValue) : '—'}
       </td>
-      <td className="px-4 py-3 text-right tabular-nums text-[var(--ink-primary)]">
+      <td className="px-4 py-3 text-right tabular-money text-[var(--ink-primary)]">
         {formatCurrency(row.totalCost)}
       </td>
     </tr>
@@ -146,15 +148,15 @@ function FundCard({ row }: { row: HoldingRow }) {
       <div className="grid grid-cols-3 gap-2 text-xs">
         <div>
           <span className="text-[var(--ink-muted)]">Shares </span>
-          <span className="tabular-nums text-[var(--ink-primary)]">{row.shares.toFixed(4)}</span>
+          <span className="tabular-money text-[var(--ink-primary)]">{row.shares.toFixed(4)}</span>
         </div>
         <div>
           <span className="text-[var(--ink-muted)]">Avg </span>
-          <span className="tabular-nums text-[var(--ink-primary)]">{formatCurrency(row.avgCostPerShare)}</span>
+          <span className="tabular-money text-[var(--ink-primary)]">{formatCurrency(row.avgCostPerShare)}</span>
         </div>
         <div>
           <span className="text-[var(--ink-muted)]">Price </span>
-          <span className="tabular-nums text-[var(--ink-primary)]">
+          <span className="tabular-money text-[var(--ink-primary)]">
             {row.currentPrice !== null ? formatCurrency(row.currentPrice) : '—'}
           </span>
         </div>
@@ -162,13 +164,13 @@ function FundCard({ row }: { row: HoldingRow }) {
       <div className="mt-1 grid grid-cols-2 gap-2 text-xs">
         <div>
           <span className="text-[var(--ink-muted)]">Value </span>
-          <span className="tabular-nums text-[var(--ink-primary)]">
+          <span className="tabular-money text-[var(--ink-primary)]">
             {row.marketValue !== null ? formatCurrency(row.marketValue) : '—'}
           </span>
         </div>
         <div>
           <span className="text-[var(--ink-muted)]">Cost </span>
-          <span className="tabular-nums text-[var(--ink-primary)]">{formatCurrency(row.totalCost)}</span>
+          <span className="tabular-money text-[var(--ink-primary)]">{formatCurrency(row.totalCost)}</span>
         </div>
       </div>
     </div>
@@ -186,22 +188,22 @@ function HoldingRowDesktop({ row }: { row: HoldingRow }) {
         {row.ticker}
         <span className="ml-1.5 text-xs font-normal text-[var(--ink-muted)]">{row.name}</span>
       </td>
-      <td className="px-4 py-3 text-right tabular-nums text-[var(--ink-primary)]">
+      <td className="px-4 py-3 text-right tabular-money text-[var(--ink-primary)]">
         {row.shares.toFixed(4)}
       </td>
-      <td className="px-4 py-3 text-right tabular-nums text-[var(--ink-primary)]">
+      <td className="px-4 py-3 text-right tabular-money text-[var(--ink-primary)]">
         {formatCurrency(row.avgCostPerShare)}
       </td>
-      <td className="px-4 py-3 text-right tabular-nums text-[var(--ink-primary)]">
+      <td className="px-4 py-3 text-right tabular-money text-[var(--ink-primary)]">
         {row.currentPrice !== null ? formatCurrency(row.currentPrice) : '—'}
       </td>
-      <td className="px-4 py-3 text-right tabular-nums text-[var(--ink-primary)]">
+      <td className="px-4 py-3 text-right tabular-money text-[var(--ink-primary)]">
         {row.marketValue !== null ? formatCurrency(row.marketValue) : '—'}
       </td>
-      <td className={`px-4 py-3 text-right tabular-nums ${gainLossClass(gl)}`}>
+      <td className={`px-4 py-3 text-right tabular-money ${gainLossClass(gl)}`}>
         {gl !== null ? formatCurrency(gl) : '—'}
       </td>
-      <td className={`px-4 py-3 text-right tabular-nums ${gainLossClass(gl)}`}>
+      <td className={`px-4 py-3 text-right tabular-money ${gainLossClass(gl)}`}>
         {glPct !== null ? `${glPct >= 0 ? '+' : ''}${glPct.toFixed(2)}%` : '—'}
       </td>
     </tr>
@@ -222,15 +224,15 @@ function HoldingCard({ row }: { row: HoldingRow }) {
       <div className="grid grid-cols-3 gap-2 text-xs">
         <div>
           <span className="text-[var(--ink-muted)]">Shares </span>
-          <span className="tabular-nums text-[var(--ink-primary)]">{row.shares.toFixed(4)}</span>
+          <span className="tabular-money text-[var(--ink-primary)]">{row.shares.toFixed(4)}</span>
         </div>
         <div>
           <span className="text-[var(--ink-muted)]">Avg </span>
-          <span className="tabular-nums text-[var(--ink-primary)]">{formatCurrency(row.avgCostPerShare)}</span>
+          <span className="tabular-money text-[var(--ink-primary)]">{formatCurrency(row.avgCostPerShare)}</span>
         </div>
         <div>
           <span className="text-[var(--ink-muted)]">Price </span>
-          <span className="tabular-nums text-[var(--ink-primary)]">
+          <span className="tabular-money text-[var(--ink-primary)]">
             {row.currentPrice !== null ? formatCurrency(row.currentPrice) : '—'}
           </span>
         </div>
@@ -238,19 +240,19 @@ function HoldingCard({ row }: { row: HoldingRow }) {
       <div className="mt-1 grid grid-cols-3 gap-2 text-xs">
         <div>
           <span className="text-[var(--ink-muted)]">Value </span>
-          <span className="tabular-nums text-[var(--ink-primary)]">
+          <span className="tabular-money text-[var(--ink-primary)]">
             {row.marketValue !== null ? formatCurrency(row.marketValue) : '—'}
           </span>
         </div>
         <div className={`${gainLossClass(gl)}`}>
           <span className="text-[var(--ink-muted)]">G/L </span>
-          <span className="tabular-nums">
+          <span className="tabular-money">
             {gl !== null ? formatCurrency(gl) : '—'}
           </span>
         </div>
         <div className={`${gainLossClass(gl)}`}>
           <span className="text-[var(--ink-muted)]">Return </span>
-          <span className="tabular-nums">
+          <span className="tabular-money">
             {glPct !== null ? `${glPct >= 0 ? '+' : ''}${glPct.toFixed(2)}%` : '—'}
           </span>
         </div>

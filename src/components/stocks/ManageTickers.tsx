@@ -7,6 +7,7 @@
 
 import { Input } from '@/components/common/Input';
 import { Button } from '@/components/common/Button';
+import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 import { useState, useEffect } from 'react';
 import type { Stock } from '@/types';
 
@@ -24,6 +25,8 @@ export function ManageTickers({ stocks, onAdd, onUpdate, onDelete, onMoveTo }: M
   const [editValues, setEditValues] = useState<Record<string, string>>({});
   const [deleteWarning, setDeleteWarning] = useState<string | null>(null);
   const [dragOverId, setDragOverId] = useState<string | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<Stock | null>(null);
+  const [isDeleting, setIsDeleting] = useState(false);
   const [pseStocks, setPseStocks] = useState<Array<{ symbol: string; name: string }>>(() => {
     try {
       const cached = localStorage.getItem('pse_stocks_cache');
@@ -129,12 +132,22 @@ export function ManageTickers({ stocks, onAdd, onUpdate, onDelete, onMoveTo }: M
     }
   };
 
-  const handleDelete = async (stock: Stock) => {
-    if (!window.confirm(`Delete "${stock.ticker}" and all its transactions and dividends?`)) return;
+  const handleDelete = (stock: Stock) => {
+    setDeleteWarning(null);
+    setPendingDelete(stock);
+  };
+
+  const confirmDelete = async () => {
+    if (!pendingDelete) return;
+    setIsDeleting(true);
     try {
-      await onDelete(stock.id);
+      await onDelete(pendingDelete.id);
+      setPendingDelete(null);
     } catch {
       setDeleteWarning('Failed to delete stock.');
+      setPendingDelete(null);
+    } finally {
+      setIsDeleting(false);
     }
   };
 
@@ -178,7 +191,7 @@ export function ManageTickers({ stocks, onAdd, onUpdate, onDelete, onMoveTo }: M
       </div>
 
       {deleteWarning && (
-        <p className="rounded-lg bg-[var(--semantic-danger-soft)] px-3 py-2 text-sm text-[var(--semantic-danger)]">
+        <p role="status" aria-live="polite" className="rounded-lg bg-[var(--semantic-danger-soft)] px-3 py-2 text-sm text-[var(--semantic-danger)]">
           {deleteWarning}
         </p>
       )}
@@ -244,7 +257,7 @@ export function ManageTickers({ stocks, onAdd, onUpdate, onDelete, onMoveTo }: M
                             <button
                               key={s.symbol}
                               type="button"
-                              className="flex min-h-[40px] w-full items-center px-3 py-2 text-left text-sm hover:bg-[var(--accent-soft)]"
+                              className="flex min-h-11 w-full items-center px-3 py-2 text-left text-sm hover:bg-[var(--accent-soft)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent-ring)]"
                               onMouseDown={e => e.preventDefault()}
                               onClick={() => {
                                 setEditValues({ ...editValues, ticker: s.symbol, name: s.name });
@@ -282,18 +295,28 @@ export function ManageTickers({ stocks, onAdd, onUpdate, onDelete, onMoveTo }: M
       ) : (
         <div className="overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)]">
           <div className="divide-y divide-[var(--border-hairline)]">
-            {sorted.map((stock) => (
+            {sorted.map((stock, index) => (
               <div
                 key={stock.id}
                 draggable
                 onDragStart={(e) => handleDragStart(e, stock.id)}
                 onDragOver={(e) => handleDragOver(e, stock.id)}
                 onDrop={(e) => handleDrop(e, stock.id)}
-                className={`flex items-center gap-3 px-4 py-3 transition-colors ${
+                className={`flex flex-wrap items-center gap-2 px-3 py-3 transition-colors sm:gap-3 sm:px-4 ${
                   dragOverId === stock.id ? 'bg-[var(--accent-soft)]' : ''
                 } ${editingId === stock.id ? 'bg-[var(--semantic-warning-soft)]' : ''}`}
               >
-                <span className="cursor-grab text-[var(--ink-muted)] select-none">⠿</span>
+                <span className="inline-flex shrink-0 items-center text-[var(--ink-muted)]">
+                  <svg className="h-4 w-4 cursor-grab" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M8 6a2 2 0 1 1 0-4 2 2 0 0 1 0 4zm8 0a2 2 0 1 1 0-4 2 2 0 0 1 0 4zM8 14a2 2 0 1 1 0-4 2 2 0 0 1 0 4zm8 0a2 2 0 1 1 0-4 2 2 0 0 1 0 4zM8 22a2 2 0 1 1 0-4 2 2 0 0 1 0 4zm8 0a2 2 0 1 1 0-4 2 2 0 0 1 0 4z" />
+                  </svg>
+                  <TickerMoveButtons
+                    ticker={stock.ticker}
+                    index={index}
+                    total={sorted.length}
+                    onMove={(targetIndex) => onMoveTo(stock.id, targetIndex)}
+                  />
+                </span>
 
                 {editingId === stock.id ? (
                   <>
@@ -340,21 +363,31 @@ export function ManageTickers({ stocks, onAdd, onUpdate, onDelete, onMoveTo }: M
                     <span className="w-20 shrink-0 rounded bg-[var(--surface-subtle)] px-2 py-0.5 text-center font-mono text-sm font-semibold text-[var(--ink-primary)]">
                       {stock.ticker}
                     </span>
-                    <span className={`inline-block rounded-full px-1.5 py-0.5 text-[10px] font-semibold uppercase ${
+                    <span className={`inline-block rounded-full px-1.5 py-0.5 text-xs font-semibold uppercase ${
                       (stock.type ?? 'stock') === 'fund'
                         ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
                         : 'bg-[var(--semantic-positive-soft)] text-[var(--semantic-positive)]'
                     }`}>
                       {stock.type ?? 'stock'}
                     </span>
-                    <span className="flex-1 text-sm text-[var(--ink-primary)]">{stock.name}</span>
+                    <span className="min-w-0 flex-1 text-sm text-[var(--ink-primary)]">{stock.name}</span>
                     {stock.currentPrice !== null && (
-                      <span className="text-xs tabular-nums text-[var(--ink-muted)]">
+                      <span className="tabular-money text-xs text-[var(--ink-muted)]">
                         ₱{stock.currentPrice.toFixed(2)}
                       </span>
                     )}
                     <Button variant="ghost" size="sm" onClick={() => startEdit(stock)}>Edit</Button>
-                    <Button variant="ghost" size="sm" onClick={() => handleDelete(stock)}>✕</Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => handleDelete(stock)}
+                      aria-label={`Delete ${stock.ticker}`}
+                      className="text-[var(--semantic-danger)] enabled:hover:text-[var(--semantic-danger)]"
+                    >
+                      <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2} aria-hidden="true">
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
+                      </svg>
+                    </Button>
                   </>
                 )}
               </div>
@@ -362,6 +395,66 @@ export function ManageTickers({ stocks, onAdd, onUpdate, onDelete, onMoveTo }: M
           </div>
         </div>
       )}
+
+      <ConfirmDialog
+        open={pendingDelete !== null}
+        title="Delete Ticker"
+        description={
+          pendingDelete
+            ? `Delete "${pendingDelete.ticker}" and all its transactions and dividends?`
+            : 'Delete this ticker and all its transactions and dividends?'
+        }
+        confirmLabel="Delete Ticker"
+        variant="danger"
+        isLoading={isDeleting}
+        onConfirm={confirmDelete}
+        onCancel={() => setPendingDelete(null)}
+      />
     </section>
+  );
+}
+
+function TickerMoveButtons({
+  ticker,
+  index,
+  total,
+  onMove,
+}: {
+  ticker: string;
+  index: number;
+  total: number;
+  onMove: (targetIndex: number) => void | Promise<void>;
+}) {
+  const buttonClass =
+    'inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:text-[var(--ink-disabled)] disabled:hover:bg-transparent';
+  return (
+    <span className="inline-flex shrink-0 items-center">
+      <button
+        type="button"
+        onClick={() => {
+          void onMove(index - 1);
+        }}
+        disabled={index <= 0}
+        aria-label={`Move ${ticker} up`}
+        className={buttonClass}
+      >
+        <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" aria-hidden="true">
+          <path strokeLinecap="round" strokeLinejoin="round" d="M4.5 15.75l7.5-7.5 7.5 7.5" />
+        </svg>
+      </button>
+      <button
+        type="button"
+        onClick={() => {
+          void onMove(index + 1);
+        }}
+        disabled={index >= total - 1}
+        aria-label={`Move ${ticker} down`}
+        className={buttonClass}
+      >
+        <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" strokeWidth={2} stroke="currentColor" aria-hidden="true">
+          <path strokeLinecap="round" strokeLinejoin="round" d="M19.5 8.25l-7.5 7.5-7.5-7.5" />
+        </svg>
+      </button>
+    </span>
   );
 }

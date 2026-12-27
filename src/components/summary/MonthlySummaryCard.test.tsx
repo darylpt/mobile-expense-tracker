@@ -1,5 +1,5 @@
 import React from 'react';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MonthlySummaryCard } from './MonthlySummaryCard';
 import { BudgetWatchlist } from './BudgetWatchlist';
 import { CategoryBreakdown } from './CategoryBreakdown';
@@ -86,6 +86,7 @@ function setupMocks(overrides?: {
   balanceSheet?: Partial<BalanceSheetSummary> & { creditOwedWithLimit?: number };
   hideAmounts?: boolean;
   isScopeVerified?: boolean;
+  accounts?: Account[];
 }) {
   const monthYear = overrides?.monthYear ?? { year: 2026, month: 11 }; // December 2026 -> '2026-12'
   const categories = overrides?.categories ?? SAMPLE_CATEGORIES;
@@ -200,9 +201,11 @@ function setupMocks(overrides?: {
     refreshTransactions: jest.fn(),
   });
 
+  const accounts = overrides?.accounts ?? SAMPLE_ACCOUNTS;
+
   mockUseTransactionContext.mockReturnValue({
     transactions: allTransactions,
-    accounts: SAMPLE_ACCOUNTS,
+    accounts,
     categories,
     isLoading: false,
     isScopeVerified: overrides?.isScopeVerified ?? true,
@@ -226,7 +229,7 @@ function setupMocks(overrides?: {
   });
 
   mockUseAccounts.mockReturnValue({
-    accounts: SAMPLE_ACCOUNTS,
+    accounts,
     isLoading: false,
     error: null,
   });
@@ -375,7 +378,9 @@ describe('MonthlySummaryCard', () => {
 
     // Negative Net Cash Flow must show leading '-' (never stripped via Math.abs)
     const negativeNetMatches = screen.getAllByText('-₱1,500.00');
-    expect(negativeNetMatches.length).toBeGreaterThanOrEqual(2); // Hero + Net stat card
+    expect(negativeNetMatches).toHaveLength(1); // Hero only; no duplicate Net stat card
+    expect(screen.queryByText('Net')).toBeNull();
+    expect(screen.queryByText('Transactions')).toBeNull();
 
     // BudgetWatchlist is mounted without hidden class
     const watchlist = screen.getByRole('region', { name: 'Budget Watchlist' });
@@ -397,6 +402,124 @@ describe('MonthlySummaryCard', () => {
     expect(bankLink.getAttribute('href')).toMatch(/^\/accounts\/detail\/?\?id=bank-a$/);
   });
 
+
+  test('renders Income, Expenses, Transfers, and Saved metrics, table captions, and scoped headers', async () => {
+    setupMocks({
+      summary: {
+        totalIncome: 1000,
+        totalExpenses: 2500,
+        netBalance: -1500,
+        incomeCount: 1,
+        expenseCount: 1,
+        transferCount: 0,
+      },
+      balanceSheet: { monthlySaved: 250 },
+    });
+    render(<MonthlySummaryCard />);
+    await waitFor(() => expect(mockGetAllBudgetTargets).toHaveBeenCalled());
+
+    expect(screen.getByText('Income')).toBeTruthy();
+    expect(screen.getByText('Expenses')).toBeTruthy();
+    expect(screen.getByText('Transfers')).toBeTruthy();
+    expect(screen.getByText('Saved')).toBeTruthy();
+    expect(screen.getByText('₱250.00')).toBeTruthy();
+
+    const captionTexts = Array.from(document.querySelectorAll('caption')).map(
+      (caption) => caption.textContent,
+    );
+    expect(captionTexts).toContain('Accounts summary');
+    const tables = screen.getAllByRole('table');
+    expect(tables.length).toBeGreaterThanOrEqual(2);
+    for (const table of tables) {
+      for (const header of within(table).getAllByRole('columnheader')) {
+        expect(header.getAttribute('scope')).toBe('col');
+      }
+    }
+  });
+
+  test('renders liability ending balances as neutral Amount Owed and emerald Credit when overpaid', async () => {
+    const card: Account = {
+      id: 'card-1',
+      name: 'BPI Card',
+      startingBalance: -1500,
+      sortOrder: 2,
+      accountClass: 'liability',
+      accountType: 'credit_card',
+      includeInSpendableTotal: false,
+      creditLimit: 10000,
+      statementDay: null,
+      paymentDueDay: null,
+      rollupGroup: null,
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    const overpaidCard: Account = {
+      ...card,
+      id: 'card-2',
+      name: 'Overpaid Card',
+      startingBalance: 500,
+    };
+    setupMocks({
+      accounts: [...SAMPLE_ACCOUNTS, card, overpaidCard],
+      accountBalances: [
+        {
+          accountId: 'cash',
+          accountName: 'Cash',
+          startingBalance: 500,
+          inflow: 0,
+          outflow: 0,
+          endingBalance: 500,
+        },
+        {
+          accountId: 'card-1',
+          accountName: 'BPI Card',
+          startingBalance: -1500,
+          inflow: 0,
+          outflow: 0,
+          endingBalance: -1500,
+        },
+        {
+          accountId: 'card-2',
+          accountName: 'Overpaid Card',
+          startingBalance: 500,
+          inflow: 0,
+          outflow: 0,
+          endingBalance: 500,
+        },
+        {
+          accountId: 'TOTAL',
+          accountName: 'TOTAL',
+          startingBalance: -500,
+          inflow: 0,
+          outflow: 0,
+          endingBalance: -500,
+        },
+      ],
+    });
+    render(<MonthlySummaryCard />);
+    await waitFor(() => expect(mockGetAllBudgetTargets).toHaveBeenCalled());
+
+    expect(screen.getByText(/Credit Card · Owed ₱1,500\.00/)).toBeTruthy();
+    const owedRow = screen.getByText('BPI Card').closest('tr')!;
+    const owedCells = within(owedRow).getAllByRole('cell');
+    const owedStarting = owedCells[1];
+    expect(owedStarting.textContent).toContain('₱1,500.00');
+    expect(owedStarting.textContent).not.toContain('-₱');
+    const owedEnding = owedCells[owedCells.length - 1];
+    expect(owedEnding.textContent).toContain('₱1,500.00');
+    expect(owedEnding.textContent).not.toContain('-₱');
+    expect(owedEnding.className).not.toContain('text-semantic-danger');
+    expect(owedEnding.textContent).not.toContain('-₱');
+
+    const overpaidRow = screen.getByText('Overpaid Card').closest('tr')!;
+    const overpaidCells = within(overpaidRow).getAllByRole('cell');
+    expect(overpaidCells[1].textContent).toContain('Credit ₱500.00');
+    const overpaidEnding = overpaidCells.slice(-1)[0];
+    expect(overpaidEnding.textContent).toContain('₱0.00');
+    expect(overpaidEnding.textContent).toContain('Credit ₱500.00');
+    const creditBadge = within(overpaidEnding).getByText('Credit ₱500.00');
+    expect(creditBadge.className).toContain('text-semantic-positive');
+  });
   test('saving budgets passes the selected monthStr (e.g. "2026-12") to setBudgetTarget', async () => {
     setupMocks({
       monthYear: { year: 2026, month: 11 }, // December 2026 -> "2026-12"
@@ -660,5 +783,11 @@ describe('CategoryBreakdown', () => {
     const widths = Array.from(barFills).map((el) => el.style.width);
     expect(widths).toContain('0%');
     expect(widths).toContain('100%');
+  });
+
+  test('returns null on an empty month without transactions', () => {
+    setupMocks({ monthTransactions: [] });
+    const { container } = render(<CategoryBreakdown />);
+    expect(container.firstChild).toBeNull();
   });
 });

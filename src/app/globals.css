@@ -21,14 +21,17 @@
 
 /* Lavender Passbook tokens — Light mode (default) */
 :root {
+  color-scheme: light;
   --surface-canvas: #f7f6fb;
   --surface-card: #ffffff;
   --surface-subtle: #f1eff9;
+  --surface-disabled: #e6e3f2;
   --border-hairline: #e4e0f2;
 
   --ink-primary: #1b1829;
   --ink-secondary: #524d6b;
-  --ink-muted: #787391;
+  --ink-muted: #65607d;
+  --ink-disabled: #65607d;
 
   --accent-primary: #6d5ce7;
   --accent-primary-hover: #5b49d6;
@@ -60,14 +63,17 @@
 
 /* Lavender Passbook tokens — Twilight mode (.dark class driven) */
 .dark {
+  color-scheme: dark;
   --surface-canvas: #161522;
   --surface-card: #1f1d2e;
   --surface-subtle: #29263c;
+  --surface-disabled: #2c2940;
   --border-hairline: #35324d;
 
   --ink-primary: #f3f1fb;
   --ink-secondary: #b5b0cc;
-  --ink-muted: #8b85a6;
+  --ink-muted: #a09aba;
+  --ink-disabled: #9b95b5;
 
   --accent-primary: #6d5ce7;
   --accent-primary-hover: #5b49d6;
@@ -171,13 +177,6 @@ select,
 textarea,
 button {
   font-family: inherit;
-}
-
-/* Smooth transitions for theme changes */
-* {
-  transition-property: background-color, border-color, color;
-  transition-duration: 150ms;
-  transition-timing-function: ease-out;
 }
 
 /* Lavender Passbook utility classes */
@@ -328,4 +327,21 @@ input[type='number'] {
 
 .animate-fade-in {
   animation: fadeIn 0.2s ease-out;
+}
+
+/* Respect reduced-motion preferences: disable smooth scrolling and
+   collapse animations/transitions without removing state changes. */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }

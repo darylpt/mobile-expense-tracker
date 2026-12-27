@@ -11,10 +11,14 @@ import { TransactionList } from '@/components/summary/TransactionList';
 
 function TransactionsPageContent() {
   return (
-    <div className="flex min-h-screen flex-col surface-canvas">
+    <div className="flex flex-1 flex-col surface-canvas">
       <Header />
 
-      <main className="max-w-6xl mx-auto px-4 sm:px-6 py-6 flex w-full flex-1 flex-col gap-6 pb-24 md:pb-6">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="max-w-6xl mx-auto px-4 sm:px-6 py-6 flex w-full flex-1 flex-col gap-6 focus:outline-none"
+      >
         <section>
           <TransactionList />
         </section>

@@ -114,6 +114,7 @@ export function DividendLog({ dividends, stocks, onDelete, onUpdate }: DividendL
       {/* ── Desktop table ── */}
       <div className="hidden md:block overflow-x-auto">
         <table className="w-full text-sm">
+          <caption className="sr-only">Dividend records</caption>
           <thead>
             <tr className="border-b border-[var(--border-hairline)] text-left text-xs font-medium uppercase text-[var(--ink-muted)]">
               <th scope="col" className="px-2 pb-3 pt-3">Stock</th>
@@ -188,7 +189,7 @@ export function DividendLog({ dividends, stocks, onDelete, onUpdate }: DividendL
                       aria-label="Pay Date"
                     />
                   </td>
-                  <td className="px-2 py-2 text-right tabular-nums text-[var(--ink-muted)]">
+                  <td className="px-2 py-2 text-right tabular-money text-[var(--ink-muted)]">
                     {formatCurrency((parseFloat(editForm.qty) || 0) * (parseFloat(editForm.rate) || 0))}
                   </td>
                   <td className="px-2 py-2">
@@ -202,7 +203,7 @@ export function DividendLog({ dividends, stocks, onDelete, onUpdate }: DividendL
                       leading={<span>₱</span>}
                     />
                   </td>
-                  <td className="px-2 py-2 text-right tabular-nums text-[var(--ink-muted)]">
+                  <td className="px-2 py-2 text-right tabular-money text-[var(--ink-muted)]">
                     {formatCurrency((parseFloat(editForm.qty) || 0) * (parseFloat(editForm.rate) || 0) - (parseFloat(editForm.fee) || 0))}
                   </td>
                   <td className="px-2 py-2">
@@ -257,32 +258,32 @@ export function DividendLog({ dividends, stocks, onDelete, onUpdate }: DividendL
                   <td className="px-2 py-3 font-medium text-[var(--ink-primary)]">
                     {stockMap.get(d.stockId)?.ticker ?? d.stockId}
                   </td>
-                  <td className="px-2 py-3 text-right tabular-nums text-[var(--ink-primary)]">
+                  <td className="px-2 py-3 text-right tabular-money text-[var(--ink-primary)]">
                     {d.qty > 0 ? d.qty.toLocaleString() : '—'}
                   </td>
-                  <td className="px-2 py-3 text-right tabular-nums text-[var(--ink-primary)]">
+                  <td className="px-2 py-3 text-right tabular-money text-[var(--ink-primary)]">
                     {d.rate > 0 ? formatCurrency(d.rate) : '—'}
                   </td>
-                  <td className="px-2 py-3 text-right tabular-nums text-[var(--ink-primary)]">
+                  <td className="px-2 py-3 text-right tabular-money text-[var(--ink-primary)]">
                     {d.dividendYield != null ? d.dividendYield.toFixed(2) + '%' : '—'}
                   </td>
-                  <td className="whitespace-nowrap px-2 py-3 text-[var(--ink-muted)]">
+                  <td className="tabular-money whitespace-nowrap px-2 py-3 text-[var(--ink-muted)]">
                     {new Date(d.exDate + 'T00:00:00').toLocaleDateString('en-US', {
                       month: 'short', day: 'numeric', year: 'numeric',
                     })}
                   </td>
-                  <td className="whitespace-nowrap px-2 py-3 text-[var(--ink-muted)]">
+                  <td className="tabular-money whitespace-nowrap px-2 py-3 text-[var(--ink-muted)]">
                     {new Date(d.payDate + 'T00:00:00').toLocaleDateString('en-US', {
                       month: 'short', day: 'numeric', year: 'numeric',
                     })}
                   </td>
-                  <td className="px-2 py-3 text-right tabular-nums text-[var(--ink-primary)]">
+                  <td className="px-2 py-3 text-right tabular-money text-[var(--ink-primary)]">
                     {formatCurrency(gross)}
                   </td>
-                  <td className="px-2 py-3 text-right tabular-nums text-[var(--ink-primary)]">
+                  <td className="px-2 py-3 text-right tabular-money text-[var(--ink-primary)]">
                     {d.fee > 0 ? formatCurrency(d.fee) : '—'}
                   </td>
-                  <td className={`px-2 py-3 text-right tabular-nums ${net < 0 ? 'text-[var(--semantic-danger)]' : 'text-[var(--ink-primary)]'}`}>
+                  <td className={`px-2 py-3 text-right tabular-money ${net < 0 ? 'text-[var(--semantic-danger)]' : 'text-[var(--ink-primary)]'}`}>
                     {formatCurrency(net)}
                   </td>
                   <td className="px-2 py-3">
@@ -474,7 +475,7 @@ export function DividendLog({ dividends, stocks, onDelete, onUpdate }: DividendL
               <div className="mt-1 grid grid-cols-2 gap-x-4 gap-y-0.5 text-xs">
                 <div>
                   <span className="text-[var(--ink-muted)]">Ex-Date </span>
-                  <span className="text-[var(--ink-primary)]">
+                  <span className="tabular-money text-[var(--ink-primary)]">
                     {new Date(d.exDate + 'T00:00:00').toLocaleDateString('en-US', {
                       month: 'short', day: 'numeric', year: 'numeric',
                     })}
@@ -482,7 +483,7 @@ export function DividendLog({ dividends, stocks, onDelete, onUpdate }: DividendL
                 </div>
                 <div>
                   <span className="text-[var(--ink-muted)]">Pay Date </span>
-                  <span className="text-[var(--ink-primary)]">
+                  <span className="tabular-money text-[var(--ink-primary)]">
                     {new Date(d.payDate + 'T00:00:00').toLocaleDateString('en-US', {
                       month: 'short', day: 'numeric', year: 'numeric',
                     })}
@@ -490,36 +491,38 @@ export function DividendLog({ dividends, stocks, onDelete, onUpdate }: DividendL
                 </div>
                 <div>
                   <span className="text-[var(--ink-muted)]">Gross </span>
-                  <span className="tabular-nums text-[var(--ink-primary)]">
+                  <span className="tabular-money text-[var(--ink-primary)]">
                     {formatCurrency(gross)}
                   </span>
                 </div>
                 <div>
                   <span className="text-[var(--ink-muted)]">Fee </span>
-                  <span className="tabular-nums text-[var(--ink-primary)]">
+                  <span className="tabular-money text-[var(--ink-primary)]">
                     {d.fee > 0 ? formatCurrency(d.fee) : '—'}
                   </span>
                 </div>
                 <div>
                   <span className="text-[var(--ink-muted)]">Net </span>
-                  <span className={`tabular-nums ${net < 0 ? 'text-[var(--semantic-danger)]' : 'text-[var(--ink-primary)]'}`}>
+                  <span className={`tabular-money ${net < 0 ? 'text-[var(--semantic-danger)]' : 'text-[var(--ink-primary)]'}`}>
                     {formatCurrency(net)}
                   </span>
                 </div>
               </div>
               {d.qty > 0 && (
                 <div className="mt-0.5 text-xs text-[var(--ink-muted)]">
-                  {d.qty.toLocaleString()} × {formatCurrency(d.rate)} = {formatCurrency(gross)}
+                  <span className="tabular-money">
+                    {d.qty.toLocaleString()} × {formatCurrency(d.rate)} = {formatCurrency(gross)}
+                  </span>
                 </div>
               )}
               {d.dividendYield != null && (
                 <div className="mt-0.5 text-xs text-[var(--ink-muted)]">
-                  Yield: {d.dividendYield.toFixed(2)}%
+                  Yield: <span className="tabular-money">{d.dividendYield.toFixed(2)}%</span>
                 </div>
               )}
               {d.type === 'stock' && d.sharesReceived != null && (
                 <div className="mt-0.5 text-xs text-[var(--ink-muted)]">
-                  Shares received: {d.sharesReceived.toFixed(4)}
+                  Shares received: <span className="tabular-money">{d.sharesReceived.toFixed(4)}</span>
                 </div>
               )}
               {d.notes && (

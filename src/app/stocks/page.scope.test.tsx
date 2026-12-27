@@ -21,6 +21,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
   type RenderResult,
 } from '@testing-library/react';
 import type { Dividend, Stock, StockTransaction } from '@/types';
@@ -37,6 +38,20 @@ import {
 } from '@/lib/idb';
 import { refreshAllPrices, type StockPriceResult } from '@/lib/stock-prices';
 import StocksPage from './page';
+
+const mockRouterPush = jest.fn();
+const mockRouterReplace = jest.fn();
+let mockSearchParams = new URLSearchParams();
+
+jest.mock('next/navigation', () => ({
+  useRouter: () => ({
+    push: mockRouterPush,
+    replace: mockRouterReplace,
+    back: jest.fn(),
+    refresh: jest.fn(),
+  }),
+  useSearchParams: () => mockSearchParams,
+}));
 
 // ---------------------------------------------------------------------------
 // Boundary double
@@ -268,6 +283,9 @@ async function flushPromises(): Promise<void> {
 
 describe('StocksPage verification-only scope', () => {
   beforeEach(() => {
+    mockRouterPush.mockReset();
+    mockRouterReplace.mockReset();
+    mockSearchParams = new URLSearchParams();
     publishAuthIdentity({ state: 'unauthenticated' });
     mockBoundary = {
       authState: 'unauthenticated',
@@ -677,5 +695,180 @@ describe('StocksPage verification-only scope', () => {
     });
 
     expect(screen.queryByText('Portfolio summary copied!')).toBeNull();
+  });
+});
+
+
+describe('StocksPage section tabs, deletion confirms, and metric typography', () => {
+  beforeEach(() => {
+    mockRouterPush.mockReset();
+    mockRouterReplace.mockReset();
+    mockSearchParams = new URLSearchParams();
+    mockStocksState.stocks = [STOCK];
+    mockStocksState.isLoading = false;
+    mockStocksState.refreshStocks.mockReset();
+    mockStocksState.addStock.mockReset();
+    mockStocksState.updateStock.mockReset();
+    mockStocksState.deleteStock.mockReset();
+    mockStocksState.moveStockTo.mockReset();
+    mockGetAllStockTransactions.mockReset();
+    mockGetAllDividends.mockReset();
+    mockAddStockTransaction.mockReset();
+    mockDeleteStockTransaction.mockReset();
+    mockUpdateStockTransaction.mockReset();
+    mockAddDividend.mockReset();
+    mockDeleteDividend.mockReset();
+    mockUpdateDividend.mockReset();
+    mockRefreshAllPrices.mockReset();
+    mockGetAllStockTransactions.mockResolvedValue([OWNER_A_TRANSACTION]);
+    mockGetAllDividends.mockResolvedValue([OWNER_A_DIVIDEND]);
+  });
+
+  afterEach(() => {
+    cleanup();
+  });
+
+  it('renders section tabs with tab semantics, syncs ?section=, and supports arrow/Home/End navigation', async () => {
+    startVerifiedOwnerA();
+    mockSearchParams = new URLSearchParams('section=dividends');
+    renderPage(() => undefined);
+
+    await waitFor(() => {
+      expect(screen.getByRole('tab', { name: 'dividends' }).getAttribute('aria-selected')).toBe('true');
+    });
+
+    const tablist = screen.getByRole('tablist', { name: 'Stock sections' });
+    expect(tablist).toBeTruthy();
+    const holdingsTab = within(tablist).getByRole('tab', { name: 'holdings' });
+    const transactionsTab = within(tablist).getByRole('tab', { name: 'transactions' });
+    const dividendsTab = within(tablist).getByRole('tab', { name: 'dividends' });
+    expect(holdingsTab.getAttribute('type')).toBe('button');
+    expect(holdingsTab.getAttribute('aria-selected')).toBe('false');
+    expect(holdingsTab.getAttribute('tabindex')).toBe('-1');
+    expect(holdingsTab.getAttribute('aria-controls')).toBeNull();
+    expect(transactionsTab.getAttribute('aria-controls')).toBeNull();
+    expect(dividendsTab.getAttribute('tabindex')).toBe('0');
+    expect(dividendsTab.getAttribute('aria-controls')).toBe('stocks-panel-dividends');
+    expect(document.getElementById('stocks-panel-dividends')).toBeTruthy();
+    expect(screen.queryAllByRole('button', { name: 'holdings' })).toHaveLength(0);
+    expect(screen.getByRole('tabpanel')).toBeTruthy();
+
+    fireEvent.click(transactionsTab);
+    expect(mockRouterReplace).toHaveBeenCalledWith('/stocks?section=transactions', { scroll: false });
+    expect(transactionsTab.getAttribute('aria-selected')).toBe('true');
+    expect(screen.getByRole('heading', { name: 'Transactions' })).toBeTruthy();
+
+    transactionsTab.focus();
+    fireEvent.keyDown(transactionsTab, { key: 'ArrowRight' });
+    expect(mockRouterReplace).toHaveBeenLastCalledWith('/stocks?section=dividends', { scroll: false });
+    expect(dividendsTab.getAttribute('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(dividendsTab);
+
+    fireEvent.keyDown(dividendsTab, { key: 'ArrowLeft' });
+    expect(transactionsTab.getAttribute('aria-selected')).toBe('true');
+    fireEvent.keyDown(transactionsTab, { key: 'Home' });
+    expect(holdingsTab.getAttribute('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(holdingsTab);
+    fireEvent.keyDown(holdingsTab, { key: 'End' });
+    expect(dividendsTab.getAttribute('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(dividendsTab);
+  });
+
+  it('confirms transaction and dividend deletion via ConfirmDialog with Cancel focused first', async () => {
+    startVerifiedOwnerA();
+    mockSearchParams = new URLSearchParams('section=transactions');
+    renderPage(() => undefined);
+
+    await waitFor(() => {
+      expect(screen.getByRole('tab', { name: 'transactions' }).getAttribute('aria-selected')).toBe('true');
+    });
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Delete transaction' })[0]);
+    let dialog = screen.getByRole('alertdialog');
+    expect(dialog.textContent).toContain('Delete Stock Transaction');
+    expect(document.activeElement).toBe(screen.getByTestId('confirm-dialog-cancel'));
+    fireEvent.click(screen.getByTestId('confirm-dialog-cancel'));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(mockDeleteStockTransaction).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Delete transaction' })[0]);
+    fireEvent.click(screen.getByTestId('confirm-dialog-confirm'));
+    await waitFor(() =>
+      expect(mockDeleteStockTransaction).toHaveBeenCalledWith('owner-a-transaction'),
+    );
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+
+    fireEvent.click(screen.getByRole('tab', { name: 'dividends' }));
+    await waitFor(() =>
+      expect(screen.getByRole('tab', { name: 'dividends' }).getAttribute('aria-selected')).toBe('true'),
+    );
+    fireEvent.click(screen.getAllByRole('button', { name: 'Delete dividend record' })[0]);
+    dialog = screen.getByRole('alertdialog');
+    expect(dialog.textContent).toContain('Delete Dividend');
+    expect(document.activeElement).toBe(screen.getByTestId('confirm-dialog-cancel'));
+    fireEvent.click(screen.getByTestId('confirm-dialog-confirm'));
+    await waitFor(() =>
+      expect(mockDeleteDividend).toHaveBeenCalledWith('owner-a-dividend'),
+    );
+  });
+
+  it('surfaces stock deletion failure and keeps the row for retry', async () => {
+    startVerifiedOwnerA();
+    mockSearchParams = new URLSearchParams('section=transactions');
+    mockDeleteStockTransaction.mockRejectedValueOnce(new Error('delete failed'));
+    renderPage(() => undefined);
+
+    await waitFor(() => {
+      expect(screen.getByRole('tab', { name: 'transactions' }).getAttribute('aria-selected')).toBe('true');
+    });
+
+    fireEvent.click(screen.getAllByRole('button', { name: 'Delete transaction' })[0]);
+    fireEvent.click(screen.getByTestId('confirm-dialog-confirm'));
+
+    expect(
+      await screen.findByText('Could not delete transaction. Please try again.'),
+    ).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(mockDeleteStockTransaction).toHaveBeenCalledWith('owner-a-transaction');
+  });
+
+  it('renders Unrealized Gain / Loss copy, table captions, scoped headers, and tabular-money metrics', async () => {
+    startVerifiedOwnerA();
+    renderPage(() => undefined);
+
+    await waitFor(() => {
+      expect(screen.getAllByText(STOCK.ticker).length).toBeGreaterThan(0);
+    });
+
+    expect(screen.getByText('Unrealized Gain / Loss')).toBeTruthy();
+    expect(
+      screen.getByText('Unrealized Gain / Loss').nextElementSibling?.className,
+    ).toContain('tabular-money');
+
+    const holdingsTable = screen.getByRole('table');
+    expect(holdingsTable.querySelector('caption')?.textContent).toBe('Stock holdings');
+    for (const header of within(holdingsTable).getAllByRole('columnheader')) {
+      expect(header.getAttribute('scope')).toBe('col');
+    }
+    const sharesCells = screen.getAllByText('10.0000');
+    expect(
+      sharesCells.some((el) => el.className.includes('tabular-money') || el.closest('td')?.className.includes('tabular-money')),
+    ).toBe(true);
+
+    fireEvent.click(screen.getByRole('tab', { name: 'transactions' }));
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Transactions' })).toBeTruthy();
+    });
+    const txTable = screen.getByRole('table');
+    expect(txTable.querySelector('caption')?.textContent).toBe('Stock transactions');
+    expect(within(txTable).getAllByRole('columnheader')[0].getAttribute('scope')).toBe('col');
+
+    fireEvent.click(screen.getByRole('tab', { name: 'dividends' }));
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: 'Dividends' })).toBeTruthy();
+    });
+    const divTable = screen.getByRole('table');
+    expect(divTable.querySelector('caption')?.textContent).toBe('Dividend records');
+    expect(within(divTable).getAllByRole('columnheader')[0].getAttribute('scope')).toBe('col');
   });
 });

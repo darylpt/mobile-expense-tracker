@@ -26,5 +26,14 @@ test('deep link reveals the review section without hydration errors', async ({ p
   await expect(review.getByRole('heading', { name: 'Missing Account Review' })).toBeInViewport();
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
 
+  // Desktop keeps the sidebar mounted with Data Tools active for the hash route.
+  const sidebar = page.getByRole('navigation', { name: 'Settings sections' });
+  await expect(sidebar).toBeVisible();
+  await expect(sidebar.getByRole('button', { name: 'Accounts', exact: true })).toBeVisible();
+  await expect(sidebar.getByRole('button', { name: 'Data Tools', exact: true })).toHaveClass(
+    /accent-soft/
+  );
+  await expect(page.getByRole('heading', { name: 'Backup & Restore' })).toBeVisible();
+
   expect(problems.filter((text) => /hydrat|did not match|server-rendered/i.test(text))).toEqual([]);
 });

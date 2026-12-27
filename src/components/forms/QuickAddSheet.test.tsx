@@ -624,3 +624,90 @@ describe('QuickAddSheet', () => {
     }
   );
 });
+
+
+describe('QuickAddSheet dialog behavior and revised copy', () => {
+  afterEach(() => {
+    document.body.style.overflow = '';
+  });
+
+  test('traps focus, locks body scroll, restores trigger focus, and uses a 44px close target', () => {
+    render(
+      <QuickAddProvider>
+        <TestHarness />
+      </QuickAddProvider>
+    );
+    const trigger = screen.getByRole('button', { name: 'Open Empty' });
+    trigger.focus();
+    fireEvent.click(trigger);
+
+    const dialog = screen.getByRole('dialog', { name: 'Quick Add Transaction' });
+    expect(dialog.className).toContain('max-h-[92dvh]');
+    expect(dialog.className).toContain('overscroll-contain');
+    expect(document.body.style.overflow).toBe('hidden');
+    expect(document.activeElement).toBe(screen.getByLabelText('Amount'));
+
+    const close = screen.getByRole('button', { name: 'Close' });
+    expect(close.className).toContain('h-11 w-11');
+    expect(close.className).toContain('focus-visible:ring-2');
+
+    const submit = screen.getByRole('button', { name: 'Save Outflow' });
+    submit.focus();
+    fireEvent.keyDown(document, { key: 'Tab' });
+    expect(document.activeElement).toBe(close);
+    close.focus();
+    fireEvent.keyDown(document, { key: 'Tab', shiftKey: true });
+    expect(document.activeElement).toBe(submit);
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.body.style.overflow).toBe('');
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  test('shows plain refund and transfer fee helper copy', () => {
+    render(
+      <QuickAddProvider>
+        <TestHarness />
+      </QuickAddProvider>
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Open Empty' }));
+    fireEvent.click(screen.getByTestId('toggle-refund-mode'));
+    expect(screen.getByText('Reduces category spend')).toBeTruthy();
+
+    const typeGroup = screen.getByRole('group', { name: 'Transaction type' });
+    fireEvent.click(within(typeGroup).getByRole('button', { name: 'Transfer' }));
+    expect(screen.getByText(/Recorded together with this transfer/)).toBeTruthy();
+  });
+
+  test('shows Saving… and locks dismissal while submitting', async () => {
+    let resolveAdd: (value: string) => void = () => {};
+    mockAddTransaction.mockImplementation(
+      () =>
+        new Promise<string>((resolve) => {
+          resolveAdd = resolve;
+        }),
+    );
+    render(
+      <QuickAddProvider>
+        <TestHarness />
+      </QuickAddProvider>
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Open Empty' }));
+    fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '100' } });
+    const fromGroup = screen.getByRole('group', { name: 'From Account' });
+    fireEvent.click(within(fromGroup).getByRole('button', { name: 'Cash' }));
+    const categoryGroup = screen.getByRole('group', { name: 'Category' });
+    fireEvent.click(within(categoryGroup).getByRole('button', { name: 'Food' }));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save Outflow' }));
+    const saving = await screen.findByRole('button', { name: 'Saving…' });
+    expect((saving as HTMLButtonElement).disabled).toBe(true);
+    expect((screen.getByRole('button', { name: 'Close' }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.getByRole('dialog')).toBeTruthy();
+
+    resolveAdd('tx-new');
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+});

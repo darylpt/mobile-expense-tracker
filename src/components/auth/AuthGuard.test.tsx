@@ -150,6 +150,7 @@ test.each(['/transactions', '/login', '/login/'])(
     );
 
     expect(container.querySelector('.animate-spin')).toBeTruthy();
+    expect(screen.getByRole('main').id).toBe('main-content');
     expect(screen.queryByTestId('login')).toBeNull();
     expect(screen.queryByTestId('private')).toBeNull();
     expect(mockReplace).not.toHaveBeenCalled();

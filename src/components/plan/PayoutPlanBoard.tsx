@@ -227,14 +227,14 @@ export function PayoutPlanBoard({
             </h2>
             <span
               data-testid="payout-cycle-count"
-              className="rounded-full bg-[var(--surface-subtle)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--ink-secondary)]"
+              className="rounded-full bg-[var(--surface-subtle)] px-2.5 py-0.5 text-xs font-semibold text-[var(--ink-secondary)]"
             >
               {plans.length} cycle{plans.length === 1 ? '' : 's'}
             </span>
             {nextPayoutDate && (
               <span
                 data-testid="next-payout-date"
-                className="tabular-money rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 text-[11px] font-semibold text-[var(--accent-text)]"
+                className="tabular-money rounded-full bg-[var(--accent-soft)] px-2.5 py-0.5 text-xs font-semibold text-[var(--accent-text)]"
               >
                 Next: {formatPayoutDateLabel(nextPayoutDate)}
               </span>

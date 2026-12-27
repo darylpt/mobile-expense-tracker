@@ -160,12 +160,15 @@ test.describe('stocks price refresh', () => {
     await requestStarted.promise;
 
     // Actual client-side navigation unmounts the Stocks page while the
-    // Phisix request is still pending. Both desktop header and mobile bottom
-    // bar use Next.js Link elements for client navigation.
-    const overviewNav = page.getByRole('link', { name: 'Overview', exact: true }).filter({ visible: true });
-    await expect(overviewNav).toBeVisible();
-    await overviewNav.click();
-    await expect(page).toHaveURL(/\/$/);
+    // Phisix request is still pending. The in-page Accounts breadcrumb is a
+    // Next.js Link visible at both desktop and mobile widths.
+    const accountsNav = page
+      .locator('main')
+      .getByRole('link', { name: 'Accounts', exact: true })
+      .filter({ visible: true });
+    await expect(accountsNav).toBeVisible();
+    await accountsNav.click();
+    await expect.poll(() => new URL(page.url()).pathname.replace(/\/+$/, '')).toBe('/accounts');
     await expect(page.getByRole('button', { name: 'Manage Tickers' })).toHaveCount(0);
 
     releaseResponse.resolve();

@@ -16,12 +16,18 @@ export function LayoutWithError({ children }: { children: React.ReactNode }) {
 
   return (
     <>
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[100] focus:rounded focus:bg-[var(--surface-card)] focus:px-3 focus:py-2 focus:text-sm focus:font-semibold focus:text-[var(--ink-primary)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
+      >
+        Skip to main content
+      </a>
       <GlobalErrorBanner />
       <div
         className={
           isLoginRoute
             ? 'flex flex-1 flex-col'
-            : 'flex flex-1 flex-col pb-24 md:pb-8'
+            : 'flex flex-1 flex-col pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:pb-8'
         }
       >
         {children}

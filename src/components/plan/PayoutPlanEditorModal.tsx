@@ -9,12 +9,13 @@
 
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import type { Account, PayoutAllocationItem, PayoutPlan } from '@/types';
 import { isLiabilityAccount } from '@/lib/account-types';
 import { validatePayoutPlan } from '@/lib/payout-plan';
 import type { InstallmentBillsSummary } from '@/lib/payout-plan';
 import { getToday } from '@/lib/utils';
+import { useDialogBehavior } from '@/hooks/useDialogBehavior';
 
 export interface PayoutPlanEditorModalProps {
   isOpen: boolean;
@@ -138,13 +139,13 @@ const FIELD_CLASS =
   'w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-1.5 text-sm text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:border-[var(--accent-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:opacity-50';
 
 const SECTION_LABEL_CLASS =
-  'text-[11px] font-semibold uppercase tracking-wide text-[var(--ink-muted)]';
+  'text-xs font-semibold uppercase tracking-wide text-[var(--ink-muted)]';
 
 const ADD_BUTTON_CLASS =
-  'inline-flex items-center gap-1 rounded-md border border-dashed border-[var(--border-hairline)] px-2.5 py-1.5 text-xs font-semibold text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] disabled:cursor-not-allowed disabled:opacity-50';
+  'inline-flex min-h-11 items-center justify-center gap-1 rounded-md border border-dashed border-[var(--border-hairline)] px-2.5 py-1.5 text-xs font-semibold text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-9';
 
 const REMOVE_BUTTON_CLASS =
-  'shrink-0 rounded-md px-2 py-1.5 text-xs font-semibold text-[var(--ink-muted)] transition-colors hover:bg-[var(--semantic-danger-soft)] hover:text-[var(--semantic-danger)] disabled:cursor-not-allowed disabled:opacity-50';
+  'inline-flex min-h-11 shrink-0 items-center justify-center rounded-md px-2 py-1.5 text-xs font-semibold text-[var(--ink-muted)] transition-colors hover:bg-[var(--semantic-danger-soft)] hover:text-[var(--semantic-danger)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-9';
 
 export function PayoutPlanEditorModal({
   isOpen,
@@ -167,6 +168,8 @@ export function PayoutPlanEditorModal({
   const [savings, setSavings] = useState<SavingsDraft[]>(initial.savings);
   const [errors, setErrors] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const dateInputRef = useRef<HTMLInputElement>(null);
 
   // Re-sync when the modal is reopened or the edited plan identity changes
   // (render-time reset, mirroring the scope-key pattern used across hooks).
@@ -186,17 +189,12 @@ export function PayoutPlanEditorModal({
     setSaving(false);
   }
 
-  useEffect(() => {
-    if (!isOpen) return;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !saving) {
-        event.preventDefault();
-        onClose();
-      }
-    };
-    window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, saving, onClose]);
+  useDialogBehavior(dialogRef, {
+    isOpen,
+    onClose,
+    canClose: !saving,
+    initialFocusRef: dateInputRef,
+  });
 
   const assetAccounts = useMemo(() => {
     return accounts
@@ -421,17 +419,19 @@ export function PayoutPlanEditorModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto bg-black/40 p-3 sm:p-6"
+      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto overscroll-contain bg-black/40 p-3 sm:p-6"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget && !saving) onClose();
       }}
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="payout-editor-title"
         data-testid="payout-editor-modal"
-        className="passbook-card my-2 w-full max-w-3xl p-4 shadow-xl sm:my-6 sm:p-6"
+        tabIndex={-1}
+        className="passbook-card my-2 w-full max-w-3xl p-4 shadow-xl outline-none sm:my-6 sm:p-6"
       >
         <div className="mb-4 flex items-start justify-between gap-3">
           <div>
@@ -448,11 +448,22 @@ export function PayoutPlanEditorModal({
           <button
             type="button"
             aria-label="Close payout editor"
-            className={REMOVE_BUTTON_CLASS}
+            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-[var(--ink-muted)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:opacity-50"
             disabled={saving}
             onClick={onClose}
           >
-            ✕
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 20 20"
+              fill="currentColor"
+              className="h-5 w-5"
+            >
+              <path
+                fillRule="evenodd"
+                d="M4.293 4.293a1 1 0 011.414 0L10 8.586l4.293-4.293a1 1 0 111.414 1.414L11.414 10l4.293 4.293a1 1 0 01-1.414 1.414L10 11.414l-4.293 4.293a1 1 0 01-1.414-1.414L8.586 10 4.293 5.707a1 1 0 010-1.414z"
+                clipRule="evenodd"
+              />
+            </svg>
           </button>
         </div>
 
@@ -485,6 +496,7 @@ export function PayoutPlanEditorModal({
                 Payout Date
               </label>
               <input
+                ref={dateInputRef}
                 id="payout-plan-date"
                 data-testid="payout-date-input"
                 type="date"
@@ -752,7 +764,7 @@ export function PayoutPlanEditorModal({
                   </div>
 
                   <div className="flex flex-wrap items-end gap-3">
-                    <div className="w-28">
+                    <div className="w-32 sm:w-36">
                       <input
                         type="number"
                         min={1}
@@ -760,7 +772,7 @@ export function PayoutPlanEditorModal({
                         step={1}
                         data-testid={`allocation-due-${index}`}
                         aria-label={`Due day ${index + 1}`}
-                        placeholder="Due day 1–28"
+                        placeholder="Day 1–28"
                         value={row.dueDay}
                         onChange={(event) =>
                           updateAllocation(row.id, { dueDay: event.target.value })
@@ -770,7 +782,7 @@ export function PayoutPlanEditorModal({
                       />
                     </div>
                     <label
-                      className={`inline-flex items-center gap-1.5 text-xs font-medium text-[var(--ink-secondary)] transition-colors ${
+                      className={`inline-flex min-h-11 items-center gap-1.5 text-xs font-medium text-[var(--ink-secondary)] transition-colors ${
                         readOnly || saving
                           ? 'cursor-not-allowed opacity-50'
                           : 'cursor-pointer hover:text-[var(--ink-primary)]'
@@ -787,7 +799,7 @@ export function PayoutPlanEditorModal({
                           })
                         }
                         disabled={readOnly || saving}
-                        className="h-4 w-4 rounded border-[var(--border-hairline)] accent-[var(--accent-primary)] disabled:cursor-not-allowed disabled:opacity-50"
+                        className="h-5 w-5 rounded border-[var(--border-hairline)] accent-[var(--accent-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:opacity-50"
                       />
                       Transfer Checklist
                     </label>
@@ -907,7 +919,7 @@ export function PayoutPlanEditorModal({
             <button
               type="button"
               data-testid="btn-cancel-payout"
-              className="rounded-lg border border-[var(--border-hairline)] px-3 py-2 text-sm font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-subtle)] disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--border-hairline)] px-3 py-2 text-sm font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-subtle)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-9"
               disabled={saving}
               onClick={onClose}
             >
@@ -916,7 +928,7 @@ export function PayoutPlanEditorModal({
             <button
               type="submit"
               data-testid="btn-save-payout"
-              className="inline-flex items-center justify-center rounded-lg bg-[var(--accent-primary)] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[var(--accent-primary-hover)] disabled:cursor-not-allowed disabled:opacity-50"
+              className="inline-flex min-h-11 items-center justify-center rounded-lg bg-[var(--accent-primary)] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[var(--accent-primary-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-9"
               disabled={readOnly || saving}
             >
               {saving

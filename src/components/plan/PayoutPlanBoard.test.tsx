@@ -566,12 +566,30 @@ describe('PayoutPlanBoard', () => {
     expect(screen.getByTestId('payout-editor-modal')).toBeTruthy();
   });
 
-  it('closes the editor modal on Escape', () => {
+  it('closes the editor modal on Escape and restores body scroll lock', () => {
     renderBoard({ plans: [] });
     fireEvent.click(screen.getByTestId('btn-new-payout'));
-    expect(screen.getByTestId('payout-editor-modal')).toBeTruthy();
-    fireEvent.keyDown(window, { key: 'Escape' });
+    const modal = screen.getByTestId('payout-editor-modal');
+    expect(modal).toBeTruthy();
+    expect(document.body.style.overflow).toBe('hidden');
+    expect(document.activeElement).toBe(screen.getByTestId('payout-date-input'));
+    fireEvent.keyDown(document, { key: 'Escape' });
     expect(screen.queryByTestId('payout-editor-modal')).toBeNull();
+    expect(document.body.style.overflow).toBe('');
+  });
+
+  it('restores focus to the card actions trigger when closing the editor opened from the overflow menu', () => {
+    renderBoard();
+    const trigger = screen.getByTestId('btn-payout-actions');
+
+    fireEvent.click(trigger);
+    fireEvent.click(screen.getByTestId('btn-edit-payout'));
+    expect(screen.getByTestId('payout-editor-modal')).toBeTruthy();
+    expect(document.activeElement).not.toBe(document.body);
+
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByTestId('payout-editor-modal')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
   });
 
   it('renders the full payout card title without truncate styling', () => {

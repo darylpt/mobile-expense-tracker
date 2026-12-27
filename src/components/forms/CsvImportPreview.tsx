@@ -114,8 +114,9 @@ export function CsvImportPreview({
 
       {/* ── Truncation warning ── */}
       {summary.truncated && (
-        <div className="mb-4 rounded-lg border border-[var(--border-hairline)] bg-semantic-warning-soft px-3 py-2 text-sm text-semantic-warning">
-          ⚠ CSV was capped at {summary.totalRows.toLocaleString()} rows (max 20,000). Split your data into smaller files to import everything.
+        <div className="mb-4 flex items-start gap-2 rounded-lg border border-[var(--border-hairline)] bg-semantic-warning-soft px-3 py-2 text-sm text-semantic-warning">
+          <WarningIcon />
+          <span>CSV was capped at {summary.totalRows.toLocaleString()} rows (max 20,000). Split your data into smaller files to import everything.</span>
         </div>
       )}
 
@@ -131,8 +132,9 @@ export function CsvImportPreview({
 
       {/* ── Storage quota warning ── */}
       {storageWarning && (
-        <div className="mb-4 rounded-lg border border-[var(--border-hairline)] bg-semantic-warning-soft px-3 py-2 text-sm text-semantic-warning">
-          ⚠ {storageWarning}
+        <div className="mb-4 flex items-start gap-2 rounded-lg border border-[var(--border-hairline)] bg-semantic-warning-soft px-3 py-2 text-sm text-semantic-warning">
+          <WarningIcon />
+          <span>{storageWarning}</span>
         </div>
       )}
 
@@ -163,6 +165,7 @@ export function CsvImportPreview({
             {transactions.length})
           </h3>
           <table className="w-full text-left text-sm">
+            <caption className="sr-only">Sample transactions</caption>
             <thead>
               <tr className="border-b border-[var(--border-hairline)] text-xs uppercase ink-muted">
                 <th scope="col" className="py-1 pr-2 font-medium">Date</th>
@@ -180,7 +183,7 @@ export function CsvImportPreview({
                 >
                   <td className="py-1 pr-2">{tx.date}</td>
                   <td className="py-1 pr-2">{tx.category}</td>
-                  <td className="py-1 pr-2 tabular-money tabular-nums">{formatCurrency(tx.amount)}</td>
+                  <td className="py-1 pr-2 tabular-money">{formatCurrency(tx.amount)}</td>
                   <td className="py-1 pr-2">{tx.type}</td>
                   <td className="py-1">
                     {tx.fromAccount || ''}
@@ -230,9 +233,29 @@ function SummaryStat({
   return (
     <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-subtle)] p-2">
       <p className="text-xs ink-muted">{label}</p>
-      <p className={`text-sm font-semibold ink-primary ${className}`}>
+      <p className={`text-sm font-semibold ink-primary tabular-money ${className}`}>
         {value}
       </p>
     </div>
+  );
+}
+
+function WarningIcon() {
+  return (
+    <svg
+      className="mt-0.5 h-4 w-4 shrink-0"
+      fill="none"
+      viewBox="0 0 24 24"
+      strokeWidth={1.5}
+      stroke="currentColor"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z"
+      />
+    </svg>
   );
 }

@@ -91,6 +91,7 @@ export function PinScreen() {
   useEffect(() => {
     const handleKey = (e: KeyboardEvent) => {
       if (isProcessing) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.key >= '0' && e.key <= '9') {
         setCurrentPin((v) => {
           if (v.length >= PIN_LENGTH) return v;
@@ -134,7 +135,11 @@ export function PinScreen() {
           : 'Unlock to continue';
 
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center bg-[var(--surface-canvas)] p-4">
+    <main
+      id="main-content"
+      tabIndex={-1}
+      className="flex flex-1 flex-col items-center justify-center bg-[var(--surface-canvas)] p-4 focus:outline-none"
+    >
       <div className="w-full max-w-xs text-center">
         {/* Lock icon */}
         <div className="mx-auto mb-6 flex h-14 w-14 items-center justify-center rounded-full bg-[var(--surface-subtle)]">
@@ -175,6 +180,9 @@ export function PinScreen() {
             />
           ))}
         </div>
+        <span role="status" aria-live="polite" aria-atomic="true" className="sr-only">
+          {currentPin.length} of {PIN_LENGTH} digits entered
+        </span>
 
         {/* Error message */}
         {error && (
@@ -194,7 +202,7 @@ export function PinScreen() {
               type="button"
               onClick={() => handleKeypadPress(d)}
               disabled={isProcessing}
-              className="flex h-14 items-center justify-center rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] text-xl font-medium text-[var(--ink-primary)] transition-colors hover:bg-[var(--surface-subtle)] active:bg-[var(--accent-soft)] disabled:opacity-50"
+              className="flex h-14 items-center justify-center rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] text-xl font-medium text-[var(--ink-primary)] transition-colors hover:bg-[var(--surface-subtle)] active:bg-[var(--accent-soft)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:opacity-50"
             >
               {d}
             </button>
@@ -204,7 +212,7 @@ export function PinScreen() {
             type="button"
             onClick={() => handleKeypadPress('0')}
             disabled={isProcessing}
-            className="flex h-14 items-center justify-center rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] text-xl font-medium text-[var(--ink-primary)] transition-colors hover:bg-[var(--surface-subtle)] active:bg-[var(--accent-soft)] disabled:opacity-50"
+            className="flex h-14 items-center justify-center rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] text-xl font-medium text-[var(--ink-primary)] transition-colors hover:bg-[var(--surface-subtle)] active:bg-[var(--accent-soft)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:opacity-50"
           >
             0
           </button>
@@ -212,7 +220,7 @@ export function PinScreen() {
             type="button"
             onClick={handleBackspace}
             disabled={isProcessing || currentPin.length === 0}
-            className="flex h-14 items-center justify-center rounded-xl text-[var(--ink-muted)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] disabled:opacity-30"
+            className="flex h-14 items-center justify-center rounded-xl text-[var(--ink-muted)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:opacity-30"
             aria-label="Backspace"
           >
             <svg
@@ -235,11 +243,11 @@ export function PinScreen() {
         <button
           type="button"
           onClick={() => signOut()}
-          className="mt-8 text-sm text-[var(--ink-muted)] transition-colors hover:text-[var(--ink-primary)]"
+          className="mt-8 rounded px-2 py-1 text-sm text-[var(--ink-muted)] transition-colors hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
         >
           Sign out instead
         </button>
       </div>
-    </div>
+    </main>
   );
 }

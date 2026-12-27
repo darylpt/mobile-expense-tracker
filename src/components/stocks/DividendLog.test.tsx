@@ -57,6 +57,12 @@ describe('DividendLog', () => {
     expect(screen.getByRole('columnheader', { name: 'Gross' })).toBeTruthy();
     expect(screen.getByRole('columnheader', { name: 'Fee' })).toBeTruthy();
     expect(screen.getByRole('columnheader', { name: 'Net' })).toBeTruthy();
+    const table = screen.getByRole('table');
+    expect(table.querySelector('caption')?.textContent).toBe('Dividend records');
+    for (const header of screen.getAllByRole('columnheader')) {
+      expect(header.getAttribute('scope')).toBe('col');
+    }
+    expect(table.querySelectorAll('td.tabular-money').length).toBeGreaterThan(0);
   });
 
 // ----------------------------------------------------------

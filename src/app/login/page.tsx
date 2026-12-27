@@ -16,6 +16,37 @@ import { Button } from '@/components/common/Button';
 import { Input } from '@/components/common/Input';
 import { useAuth } from '@/context/AuthContext';
 
+function BrandHeader({ subtitle }: { subtitle?: string }) {
+  return (
+    <div className="mb-6 text-center">
+      <div
+        className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--accent-primary)] text-white shadow-sm"
+        aria-hidden="true"
+      >
+        <svg
+          className="h-6 w-6"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={2}
+        >
+          <path
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            d="M4 6.5A2.5 2.5 0 0 1 6.5 4h11A1.5 1.5 0 0 1 19 5.5V8M4 6.5V18a2 2 0 0 0 2 2h13a1 1 0 0 0 1-1v-8a1 1 0 0 0-1-1H6.5A2.5 2.5 0 0 1 4 7.5M16.5 14.5h.01"
+          />
+        </svg>
+      </div>
+      <h1 className="text-xl font-semibold text-[var(--ink-primary)]">
+        Expense Tracker
+      </h1>
+      {subtitle && (
+        <p className="mt-1 text-sm text-[var(--ink-secondary)]">{subtitle}</p>
+      )}
+    </div>
+  );
+}
+
 export default function LoginPage() {
   const router = useRouter();
   const { state, signIn, signInWithOAuth } = useAuth();
@@ -87,51 +118,59 @@ export default function LoginPage() {
   // Loading or authenticated — show spinner (AuthGuard also handles this)
   if (state === 'loading' || state === 'authenticated') {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[var(--surface-canvas)]">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="flex flex-1 items-center justify-center bg-[var(--surface-canvas)]"
+      >
         <div className="h-8 w-8 animate-spin rounded-full border-4 border-[var(--border-hairline)] border-t-[var(--accent-primary)]" />
-      </div>
+      </main>
     );
   }
 
   // Supabase not configured — show message with link to dashboard
   if (state === 'disabled') {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[var(--surface-canvas)]">
-        <div className="mx-4 max-w-sm rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] p-6 text-center shadow-sm sm:p-8">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="flex flex-1 items-center justify-center bg-[var(--surface-canvas)] p-4"
+      >
+        <div className="w-full max-w-sm rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] p-6 text-center shadow-sm sm:p-8">
+          <BrandHeader />
           <p className="text-sm text-[var(--ink-secondary)]">
             No authentication configured.
           </p>
           <Link
             href="/"
-            className="mt-4 inline-block text-sm font-medium text-[var(--accent-text)] transition-colors hover:text-[var(--accent-primary-hover)]"
+            className="mt-4 inline-block rounded text-sm font-medium text-[var(--accent-text)] transition-colors hover:text-[var(--accent-primary-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
           >
             Go to Dashboard &rarr;
           </Link>
         </div>
-      </div>
+      </main>
     );
   }
 
   return (
-    <div className="flex min-h-screen items-center justify-center bg-[var(--surface-canvas)] p-4">
+    <main
+      id="main-content"
+      tabIndex={-1}
+      className="flex flex-1 items-center justify-center bg-[var(--surface-canvas)] p-4"
+    >
       <div className="w-full max-w-sm rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] p-6 shadow-sm sm:p-8">
-        <h1 className="mb-1 text-lg font-semibold text-[var(--ink-primary)]">
-          Sign in
-        </h1>
-        <p className="mb-6 text-sm text-[var(--ink-secondary)]">
-          Returning users go straight to the dashboard.
-        </p>
+        <BrandHeader subtitle="Sign in to sync your local ledger across devices." />
 
         {/* Google OAuth — primary action */}
         <Button
           type="button"
-          variant="secondary"
+          variant="primary"
           className="w-full"
           onClick={handleGoogleSignIn}
           disabled={oauthLoading}
           isLoading={oauthLoading}
         >
-          <svg className="h-4 w-4" viewBox="0 0 24 24">
+          <svg className="h-4 w-4" viewBox="0 0 24 24" aria-hidden="true">
             <path
               d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 0 1-2.2 3.32v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.1z"
               fill="#4285F4"
@@ -198,12 +237,12 @@ export default function LoginPage() {
           ) : (
             <Button
               type="submit"
-              variant="primary"
+              variant="secondary"
               className="w-full"
               isLoading={status === 'sending'}
             >
               {status === 'sending'
-                ? 'Sending...'
+                ? 'Sending…'
                 : 'Send magic link'}
             </Button>
           )}
@@ -219,6 +258,6 @@ export default function LoginPage() {
           </p>
         )}
       </div>
-    </div>
+    </main>
   );
 }

@@ -21,6 +21,7 @@ import { useQuickAdd } from '@/context/QuickAddContext';
 import { getSyncQueueCount } from '@/lib/idb';
 import { backgroundSync, getSyncFailureSummary, retryPausedEntries } from '@/lib/sync';
 import { APP_VERSION } from '@/lib/version';
+import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 
 export const TAB_PREFS_EVENT = 'tab-prefs-changed';
 
@@ -122,15 +123,34 @@ export function Header({ title = 'Expense Tracker', showTabs = true }: HeaderPro
   const { hideAmounts, toggleHideAmounts } = useTransactionContext();
   const { openQuickAdd } = useQuickAdd();
 
+  const [pendingSignOutCount, setPendingSignOutCount] = useState<number | null>(null);
+  const [isSigningOut, setIsSigningOut] = useState(false);
+
+  const completeSignOut = useCallback(async () => {
+    setIsSigningOut(true);
+    try {
+      await signOut();
+      router.push('/login');
+      setPendingSignOutCount(null);
+    } finally {
+      setIsSigningOut(false);
+    }
+  }, [router, signOut]);
+
   const handleSignOut = async () => {
+    if (isSigningOut) return;
     // Try to push pending changes before signing out
     try { await backgroundSync(); } catch { /* offline or error — check queue below */ }
     const pending = await getSyncQueueCount();
-    if (pending > 0 && !window.confirm(
-      `You have ${pending} unsaved change${pending === 1 ? '' : 's'} that couldn't be synced. Signing out will lose these changes. Continue?`
-    )) return;
-    await signOut();
-    router.push('/login');
+    if (pending > 0) {
+      setPendingSignOutCount(pending);
+      return;
+    }
+    await completeSignOut();
+  };
+
+  const handleCancelSignOut = () => {
+    if (!isSigningOut) setPendingSignOutCount(null);
   };
 
   // ── Sync status ──────────────────────────────────────────
@@ -243,153 +263,171 @@ export function Header({ title = 'Expense Tracker', showTabs = true }: HeaderPro
     normalizedPath === '/settings' || normalizedPath.startsWith('/settings/');
 
   return (
-    <header className="sticky top-0 z-20 border-b border-[var(--border-hairline)] bg-[var(--surface-card)]/90 backdrop-blur-md">
-      <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-3 px-4 sm:px-6">
-        {/* Left: Brand/Title + Desktop Navigation */}
-        <div className="flex min-w-0 items-center gap-3 lg:gap-4">
-          <h1 className="inline-flex min-w-0 items-center gap-2 text-base font-bold tracking-tight text-[var(--ink-primary)] sm:text-lg">
-            <span className="truncate leading-snug">{title}</span>
-            <span className="hidden shrink-0 items-center rounded-md bg-[var(--accent-soft)] px-1.5 py-1 font-mono text-[10px] font-medium leading-none text-[var(--accent-text)] sm:inline-flex">
-              v{APP_VERSION}
-            </span>
-          </h1>
+    <>
+      <header className="sticky top-0 z-20 border-b border-[var(--border-hairline)] bg-[var(--surface-card)]/90 backdrop-blur-md">
+        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-2 px-4 sm:gap-3 sm:px-6">
+          {/* Left: Brand/Title + Desktop Navigation */}
+          <div className="flex min-w-0 items-center gap-3 lg:gap-4">
+            <h1 className="inline-flex min-w-0 items-center gap-2 text-base font-bold tracking-tight text-[var(--ink-primary)] sm:text-lg">
+              <span className="truncate leading-snug">{title}</span>
+              <span className="hidden shrink-0 items-center rounded-md bg-[var(--accent-soft)] px-1.5 py-1 font-mono text-xs font-medium leading-none text-[var(--accent-text)] sm:inline-flex">
+                v{APP_VERSION}
+              </span>
+            </h1>
 
-          {showTabs && (
-            <>
-              <span aria-hidden="true" className="hidden h-5 w-px shrink-0 bg-[var(--border-hairline)] md:block" />
-              <nav aria-label="Main navigation" className="hidden shrink-0 items-center gap-1 md:flex">
-                {DESKTOP_NAV_ITEMS.map((item) => {
-                  const active = isNavItemActive(pathname, item);
-                  return (
-                    <Link
-                      key={item.href}
-                      href={item.href}
-                      aria-current={active ? 'page' : undefined}
-                      className={`inline-flex items-center whitespace-nowrap rounded-lg px-2.5 py-2 text-sm font-medium leading-none transition-colors lg:px-3 ${
-                        active
-                          ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
-                          : 'text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]'
-                      }`}
-                    >
-                      {item.label}
-                    </Link>
-                  );
-                })}
-              </nav>
-            </>
-          )}
-        </div>
-
-        {/* Right: Quick Add (desktop), Sync controls, Privacy toggle, Settings gear, Sign out */}
-        <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
-          {/* Desktop + Add trigger */}
-          <button
-            type="button"
-            onClick={() => openQuickAdd()}
-            className="hidden items-center gap-1 rounded-lg bg-[var(--accent-primary)] px-3 py-1.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[var(--accent-primary-hover)] active:opacity-90 md:inline-flex"
-          >
-            <PlusIcon className="h-3.5 w-3.5" />
-            <span>Add</span>
-          </button>
-
-          {/* Sync relative timestamp (large desktop) */}
-          {state === 'authenticated' && (
-            <span className="hidden pl-1 text-xs text-[var(--ink-muted)] lg:inline-flex">
-              {lastSync ? timeAgo(lastSync) : 'never'}
-            </span>
-          )}
-
-          {/* Stuck sync queue badge */}
-          {failedSyncCount > 0 && (
-            <button
-              type="button"
-              onClick={handleRetrySync}
-              className="inline-flex items-center gap-1 rounded-full bg-[var(--semantic-warning-soft)] px-2 py-0.5 text-[11px] font-medium text-[var(--semantic-warning)] transition-opacity hover:opacity-85"
-              title={`${failureSummary.paused} paused, ${failureSummary.blocked} need review, ${failureSummary.manual} need manual reconciliation, ${failureSummary.ownership} belong to another account. Click to retry paused uploads.`}
-            >
-              <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.75} stroke="currentColor" className="h-3 w-3 shrink-0">
-                <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z" />
-              </svg>
-              <span>{failedSyncCount}</span>
-              <span className="hidden sm:inline">stuck</span>
-            </button>
-          )}
-
-          {/* Sync now button */}
-          {state === 'authenticated' && (
-            <button
-              type="button"
-              onClick={handleSync}
-              disabled={isSyncing}
-              className="rounded-lg p-2 text-[var(--ink-muted)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] disabled:opacity-50"
-              aria-label="Sync now"
-              title={lastSync ? `Last synced ${timeAgo(lastSync)}` : 'Sync now'}
-            >
-              <RefreshIcon className={`h-4 w-4 sm:h-[18px] sm:w-[18px] ${isSyncing ? 'animate-spin' : ''}`} />
-            </button>
-          )}
-
-          {/* Hide amounts toggle */}
-          <button
-            type="button"
-            onClick={toggleHideAmounts}
-            aria-label="Toggle hide amounts"
-            aria-pressed={hideAmounts}
-            className={`rounded-lg p-2 transition-colors ${
-              hideAmounts
-                ? 'bg-[var(--surface-subtle)] text-[var(--ink-primary)]'
-                : 'text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]'
-            }`}
-            title={hideAmounts ? 'Show amounts' : 'Hide amounts'}
-          >
-            {hideAmounts ? (
-              <EyeSlashIcon className="h-4 w-4 sm:h-[18px] sm:w-[18px]" />
-            ) : (
-              <EyeIcon className="h-4 w-4 sm:h-[18px] sm:w-[18px]" />
+            {showTabs && (
+              <>
+                <span aria-hidden="true" className="hidden h-5 w-px shrink-0 bg-[var(--border-hairline)] md:block" />
+                <nav aria-label="Main navigation" className="hidden shrink-0 items-center gap-1 md:flex">
+                  {DESKTOP_NAV_ITEMS.map((item) => {
+                    const active = isNavItemActive(pathname, item);
+                    return (
+                      <Link
+                        key={item.href}
+                        href={item.href}
+                        aria-current={active ? 'page' : undefined}
+                        className={`inline-flex items-center whitespace-nowrap rounded-lg px-2.5 py-2 text-sm font-medium leading-none transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:px-3 ${
+                          active
+                            ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                            : 'text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]'
+                        }`}
+                      >
+                        {item.label}
+                      </Link>
+                    );
+                  })}
+                </nav>
+              </>
             )}
-          </button>
+          </div>
 
-          {/* Settings gear icon */}
-          <Link
-            href="/settings"
-            aria-label="Settings"
-            aria-current={isSettingsActive ? 'page' : undefined}
-            className={`rounded-lg p-2 transition-colors ${
-              isSettingsActive
-                ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
-                : 'text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]'
-            }`}
-            title="Settings"
-          >
-            <CogIcon className="h-4 w-4 sm:h-[18px] sm:w-[18px]" />
-          </Link>
+          {/* Right: Quick Add (desktop), Sync controls, Privacy toggle, Settings gear, Sign out */}
+          <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
+            {/* Desktop + Add trigger */}
+            <button
+              type="button"
+              onClick={() => openQuickAdd()}
+              className="hidden items-center gap-1 rounded-lg bg-[var(--accent-primary)] px-3 py-1.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[var(--accent-primary-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] active:opacity-90 md:inline-flex"
+            >
+              <PlusIcon className="h-3.5 w-3.5" />
+              <span>Add</span>
+            </button>
 
-          {/* Authenticated user email & Sign out */}
-          {state === 'authenticated' && (
-            <>
-              {user?.email && (
-                <span
-                  className="hidden max-w-[140px] truncate pl-1 text-xs text-[var(--ink-muted)] xl:inline"
-                  title={user.email}
-                >
-                  {user.email}
-                </span>
-              )}
+            {/* Sync relative timestamp (large desktop) */}
+            {state === 'authenticated' && (
+              <span className="hidden pl-1 text-xs text-[var(--ink-secondary)] lg:inline-flex">
+                {lastSync ? timeAgo(lastSync) : 'never'}
+              </span>
+            )}
+
+            {/* Stuck sync queue badge */}
+            {failedSyncCount > 0 && (
               <button
                 type="button"
-                onClick={handleSignOut}
-                aria-label="Sign out"
-                title="Sign out"
-                className="inline-flex items-center gap-1 rounded-lg p-2 text-xs font-medium text-[var(--ink-muted)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] lg:px-2.5 lg:py-1.5"
+                onClick={handleRetrySync}
+                className="inline-flex min-h-11 items-center gap-1 rounded-full bg-[var(--semantic-warning-soft)] px-2 py-0.5 text-xs font-medium text-[var(--semantic-warning)] transition-opacity hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] md:min-h-9"
+                title={`${failureSummary.paused} paused, ${failureSummary.blocked} need review, ${failureSummary.manual} need manual reconciliation, ${failureSummary.ownership} belong to another account. Click to retry paused uploads.`}
               >
-                <ArrowRightOnRectangleIcon className="h-4 w-4 sm:h-[18px] sm:w-[18px]" />
-                <span className="hidden lg:inline">Sign out</span>
+                <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.75} stroke="currentColor" className="h-3.5 w-3.5 shrink-0">
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z" />
+                </svg>
+                <span>{failedSyncCount}</span>
+                <span className="hidden sm:inline">stuck</span>
               </button>
-            </>
-          )}
+            )}
+
+            {/* Sync now button */}
+            {state === 'authenticated' && (
+              <button
+                type="button"
+                onClick={handleSync}
+                disabled={isSyncing}
+                className="inline-flex h-11 w-11 items-center justify-center rounded-lg text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:opacity-50 md:h-9 md:w-9"
+                aria-label="Sync now"
+                title={lastSync ? `Last synced ${timeAgo(lastSync)}` : 'Sync now'}
+              >
+                <RefreshIcon className={`h-4 w-4 sm:h-[18px] sm:w-[18px] ${isSyncing ? 'animate-spin' : ''}`} />
+              </button>
+            )}
+
+            {/* Hide amounts toggle */}
+            <button
+              type="button"
+              onClick={toggleHideAmounts}
+              aria-label="Toggle hide amounts"
+              aria-pressed={hideAmounts}
+              className={`inline-flex h-11 w-11 items-center justify-center rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] md:h-9 md:w-9 ${
+                hideAmounts
+                  ? 'bg-[var(--surface-subtle)] text-[var(--ink-primary)]'
+                  : 'text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]'
+              }`}
+              title={hideAmounts ? 'Show amounts' : 'Hide amounts'}
+            >
+              {hideAmounts ? (
+                <EyeSlashIcon className="h-4 w-4 sm:h-[18px] sm:w-[18px]" />
+              ) : (
+                <EyeIcon className="h-4 w-4 sm:h-[18px] sm:w-[18px]" />
+              )}
+            </button>
+
+            {/* Settings gear icon */}
+            <Link
+              href="/settings"
+              aria-label="Settings"
+              aria-current={isSettingsActive ? 'page' : undefined}
+              className={`inline-flex h-11 w-11 items-center justify-center rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] md:h-9 md:w-9 ${
+                isSettingsActive
+                  ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                  : 'text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]'
+              }`}
+              title="Settings"
+            >
+              <CogIcon className="h-4 w-4 sm:h-[18px] sm:w-[18px]" />
+            </Link>
+
+            {/* Authenticated user email & Sign out */}
+            {state === 'authenticated' && (
+              <>
+                {user?.email && (
+                  <span
+                    className="hidden max-w-[140px] truncate pl-1 text-xs text-[var(--ink-secondary)] xl:inline"
+                    title={user.email}
+                  >
+                    {user.email}
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={handleSignOut}
+                  disabled={isSigningOut}
+                  aria-label="Sign out"
+                  title="Sign out"
+                  className="inline-flex h-11 min-w-11 items-center justify-center gap-1 rounded-lg text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:opacity-50 md:h-9 md:min-w-9 md:px-2.5"
+                >
+                  <ArrowRightOnRectangleIcon className="h-4 w-4 sm:h-[18px] sm:w-[18px]" />
+                  <span className="hidden lg:inline">Sign out</span>
+                </button>
+              </>
+            )}
+          </div>
         </div>
-      </div>
-    </header>
+      </header>
+
+      <ConfirmDialog
+        open={pendingSignOutCount !== null}
+        title="Sign out with unsaved changes?"
+        description={
+          pendingSignOutCount !== null
+            ? `You have ${pendingSignOutCount} unsaved change${pendingSignOutCount === 1 ? '' : 's'} that couldn't be synced. Signing out will lose these changes.`
+            : ''
+        }
+        confirmLabel="Sign Out Anyway"
+        variant="danger"
+        isLoading={isSigningOut}
+        onConfirm={completeSignOut}
+        onCancel={handleCancelSignOut}
+      />
+    </>
   );
 }
 

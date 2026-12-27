@@ -1,10 +1,10 @@
 project: "mobile-expense-tracker"
-version: "0.28.3"
+version: "0.29.0"
 phase: "build"
 current_epic: "personal-expense-bot-cutover"
-current_story: "personal-writer-single-principal-verify"
-last_action: "2026-12-26 — Added read-only --single-principal verification mode (with fail-closed --write refusal and errorCode assertions) to scripts/verify-hosted-writer.mjs + unit tests, and documented the approved Personal Expense Tracker Production Writer Profile in deploy/README.md and specs/expense-integration.md (v0.28.3)."
-story_end: "2026-12-26T00:00:00Z"
+current_story: "ui-ux-accessibility-revamp"
+last_action: "2026-12-27 — Closed Design Checker audit (B1–B3, H1–H9, M1–M5, L1): shared useDialogBehavior + ConfirmDialog (zero window.confirm), Settings/Stocks URL sync and ARIA tabs/menus, AA tokens/color-scheme/reduced motion, PNG PWA icons/manifest, skip link/tables/keyboard reorder, neutral liability display mapped to canonical signed snapshots, typed Cash Wallet denominations and save status, 320px overflow and 44px targets; docs/specs synced (v0.29.0)."
+story_end: "2026-12-27T00:00:00Z"
 stories:
   - "stock-schema"
   - "stock-crud"
@@ -24,11 +24,12 @@ stories:
   - "lavender-passbook-theme-consolidation"
   - "ux-polish-quickadd-payout-cursor"
   - "polish-type-dots-and-header-alignment"
+  - "ui-ux-accessibility-revamp"
   - "personal-writer-single-principal-verify"
 metrics:
   total_skills_simulated: 97
   lifecycle_strictness: "maximum"
-  tests_passing: "840/840 Jest tests in 57 suites (incl. 4/4 verify-hosted-writer.test.ts); Household Assistant 108/108 OK"
+  tests_passing: "899/899 Jest tests in 70 suites; Playwright 123 passed / 1 pre-existing viewport skip (chromium+mobile), prod static-export 6/6, manual-blocked 4/4; Household Assistant 108/108 OK"
   eslint_errors: 0
   eslint_warnings: 0
   ts_errors: 0

@@ -18,6 +18,7 @@ import {
   type FormState,
 } from './TransactionFormFields';
 import { Button } from '@/components/common/Button';
+import { useDialogBehavior } from '@/hooks/useDialogBehavior';
 import { DEFAULT_TRANSFER_FEE_CATEGORY } from '@/lib/constants';
 import { fromCentavos, toCentavos } from '@/lib/money';
 import type { Category, Transaction, TransactionType } from '@/types';
@@ -108,47 +109,12 @@ export function EditTransactionModal({ transaction, onClose, mode = 'edit' }: Ed
     if (transaction) setForm(initForm(transaction)); // eslint-disable-line react-hooks/set-state-in-effect
   }, [transaction, initForm]);
 
-  // Focus trap + Escape key handler
-  useEffect(() => {
-    if (!transaction && mode !== 'create') return;
-
-    const modal = modalRef.current;
-    if (!modal) return;
-
-    // Focus the first focusable element inside the modal
-    const firstFocusable = modal.querySelector<HTMLElement>(FOCUSABLE_SELECTOR);
-    firstFocusable?.focus();
-
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        onClose();
-        return;
-      }
-
-      if (e.key === 'Tab') {
-        const focusables = modal.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR);
-        if (focusables.length === 0) return;
-
-        const first = focusables[0];
-        const last = focusables[focusables.length - 1];
-
-        if (e.shiftKey) {
-          if (document.activeElement === first) {
-            e.preventDefault();
-            last.focus();
-          }
-        } else {
-          if (document.activeElement === last) {
-            e.preventDefault();
-            first.focus();
-          }
-        }
-      }
-    };
-
-    document.addEventListener('keydown', handleKeyDown);
-    return () => document.removeEventListener('keydown', handleKeyDown);
-  }, [transaction, mode, onClose]);
+  const isOpen = Boolean(transaction) || mode === 'create';
+  useDialogBehavior(modalRef, {
+    isOpen,
+    onClose,
+    canClose: !isSubmitting,
+  });
 
   // Update a single form field (aligned with QuickAddSheet semantics)
   const updateField = useCallback(
@@ -366,7 +332,7 @@ export function EditTransactionModal({ transaction, onClose, mode = 'edit' }: Ed
 
   // Close on backdrop click (not on modal body click)
   const handleBackdropClick = (e: React.MouseEvent) => {
-    if (e.target === e.currentTarget) {
+    if (e.target === e.currentTarget && !isSubmitting) {
       onClose();
     }
   };
@@ -376,7 +342,7 @@ export function EditTransactionModal({ transaction, onClose, mode = 'edit' }: Ed
   return createPortal(
     <div
       key={transaction?.id ?? 'create-transaction-modal'}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50"
+      className="fixed inset-0 z-50 flex cursor-default items-center justify-center bg-black/50"
       onClick={handleBackdropClick}
     >
       <div
@@ -384,16 +350,18 @@ export function EditTransactionModal({ transaction, onClose, mode = 'edit' }: Ed
         role="dialog"
         aria-modal="true"
         aria-labelledby="edit-transaction-heading"
-        className="relative mx-4 w-full max-w-lg max-h-[92dvh] overflow-y-auto rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] p-6 shadow-xl"
+        tabIndex={-1}
+        className="relative mx-4 w-full max-w-lg max-h-[92dvh] overflow-y-auto overscroll-contain rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] p-6 shadow-xl focus:outline-none"
       >
         {/* Close button (X) */}
         <button
           type="button"
-          onClick={onClose}
+          onClick={() => { if (!isSubmitting) onClose(); }}
+          disabled={isSubmitting}
           aria-label="Close"
-          className="absolute right-4 top-4 ink-muted hover:text-[var(--ink-primary)]"
+          className="absolute right-3 top-3 inline-flex h-11 w-11 items-center justify-center rounded-lg text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:text-[var(--ink-disabled)]"
         >
-          <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+          <svg aria-hidden="true" className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
           </svg>
         </button>
@@ -401,7 +369,7 @@ export function EditTransactionModal({ transaction, onClose, mode = 'edit' }: Ed
         {/* Heading */}
         <h2
           id="edit-transaction-heading"
-          className="mb-4 text-lg font-semibold ink-primary"
+          className="mb-4 pr-12 text-lg font-semibold ink-primary"
         >
           {mode === 'create' ? 'Add Transaction' : 'Edit Transaction'}
         </h2>

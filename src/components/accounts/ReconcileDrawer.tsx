@@ -28,6 +28,8 @@ import {
 import { buildReconciliationAdjustmentDraft } from '@/lib/transaction-semantics';
 import { formatSignedPhp, toCentavos } from '@/lib/money';
 import { getToday } from '@/lib/utils';
+import { toDisplayLiabilityBalance } from '@/lib/passbook';
+import { isLiabilityAccount } from '@/lib/account-types';
 import { CashDenominationInput } from '@/components/available-balance/CashDenominationInput';
 
 export interface ReconcileDrawerProps {
@@ -62,6 +64,41 @@ function isScopeCurrent(
   liveToken: SnapshotScopeToken
 ): boolean {
   return getAuthGeneration() === generation && liveToken === token;
+}
+
+/** Map canonical signed snapshot value to the owed-positive display value. */
+function toDisplaySnapshotValue(signedValue: number, liability: boolean): number {
+  if (signedValue === 0) return 0;
+  return liability ? -signedValue : signedValue;
+}
+
+/** Map owed-positive display input back to the canonical signed snapshot value. */
+function toCanonicalSnapshotValue(displayValue: number, liability: boolean): number {
+  if (displayValue === 0) return 0;
+  return liability ? -displayValue : displayValue;
+}
+
+/** Neutral liability Amount Owed / Credit value (never crimson negative). */
+function LiabilityBalanceValue({
+  signedBalance,
+  hideAmounts,
+}: {
+  signedBalance: number;
+  hideAmounts: boolean;
+}) {
+  const display = toDisplayLiabilityBalance(signedBalance);
+  return (
+    <span className="inline-flex items-center justify-end gap-1.5">
+      <span className="tabular-money">
+        {formatSignedPhp(display.amountOwed, { hideAmounts })}
+      </span>
+      {display.isOverpayment && (
+        <span className="rounded-full bg-semantic-positive-soft px-1.5 py-0.5 text-xs font-semibold text-semantic-positive">
+          Credit {formatSignedPhp(display.overpaymentAmount, { hideAmounts })}
+        </span>
+      )}
+    </span>
+  );
 }
 
 export function ReconcileDrawer({
@@ -131,6 +168,7 @@ export function ReconcileDrawer({
   const adjustInFlightRef = useRef(false);
 
   const cashAccount = isCashAccount(account);
+  const isLiability = isLiabilityAccount(account);
 
   // Load existing balance snapshot for this account within verified scope
   useEffect(() => {
@@ -148,12 +186,14 @@ export function ReconcileDrawer({
       .then((snapshots) => {
         if (!isCurrent()) return;
         const snap = snapshots[account.id];
+        const storedValue = snap?.value ?? 0;
+        const displayValue = toDisplaySnapshotValue(storedValue, isLiability);
         setBucketState((prev) =>
           prev.token === token
             ? {
                 ...prev,
-                value: snap?.value ?? 0,
-                inputText: snap && snap.value !== 0 ? String(snap.value) : '',
+                value: storedValue,
+                inputText: displayValue !== 0 ? String(displayValue) : '',
                 updatedAt: snap?.updatedAt ?? null,
                 useSubSplit: snap?.useSubSplit,
                 subSplits: snap?.subSplits,
@@ -172,7 +212,7 @@ export function ReconcileDrawer({
     return () => {
       cancelled = true;
     };
-  }, [account.id, canReadLocalData, scopeToken, authGeneration]);
+  }, [account.id, canReadLocalData, scopeToken, authGeneration, isLiability]);
 
   const persistValue = useCallback(
     (nextValue: number, nextInputText: string) => {
@@ -222,26 +262,33 @@ export function ReconcileDrawer({
   const handleManualInputChange = useCallback(
     (raw: string) => {
       const parsed = parseFloat(raw);
-      const nextValue = Number.isFinite(parsed) ? parsed : 0;
+      const displayValue = Number.isFinite(parsed) ? parsed : 0;
+      const nextValue = toCanonicalSnapshotValue(displayValue, isLiability);
       persistValue(nextValue, raw);
     },
-    [persistValue]
+    [persistValue, isLiability]
   );
 
   const handleCashTotalChange = useCallback(
     (total: number, meta?: { source: 'load' | 'edit' }) => {
       if (meta?.source === 'load') {
         // Hydrate displayed value only when user hasn't entered one; never trigger an IDB write on mount.
+        const storedTotal = toCanonicalSnapshotValue(total, isLiability);
         setBucketState((prev) =>
           prev.token === scopeToken && prev.value === 0
-            ? { ...prev, value: total, inputText: total !== 0 ? String(total) : '' }
+            ? {
+                ...prev,
+                value: storedTotal,
+                inputText: total !== 0 ? String(total) : '',
+              }
             : prev
         );
         return;
       }
-      persistValue(total, total !== 0 ? String(total) : '');
+      const storedTotal = toCanonicalSnapshotValue(total, isLiability);
+      persistValue(storedTotal, total !== 0 ? String(total) : '');
     },
-    [persistValue, scopeToken]
+    [persistValue, scopeToken, isLiability]
   );
 
   const expectedBalance = useMemo(() => {
@@ -360,13 +407,15 @@ export function ReconcileDrawer({
               Reconcile {account.name}
             </h2>
             <span
-              className={`inline-flex items-center rounded-full px-2 py-0.5 text-[11px] font-semibold ${statusBadgeClass}`}
+              className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-semibold ${statusBadgeClass}`}
             >
               {statusLabel}
             </span>
           </div>
           <p className="mt-0.5 text-xs text-[var(--ink-muted)]">
-            Compare your recorded ledger balance against your actual balance.
+            {isLiability
+              ? 'Compare your recorded ledger amount owed against your actual owed balance.'
+              : 'Compare your recorded ledger balance against your actual balance.'}
           </p>
         </div>
 
@@ -378,7 +427,7 @@ export function ReconcileDrawer({
               value={asOfDate}
               onChange={(e) => setAsOfDate(e.target.value || getToday())}
               aria-label={`Reconciliation date for ${account.name}`}
-              className="rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2 py-1 text-xs tabular-money text-[var(--ink-primary)] focus:border-[var(--accent-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)]"
+              className="min-h-11 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2 py-1 text-xs tabular-money text-[var(--ink-primary)] focus:border-[var(--accent-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)] sm:min-h-9"
             />
           </label>
           {onClose && (
@@ -386,12 +435,13 @@ export function ReconcileDrawer({
               type="button"
               onClick={onClose}
               aria-label="Close reconcile panel"
-              className="rounded-lg p-1.5 text-[var(--ink-muted)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
+              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-[var(--ink-muted)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
             >
               <svg
                 xmlns="http://www.w3.org/2000/svg"
                 viewBox="0 0 20 20"
                 fill="currentColor"
+                aria-hidden="true"
                 className="h-4 w-4"
               >
                 <path d="M6.28 5.22a.75.75 0 00-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 101.06 1.06L10 11.06l3.72 3.72a.75.75 0 101.06-1.06L11.06 10l3.72-3.72a.75.75 0 00-1.06-1.06L10 8.94 6.28 5.22z" />
@@ -404,31 +454,49 @@ export function ReconcileDrawer({
       {/* Metrics Summary */}
       <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
         <div className="rounded-lg bg-[var(--surface-subtle)]/70 p-3">
-          <p className="text-[11px] font-medium uppercase tracking-wider text-[var(--ink-muted)]">
-            Expected Balance
+          <p className="text-xs font-medium uppercase tracking-wider text-[var(--ink-muted)]">
+            {isLiability ? 'Expected Owed' : 'Expected Balance'}
           </p>
-          <p
-            className={`mt-1 text-base font-bold tabular-money ${
-              expectedBalance < 0
-                ? 'text-semantic-danger'
-                : 'text-[var(--ink-primary)]'
-            }`}
-          >
-            {formatSignedPhp(expectedBalance, { hideAmounts })}
-          </p>
+          {isLiability ? (
+            <p className="mt-1 text-base font-bold tabular-money text-[var(--ink-primary)]">
+              <LiabilityBalanceValue
+                signedBalance={expectedBalance}
+                hideAmounts={hideAmounts}
+              />
+            </p>
+          ) : (
+            <p
+              className={`mt-1 text-base font-bold tabular-money ${
+                expectedBalance < 0
+                  ? 'text-semantic-danger'
+                  : 'text-[var(--ink-primary)]'
+              }`}
+            >
+              {formatSignedPhp(expectedBalance, { hideAmounts })}
+            </p>
+          )}
         </div>
 
         <div className="rounded-lg bg-[var(--surface-subtle)]/70 p-3">
-          <p className="text-[11px] font-medium uppercase tracking-wider text-[var(--ink-muted)]">
-            Actual / Current
+          <p className="text-xs font-medium uppercase tracking-wider text-[var(--ink-muted)]">
+            {isLiability ? 'Current Owed' : 'Actual / Current'}
           </p>
-          <p className="mt-1 text-base font-bold tabular-money text-[var(--ink-primary)]">
-            {formatSignedPhp(bucket.value, { hideAmounts })}
-          </p>
+          {isLiability ? (
+            <p className="mt-1 text-base font-bold tabular-money text-[var(--ink-primary)]">
+              <LiabilityBalanceValue
+                signedBalance={bucket.value}
+                hideAmounts={hideAmounts}
+              />
+            </p>
+          ) : (
+            <p className="mt-1 text-base font-bold tabular-money text-[var(--ink-primary)]">
+              {formatSignedPhp(bucket.value, { hideAmounts })}
+            </p>
+          )}
         </div>
 
         <div className="rounded-lg bg-[var(--surface-subtle)]/70 p-3">
-          <p className="text-[11px] font-medium uppercase tracking-wider text-[var(--ink-muted)]">
+          <p className="text-xs font-medium uppercase tracking-wider text-[var(--ink-muted)]">
             Difference
           </p>
           <p className={`mt-1 text-base font-bold tabular-money ${diffColorClass}`}>
@@ -458,7 +526,7 @@ export function ReconcileDrawer({
                     type="button"
                     data-testid="btn-confirm-adjustment"
                     onClick={handleConfirmAdjustment}
-                    className="rounded-lg bg-[var(--accent-primary)] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-primary-hover)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)]"
+                    className="inline-flex min-h-11 items-center justify-center rounded-lg bg-[var(--accent-primary)] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-primary-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] sm:min-h-9"
                   >
                     Confirm
                   </button>
@@ -471,7 +539,7 @@ export function ReconcileDrawer({
                           : prev
                       )
                     }
-                    className="rounded-lg px-3 py-1.5 text-xs font-medium text-[var(--ink-secondary)] transition hover:bg-[var(--surface-card)] hover:text-[var(--ink-primary)]"
+                    className="inline-flex min-h-11 items-center justify-center rounded-lg px-3 py-1.5 text-xs font-medium text-[var(--ink-secondary)] transition hover:bg-[var(--surface-card)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] sm:min-h-9"
                   >
                     Cancel
                   </button>
@@ -499,7 +567,7 @@ export function ReconcileDrawer({
                         : prev
                     )
                   }
-                  className="rounded-lg border border-[var(--accent-primary)] px-3 py-1.5 text-xs font-semibold text-[var(--accent-text)] transition-colors hover:bg-[var(--accent-soft)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)]"
+                  className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--accent-primary)] px-3 py-1.5 text-xs font-semibold text-[var(--accent-text)] transition-colors hover:bg-[var(--accent-soft)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] sm:min-h-9"
                 >
                   Post Adjustment
                 </button>
@@ -539,7 +607,7 @@ export function ReconcileDrawer({
               <button
                 type="button"
                 onClick={() => setCashUseDenominations(false)}
-                className="text-xs font-medium text-[var(--accent-text)] hover:underline"
+                className="inline-flex min-h-11 items-center rounded-md px-1 text-xs font-medium text-[var(--accent-text)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
               >
                 Enter total instead
               </button>
@@ -559,13 +627,13 @@ export function ReconcileDrawer({
                 htmlFor={`reconcile-input-${account.id}`}
                 className="text-xs font-medium text-[var(--ink-secondary)]"
               >
-                Current Balance
+                {isLiability ? 'Current Owed' : 'Current Balance'}
               </label>
               {cashAccount && (
                 <button
                   type="button"
                   onClick={() => setCashUseDenominations(true)}
-                  className="text-xs font-medium text-[var(--accent-text)] hover:underline"
+                  className="inline-flex min-h-11 items-center rounded-md px-1 text-xs font-medium text-[var(--accent-text)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
                 >
                   Use cash denominations
                 </button>
@@ -580,10 +648,20 @@ export function ReconcileDrawer({
                 placeholder="0.00"
                 value={bucket.inputText}
                 onChange={(e) => handleManualInputChange(e.target.value)}
-                aria-label={`Current balance for ${account.name}`}
-                className="w-full bg-transparent px-3 py-2 text-right text-sm tabular-money text-[var(--ink-primary)] outline-none"
+                aria-label={
+                  isLiability
+                    ? `Current owed for ${account.name}`
+                    : `Current balance for ${account.name}`
+                }
+                className="min-h-11 w-full bg-transparent px-3 py-2 text-right text-sm tabular-money text-[var(--ink-primary)] outline-none sm:min-h-9"
               />
             </div>
+            {isLiability && (
+              <p className="text-xs text-[var(--ink-muted)]">
+                Enter the amount owed as a positive number. If the account is overpaid,
+                enter a negative number for the credit.
+              </p>
+            )}
           </div>
         )}
       </div>
@@ -606,7 +684,7 @@ export function ReconcileDrawer({
         </div>
         <Link
           href="/available-balance"
-          className="font-medium text-[var(--accent-text)] hover:underline"
+          className="inline-flex min-h-11 items-center rounded-md font-medium text-[var(--accent-text)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
         >
           Full reconciliation table →
         </Link>

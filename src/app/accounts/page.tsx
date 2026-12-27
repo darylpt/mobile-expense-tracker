@@ -54,6 +54,7 @@ import {
   normalizeAccountMetadata,
 } from '@/lib/account-types';
 import { toDisplayLiabilityBalance } from '@/lib/passbook';
+import { getPayLiabilityLabel } from '@/lib/account-labels';
 import {
   formatMonthYear,
   getNextMonthYear,
@@ -144,7 +145,10 @@ function AccountCard({
   return (
     <article className="passbook-card flex flex-col justify-between transition-colors hover:border-[var(--accent-primary)]/40">
       {/* Clickable Card Body -> Account Passbook Detail */}
-      <Link href={detailHref} className="block p-4 pb-3 focus:outline-none">
+      <Link
+        href={detailHref}
+        className="block rounded-t-2xl p-4 pb-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent-ring)]"
+      >
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-1.5">
@@ -152,27 +156,27 @@ function AccountCard({
                 {account.name}
               </h3>
               {(typeLabel || isCash) && (
-                <span className="rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-[10px] font-semibold text-[var(--ink-secondary)]">
+                <span className="rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-xs font-semibold text-[var(--ink-secondary)]">
                   {typeLabel ?? 'Cash'}
                 </span>
               )}
               {custodial && (
-                <span className="rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-[10px] font-semibold text-[var(--ink-secondary)]">
+                <span className="rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-xs font-semibold text-[var(--ink-secondary)]">
                   Excluded from Spendable
                 </span>
               )}
               {liability && meta.paymentDueDay !== null && (
-                <span className="rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-[10px] font-semibold text-[var(--ink-secondary)]">
+                <span className="rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-xs font-semibold text-[var(--ink-secondary)]">
                   Due day {meta.paymentDueDay}
                 </span>
               )}
               {liability && meta.statementDay !== null && (
-                <span className="rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-[10px] font-medium text-[var(--ink-secondary)]">
+                <span className="rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-xs font-medium text-[var(--ink-secondary)]">
                   Statement day {meta.statementDay}
                 </span>
               )}
             </div>
-            <p className="mt-0.5 text-[11px] text-[var(--ink-muted)]">
+            <p className="mt-0.5 text-xs text-[var(--ink-muted)]">
               {liability ? 'Amount Owed' : 'Ending balance'}
             </p>
           </div>
@@ -193,7 +197,7 @@ function AccountCard({
 
         {liability && display.isOverpayment && (
           <div className="mt-2">
-            <span className="inline-flex rounded-full bg-semantic-positive-soft px-2 py-0.5 text-[10px] font-semibold text-semantic-positive">
+            <span className="inline-flex rounded-full bg-semantic-positive-soft px-2 py-0.5 text-xs font-semibold text-semantic-positive">
               Credit balance {formatSignedPhp(display.overpaymentAmount, { hideAmounts })}
             </span>
           </div>
@@ -201,7 +205,7 @@ function AccountCard({
 
         {utilizationPct !== null && creditLimit !== null && (
           <div className="mt-3">
-            <div className="mb-1 flex items-center justify-between text-[10px] text-[var(--ink-muted)]">
+            <div className="mb-1 flex items-center justify-between text-xs text-[var(--ink-muted)]">
               <span>Utilization</span>
               <span
                 className={`tabular-money font-semibold ${
@@ -242,7 +246,7 @@ function AccountCard({
           {liability ? (
             <>
               <div>
-                <dt className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">
+                <dt className="text-xs uppercase tracking-wider text-[var(--ink-muted)]">
                   Starting Owed
                 </dt>
                 <dd className="mt-0.5 font-semibold tabular-money text-[var(--ink-primary)]">
@@ -253,7 +257,7 @@ function AccountCard({
                 </dd>
               </div>
               <div>
-                <dt className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">
+                <dt className="text-xs uppercase tracking-wider text-[var(--ink-muted)]">
                   Payments
                 </dt>
                 <dd className="mt-0.5 font-semibold tabular-money text-semantic-positive">
@@ -264,7 +268,7 @@ function AccountCard({
                 </dd>
               </div>
               <div className="text-right">
-                <dt className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">
+                <dt className="text-xs uppercase tracking-wider text-[var(--ink-muted)]">
                   Charges
                 </dt>
                 <dd className="mt-0.5 font-semibold tabular-money text-[var(--ink-primary)]">
@@ -275,7 +279,7 @@ function AccountCard({
           ) : (
             <>
               <div>
-                <dt className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">
+                <dt className="text-xs uppercase tracking-wider text-[var(--ink-muted)]">
                   Starting
                 </dt>
                 <dd
@@ -289,7 +293,7 @@ function AccountCard({
                 </dd>
               </div>
               <div>
-                <dt className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">
+                <dt className="text-xs uppercase tracking-wider text-[var(--ink-muted)]">
                   Inflow
                 </dt>
                 <dd className="mt-0.5 font-semibold tabular-money text-semantic-positive">
@@ -300,7 +304,7 @@ function AccountCard({
                 </dd>
               </div>
               <div className="text-right">
-                <dt className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">
+                <dt className="text-xs uppercase tracking-wider text-[var(--ink-muted)]">
                   Outflow
                 </dt>
                 <dd className="mt-0.5 font-semibold tabular-money text-[var(--ink-primary)]">
@@ -313,17 +317,17 @@ function AccountCard({
       </Link>
 
       {/* Quick Action Footer */}
-      <div className="flex items-center justify-between gap-2 border-t border-[var(--border-hairline)] bg-[var(--surface-subtle)]/40 px-4 py-2.5 text-xs">
-        <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-hairline)] bg-[var(--surface-subtle)]/40 px-4 py-1.5 text-xs">
+        <div className="flex items-center gap-1">
           <Link
             href={detailHref}
-            className="font-semibold text-[var(--accent-text)] hover:underline"
+            className="inline-flex min-h-11 items-center rounded-md px-2 font-semibold text-[var(--accent-text)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
           >
             Statement
           </Link>
           <Link
             href={reconcileHref}
-            className="font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:underline"
+            className="inline-flex min-h-11 items-center rounded-md px-2 font-medium text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
           >
             Reconcile
           </Link>
@@ -333,15 +337,15 @@ function AccountCard({
             <button
               type="button"
               onClick={() => onPayCard(account)}
-              className="inline-flex items-center gap-1 rounded-md bg-[var(--accent-primary)] px-2.5 py-1 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-primary-hover)]"
+              className="inline-flex min-h-11 items-center gap-1 rounded-md bg-[var(--accent-primary)] px-3 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-primary-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--surface-card)]"
             >
-              Pay Card
+              {getPayLiabilityLabel(account.accountType)}
             </button>
           )}
           <button
             type="button"
             onClick={() => onQuickAdd(account)}
-            className="inline-flex items-center gap-1 rounded-md bg-[var(--surface-card)] px-2.5 py-1 text-xs font-semibold text-[var(--ink-primary)] ring-1 ring-[var(--border-hairline)] transition-colors hover:bg-[var(--surface-subtle)]"
+            className="inline-flex min-h-11 items-center gap-1 rounded-md bg-[var(--surface-card)] px-3 text-xs font-semibold text-[var(--ink-primary)] ring-1 ring-[var(--border-hairline)] transition-colors hover:bg-[var(--surface-subtle)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
           >
             + Add
           </button>
@@ -353,6 +357,7 @@ function AccountCard({
 
 function AccountGroupSection({
   title,
+  description,
   accounts,
   balanceByAccountId,
   hideAmounts,
@@ -360,6 +365,7 @@ function AccountGroupSection({
   onPayCard,
 }: {
   title: string;
+  description?: string;
   accounts: Account[];
   balanceByAccountId: Map<string, AccountCardRow>;
   hideAmounts: boolean;
@@ -369,7 +375,12 @@ function AccountGroupSection({
   if (accounts.length === 0) return null;
   return (
     <section aria-label={title} className="space-y-3">
-      <h2 className="text-sm font-semibold text-[var(--ink-primary)]">{title}</h2>
+      <div>
+        <h2 className="text-sm font-semibold text-[var(--ink-primary)]">{title}</h2>
+        {description && (
+          <p className="mt-0.5 text-xs text-[var(--ink-secondary)]">{description}</p>
+        )}
+      </div>
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
         {accounts.map((account) => {
           const row = balanceByAccountId.get(account.id) ?? {
@@ -654,7 +665,7 @@ function AccountsHubContent() {
                 role="tab"
                 aria-selected={selected}
                 onClick={() => handleTabChange(tab.id)}
-                className={`flex-1 rounded-lg px-4 py-2 text-xs font-semibold transition-colors sm:flex-none sm:text-sm ${
+                className={`min-h-11 flex-1 rounded-lg px-4 py-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] sm:flex-none sm:text-sm ${
                   selected
                     ? 'bg-[var(--accent-soft)] text-[var(--accent-text)] shadow-xs'
                     : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
@@ -674,7 +685,7 @@ function AccountsHubContent() {
                 type="button"
                 onClick={() => setMonthYear(getPreviousMonthYear(monthYear))}
                 aria-label="Previous month"
-                className="rounded p-1 text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
+                className="inline-flex h-11 w-11 items-center justify-center rounded text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
               >
                 <svg
                   xmlns="http://www.w3.org/2000/svg"
@@ -696,7 +707,7 @@ function AccountsHubContent() {
                 type="button"
                 onClick={() => setMonthYear(getNextMonthYear(monthYear))}
                 aria-label="Next month"
-                className="rounded p-1 text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]"
+                className="inline-flex h-11 w-11 items-center justify-center rounded text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
               >
                 <svg
                   xmlns="http://www.w3.org/2000/svg"
@@ -718,7 +729,7 @@ function AccountsHubContent() {
         {activeTab === 'reconcile' && (
           <Link
             href="/available-balance"
-            className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3.5 py-2 text-xs font-semibold text-[var(--accent-text)] transition-colors hover:bg-[var(--accent-soft)]"
+            className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3.5 py-2 text-xs font-semibold text-[var(--accent-text)] transition-colors hover:bg-[var(--accent-soft)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
           >
             <span>Open Full Reconciliation Table</span>
             <span aria-hidden="true">→</span>
@@ -728,7 +739,7 @@ function AccountsHubContent() {
         {activeTab === 'stocks' && (
           <Link
             href="/stocks"
-            className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-[var(--accent-primary)] px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[var(--accent-primary-hover)]"
+            className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-lg bg-[var(--accent-primary)] px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[var(--accent-primary-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--surface-canvas)]"
           >
             <span>Open Full Stocks Portfolio</span>
             <span aria-hidden="true">→</span>
@@ -750,7 +761,7 @@ function AccountsHubContent() {
               </p>
               <Link
                 href="/settings"
-                className="mt-5 inline-flex rounded-lg bg-[var(--accent-primary)] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[var(--accent-primary-hover)]"
+                className="mt-5 inline-flex min-h-11 items-center rounded-lg bg-[var(--accent-primary)] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[var(--accent-primary-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--surface-card)]"
               >
                 Manage Accounts in Settings
               </Link>
@@ -760,7 +771,7 @@ function AccountsHubContent() {
               {/* Balance Sheet Summary Bar */}
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
                 <div className="passbook-card p-3.5">
-                  <p className="text-[11px] font-medium uppercase tracking-wider text-[var(--ink-muted)]">
+                  <p className="text-xs font-medium uppercase tracking-wider text-[var(--ink-muted)]">
                     Spendable Cash
                   </p>
                   <p className="mt-1 text-base font-bold tabular-money text-[var(--ink-primary)]">
@@ -769,21 +780,21 @@ function AccountsHubContent() {
                 </div>
 
                 <div className="passbook-card p-3.5">
-                  <p className="text-[11px] font-medium uppercase tracking-wider text-[var(--ink-muted)]">
+                  <p className="text-xs font-medium uppercase tracking-wider text-[var(--ink-muted)]">
                     Credit Owed
                   </p>
                   <p className={`mt-1 text-base font-bold tabular-money ${creditOwedColorClass}`}>
                     {formatSignedPhp(balanceSheet.creditOwed, { hideAmounts })}
                   </p>
                   {creditUtilizationPct !== null && (
-                    <p className="mt-0.5 text-[11px] text-[var(--ink-muted)]">
+                    <p className="mt-0.5 text-xs text-[var(--ink-muted)]">
                       {Math.round(creditUtilizationPct)}%{' '}utilized
                     </p>
                   )}
                 </div>
 
                 <div className="passbook-card p-3.5">
-                  <p className="text-[11px] font-medium uppercase tracking-wider text-[var(--ink-muted)]">
+                  <p className="text-xs font-medium uppercase tracking-wider text-[var(--ink-muted)]">
                     Savings &amp; Goals
                   </p>
                   <p className="mt-1 text-base font-bold tabular-money text-[var(--ink-primary)]">
@@ -792,7 +803,7 @@ function AccountsHubContent() {
                 </div>
 
                 <div className="passbook-card p-3.5">
-                  <p className="text-[11px] font-medium uppercase tracking-wider text-[var(--ink-muted)]">
+                  <p className="text-xs font-medium uppercase tracking-wider text-[var(--ink-muted)]">
                     Net Worth
                   </p>
                   <p
@@ -810,12 +821,16 @@ function AccountsHubContent() {
                 </div>
               </div>
 
-              {/* Custom Rollup Groups */}
+              {/* Grouped Accounts */}
               {balanceSheet.rollups.length > 0 && (
-                <section aria-label="Custom Rollup Groups" className="passbook-card p-4">
+                <section aria-label="Grouped Accounts" className="passbook-card p-4">
                   <h2 className="text-sm font-semibold text-[var(--ink-primary)]">
-                    Custom Rollup Groups
+                    Grouped Accounts
                   </h2>
+                  <p className="mt-0.5 text-xs text-[var(--ink-secondary)]">
+                    Related accounts combined into one summary. Internal transfers
+                    between them are not double-counted.
+                  </p>
                   <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
                     {balanceSheet.rollups.map((rollup) => (
                       <div
@@ -832,7 +847,7 @@ function AccountsHubContent() {
                         </div>
                         <dl className="mt-2 grid grid-cols-3 gap-2 text-xs">
                           <div>
-                            <dt className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">
+                            <dt className="text-xs uppercase tracking-wider text-[var(--ink-muted)]">
                               Starting
                             </dt>
                             <dd className="mt-0.5 font-semibold tabular-money text-[var(--ink-secondary)]">
@@ -840,7 +855,7 @@ function AccountsHubContent() {
                             </dd>
                           </div>
                           <div>
-                            <dt className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">
+                            <dt className="text-xs uppercase tracking-wider text-[var(--ink-muted)]">
                               Inflow
                             </dt>
                             <dd className="mt-0.5 font-semibold tabular-money text-semantic-positive">
@@ -851,7 +866,7 @@ function AccountsHubContent() {
                             </dd>
                           </div>
                           <div className="text-right">
-                            <dt className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">
+                            <dt className="text-xs uppercase tracking-wider text-[var(--ink-muted)]">
                               Outflow
                             </dt>
                             <dd className="mt-0.5 font-semibold tabular-money text-[var(--ink-primary)]">
@@ -859,7 +874,7 @@ function AccountsHubContent() {
                             </dd>
                           </div>
                         </dl>
-                        <p className="mt-2 text-[10px] text-[var(--ink-muted)]">
+                        <p className="mt-2 text-xs text-[var(--ink-muted)]">
                           {rollup.accountIds.length}{' '}
                           {rollup.accountIds.length === 1 ? 'account' : 'accounts'}
                         </p>
@@ -896,6 +911,7 @@ function AccountsHubContent() {
               />
               <AccountGroupSection
                 title="Custodial / Shared"
+                description="Shared or custodial money is tracked here separately and left out of Spendable Cash and Net Worth."
                 accounts={accountGroups.custodial}
                 balanceByAccountId={balanceByAccountId}
                 hideAmounts={hideAmounts}
@@ -921,7 +937,10 @@ function AccountsHubContent() {
           {accounts.length === 0 ? (
             <div className="passbook-card px-6 py-10 text-center text-sm text-[var(--ink-secondary)]">
               Add at least one account in{' '}
-              <Link href="/settings" className="font-semibold text-[var(--accent-text)] hover:underline">
+              <Link
+                href="/settings"
+                className="rounded font-semibold text-[var(--accent-text)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
+              >
                 Settings
               </Link>{' '}
               to reconcile balances.
@@ -941,7 +960,7 @@ function AccountsHubContent() {
                       value={reconcileDate}
                       onChange={(e) => setReconcileDate(e.target.value || getToday())}
                       aria-label="Reconciliation overview date"
-                      className="rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2 py-1 text-xs tabular-money text-[var(--ink-primary)] focus:border-[var(--accent-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)]"
+                      className="rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2 py-1 text-xs tabular-money text-[var(--ink-primary)] focus-visible:border-[var(--accent-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
                     />
                   </label>
                 </div>
@@ -957,6 +976,7 @@ function AccountsHubContent() {
                     const isCash = isCashAccount({
                       id: row.accountId,
                       name: row.accountName,
+                      accountType: row.accountType,
                     });
                     const diffClass =
                       status === 'surplus'
@@ -970,7 +990,7 @@ function AccountsHubContent() {
                         key={row.accountId}
                         type="button"
                         onClick={() => setSelectedReconcileId(row.accountId)}
-                        className={`flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors ${
+                        className={`flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent-ring)] ${
                           isSelected
                             ? 'bg-[var(--accent-soft)]/70'
                             : 'hover:bg-[var(--surface-subtle)]/60'
@@ -982,7 +1002,7 @@ function AccountsHubContent() {
                               {row.accountName}
                             </span>
                             {isCash && (
-                              <span className="rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-[10px] font-medium text-[var(--ink-secondary)]">
+                              <span className="rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-xs font-medium text-[var(--ink-secondary)]">
                                 Cash Denominations
                               </span>
                             )}
@@ -1004,7 +1024,7 @@ function AccountsHubContent() {
                               hideAmounts,
                             })}
                           </div>
-                          <div className="text-[10px] uppercase tracking-wider text-[var(--ink-muted)]">
+                          <div className="text-xs uppercase tracking-wider text-[var(--ink-muted)]">
                             {status}
                           </div>
                         </div>
@@ -1050,7 +1070,7 @@ function AccountsHubContent() {
                 </div>
                 <Link
                   href="/stocks"
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3.5 py-2 text-xs font-semibold text-[var(--ink-primary)] transition-colors hover:bg-[var(--surface-subtle)]"
+                  className="inline-flex min-h-11 items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3.5 py-2 text-xs font-semibold text-[var(--ink-primary)] transition-colors hover:bg-[var(--surface-subtle)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
                 >
                   <span>Go to Stocks</span>
                   <span aria-hidden="true">→</span>
@@ -1068,7 +1088,7 @@ function AccountsHubContent() {
               </p>
               <Link
                 href="/stocks"
-                className="mt-5 inline-flex items-center gap-1.5 rounded-lg bg-[var(--accent-primary)] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[var(--accent-primary-hover)]"
+                className="mt-5 inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-[var(--accent-primary)] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[var(--accent-primary-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--surface-card)]"
               >
                 <span>Open Stocks Portfolio</span>
                 <span aria-hidden="true">→</span>
@@ -1083,10 +1103,14 @@ function AccountsHubContent() {
 
 export default function AccountsPage() {
   return (
-    <div className="flex min-h-screen flex-col surface-canvas">
+    <div className="flex flex-1 flex-col surface-canvas">
       <Header title="Accounts" />
 
-      <main className="mx-auto w-full max-w-6xl flex-1 px-4 pb-24 pt-6 sm:px-6 sm:pb-10">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="mx-auto w-full max-w-6xl flex-1 px-4 pt-6 sm:px-6 focus:outline-none"
+      >
         <Suspense fallback={<AccountsLoadingFallback />}>
           <AccountsHubContent />
         </Suspense>

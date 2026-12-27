@@ -42,9 +42,13 @@ export function AuthGuard({ children }: { children: ReactNode }) {
 
   if (state === 'loading') {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-[var(--surface-canvas)]">
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="flex flex-1 items-center justify-center bg-[var(--surface-canvas)] focus:outline-none"
+      >
         <div className="h-8 w-8 animate-spin rounded-full border-4 border-[var(--border-hairline)] border-t-[var(--accent-primary)]" />
-      </div>
+      </main>
     );
   }
   // Lock is a local privacy gate — enforce even when Supabase is disabled
