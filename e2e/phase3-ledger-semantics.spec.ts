@@ -175,9 +175,12 @@ function budgetRow(page: Page, category: string) {
   return page.getByRole('progressbar', { name: `${category} budget usage` }).locator('xpath=..');
 }
 
-/** Overview Accounts table row by account name. */
+/** Overview compact accounts snapshot row by account name. */
 function overviewAccountRow(page: Page, accountName: string) {
-  return page.locator('tbody tr').filter({ hasText: accountName }).first();
+  return page
+    .locator('[data-testid^="account-snapshot-row-"]')
+    .filter({ hasText: accountName })
+    .first();
 }
 
 const JOURNEY1_ACCOUNTS: SeedAccount[] = [

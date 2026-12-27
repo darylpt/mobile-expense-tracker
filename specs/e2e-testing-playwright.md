@@ -4,6 +4,8 @@
 **Status:** Implemented; coverage lives in [`e2e/`](../e2e/), with browser and viewport projects in [`playwright.config.ts`](../playwright.config.ts), the static-export filter run in [`playwright.prod.config.ts`](../playwright.prod.config.ts), and the isolated manual-blocked UI run in [`playwright.manual-blocked.config.ts`](../playwright.manual-blocked.config.ts).
 **Scope:** Add Playwright for end-to-end coverage of cross-screen, stateful flows that Jest unit tests don't catch. This is additive — existing Jest unit tests stay as-is for pure functions/component logic. Playwright is not a replacement for Jest, it covers a different failure class (integration across IndexedDB write → context refresh → render).
 
+> **v0.31.0 Overview note:** The Summary cards / Accounts table references in §2.1 below are historical. Current Overview coverage targets the Hero metric testids (`overview-metric-*`) and compact accounts snapshot rows (`account-snapshot-row-*`), the inline budget editor, unified Expense-first Breakdown, and 320/390px legibility in `e2e/quick-add-summary.spec.ts` and `e2e/overview-redesign.spec.ts`. See [`overview-redesign.md`](./overview-redesign.md).
+
 ---
 
 ## 1. Why this spec exists

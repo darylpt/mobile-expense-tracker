@@ -48,7 +48,7 @@ src/
 │   ├── common/             # Button, Input, Dropdown
 │   ├── forms/              # QuickAddSheet, EditTransactionModal, TransactionFormFields
 │   ├── layout/             # Header (tab nav, user email, sign-out, version badge, sync status, mobile bottom nav)
-│   ├── summary/            # TransactionList, AddTransactionButton, MonthlySummaryCard, CategoryBreakdown
+│   ├── summary/            # MonthlySummaryCard orchestrator, OverviewHero, BudgetWatchlist, AccountsSnapshot, RecentTransactionsStrip, BalanceSheetSummary, CategoryBreakdown, TransactionList
 │   └── available-balance/  # CashDenominationInput
 ├── context/
 │   ├── AuthContext.tsx     # Auth provider, app lock state, OAuth + magic-link sign-in/sign-out
@@ -98,16 +98,39 @@ configured, auth is disabled entirely and the app works fully offline.
 
 ### `/` — Summary / Dashboard
 
-Month navigation, 4 metric cards (Income, Expenses, Net, Count), Accounts
-table (starting balance / inflow / outflow / ending), Income Breakdown table,
-Expenses Breakdown table with budget targets. Inline budget editor via "Edit
-Budgets" button. Category and Account breakdown charts via tabs.
+Decision-first Overview orchestrated by `MonthlySummaryCard`:
 
-**Mobile (<768px):** The Accounts table stays visible and scrolls horizontally
-inside its card. The Income and Expenses tables are hidden and replaced by a
-grouped CategoryBreakdown (Income/Expenses/Transfers sections) with progress
-bars. Quick Add form is collapsed by default — tap to expand. While collapsed,
-the panel is inert for keyboard and assistive-technology users.
+- **Hero:** integrated month navigation (`Previous month` / `Next month`),
+  month heading, transaction/transfer count, one `Net Cash Flow` amount, and a
+  compact divided metric strip (`Income`, `Expenses`, `Transfers`, `Saved`
+  `this month`). When the previous month has transactions, a spending context
+  line compares against it (masked when amounts are hidden).
+- **Budget Watchlist:** Overview-only health summary pills (over, near limit,
+  unbudgeted, on track) and alert-first ordering, plus Planned/Actual/Difference
+  totals, per-category progress bars, inactive-category toggle, and the single
+  `Edit Budgets` button with the month-keyed budget targets editor.
+- **Accounts Snapshot:** compact rows at every breakpoint (no horizontal-scroll
+  table) showing each account's Ending Balance prominently plus Starting,
+  Inflow, and Outflow, account link, liability type/owed/credit badge, rollups,
+  `_orphaned` row with orphan review link, `TOTAL` footer, and internal-transfer
+  footnote. Archived accounts remain visible.
+- **Recent Transactions:** latest five selected-month transactions with refund,
+  reconciliation adjustment, and transfer-fee semantics, or an empty-month
+  `Add a transaction` CTA.
+- **Balance Sheet:** prominent Net Worth plus compact divided blocks for
+  Spendable Cash, Credit & Payables (utilization color), Savings & Goals, and
+  conditional Custodial / Shared.
+- **Breakdown:** one unified Expense → Income → Transfers grouped
+  category/account view with Category/Account tabs on every viewport.
+
+Desktop (`lg+`) uses a full-width Hero, a top two-column pair (Budget/editor
+left; Recent Transactions + Balance Sheet right), a full-width Accounts
+Snapshot below that pair, and a full-width Breakdown below. Mobile/tablet stack
+in the same DOM order: Hero → Budget Watchlist (or inline Budget Targets editor)
+→ Accounts Snapshot → Recent Transactions → Balance Sheet → Breakdown. The
+empty state shows `No data yet` setup guidance with an `Open Settings` link. All
+amounts respect the header hide-amounts toggle. See the
+[overview redesign spec](specs/overview-redesign.md).
 
 ### `/transactions` — Transaction List
 

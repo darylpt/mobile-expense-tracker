@@ -1,5 +1,7 @@
 # Spec: Budget Target Persistence
 
+> **v0.31.0 Overview note:** The persistence contract below is unchanged. The Historical Overview wording about an inline editor under an Expenses Breakdown table is superseded: since v0.31.0 the `Budget Targets` editor opens inline in the `BudgetWatchlist` slot (replacing the watchlist while editing) with heading focus and `Cancel` / `Save Budgets`; see [`overview-redesign.md`](./overview-redesign.md).
+
 **For:** Architect agent → delegate to Coder / Critic
 **Status:** Decision confirmed (hybrid). Ready to hand off to Coder.
 **Scope:** Persist the existing "Planned" budget target values (currently in-memory, lost on reload) to IndexedDB. No new UI, no new screen — the inline editor on the Summary page's Expenses Breakdown table already exists and works; only the storage layer changes.

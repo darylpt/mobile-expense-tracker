@@ -21,7 +21,12 @@ export interface BudgetWatchlistProps {
   hideAmounts?: boolean;
   monthLabel?: string;
   onEditBudgets?: () => void;
+  editButtonRef?: React.Ref<HTMLButtonElement>;
   showAllByDefault?: boolean;
+  /** Overview-only budget health pills derived from row statuses. */
+  showHealthSummary?: boolean;
+  /** Overview-only alert-first ordering (over, warn, unbudgeted spend, ok). */
+  prioritizeAlerts?: boolean;
 }
 
 function getSafeBarWidth(percentUsed: number): number {
@@ -58,24 +63,66 @@ export function BudgetWatchlist({
   hideAmounts = false,
   monthLabel,
   onEditBudgets,
+  editButtonRef,
   showAllByDefault = false,
+  showHealthSummary = false,
+  prioritizeAlerts = false,
 }: BudgetWatchlistProps): React.JSX.Element {
   const [showInactive, setShowInactive] = useState(showAllByDefault);
 
-  const { activeRows, inactiveRows } = useMemo(() => {
+  const { activeRows, inactiveRows, orderedRows } = useMemo(() => {
+    const rankedRows = prioritizeAlerts
+      ? rows
+          .map((row, index) => {
+            const rank =
+              row.status === 'over'
+                ? 0
+                : row.status === 'warn'
+                  ? 1
+                  : row.status === 'unbudgeted' && row.spent > 0
+                    ? 2
+                    : 3;
+            return { row, index, rank };
+          })
+          .sort((a, b) => a.rank - b.rank || a.index - b.index)
+          .map((entry) => entry.row)
+      : rows;
+
     const active: BudgetProgressRow[] = [];
     const inactive: BudgetProgressRow[] = [];
-    for (const row of rows) {
+    for (const row of rankedRows) {
       if (row.hasActivity) {
         active.push(row);
       } else {
         inactive.push(row);
       }
     }
-    return { activeRows: active, inactiveRows: inactive };
+    return { activeRows: active, inactiveRows: inactive, orderedRows: rankedRows };
+  }, [rows, prioritizeAlerts]);
+
+  const visibleRows = showInactive ? orderedRows : activeRows;
+
+  const healthCounts = useMemo(() => {
+    let onTrack = 0;
+    let nearLimit = 0;
+    let over = 0;
+    let unbudgetedSpending = 0;
+    for (const row of rows) {
+      if (row.status === 'over') {
+        over += 1;
+      } else if (row.status === 'warn') {
+        nearLimit += 1;
+      } else if (row.status === 'unbudgeted' && row.spent > 0) {
+        unbudgetedSpending += 1;
+      } else if (row.status === 'ok' && (row.planned > 0 || row.spent !== 0)) {
+        onTrack += 1;
+      }
+    }
+    return { onTrack, nearLimit, over, unbudgetedSpending };
   }, [rows]);
 
-  const visibleRows = showInactive ? rows : activeRows;
+  const totalHealthCount =
+    healthCounts.onTrack + healthCounts.nearLimit + healthCounts.over + healthCounts.unbudgetedSpending;
 
   const totalDiffColor =
     totalDifference < 0
@@ -98,29 +145,83 @@ export function BudgetWatchlist({
           )}
         </div>
         {onEditBudgets && (
-          <Button variant="ghost" size="sm" onClick={onEditBudgets} className="min-h-11 sm:min-h-9">
+          <Button
+            ref={editButtonRef}
+            variant="ghost"
+            size="sm"
+            onClick={onEditBudgets}
+            className="min-h-11 sm:min-h-9"
+          >
             Edit Budgets
           </Button>
         )}
       </div>
 
+      {showHealthSummary && (
+        <div
+          data-testid="budget-health-summary"
+          className="mb-4 flex flex-wrap items-center gap-2 text-xs"
+        >
+          {totalHealthCount === 0 ? (
+            <p data-testid="budget-health-empty" className="ink-muted">
+              No budgets or spending yet for this month.
+            </p>
+          ) : (
+            <>
+              {healthCounts.over > 0 && (
+                <span
+                  data-testid="budget-health-over"
+                  className="bg-semantic-danger-soft text-semantic-danger rounded-full px-2 py-0.5 font-semibold"
+                >
+                  {healthCounts.over} over
+                </span>
+              )}
+              {healthCounts.nearLimit > 0 && (
+                <span
+                  data-testid="budget-health-warn"
+                  className="bg-semantic-warning-soft text-semantic-warning rounded-full px-2 py-0.5 font-semibold"
+                >
+                  {healthCounts.nearLimit} near limit
+                </span>
+              )}
+              {healthCounts.unbudgetedSpending > 0 && (
+                <span
+                  data-testid="budget-health-unbudgeted"
+                  className="surface-subtle ink-secondary rounded-full px-2 py-0.5 font-medium"
+                >
+                  {healthCounts.unbudgetedSpending} unbudgeted
+                </span>
+              )}
+              {healthCounts.onTrack > 0 && (
+                <span
+                  data-testid="budget-health-ok"
+                  className="bg-semantic-positive-soft text-semantic-positive rounded-full px-2 py-0.5 font-semibold"
+                >
+                  {healthCounts.onTrack} on track
+                </span>
+              )}
+            </>
+          )}
+        </div>
+      )}
+
       {/* Planned / Actual / Difference summary strip */}
-      <div className="surface-subtle border-hairline mb-5 grid grid-cols-3 gap-2 rounded-lg border p-3">
+      <div className="surface-subtle border-hairline mb-5 grid grid-cols-1 gap-2 rounded-lg border p-3 sm:grid-cols-3">
         <div className="min-w-0">
           <p className="text-xs font-medium uppercase tracking-wide ink-muted">Planned</p>
-          <p className="tabular-money mt-0.5 truncate text-sm font-semibold ink-primary">
+          <p className="tabular-money mt-0.5 break-words text-sm font-semibold ink-primary">
             {formatSignedPhp(totalPlanned, { hideAmounts })}
           </p>
         </div>
         <div className="min-w-0">
           <p className="text-xs font-medium uppercase tracking-wide ink-muted">Actual</p>
-          <p className="tabular-money mt-0.5 truncate text-sm font-semibold ink-primary">
+          <p className="tabular-money mt-0.5 break-words text-sm font-semibold ink-primary">
             {formatSignedPhp(totalSpent, { hideAmounts })}
           </p>
         </div>
         <div className="min-w-0 text-right">
           <p className="text-xs font-medium uppercase tracking-wide ink-muted">Difference</p>
-          <p className={`tabular-money mt-0.5 truncate text-sm font-semibold ${totalDiffColor}`}>
+          <p className={`tabular-money mt-0.5 break-words text-sm font-semibold ${totalDiffColor}`}>
             {formatSignedPhp(totalDifference, {
               showPlus: totalDifference > 0,
               hideAmounts,
@@ -152,9 +253,9 @@ export function BudgetWatchlist({
                 className={isInactive ? 'opacity-55' : undefined}
               >
                 {/* Row top line: Category + status badge | Spent / Planned */}
-                <div className="mb-1.5 flex items-baseline justify-between gap-2 text-sm">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <span className="truncate font-medium ink-primary">
+                <div className="mb-1.5 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1 text-sm">
+                  <div className="flex min-w-0 flex-wrap items-center gap-2">
+                    <span className="min-w-0 break-words font-medium ink-primary">
                       {row.category}
                     </span>
                     {row.status === 'over' && (
@@ -225,7 +326,7 @@ export function BudgetWatchlist({
           <button
             type="button"
             onClick={() => setShowInactive((prev) => !prev)}
-            className="text-xs font-medium ink-secondary transition-colors hover:text-[var(--ink-primary)]"
+            className="inline-flex min-h-11 items-center rounded-md text-xs font-medium ink-secondary transition-colors hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] sm:min-h-9"
           >
             {showInactive
               ? `Hide ${inactiveRows.length} inactive ${inactiveRows.length === 1 ? 'category' : 'categories'}`

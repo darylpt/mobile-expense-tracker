@@ -1,5 +1,7 @@
 # Spec: Budget Tracker Feature Parity
 
+> **v0.31.0 Overview note:** This is a historical Phase 1 record. The Summary screen's Accounts/Income/Expenses tables and inline editor below Expenses were later redesigned into the Hero, Budget Watchlist (with inline editor), compact Accounts Snapshot, Balance Sheet, Recent Transactions, and unified Expense-first Breakdown; see [`overview-redesign.md`](./overview-redesign.md).
+
 **Source of truth:** Google Sheets budget tracker (screenshots reviewed June 2026)
 **Status:** All Phase 1 tasks implemented ✓
 

@@ -1,6 +1,8 @@
 # Spec: Mobile Accounts Summary
 
-**Status:** ✅ Done (v0.19.1)
+**Status:** ✅ Done (v0.19.1) — **Superseded in v0.31.0**
+
+> **Superseded in v0.31.0:** The Overview now renders a compact `AccountsSnapshot` at all breakpoints with all four values per account and no horizontal-scroll table. See [`overview-redesign.md`](./overview-redesign.md). This document is retained as the historical v0.19.1 record.
 **Scope:** Render the existing per-account balance summary on the Summary route below the `md` breakpoint. Layout and visibility only. No data model, schema, aggregation, or sync changes.
 
 ---

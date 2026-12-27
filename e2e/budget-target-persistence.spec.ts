@@ -9,10 +9,12 @@ test.beforeEach(async ({ page }) => {
 
 test('budget target persists after page reload', async ({ page }) => {
   await page.getByRole('button', { name: 'Edit Budgets' }).click();
-  await expect(page.getByRole('heading', { name: 'Budget Targets' })).toBeVisible();
+  const budgetHeading = page.getByRole('heading', { name: 'Budget Targets' });
+  await expect(budgetHeading).toBeVisible();
+  await expect(budgetHeading).toBeInViewport();
+  await expect(budgetHeading).toBeFocused();
 
-  const budgetInput = page
-    .getByRole('heading', { name: 'Budget Targets' })
+  const budgetInput = budgetHeading
     .locator('xpath=..')
     .locator('input[type="number"]')
     .first();
