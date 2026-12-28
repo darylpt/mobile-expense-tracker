@@ -248,6 +248,8 @@ Data on mobile). Choose Import from Google Sheets for a CSV export.
 | `npm run build` | Production build |
 | `npm run start` | Serve production build |
 | `npm run lint` | ESLint |
+| `npm run check:docs` | Docs/config consistency check (links, migrations, versions, Turbopack root) |
+| `npm run audit:seed` | Seed repeatable local design-audit profile (see [docs/design-audit.md](docs/design-audit.md)) |
 | `npm test` | Unit tests (Jest) |
 | `npm run test:e2e` | E2E tests (Playwright, `next dev`) |
 | `npm run test:e2e:prod` | Filter E2E suite against the built static export |

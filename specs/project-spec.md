@@ -7,7 +7,7 @@
 
 ## 1. What This Is
 
-A **local-first personal finance PWA** that replaces a Google Sheets budget tracker. Data lives in IndexedDB on-device (works fully offline). Optional Supabase cloud sync for cross-device use. Actively used since June 2026; current release: `0.31.0` ([`APP_VERSION`](../src/lib/version.ts), IDB v20, migrations through `019`; `019` is reviewable local and **not applied to staging**).
+A **local-first personal finance PWA** that replaces a Google Sheets budget tracker. Data lives in IndexedDB on-device (works fully offline). Optional Supabase cloud sync for cross-device use. Actively used since June 2026; current release: `0.31.1` ([`APP_VERSION`](../src/lib/version.ts), IDB v20, migrations through `019`; `019` is reviewable local and **not applied to staging**).
 
 ---
 

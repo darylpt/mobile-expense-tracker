@@ -1,0 +1,143 @@
+# Design Audit Harness
+
+Repeatable synthetic-data profile for visual/accessibility design review of the
+Expense Tracker static export. It is local-only: no `.env.local` values are
+read, no Supabase/Phisix connection is made, and the seed script aborts any
+non-loopback network request.
+
+## 1. Prerequisites, build and serve a blank-env static export
+
+Install dependencies and the Playwright Chromium browser once:
+
+```bash
+npm ci
+npx playwright install chromium
+```
+
+Then build and serve:
+
+```bash
+NEXT_PUBLIC_SUPABASE_URL='' NEXT_PUBLIC_SUPABASE_ANON_KEY='' npm run build
+PORT=4180 node e2e/serve-static.mjs
+```
+
+Blank public Supabase values switch the app into offline local-only mode (no
+login gate, no background sync), and `out/` is served at
+`http://127.0.0.1:4180/`. Leave the server running in one terminal.
+
+## 2. Seed the repeatable audit profile
+
+```bash
+npm run audit:seed
+# equivalent to:
+node scripts/seed-design-audit.mjs \
+  --url http://127.0.0.1:4180 \
+  --profile /home/user/.paseo/artifacts/design-audit/expense-tracker-profile
+```
+
+Flags:
+
+- `--url <url>` — loopback static server (default `http://127.0.0.1:4180`).
+- `--profile <dir>` — persistent Chromium profile directory (default
+  `~/.paseo/artifacts/design-audit/expense-tracker-profile`; must stay outside
+  the repository checkout).
+- `--reset` — explicitly remove that profile directory before seeding. Without
+  it the profile is reused and the app's IndexedDB stores are replaced with the
+  same deterministic fixture for the same reference date (IDs and timestamps
+  are fixed for the calendar month, and current-month dates clamp to the
+  reference day so no row is in the future).
+
+The seed script waits for the app's `No data yet` empty state, writes IDB v20
+records relative to the current and previous month, reloads and verifies the
+Overview renders `Net Cash Flow`, then closes the context. The fixture covers:
+
+- Active asset accounts (BPI Checking, GCash Wallet, Cash Wallet, Emergency
+  Fund, MP2 Investment), a custodial/shared account, one archived asset
+  (`Old GoTyme Wallet`), a credit card with amount owed (BPI Credit Card), and
+  an overpaid credit card (Overpaid Rewards Card).
+- Expense categories (Food & Dining, Groceries, Utilities, Transport, Health,
+  Entertainment, Bank Fees), income categories (Salary, Freelance), and
+  transfer categories (Bank Transfer, Credit Card Payment).
+- Current-month and previous-month transactions including income, expenses,
+  a contra-expense refund, an atomic transfer fee, a credit-card payment, and
+  a reconciliation adjustment.
+- Current/previous month `budgetTargets` with over (Food & Dining), near limit
+  (Groceries), on-track (Utilities, Transport, Bank Fees), and unbudgeted
+  spending (Health), plus an inactive unbudgeted category (Entertainment).
+
+## 3. Launch for Design Checker
+
+Use the same persistent profile in a headed Chromium context so the seeded
+IndexedDB and any theme changes persist across review passes:
+
+```js
+import { chromium } from '@playwright/test';
+
+const profile =
+  '/home/user/.paseo/artifacts/design-audit/expense-tracker-profile';
+const baseUrl = 'http://127.0.0.1:4180/';
+
+const context = await chromium.launchPersistentContext(profile, {
+  headless: false,
+  viewport: { width: 1280, height: 900 },
+  colorScheme: 'light',
+  reducedMotion: 'no-preference',
+});
+
+// Keep the audit local-only even if a stray external asset is referenced.
+await context.route('**/*', async (route) => {
+  const url = new URL(route.request().url());
+  const loopback = ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(url.hostname);
+  if (url.protocol !== 'http:' && url.protocol !== 'https:') return route.continue();
+  return loopback ? route.continue() : route.abort();
+});
+
+const page = await context.newPage();
+await page.goto(baseUrl);
+// ...review matrix below...
+await context.close();
+```
+
+Theme preference is stored under `localStorage['expense_tracker_theme_v1']`
+(`light`, `twilight`, or `system`). Set it through Settings → Preferences
+(Appearance) or via `page.evaluate` followed by a reload. System dark mode uses
+`colorScheme: 'dark'` / `page.emulateMedia({ colorScheme: 'dark' })`.
+
+## 4. Viewport, theme and motion matrix
+
+Exercise each route that the seed populates (`/`, `/transactions`, `/accounts`,
+`/accounts/detail/?id=<account-id>`, `/plan`, `/available-balance`, `/payout`,
+`/settings`, `/stocks`) at:
+
+| Axis | Values |
+| --- | --- |
+| Viewports | `1280×900`, `768×1024`, `390×844`, `320×640` |
+| Themes | Light, Twilight, System (both light and dark system preference) |
+| Motion | default and reduced (`reducedMotion: 'reduce'` / `prefers-reduced-motion: reduce`) |
+
+## 5. Standard checks
+
+For every matrix cell and opened surface:
+
+- **No horizontal overflow:** at each viewport assert
+  `document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1`
+  (and the same for `document.body`); open mobile menus/sheets too.
+- **AA contrast:** normal text ≥ 4.5:1, large text and UI controls ≥ 3:1 in both
+  Light and Twilight; semantic status text must not rely on color alone.
+- **Opened editors/dialogs in viewport and focus-managed:** inline budget/payout
+  editors, `QuickAddSheet`, `EditTransactionModal`, `ConfirmDialog`, and
+  `ReconcileDrawer` must open fully within the viewport with an internal scroll
+  surface, initial focus inside, Tab/Shift+Tab trap, Escape behavior, focus
+  restore, and body scroll lock.
+- **No mid-number wrap or truncation:** currency/date/running-balance values
+  keep `.tabular-money` and never break mid-figure (`white-space: nowrap`), get
+  ellipsized, or clip at 320/390px; labels may wrap instead.
+- **Touch targets and affordances:** mobile interactive targets are ≥44px;
+  disabled/archived controls show the expected disabled/archived treatment.
+- **No console or network errors:** capture `page.on('console')`,
+  `page.on('pageerror')`, and `page.on('requestfailed')`; expect zero errors and
+  zero failed local requests. Non-local requests should be zero on the blank-env
+  export (any stray external request is aborted by the route guard and is a
+  finding).
+- **Reduced motion:** transitions/animations and smooth scrolling are disabled;
+  no layout jump or hidden content results.

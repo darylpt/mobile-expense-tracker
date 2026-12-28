@@ -1,0 +1,788 @@
+#!/usr/bin/env node
+// Seed a deterministic synthetic profile for visual design audits.
+//
+// Usage:
+//   node scripts/seed-design-audit.mjs [--url URL] [--profile DIR] [--reset]
+//
+// Defaults:
+//   --url      http://127.0.0.1:4180
+//   --profile  ~/.paseo/artifacts/design-audit/expense-tracker-profile
+//
+// The script never reads .env* files and aborts every non-loopback network
+// request. It opens the app once to reach the empty state, seeds IndexedDB
+// v20 records (accounts, categories, transactions, budgetTargets) relative to
+// the current month, verifies the app renders them, and closes the context.
+// --reset removes the selected profile directory first; without it the profile
+// is reused and its app stores are deterministically replaced.
+
+import { mkdir, rm } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { dirname, join, relative, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { chromium } from '@playwright/test';
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const DEFAULT_URL = 'http://127.0.0.1:4180';
+const DEFAULT_PROFILE = join(
+  homedir(),
+  '.paseo',
+  'artifacts',
+  'design-audit',
+  'expense-tracker-profile',
+);
+
+class SeedCliError extends Error {
+  constructor(message, exitCode = 2) {
+    super(message);
+    this.name = 'SeedCliError';
+    this.exitCode = exitCode;
+  }
+}
+
+export function parseSeedArgs(argv) {
+  let url = DEFAULT_URL;
+  let profile = DEFAULT_PROFILE;
+  let reset = false;
+  let help = false;
+
+  for (let index = 0; index < argv.length; index += 1) {
+    const arg = argv[index];
+    if (arg === '--help' || arg === '-h') {
+      help = true;
+      continue;
+    }
+    if (arg === '--reset') {
+      reset = true;
+      continue;
+    }
+    if (arg === '--url' || arg.startsWith('--url=')) {
+      const value = arg === '--url' ? argv[++index] : arg.slice('--url='.length);
+      if (!value) throw new SeedCliError('--url requires a value');
+      url = value;
+      continue;
+    }
+    if (arg === '--profile' || arg.startsWith('--profile=')) {
+      const value = arg === '--profile' ? argv[++index] : arg.slice('--profile='.length);
+      if (!value) throw new SeedCliError('--profile requires a directory path');
+      profile = value;
+      continue;
+    }
+    throw new SeedCliError(`Unknown argument: ${arg}`);
+  }
+
+  if (help) return { help, url, profile, reset };
+
+  let parsedUrl;
+  try {
+    parsedUrl = new URL(url);
+  } catch {
+    throw new SeedCliError(`Invalid --url: ${url}`);
+  }
+  if (parsedUrl.protocol !== 'http:' && parsedUrl.protocol !== 'https:') {
+    throw new SeedCliError('--url must use http or https');
+  }
+  const loopbackHosts = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
+  if (!loopbackHosts.has(parsedUrl.hostname)) {
+    throw new SeedCliError(
+      `--url must target a loopback host (got ${parsedUrl.hostname}); the seed harness only talks to a local static export`,
+    );
+  }
+  if (parsedUrl.username || parsedUrl.password) {
+    throw new SeedCliError('--url must not include credentials');
+  }
+
+  const resolvedProfile = resolve(profile);
+  if (resolvedProfile === resolve('/') || resolvedProfile === resolve(homedir())) {
+    throw new SeedCliError('--profile must not be the filesystem root or home directory');
+  }
+  const relToRoot = relative(ROOT, resolvedProfile);
+  if (relToRoot === '' || (!relToRoot.startsWith(`..${sep}`) && relToRoot !== '..')) {
+    throw new SeedCliError('--profile must live outside the repository checkout');
+  }
+
+  return { help, url: parsedUrl.href, profile: resolvedProfile, reset };
+}
+
+function printUsage() {
+  console.log(`Usage: node scripts/seed-design-audit.mjs [options]
+
+Options:
+  --url URL        Local static export URL (default ${DEFAULT_URL})
+  --profile DIR    Persistent Chromium profile directory (default ${DEFAULT_PROFILE})
+  --reset          Remove the profile directory before seeding (explicit destructive flag)
+  -h, --help       Show this help
+
+The app must be served from a blank-env local build (see docs/design-audit.md).`);
+}
+
+function pad(value) {
+  return String(value).padStart(2, '0');
+}
+
+function dateForMonthOffset(reference, monthOffset, day) {
+  const year = reference.getFullYear();
+  const monthIndex = reference.getMonth() + monthOffset;
+  const first = new Date(year, monthIndex, 1);
+  const monthDays = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
+  // Current-month fixtures never land in the future; earlier runs clamp to today.
+  const maxDay = monthOffset === 0 ? Math.min(reference.getDate(), monthDays) : monthDays;
+  const clampedDay = Math.min(Math.max(1, day), maxDay);
+  const date = new Date(first.getFullYear(), first.getMonth(), clampedDay);
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+function monthKeyForOffset(reference, monthOffset) {
+  const date = new Date(reference.getFullYear(), reference.getMonth() + monthOffset, 1);
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}`;
+}
+
+function seedUuid(number) {
+  return `7e57da7a-0000-4000-8000-${String(number).padStart(12, '0')}`;
+}
+
+/** Deterministic synthetic data matching the current IDB v20 schema for a given month. */
+export function buildSeedData(reference = new Date()) {
+  const baseTimestamp = new Date(reference.getFullYear(), reference.getMonth(), 1, 0, 0, 0, 0).getTime();
+  const currentMonthKey = monthKeyForOffset(reference, 0);
+  const previousMonthKey = monthKeyForOffset(reference, -1);
+
+  const accountIds = {
+    checking: seedUuid(1),
+    gcash: seedUuid(2),
+    cash: seedUuid(3),
+    emergency: seedUuid(4),
+    investment: seedUuid(5),
+    custodial: seedUuid(6),
+    archived: seedUuid(7),
+    cardOwed: seedUuid(8),
+    cardOverpaid: seedUuid(9),
+  };
+  const categoryIds = {
+    food: seedUuid(101),
+    groceries: seedUuid(102),
+    utilities: seedUuid(103),
+    transport: seedUuid(104),
+    health: seedUuid(105),
+    entertainment: seedUuid(106),
+    bankFees: seedUuid(107),
+    salary: seedUuid(108),
+    freelance: seedUuid(109),
+    bankTransfer: seedUuid(110),
+    cardPayment: seedUuid(111),
+  };
+
+  const account = (id, name, sortOrder, fields) => ({
+    id,
+    name,
+    sortOrder,
+    startingBalance: 0,
+    accountClass: 'asset',
+    accountType: 'other',
+    includeInSpendableTotal: false,
+    creditLimit: null,
+    statementDay: null,
+    paymentDueDay: null,
+    rollupGroup: null,
+    archived: false,
+    createdAt: baseTimestamp,
+    updatedAt: baseTimestamp,
+    ...fields,
+  });
+
+  const accounts = [
+    account(accountIds.checking, 'BPI Checking', 0, {
+      startingBalance: 24500,
+      accountType: 'bank',
+      includeInSpendableTotal: true,
+    }),
+    account(accountIds.gcash, 'GCash Wallet', 1000, {
+      startingBalance: 3200,
+      accountType: 'ewallet',
+      includeInSpendableTotal: true,
+    }),
+    account(accountIds.cash, 'Cash Wallet', 2000, {
+      startingBalance: 1500,
+      accountType: 'cash',
+      includeInSpendableTotal: true,
+    }),
+    account(accountIds.emergency, 'Emergency Fund', 3000, {
+      startingBalance: 60000,
+      accountType: 'savings',
+      includeInSpendableTotal: false,
+    }),
+    account(accountIds.investment, 'MP2 Investment', 4000, {
+      startingBalance: 18000,
+      accountType: 'investment',
+      includeInSpendableTotal: false,
+    }),
+    account(accountIds.custodial, 'Household Shared Fund', 5000, {
+      startingBalance: 4200,
+      accountType: 'custodial',
+      includeInSpendableTotal: false,
+    }),
+    account(accountIds.archived, 'Old GoTyme Wallet', 6000, {
+      startingBalance: 300,
+      accountType: 'ewallet',
+      includeInSpendableTotal: true,
+      archived: true,
+    }),
+    account(accountIds.cardOwed, 'BPI Credit Card', 7000, {
+      startingBalance: -18500,
+      accountClass: 'liability',
+      accountType: 'credit_card',
+      includeInSpendableTotal: false,
+      creditLimit: 50000,
+      statementDay: 15,
+      paymentDueDay: 5,
+    }),
+    account(accountIds.cardOverpaid, 'Overpaid Rewards Card', 8000, {
+      startingBalance: 1250,
+      accountClass: 'liability',
+      accountType: 'credit_card',
+      includeInSpendableTotal: false,
+      creditLimit: 30000,
+      statementDay: 20,
+      paymentDueDay: 10,
+    }),
+  ];
+
+  const category = (id, name, type, sortOrder) => ({
+    id,
+    name,
+    type,
+    sortOrder,
+    createdAt: baseTimestamp,
+    updatedAt: baseTimestamp,
+  });
+  const categories = [
+    category(categoryIds.food, 'Food & Dining', 'expense', 0),
+    category(categoryIds.groceries, 'Groceries', 'expense', 1000),
+    category(categoryIds.utilities, 'Utilities', 'expense', 2000),
+    category(categoryIds.transport, 'Transport', 'expense', 3000),
+    category(categoryIds.health, 'Health', 'expense', 4000),
+    category(categoryIds.entertainment, 'Entertainment', 'expense', 5000),
+    category(categoryIds.bankFees, 'Bank Fees', 'expense', 6000),
+    category(categoryIds.salary, 'Salary', 'income', 7000),
+    category(categoryIds.freelance, 'Freelance', 'income', 8000),
+    category(categoryIds.bankTransfer, 'Bank Transfer', 'transaction', 9000),
+    category(categoryIds.cardPayment, 'Credit Card Payment', 'transaction', 10000),
+  ];
+  const categoryNameById = new Map(categories.map((item) => [item.id, item.name]));
+
+  let transactionNumber = 300;
+  const transactions = [];
+  const addTransaction = ({
+    monthOffset,
+    day,
+    amount,
+    type,
+    categoryId,
+    categoryName,
+    fromAccount = null,
+    toAccount = null,
+    description = '',
+    entryKind = 'standard',
+    feeAmount = 0,
+    feeCategory = null,
+    feeCategoryId = null,
+  }) => {
+    transactionNumber += 1;
+    const resolvedCategoryName =
+      categoryName ?? (categoryId ? categoryNameById.get(categoryId) : undefined) ?? 'Uncategorized';
+    const timestamp = baseTimestamp + transactionNumber;
+    transactions.push({
+      id: seedUuid(transactionNumber),
+      amount,
+      date: dateForMonthOffset(reference, monthOffset, day),
+      type,
+      category: resolvedCategoryName,
+      fromAccount,
+      toAccount,
+      description,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+      entryKind,
+      feeAmount,
+      feeCategory,
+      categoryId: categoryId ?? null,
+      feeCategoryId,
+    });
+  };
+
+  // Current month: budget over, near limit, on-track, and unbudgeted spending.
+  addTransaction({
+    monthOffset: 0,
+    day: 1,
+    amount: 38000,
+    type: 'income',
+    categoryId: categoryIds.salary,
+    toAccount: accountIds.checking,
+    description: 'Monthly salary',
+  });
+  addTransaction({
+    monthOffset: 0,
+    day: 2,
+    amount: 6500,
+    type: 'income',
+    categoryId: categoryIds.freelance,
+    toAccount: accountIds.gcash,
+    description: 'Landing page project',
+  });
+  addTransaction({
+    monthOffset: 0,
+    day: 3,
+    amount: 1400,
+    type: 'expense',
+    categoryId: categoryIds.food,
+    fromAccount: accountIds.cash,
+    description: 'Team lunch',
+  });
+  addTransaction({
+    monthOffset: 0,
+    day: 4,
+    amount: 2500,
+    type: 'expense',
+    categoryId: categoryIds.groceries,
+    fromAccount: accountIds.checking,
+    description: 'Weekly groceries',
+  });
+  addTransaction({
+    monthOffset: 0,
+    day: 5,
+    amount: 950,
+    type: 'expense',
+    categoryId: categoryIds.food,
+    fromAccount: accountIds.gcash,
+    description: 'Coffee beans and snacks',
+  });
+  addTransaction({
+    monthOffset: 0,
+    day: 6,
+    amount: 1200,
+    type: 'expense',
+    categoryId: categoryIds.utilities,
+    fromAccount: accountIds.checking,
+    description: 'Electric bill',
+  });
+  addTransaction({
+    monthOffset: 0,
+    day: 7,
+    amount: 1250,
+    type: 'expense',
+    categoryId: categoryIds.food,
+    fromAccount: accountIds.cardOwed,
+    description: 'Weekend dinner',
+  });
+  addTransaction({
+    monthOffset: 0,
+    day: 7,
+    amount: 900,
+    type: 'expense',
+    categoryId: categoryIds.transport,
+    fromAccount: accountIds.cash,
+    description: 'Fuel and fares',
+  });
+  addTransaction({
+    monthOffset: 0,
+    day: 8,
+    amount: 600,
+    type: 'expense',
+    categoryId: categoryIds.utilities,
+    fromAccount: accountIds.gcash,
+    description: 'Fiber internet',
+  });
+  addTransaction({
+    monthOffset: 0,
+    day: 9,
+    amount: 200,
+    type: 'expense',
+    categoryId: categoryIds.food,
+    toAccount: accountIds.cash,
+    description: 'Reimbursed lunch',
+    entryKind: 'refund',
+  });
+  addTransaction({
+    monthOffset: 0,
+    day: 10,
+    amount: 2000,
+    type: 'expense',
+    categoryId: categoryIds.groceries,
+    fromAccount: accountIds.cardOwed,
+    description: 'Supermarket restock',
+  });
+  addTransaction({
+    monthOffset: 0,
+    day: 11,
+    amount: 650,
+    type: 'expense',
+    categoryId: categoryIds.health,
+    fromAccount: accountIds.gcash,
+    description: 'Pharmacy',
+  });
+  addTransaction({
+    monthOffset: 0,
+    day: 12,
+    amount: 5000,
+    type: 'transaction',
+    categoryId: categoryIds.bankTransfer,
+    fromAccount: accountIds.checking,
+    toAccount: accountIds.emergency,
+    description: 'Emergency fund top-up',
+    feeAmount: 25,
+    feeCategory: 'Bank Fees',
+    feeCategoryId: categoryIds.bankFees,
+  });
+  addTransaction({
+    monthOffset: 0,
+    day: 13,
+    amount: 4000,
+    type: 'transaction',
+    categoryId: categoryIds.cardPayment,
+    fromAccount: accountIds.checking,
+    toAccount: accountIds.cardOwed,
+    description: 'Credit card payment',
+  });
+  addTransaction({
+    monthOffset: 0,
+    day: 14,
+    amount: 150,
+    type: 'income',
+    categoryName: 'Reconciliation Adjustment',
+    categoryId: null,
+    toAccount: accountIds.cash,
+    description: 'Cash count adjustment',
+    entryKind: 'reconciliation_adjustment',
+  });
+
+  // Previous month: gives the Overview prior-month context and a populated month.
+  addTransaction({
+    monthOffset: -1,
+    day: 1,
+    amount: 38000,
+    type: 'income',
+    categoryId: categoryIds.salary,
+    toAccount: accountIds.checking,
+    description: 'Monthly salary',
+  });
+  addTransaction({
+    monthOffset: -1,
+    day: 10,
+    amount: 5000,
+    type: 'income',
+    categoryId: categoryIds.freelance,
+    toAccount: accountIds.gcash,
+    description: 'Website retainer',
+  });
+  addTransaction({
+    monthOffset: -1,
+    day: 5,
+    amount: 2200,
+    type: 'expense',
+    categoryId: categoryIds.food,
+    fromAccount: accountIds.cash,
+    description: 'Groceries run',
+  });
+  addTransaction({
+    monthOffset: -1,
+    day: 6,
+    amount: 4100,
+    type: 'expense',
+    categoryId: categoryIds.groceries,
+    fromAccount: accountIds.checking,
+    description: 'Monthly market trip',
+  });
+  addTransaction({
+    monthOffset: -1,
+    day: 8,
+    amount: 1950,
+    type: 'expense',
+    categoryId: categoryIds.utilities,
+    fromAccount: accountIds.checking,
+    description: 'Utilities bundle',
+  });
+  addTransaction({
+    monthOffset: -1,
+    day: 9,
+    amount: 700,
+    type: 'expense',
+    categoryId: categoryIds.transport,
+    fromAccount: accountIds.gcash,
+    description: 'Commute load',
+  });
+  addTransaction({
+    monthOffset: -1,
+    day: 12,
+    amount: 400,
+    type: 'expense',
+    categoryId: categoryIds.health,
+    fromAccount: accountIds.cash,
+    description: 'Vitamins',
+  });
+  addTransaction({
+    monthOffset: -1,
+    day: 15,
+    amount: 4000,
+    type: 'transaction',
+    categoryId: categoryIds.bankTransfer,
+    fromAccount: accountIds.checking,
+    toAccount: accountIds.emergency,
+    description: 'Emergency fund top-up',
+    feeAmount: 25,
+    feeCategory: 'Bank Fees',
+    feeCategoryId: categoryIds.bankFees,
+  });
+  addTransaction({
+    monthOffset: -1,
+    day: 18,
+    amount: 3500,
+    type: 'transaction',
+    categoryId: categoryIds.cardPayment,
+    fromAccount: accountIds.checking,
+    toAccount: accountIds.cardOwed,
+    description: 'Credit card payment',
+  });
+
+  let budgetNumber = 500;
+  const budgetTargets = [];
+  const addBudgetTarget = (month, categoryKey, amount) => {
+    budgetNumber += 1;
+    const categoryId = categoryIds[categoryKey];
+    const timestamp = baseTimestamp + budgetNumber;
+    budgetTargets.push({
+      id: seedUuid(budgetNumber),
+      category: categoryNameById.get(categoryId),
+      categoryId,
+      month,
+      amount,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    });
+  };
+  for (const month of [previousMonthKey, currentMonthKey]) {
+    addBudgetTarget(month, 'food', 3000);
+    addBudgetTarget(month, 'groceries', month === currentMonthKey ? 5000 : 4500);
+    addBudgetTarget(month, 'utilities', 2500);
+    addBudgetTarget(month, 'transport', 2000);
+    addBudgetTarget(month, 'bankFees', 100);
+  }
+
+  return {
+    accounts,
+    categories,
+    transactions,
+    budgetTargets,
+    meta: {
+      currentMonthKey,
+      previousMonthKey,
+      archivedCount: accounts.filter((item) => item.archived).length,
+      liabilityCount: accounts.filter((item) => item.accountClass === 'liability').length,
+    },
+  };
+}
+
+async function clearAllLocalStores(page) {
+  await page.evaluate(async () => {
+    const db = await new Promise((resolveOpen, rejectOpen) => {
+      const request = indexedDB.open('expense-tracker-db');
+      request.onsuccess = () => resolveOpen(request.result);
+      request.onerror = () => rejectOpen(request.error);
+    });
+    try {
+      const names = Array.from(db.objectStoreNames);
+      if (names.length === 0) return;
+      await new Promise((resolveClear, rejectClear) => {
+        const tx = db.transaction(names, 'readwrite');
+        for (const name of names) tx.objectStore(name).clear();
+        tx.oncomplete = () => resolveClear();
+        tx.onerror = () => rejectClear(tx.error);
+        tx.onabort = () => rejectClear(tx.error ?? new Error('clear transaction aborted'));
+      });
+    } finally {
+      db.close();
+    }
+  });
+}
+
+async function writeSeedData(page, data) {
+  return page.evaluate(async (seedData) => {
+    const db = await new Promise((resolveOpen, rejectOpen) => {
+      const request = indexedDB.open('expense-tracker-db');
+      request.onsuccess = () => resolveOpen(request.result);
+      request.onerror = () => rejectOpen(request.error);
+    });
+    try {
+      const stores = ['accounts', 'categories', 'transactions', 'budgetTargets'];
+      for (const storeName of stores) {
+        if (!db.objectStoreNames.contains(storeName)) {
+          throw new Error(`IndexedDB store missing: ${storeName}`);
+        }
+      }
+      await new Promise((resolveWrite, rejectWrite) => {
+        const tx = db.transaction(stores, 'readwrite');
+        const accounts = tx.objectStore('accounts');
+        const categories = tx.objectStore('categories');
+        const transactions = tx.objectStore('transactions');
+        const budgetTargets = tx.objectStore('budgetTargets');
+        for (const record of seedData.accounts) accounts.put(record);
+        for (const record of seedData.categories) categories.put(record);
+        for (const record of seedData.transactions) transactions.put(record);
+        for (const record of seedData.budgetTargets) budgetTargets.put(record);
+        tx.oncomplete = () => resolveWrite();
+        tx.onerror = () => rejectWrite(tx.error);
+        tx.onabort = () => rejectWrite(tx.error ?? new Error('seed transaction aborted'));
+      });
+
+      const counts = await new Promise((resolveCounts, rejectCounts) => {
+        const tx = db.transaction(stores, 'readonly');
+        const requests = stores.map((storeName) => tx.objectStore(storeName).count());
+        tx.oncomplete = () =>
+          resolveCounts({
+            accounts: requests[0].result,
+            categories: requests[1].result,
+            transactions: requests[2].result,
+            budgetTargets: requests[3].result,
+          });
+        tx.onerror = () => rejectCounts(tx.error);
+        tx.onabort = () => rejectCounts(tx.error ?? new Error('count transaction aborted'));
+      });
+      return counts;
+    } finally {
+      db.close();
+    }
+  }, data);
+}
+
+async function run() {
+  const options = parseSeedArgs(process.argv.slice(2));
+  if (options.help) {
+    printUsage();
+    return;
+  }
+
+  if (options.reset) {
+    await rm(options.profile, { recursive: true, force: true });
+  }
+  await mkdir(options.profile, { recursive: true });
+
+  const seedData = buildSeedData(new Date());
+  let context;
+  const blockedRequests = [];
+
+  try {
+    context = await chromium.launchPersistentContext(options.profile, {
+      headless: true,
+      viewport: { width: 1280, height: 900 },
+    });
+
+    const targetOrigin = new URL(options.url).origin;
+    await context.route('**/*', async (route) => {
+      const requestUrl = route.request().url();
+      let parsed;
+      try {
+        parsed = new URL(requestUrl);
+      } catch {
+        blockedRequests.push(requestUrl);
+        await route.abort();
+        return;
+      }
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        await route.continue();
+        return;
+      }
+      const isLoopback = ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(parsed.hostname);
+      if (isLoopback || parsed.origin === targetOrigin) {
+        await route.continue();
+        return;
+      }
+      blockedRequests.push(requestUrl);
+      await route.abort();
+    });
+
+    const page = await context.newPage();
+    const pageErrors = [];
+    page.on('pageerror', (error) => pageErrors.push(error.message));
+    await page.goto(options.url, { waitUntil: 'domcontentloaded', timeout: 30_000 });
+    try {
+      await page.waitForFunction(
+        () => {
+          const text = document.body?.innerText ?? '';
+          return (
+            text.includes('No data yet') ||
+            text.toLowerCase().includes('net cash flow') ||
+            text.includes('Enter PIN')
+          );
+        },
+        null,
+        { timeout: 20_000 },
+      );
+    } catch {
+      const snapshot = await page.evaluate(() => {
+        const text = document.body?.innerText ?? '';
+        return { url: location.href, text: text.slice(0, 500) };
+      });
+      const detail = [
+        `App did not reach a ready state at ${snapshot.url}`,
+        `body: ${JSON.stringify(snapshot.text)}`,
+        pageErrors.length > 0 ? `page errors: ${pageErrors.join('; ')}` : '',
+        blockedRequests.length > 0
+          ? `blocked requests: ${blockedRequests.slice(0, 5).join(', ')}`
+          : '',
+      ]
+        .filter(Boolean)
+        .join(' | ');
+      throw new SeedCliError(detail, 1);
+    }
+
+    const bodyText = await page.evaluate(() => document.body?.innerText ?? '');
+    if (bodyText.includes('Enter PIN')) {
+      throw new SeedCliError(
+        'The existing profile is locked by an App Lock PIN; re-run with --reset or pass a different --profile.',
+        1,
+      );
+    }
+    if (bodyText.toLowerCase().includes('net cash flow')) {
+      // Reused profile already has data: clear every store, reload, then wait
+      // for the app's empty state before writing the deterministic dataset.
+      await clearAllLocalStores(page);
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await page.getByText('No data yet', { exact: true }).first().waitFor({ timeout: 20_000 });
+    } else {
+      await page.getByText('No data yet', { exact: true }).first().waitFor({ timeout: 20_000 });
+    }
+
+    const counts = await writeSeedData(page, seedData);
+
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    await page.getByText('Net Cash Flow', { exact: true }).first().waitFor({ timeout: 20_000 });
+
+    console.log('Seeded deterministic design-audit profile.');
+    console.log(`URL: ${options.url}`);
+    console.log(`Profile: ${options.profile}`);
+    console.log(
+      `Seeded: ${counts.accounts} accounts (${seedData.meta.archivedCount} archived, ${seedData.meta.liabilityCount} liabilities), ${counts.categories} categories, ${counts.transactions} transactions, ${counts.budgetTargets} budget targets (${seedData.meta.previousMonthKey}, ${seedData.meta.currentMonthKey})`,
+    );
+    console.log(`Blocked non-local requests: ${blockedRequests.length}`);
+    console.log('Design Checker launch hint:');
+    console.log(
+      `  const context = await chromium.launchPersistentContext(${JSON.stringify(options.profile)}, { headless: false, viewport: { width: 1280, height: 900 } });`,
+    );
+    console.log(`  const page = await context.newPage(); await page.goto(${JSON.stringify(options.url)});`);
+    console.log('See docs/design-audit.md for the full viewport/theme matrix and checks.');
+  } finally {
+    if (context) await context.close();
+  }
+}
+
+const isMain = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+  try {
+    await run();
+  } catch (error) {
+    if (error instanceof SeedCliError) {
+      console.error(`audit:seed: ${error.message}`);
+      process.exit(error.exitCode);
+    }
+    console.error('audit:seed failed:', error instanceof Error ? error.message : error);
+    process.exit(1);
+  }
+}

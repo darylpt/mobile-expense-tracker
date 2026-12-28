@@ -24,6 +24,8 @@ jobs:
 
       - run: npm run check:version
 
+      - run: npm run check:docs
+
       - run: npm run lint
 
       - run: npx tsc --noEmit

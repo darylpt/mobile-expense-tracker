@@ -31,12 +31,26 @@ fails when the files disagree and CI runs it.
 
 - `npm run lint`, `npx tsc --noEmit`, `npm test`, `npm run build` before
   reporting; all four also run in CI.
+- `npm run check:docs` for documentation/config changes (relative links,
+  migration range, DB/app version sync, `turbopack.root`); docs-only changes do
+  not need app tests/builds/browser runs, but config changes still verify the
+  affected build/browser path.
 - Browser journeys: `npx playwright test` against the dev server, or
   `npm run test:e2e:prod` for the static export. The export suite is the closer
   match for what deploys.
+- SPA no-reload rule: browser journeys that mutate data consumed by persistent
+  root-layout/global hooks/contexts must prove the same-SPA-session path without
+  `page.goto()` reload between mutation and assertion unless a reload is the
+  behavior under test. Assert shared consumers refresh after the local mutation
+  or `sync-complete` (for example QuickAdd/Overview/Plan/Bills/Accounts after a
+  Settings archive change); reviewers check this.
 - Mobile bottom-navigation journeys belong on the export: under `next dev` the
   overlay (`nextjs-portal`) intercepts pointer events on the bottom bar.
 - Isolated data only. Use a synthetic fixture, never the real ledger.
+- Design audits: build a blank-env static export, seed the deterministic
+  profile with `npm run audit:seed`, and follow
+  [docs/design-audit.md](../docs/design-audit.md) for the persistent-context
+  launch, viewport/theme/reduced-motion matrix and standard checks.
 
 ## Integration flow
 

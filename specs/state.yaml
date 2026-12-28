@@ -1,9 +1,9 @@
 project: "mobile-expense-tracker"
-version: "0.31.0"
+version: "0.31.1"
 phase: "build"
 current_epic: "personal-expense-bot-cutover"
 current_story: "overview-redesign"
-last_action: "2026-12-28 — Implemented Overview tab redesign and Design Checker fixes (v0.31.0): inline focus-managed Budget Targets editor replacing watchlist in top-left slot, OverviewHero (single Net Cash Flow, metrics, prior-month context, left-aligned mobile Net block), all-breakpoint AccountsSnapshot (all four values, archived visible, 44px mobile links, wrapped Ending alignment, hardened large liability badges, full width below desktop pair), moved RecentTransactionsStrip (non-truncating date), compact BalanceSheetSummary (nowrap figures, no Saved-this-month memo), Overview-only BudgetWatchlist health summary + alert-first ordering (no-ellipsis 320px summary, wrapping category rows, focus ring), unified Expense-first CategoryBreakdown (named region/groups), preserved orchestrator/budget/migration/empty/loading contracts, updated tests/E2E/specs/docs; no schema/sync/dependency/math changes."
+last_action: "2026-12-28 — Hardened retro tooling/docs (v0.31.1): set next.config.ts turbopack.root to the app directory (removed parent-lockfile build warning), added scripts/check-docs.mjs + check:docs CI/local gate, reusable design-audit seed harness (scripts/seed-design-audit.mjs + docs/design-audit.md), and SPA no-reload E2E/reviewer rule; updated ARCHITECTURE_MAP/DESIGN/workflow/README/project-spec release line; no product behavior, schema, sync, or dependency changes."
 story_end: "2026-12-28T00:00:00Z"
 stories:
   - "stock-schema"
@@ -31,7 +31,7 @@ stories:
 metrics:
   total_skills_simulated: 97
   lifecycle_strictness: "maximum"
-  tests_passing: "943/943 Jest tests in 71 suites; Playwright 135 passed / 1 pre-existing viewport skip (chromium+mobile), prod static-export 8/8; manual-blocked 4/4 and Household Assistant 108/108 unchanged (not re-run)"
+  tests_passing: "943/943 Jest tests in 71 suites; prod static-export 8/8 and design-audit seed smoke passed (v0.31.1); Playwright 135 passed / 1 pre-existing viewport skip (chromium+mobile), manual-blocked 4/4 and Household Assistant 108/108 unchanged from v0.31.0 baseline (not re-run)"
   eslint_errors: 0
   eslint_warnings: 0
   ts_errors: 0
