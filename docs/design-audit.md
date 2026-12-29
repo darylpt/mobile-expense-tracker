@@ -48,8 +48,11 @@ Flags:
   reference day so no row is in the future).
 
 The seed script waits for the app's `No data yet` empty state, writes IDB v20
-records relative to the current and previous month, reloads and verifies the
-Overview renders `Net Cash Flow`, then closes the context. The fixture covers:
+records relative to the current and previous month (plus a next-month payout
+cycle), reloads and verifies the Overview renders `Net Cash Flow`, verifies the
+seeded `/plan?tab=payout` and `/plan?tab=bills` states (including the Show
+Completed / Inactive toggle), returns to Overview, then closes the context. The
+fixture covers:
 
 - Active asset accounts (BPI Checking, GCash Wallet, Cash Wallet, Emergency
   Fund, MP2 Investment), a custodial/shared account, one archived asset
@@ -64,6 +67,16 @@ Overview renders `Net Cash Flow`, then closes the context. The fixture covers:
 - Current/previous month `budgetTargets` with over (Food & Dining), near limit
   (Groceries), on-track (Utilities, Transport, Bank Fees), and unbudgeted
   spending (Health), plus an inactive unbudgeted category (Entertainment).
+- Two `payoutPlans` cycles: a current-month cycle with multiple income sources,
+  account-grouped allocations (checked/unchecked, fractional labels, due days,
+  transfer-checklist rows, and a live-linked installment weekly sinking share),
+  savings splits, and a transfer-checklist destination; plus a next-month
+  tight cycle with negative net savings to cover the negative-net board state.
+- Three `installmentBills`: an active 24-term bill on BPI Credit Card, a paused
+  inactive 50%-shared bill on BPI Credit Card, and a completed/paid-off bill on
+  Overpaid Rewards Card. This covers `/plan?tab=bills` active cards/rows,
+  Show Completed / Inactive, `Inactive` and `Paid Off` badges, shared-split
+  badges, and inactive styling without opacity dimming.
 
 ## 3. Launch for Design Checker
 
@@ -106,8 +119,8 @@ Theme preference is stored under `localStorage['expense_tracker_theme_v1']`
 ## 4. Viewport, theme and motion matrix
 
 Exercise each route that the seed populates (`/`, `/transactions`, `/accounts`,
-`/accounts/detail/?id=<account-id>`, `/plan`, `/available-balance`, `/payout`,
-`/settings`, `/stocks`) at:
+`/accounts/detail/?id=<account-id>`, `/plan?tab=budgets`, `/plan?tab=payout`,
+`/plan?tab=bills`, `/available-balance`, `/payout`, `/settings`, `/stocks`) at:
 
 | Axis | Values |
 | --- | --- |
@@ -134,6 +147,10 @@ For every matrix cell and opened surface:
   ellipsized, or clip at 320/390px; labels may wrap instead.
 - **Touch targets and affordances:** mobile interactive targets are ≥44px;
   disabled/archived controls show the expected disabled/archived treatment.
+  On `/plan?tab=payout` check multi-cycle columns/chips, linked sinking rows,
+  transfer checklist, and negative-net styling; on `/plan?tab=bills` check
+  active cards/rows, toggle Show Completed / Inactive, and verify `Inactive` /
+  `Paid Off` badges and inactive styling (no wrapper opacity).
 - **No console or network errors:** capture `page.on('console')`,
   `page.on('pageerror')`, and `page.on('requestfailed')`; expect zero errors and
   zero failed local requests. Non-local requests should be zero on the blank-env
