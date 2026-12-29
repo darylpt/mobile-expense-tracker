@@ -10,8 +10,9 @@
 //
 // The script never reads .env* files and aborts every non-loopback network
 // request. It opens the app once to reach the empty state, seeds IndexedDB
-// v20 records (accounts, categories, transactions, budgetTargets) relative to
-// the current month, verifies the app renders them, and closes the context.
+// v20 records (accounts, categories, transactions, budgetTargets, payoutPlans,
+// installmentBills) relative to the current month, verifies the app renders
+// them (including /plan payout and bills states), and closes the context.
 // --reset removes the selected profile directory first; without it the profile
 // is reused and its app stores are deterministically replaced.
 
@@ -566,16 +567,168 @@ export function buildSeedData(reference = new Date()) {
     addBudgetTarget(month, 'bankFees', 100);
   }
 
+  const payoutPlans = [
+    {
+      id: seedUuid(601),
+      payoutDate: dateForMonthOffset(reference, 0, 15),
+      label: 'Current Payout',
+      incomeSources: [
+        { id: seedUuid(611), label: 'Salary', amount: 38000 },
+        { id: seedUuid(612), label: 'Freelance', amount: 6500 },
+      ],
+      allocations: [
+        {
+          id: seedUuid(621),
+          label: 'Rent & Utilities',
+          accountId: accountIds.checking,
+          amount: 12000,
+          fractionLabel: '1/2',
+          dueDay: 5,
+          checked: true,
+          includeInTransferChecklist: true,
+          linkedInstallmentAccountId: null,
+        },
+        {
+          id: seedUuid(622),
+          label: 'Groceries',
+          accountId: accountIds.cash,
+          amount: 5000,
+          fractionLabel: '1/4',
+          dueDay: 8,
+          checked: false,
+          includeInTransferChecklist: true,
+          linkedInstallmentAccountId: null,
+        },
+        {
+          id: seedUuid(623),
+          label: 'Credit Card Weekly Sinking',
+          accountId: accountIds.cardOwed,
+          amount: 0,
+          fractionLabel: '2/4',
+          dueDay: 15,
+          checked: false,
+          includeInTransferChecklist: false,
+          linkedInstallmentAccountId: accountIds.cardOwed,
+        },
+        {
+          id: seedUuid(624),
+          label: 'Emergency Fund Top-up',
+          accountId: accountIds.emergency,
+          amount: 5000,
+          fractionLabel: '1/2',
+          dueDay: 12,
+          checked: true,
+          includeInTransferChecklist: true,
+          linkedInstallmentAccountId: null,
+        },
+      ],
+      savingsSplits: [
+        { id: seedUuid(631), accountId: accountIds.emergency, label: null, pct: 50, checked: false },
+        { id: seedUuid(632), accountId: accountIds.investment, label: null, pct: 30, checked: true },
+        { id: seedUuid(633), accountId: null, label: 'Buffer', pct: 20, checked: false },
+      ],
+      transferChecklistAccountId: accountIds.checking,
+      notes: 'Seeded current rolling payout cycle',
+      createdAt: baseTimestamp + 601,
+      updatedAt: baseTimestamp + 601,
+    },
+    {
+      id: seedUuid(602),
+      payoutDate: dateForMonthOffset(reference, 1, 1),
+      label: 'Tight Cycle',
+      incomeSources: [
+        { id: seedUuid(613), label: 'Allowance', amount: 1000 },
+      ],
+      allocations: [
+        {
+          id: seedUuid(625),
+          label: 'Rent & Utilities',
+          accountId: accountIds.checking,
+          amount: 5000,
+          fractionLabel: '2/2',
+          dueDay: 5,
+          checked: false,
+          includeInTransferChecklist: true,
+          linkedInstallmentAccountId: null,
+        },
+      ],
+      savingsSplits: [
+        { id: seedUuid(634), accountId: accountIds.emergency, label: null, pct: 50, checked: false },
+        { id: seedUuid(635), accountId: null, label: 'Buffer', pct: 60, checked: false },
+      ],
+      transferChecklistAccountId: accountIds.checking,
+      notes: 'Seeded tight cycle with negative net savings',
+      createdAt: baseTimestamp + 602,
+      updatedAt: baseTimestamp + 602,
+    },
+  ];
+
+  const installmentBills = [
+    {
+      id: seedUuid(701),
+      accountId: accountIds.cardOwed,
+      billingDay: 15,
+      purchaseDate: dateForMonthOffset(reference, -2, 10),
+      product: 'Phone 0% Installment',
+      totalAmount: 24000,
+      paidTerms: 3,
+      totalTerms: 24,
+      monthlyBill: 1000,
+      sharedSplitRatio: 1,
+      active: true,
+      notes: 'Active 24-month handset plan',
+      createdAt: baseTimestamp + 701,
+      updatedAt: baseTimestamp + 701,
+    },
+    {
+      id: seedUuid(702),
+      accountId: accountIds.cardOwed,
+      billingDay: 15,
+      purchaseDate: dateForMonthOffset(reference, -4, 5),
+      product: 'Tablet Installment',
+      totalAmount: 18000,
+      paidTerms: 2,
+      totalTerms: 12,
+      monthlyBill: 1500,
+      sharedSplitRatio: 0.5,
+      active: false,
+      notes: 'Paused after early payoff',
+      createdAt: baseTimestamp + 702,
+      updatedAt: baseTimestamp + 702,
+    },
+    {
+      id: seedUuid(703),
+      accountId: accountIds.cardOverpaid,
+      billingDay: 20,
+      purchaseDate: dateForMonthOffset(reference, -6, 1),
+      product: 'Headphones',
+      totalAmount: 6000,
+      paidTerms: 6,
+      totalTerms: 6,
+      monthlyBill: 1000,
+      sharedSplitRatio: 1,
+      active: false,
+      notes: null,
+      createdAt: baseTimestamp + 703,
+      updatedAt: baseTimestamp + 703,
+    },
+  ];
+
   return {
     accounts,
     categories,
     transactions,
     budgetTargets,
+    payoutPlans,
+    installmentBills,
     meta: {
       currentMonthKey,
       previousMonthKey,
       archivedCount: accounts.filter((item) => item.archived).length,
       liabilityCount: accounts.filter((item) => item.accountClass === 'liability').length,
+      payoutPlanCount: payoutPlans.length,
+      activeInstallmentBillCount: installmentBills.filter((item) => item.active).length,
+      inactiveInstallmentBillCount: installmentBills.filter((item) => !item.active).length,
     },
   };
 }
@@ -611,7 +764,14 @@ async function writeSeedData(page, data) {
       request.onerror = () => rejectOpen(request.error);
     });
     try {
-      const stores = ['accounts', 'categories', 'transactions', 'budgetTargets'];
+      const stores = [
+        'accounts',
+        'categories',
+        'transactions',
+        'budgetTargets',
+        'payoutPlans',
+        'installmentBills',
+      ];
       for (const storeName of stores) {
         if (!db.objectStoreNames.contains(storeName)) {
           throw new Error(`IndexedDB store missing: ${storeName}`);
@@ -623,10 +783,14 @@ async function writeSeedData(page, data) {
         const categories = tx.objectStore('categories');
         const transactions = tx.objectStore('transactions');
         const budgetTargets = tx.objectStore('budgetTargets');
+        const payoutPlans = tx.objectStore('payoutPlans');
+        const installmentBills = tx.objectStore('installmentBills');
         for (const record of seedData.accounts) accounts.put(record);
         for (const record of seedData.categories) categories.put(record);
         for (const record of seedData.transactions) transactions.put(record);
         for (const record of seedData.budgetTargets) budgetTargets.put(record);
+        for (const record of seedData.payoutPlans) payoutPlans.put(record);
+        for (const record of seedData.installmentBills) installmentBills.put(record);
         tx.oncomplete = () => resolveWrite();
         tx.onerror = () => rejectWrite(tx.error);
         tx.onabort = () => rejectWrite(tx.error ?? new Error('seed transaction aborted'));
@@ -641,6 +805,8 @@ async function writeSeedData(page, data) {
             categories: requests[1].result,
             transactions: requests[2].result,
             budgetTargets: requests[3].result,
+            payoutPlans: requests[4].result,
+            installmentBills: requests[5].result,
           });
         tx.onerror = () => rejectCounts(tx.error);
         tx.onabort = () => rejectCounts(tx.error ?? new Error('count transaction aborted'));
@@ -755,11 +921,43 @@ async function run() {
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.getByText('Net Cash Flow', { exact: true }).first().waitFor({ timeout: 20_000 });
 
+    // Verify the seeded /plan payout and bills states render, including the
+    // Show Completed / Inactive toggle and inactive/completed bill styling.
+    await page.goto(new URL('/plan?tab=payout', options.url).href, {
+      waitUntil: 'domcontentloaded',
+    });
+    for (const plan of seedData.payoutPlans) {
+      await page
+        .locator(`[data-testid="payout-column-${plan.id}"]`)
+        .waitFor({ timeout: 20_000 });
+    }
+    await page.goto(new URL('/plan?tab=bills', options.url).href, {
+      waitUntil: 'domcontentloaded',
+    });
+    await page
+      .locator(`[data-testid="bill-row-${seedData.installmentBills[0].id}"]`)
+      .waitFor({ timeout: 20_000 });
+    await page.locator('[data-testid="btn-toggle-inactive-bills"]').click();
+    const inactiveRow = page.locator(
+      `[data-testid="bill-row-${seedData.installmentBills[1].id}"]`,
+    );
+    await inactiveRow.waitFor({ timeout: 20_000 });
+    await inactiveRow.getByText('Inactive', { exact: true }).waitFor({ timeout: 20_000 });
+    const completedRow = page.locator(
+      `[data-testid="bill-row-${seedData.installmentBills[2].id}"]`,
+    );
+    await completedRow.waitFor({ timeout: 20_000 });
+    await completedRow.getByText('Paid Off', { exact: true }).waitFor({ timeout: 20_000 });
+
+    // Return to Overview so the persistent profile opens on the default route.
+    await page.goto(options.url, { waitUntil: 'domcontentloaded' });
+    await page.getByText('Net Cash Flow', { exact: true }).first().waitFor({ timeout: 20_000 });
+
     console.log('Seeded deterministic design-audit profile.');
     console.log(`URL: ${options.url}`);
     console.log(`Profile: ${options.profile}`);
     console.log(
-      `Seeded: ${counts.accounts} accounts (${seedData.meta.archivedCount} archived, ${seedData.meta.liabilityCount} liabilities), ${counts.categories} categories, ${counts.transactions} transactions, ${counts.budgetTargets} budget targets (${seedData.meta.previousMonthKey}, ${seedData.meta.currentMonthKey})`,
+      `Seeded: ${counts.accounts} accounts (${seedData.meta.archivedCount} archived, ${seedData.meta.liabilityCount} liabilities), ${counts.categories} categories, ${counts.transactions} transactions, ${counts.budgetTargets} budget targets (${seedData.meta.previousMonthKey}, ${seedData.meta.currentMonthKey}), ${counts.payoutPlans} payout plans, ${counts.installmentBills} installment bills (${seedData.meta.activeInstallmentBillCount} active, ${seedData.meta.inactiveInstallmentBillCount} inactive/completed)`,
     );
     console.log(`Blocked non-local requests: ${blockedRequests.length}`);
     console.log('Design Checker launch hint:');

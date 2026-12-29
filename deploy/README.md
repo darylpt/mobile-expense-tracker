@@ -3,9 +3,9 @@
 These files document the existing Host 1 writer service and two profiles:
 
 - **Historical synthetic staging (`HS-09`, deployed and verified on Host 1 on 2026-12-23):** separate Supabase Free-plan project `homelog-expense-staging`, now on reviewed migrations `001`–`018`, with synthetic principals and `expense_integration_login` only. This record is retained for the synthetic staging deployment and its repeatable two-principal verifier.
-- **Approved Personal Expense Tracker Production Writer Profile:** personal Supabase project already on migrations `001`–`018`, one personal sender/principal, restricted `expense_integration_login` with zero extra grants, and read-only `--single-principal` verification. The Host 1 in-place cutover is **not yet executed** and is pending Wave 3.
+- **Approved Personal Expense Tracker Production Writer Profile:** personal Supabase docs record `001`–`018` with operator-reported `019` applied 2026-12-27 (not independently re-verified from this environment); one personal sender/principal, restricted `expense_integration_login` with zero extra grants, and read-only `--single-principal` verification. Household Assistant docs record the Host 1 single-household personal cutover passed `G1`–`G12` on 2026-12-26, with the writer active on loopback behind Nginx TLS, isolated household-bot, backup/health timers, and rollback snapshot. Authenticated live sync and Host 1 bot smoke remain operator follow-ups (not verified here).
 
-Already verified: synthetic staging schema `001`–`018`, staging PWA `v0.28.1`, personal Vercel PWA `v0.28.2`, and the `--single-principal` read-only verifier with fail-closed `--write` refusal (exit code `2`, zero HTTP requests) in the repository test suite. Not yet executed on Host 1: the personal production writer cutover, personal CA/`writer.env` swap, service restart and live `--single-principal` verification against the personal origin (pending Wave 3). The service, Nginx template and verification runbook below are shared by both profiles; only the database/CA/token and verification mode differ.
+Already verified: synthetic staging schema `001`–`018`, staging PWA `v0.28.1`, the `--single-principal` read-only verifier with fail-closed `--write` refusal (exit code `2`, zero HTTP requests) in the repository test suite, and the personal PWA now live at `v0.32.0` (PR #22 merged 2026-12-29 at merge commit `f23a6f0`, Vercel Production deployment success, public origin `https://mobile-expense-tracker-tau.vercel.app` serves HTML + JS chunk containing `0.32.0` and `/manifest.json` 200 — verified 2026-12-29). The historical pre-cutover baseline (personal Vercel PWA `v0.28.2` and Host 1 on the HS-09 synthetic staging configuration) is superseded by the executed cutover; the provisioning, cutover and rollback runbook below is retained for reference. Authenticated live sync and Host 1 bot smoke remain operator follow-ups (not verified here). The service, Nginx template and verification runbook below are shared by both profiles; only the database/CA/token and verification mode differ.
 
 ## Files
 
@@ -29,12 +29,14 @@ Already verified: synthetic staging schema `001`–`018`, staging PWA `v0.28.1`,
 6. Prepare certificate issuance before enabling the TLS block: create `/var/www/letsencrypt` (root-owned `0755`), serve `/.well-known/acme-challenge/` from it in a temporary HTTP-only vhost for the approved staging hostname, reload Nginx, and issue the certificate with Certbot webroot (`certbot certonly --webroot -w /var/www/letsencrypt -d <staging-hostname>`). Then replace the placeholder hostname and Let's Encrypt certificate paths in the Nginx template and install it as a separate vhost without replacing existing vhosts; remove the temporary HTTP-only vhost so only the full template's HTTP server block remains for that hostname. Add a Certbot deploy hook such as `/etc/letsencrypt/renewal-hooks/deploy/reload-nginx` that runs `nginx -t && systemctl reload nginx`; run `nginx -t` and reload Nginx, then verify `certbot renew --dry-run`. Confirm HTTPS works, HTTP redirects with `301`, only `/api/integrations/v1/` is served, and all other paths return `404`.
 7. Verify unauthenticated requests return `401 invalid_credential` with `Cache-Control: no-store` and no CORS headers; then run the HS-09 authenticated identity, discovery, create, receipt, replay/conflict, stale-generation, foreign-resource, concurrent-replay and isolation checks from the staging bot network. Never expose the writer port or database credential to the bot/PWA.
 
-## Approved Personal Expense Tracker Production Writer Profile (Host 1 cutover pending Wave 3)
+## Approved Personal Expense Tracker Production Writer Profile (Host 1 cutover executed)
 
 ### Status and verification boundary
 
-- **Already verified:** synthetic staging `homelog-expense-staging` on reviewed migrations `001`–`018`; staging PWA baseline `v0.28.1`; personal Vercel PWA `v0.28.2`; and the `scripts/verify-hosted-writer.mjs` `--single-principal` read-only verifier (including fail-closed `--single-principal --write` exit code `2` with zero HTTP requests) through repository tests. Personal Supabase is already on migrations `001`–`018`.
-- **Not yet executed on Host 1:** switching the existing HS-09 service to the personal Supabase project, installing the personal CA and updated `writer.env`, restarting `expense-integration.service`, and running the live `--single-principal` verifier against the personal origin. That cutover is pending **Wave 3**; do not mark it verified from the historical HS-09 record or local tests.
+- **Already verified:** synthetic staging `homelog-expense-staging` on reviewed migrations `001`–`018`; staging PWA baseline `v0.28.1`; the `scripts/verify-hosted-writer.mjs` `--single-principal` read-only verifier (including fail-closed `--single-principal --write` exit code `2` with zero HTTP requests) through repository tests; and the personal PWA now live at `v0.32.0` (PR #22 merged 2026-12-29 at merge commit `f23a6f0`, Vercel Production deployment success, public origin `https://mobile-expense-tracker-tau.vercel.app` serves HTML + JS chunk containing `0.32.0` and `/manifest.json` 200 — verified 2026-12-29).
+- **Personal cutover executed (per Household Assistant docs):** the Host 1 single-household personal cutover passed `G1`–`G12` on 2026-12-26, with the writer active on loopback behind Nginx TLS, isolated household-bot, backup/health timers, and rollback snapshot. Personal Supabase docs record `001`–`018` with operator-reported `019` applied 2026-12-27 (not independently re-verified from this environment).
+- **Historical pre-cutover baseline:** Host 1 previously ran the HS-09 synthetic staging writer and the personal Vercel PWA was `v0.28.2`; that baseline is retained in the historical HS-09 record and runbook, not current state.
+- **Operator follow-ups:** authenticated live sync and Host 1 bot smoke remain operator follow-ups and are not verified from this repository/environment. Do not mark them verified from the historical HS-09 record or local tests.
 
 ### 1. Provision the personal Supabase writer login and token
 
@@ -85,9 +87,9 @@ sudo -u expense-writer bash -c 'set -a; . /etc/expense-writer/writer.env; set +a
 
 If `npm` cannot use the service user's home directory, use the equivalent direct entrypoint `./node_modules/.bin/tsx scripts/staging-db.ts preflight --source writer`. Preflight must pass before restarting the production writer.
 
-### 3. Host 1 in-place cutover (pending Wave 3)
+### 3. Host 1 in-place cutover (executed 2026-12-26 per HA docs; runbook retained)
 
-Deploy the updated verified release to `/opt/expense-writer` first (application code and templates only; no personal credentials in the repository). Then, as root on Host 1:
+The steps below are the retained runbook; Household Assistant docs record this cutover passed `G1`–`G12` on 2026-12-26. Do not re-run blindly; use for provisioning or rollback reference. Deploy the updated verified release to `/opt/expense-writer` first (application code and templates only; no personal credentials in the repository). Then, as root on Host 1:
 
 1. Take a root-only pre-cutover snapshot of the existing `/etc/expense-writer` directory. The snapshot directory must be `0700 root:root`; `cp -a` preserves the original file modes/owners inside it for an exact rollback:
 
@@ -156,7 +158,7 @@ Omit `--write` for read-only auth/discovery/path checks; `--write` adds syntheti
 
 ### Personal single-principal read-only verification
 
-Only after the Wave 3 cutover, set `HOSTED_WRITER_BASE_URL` and `HOSTED_WRITER_TOKEN_A` (no token B) and run:
+After the cutover (executed 2026-12-26 per HA docs), set `HOSTED_WRITER_BASE_URL` and `HOSTED_WRITER_TOKEN_A` (no token B) and run:
 
 ```sh
 node scripts/verify-hosted-writer.mjs --single-principal

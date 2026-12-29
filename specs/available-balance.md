@@ -81,9 +81,10 @@ and callbacks cannot publish into a later scope or start new writes. Existing
 IndexedDB records are retained, not transferred or cleared.
 
 This is client-side containment. A write already admitted while the scope was
-verified may finish, and Phase 3A does not provide server-managed revisions,
-atomic operation receipts, or protection from older clients using the direct
-REST protocol.
+verified may finish. Non-managed stores use the transactional revision protocol
+with owner binding, content fingerprints, and receipts, but older clients can
+still write non-managed tables directly via PostgREST and local deletes land
+before server agreement; see [user-data-isolation.md §8](user-data-isolation.md#8-known-gaps).
 
 ## Migration History
 
