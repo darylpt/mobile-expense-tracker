@@ -56,7 +56,7 @@ function getAutoBillingDay(account: Account | undefined): number | null {
 }
 
 const inputClass =
-  'w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-2 text-sm text-[var(--ink-primary)] outline-none transition-colors placeholder:text-[var(--ink-muted)] focus:border-[var(--accent-primary)] focus:ring-2 focus:ring-[var(--accent-ring)]';
+  'min-h-11 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-2 text-sm lg:min-h-9 text-[var(--ink-primary)] outline-none transition-colors placeholder:text-[var(--ink-muted)] focus:border-[var(--accent-primary)] focus:ring-2 focus:ring-[var(--accent-ring)]';
 
 const labelClass = 'text-xs font-semibold uppercase tracking-wide ink-secondary';
 
@@ -441,7 +441,7 @@ export function InstallmentBillModal({
                     String(Math.round(previewMonthly * 100) / 100),
                   )
                 }
-                className="inline-flex min-h-11 items-center justify-center rounded-md border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2 py-1 text-xs font-semibold ink-secondary hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] sm:min-h-9"
+                className="inline-flex min-h-11 items-center justify-center rounded-md border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2 py-1 text-xs font-semibold ink-secondary hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:min-h-9"
               >
                 Use monthly amount
               </button>
@@ -492,7 +492,7 @@ export function InstallmentBillModal({
                 type="button"
                 aria-pressed={isPresetFull}
                 onClick={() => setSharedSplitRatio('1')}
-                className={`inline-flex min-h-11 items-center justify-center rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] sm:min-h-9 ${
+                className={`inline-flex min-h-11 items-center justify-center rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:min-h-9 ${
                   isPresetFull
                     ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
                     : 'border-[var(--border-hairline)] bg-[var(--surface-card)] ink-secondary hover:text-[var(--ink-primary)]'
@@ -504,7 +504,7 @@ export function InstallmentBillModal({
                 type="button"
                 aria-pressed={isPresetHalf}
                 onClick={() => setSharedSplitRatio('0.5')}
-                className={`inline-flex min-h-11 items-center justify-center rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] sm:min-h-9 ${
+                className={`inline-flex min-h-11 items-center justify-center rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:min-h-9 ${
                   isPresetHalf
                     ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
                     : 'border-[var(--border-hairline)] bg-[var(--surface-card)] ink-secondary hover:text-[var(--ink-primary)]'
@@ -529,7 +529,7 @@ export function InstallmentBillModal({
                   onChange={(event) =>
                     setSharedSplitRatio(event.target.value)
                   }
-                  className="tabular-money w-20 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2 py-1.5 text-xs text-[var(--ink-primary)] outline-none focus:border-[var(--accent-primary)] focus:ring-2 focus:ring-[var(--accent-ring)]"
+                  className="tabular-money min-h-11 w-20 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2 py-1.5 text-xs text-[var(--ink-primary)] outline-none focus:border-[var(--accent-primary)] focus:ring-2 focus:ring-[var(--accent-ring)] lg:min-h-9"
                 />
               </div>
             </div>
@@ -587,14 +587,14 @@ export function InstallmentBillModal({
               type="button"
               onClick={onClose}
               disabled={isSubmitting}
-              className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-2 text-sm font-medium ink-secondary hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:opacity-50 sm:min-h-9"
+              className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-2 text-sm font-medium ink-secondary hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:opacity-50 lg:min-h-9"
             >
               Cancel
             </button>
             <button
               type="submit"
               disabled={isSubmitting}
-              className="inline-flex min-h-11 items-center justify-center rounded-lg bg-[var(--accent-primary)] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[var(--accent-primary-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-9"
+              className="inline-flex min-h-11 items-center justify-center rounded-lg bg-[var(--accent-primary)] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[var(--accent-primary-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:opacity-50 lg:min-h-9"
             >
               {isSubmitting
                 ? 'Saving…'

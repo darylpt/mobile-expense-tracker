@@ -1232,3 +1232,59 @@ describe('TransactionList accessible desktop table and mobile action menu', () =
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
   });
 });
+
+describe('TransactionList mobile/tablet KPI summary', () => {
+  test('renders all four KPI StatCards at every width with responsive grid classes and nowrap values', () => {
+    const txs: Transaction[] = [
+      {
+        id: 'inc-kpi',
+        amount: 1234.5,
+        date: currentMonthDate(10),
+        type: 'income',
+        category: 'Salary',
+        fromAccount: null,
+        toAccount: 'acc-1',
+        description: 'Paycheck',
+        createdAt: 1,
+        updatedAt: 1,
+      },
+      {
+        id: 'exp-kpi',
+        amount: 500,
+        date: currentMonthDate(11),
+        type: 'expense',
+        category: 'Food',
+        fromAccount: 'acc-1',
+        toAccount: null,
+        description: 'Lunch',
+        createdAt: 2,
+        updatedAt: 2,
+      },
+    ];
+    mockUseTransactionContext.mockReturnValue(contextValue(txs));
+    const { container } = render(<TransactionList />);
+
+    const grid = container.querySelector('div.mb-4.grid.grid-cols-2') as HTMLElement | null;
+    expect(grid).toBeTruthy();
+    expect(grid?.className).not.toMatch(/\bhidden\b/);
+    expect(grid?.className).toContain('grid-cols-2');
+    expect(grid?.className).toContain('gap-2.5');
+    expect(grid?.className).toContain('lg:grid-cols-4');
+    expect(grid?.className).toContain('lg:gap-4');
+
+    const gridScope = within(grid as HTMLElement);
+    for (const label of ['Income', 'Expenses', 'Net', 'Transfers']) {
+      const cardLabel = gridScope.getByText(label);
+      const card = cardLabel.parentElement as HTMLElement;
+      expect(card.className).toContain('min-w-0');
+      const value = cardLabel.nextElementSibling as HTMLElement;
+      expect(value.className).toContain('tabular-money');
+      expect(value.className).toContain('whitespace-nowrap');
+      expect(value.className).toMatch(/text-sm/);
+    }
+    expect(gridScope.getByText('Income').nextElementSibling?.textContent).toBe('₱1,234.50');
+    expect(gridScope.getByText('Expenses').nextElementSibling?.textContent).toBe('₱500.00');
+    expect(gridScope.getByText('Net').nextElementSibling?.textContent).toBe('+₱734.50');
+    expect(container.querySelector('.hidden.lg\\:grid')).toBeNull();
+  });
+});

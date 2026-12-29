@@ -286,7 +286,7 @@ export function InstallmentBillsPanel({
                 ? 'Resume the bill to mark terms paid'
                 : undefined
           }
-          className="inline-flex min-h-11 items-center justify-center rounded-md bg-[var(--accent-soft)] px-2 py-1 text-xs font-semibold text-[var(--accent-text)] transition-colors hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:opacity-40 sm:min-h-9"
+          className="inline-flex min-h-11 items-center justify-center rounded-md bg-[var(--accent-soft)] px-2 py-1 text-xs font-semibold text-[var(--accent-text)] transition-colors hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:opacity-40 lg:min-h-9"
         >
           +1 Paid
         </button>
@@ -295,7 +295,7 @@ export function InstallmentBillsPanel({
           data-testid={`btn-toggle-active-${bill.id}`}
           disabled={controlsDisabled}
           onClick={() => handleToggleActive(bill)}
-          className="inline-flex min-h-11 items-center justify-center rounded-md border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2 py-1 text-xs font-medium ink-secondary transition-colors hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:opacity-40 sm:min-h-9"
+          className="inline-flex min-h-11 items-center justify-center rounded-md border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2 py-1 text-xs font-medium ink-secondary transition-colors hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:opacity-40 lg:min-h-9"
         >
           {bill.active ? 'Pause' : 'Resume'}
         </button>
@@ -304,7 +304,7 @@ export function InstallmentBillsPanel({
           data-testid={`btn-edit-bill-${bill.id}`}
           disabled={controlsDisabled}
           onClick={() => setModal({ mode: 'edit', bill })}
-          className="inline-flex min-h-11 items-center justify-center rounded-md border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2 py-1 text-xs font-medium ink-secondary transition-colors hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:opacity-40 sm:min-h-9"
+          className="inline-flex min-h-11 items-center justify-center rounded-md border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2 py-1 text-xs font-medium ink-secondary transition-colors hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:opacity-40 lg:min-h-9"
         >
           Edit
         </button>
@@ -315,7 +315,7 @@ export function InstallmentBillsPanel({
               data-testid={`btn-confirm-delete-bill-${bill.id}`}
               disabled={controlsDisabled}
               onClick={() => handleDelete(bill.id)}
-              className="inline-flex min-h-11 items-center justify-center rounded-md border border-[var(--semantic-danger)] bg-[var(--semantic-danger-soft)] px-2 py-1 text-xs font-semibold text-semantic-danger transition-opacity hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:opacity-40 sm:min-h-9"
+              className="inline-flex min-h-11 items-center justify-center rounded-md border border-[var(--semantic-danger)] bg-[var(--semantic-danger-soft)] px-2 py-1 text-xs font-semibold text-semantic-danger transition-opacity hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:opacity-40 lg:min-h-9"
             >
               {isPending ? 'Deleting…' : 'Confirm'}
             </button>
@@ -324,7 +324,7 @@ export function InstallmentBillsPanel({
               data-testid={`btn-cancel-delete-bill-${bill.id}`}
               disabled={controlsDisabled}
               onClick={() => setConfirmDeleteId(null)}
-              className="inline-flex min-h-11 items-center justify-center rounded-md border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2 py-1 text-xs font-medium ink-secondary transition-colors hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:opacity-40 sm:min-h-9"
+              className="inline-flex min-h-11 items-center justify-center rounded-md border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2 py-1 text-xs font-medium ink-secondary transition-colors hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:opacity-40 lg:min-h-9"
             >
               Cancel
             </button>
@@ -335,7 +335,7 @@ export function InstallmentBillsPanel({
             data-testid={`btn-delete-bill-${bill.id}`}
             disabled={controlsDisabled}
             onClick={() => setConfirmDeleteId(bill.id)}
-            className="inline-flex min-h-11 items-center justify-center rounded-md border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2 py-1 text-xs font-medium text-semantic-danger transition-colors hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:opacity-40 sm:min-h-9"
+            className="inline-flex min-h-11 items-center justify-center rounded-md border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2 py-1 text-xs font-medium text-semantic-danger transition-colors hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:opacity-40 lg:min-h-9"
           >
             Delete
           </button>
@@ -367,7 +367,7 @@ export function InstallmentBillsPanel({
             data-testid="btn-toggle-inactive-bills"
             aria-pressed={showInactive}
             onClick={() => setShowInactive((previous) => !previous)}
-            className={`inline-flex min-h-11 items-center justify-center rounded-lg border px-3 py-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] sm:min-h-9 ${
+            className={`inline-flex min-h-11 items-center justify-center rounded-lg border px-3 py-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:min-h-9 ${
               showInactive
                 ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
                 : 'border-[var(--border-hairline)] bg-[var(--surface-card)] ink-secondary hover:text-[var(--ink-primary)]'
@@ -380,7 +380,7 @@ export function InstallmentBillsPanel({
             data-testid="btn-add-bill"
             disabled={readOnly}
             onClick={() => setModal({ mode: 'create' })}
-            className="inline-flex min-h-11 items-center justify-center rounded-lg bg-[var(--accent-primary)] px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-primary-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:opacity-40 sm:min-h-9"
+            className="inline-flex min-h-11 items-center justify-center rounded-lg bg-[var(--accent-primary)] px-3 py-2 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-primary-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:opacity-40 lg:min-h-9"
           >
             + Add Bill
           </button>
@@ -559,9 +559,7 @@ export function InstallmentBillsPanel({
                         <article
                           key={bill.id}
                           data-testid={`bill-card-${bill.id}`}
-                          className={`surface-card rounded-lg border border-[var(--border-hairline)] p-3 ${
-                            isInactive ? 'opacity-60' : ''
-                          }`}
+                          className="surface-card rounded-lg border border-[var(--border-hairline)] p-3"
                         >
                           <div className="flex items-start justify-between gap-2">
                             <div className="min-w-0">
@@ -627,9 +625,7 @@ export function InstallmentBillsPanel({
                             <tr
                               key={bill.id}
                               data-testid={`bill-row-${bill.id}`}
-                              className={`border-b border-[var(--border-hairline)] last:border-b-0 ${
-                                isInactive ? 'opacity-60' : ''
-                              }`}
+                              className="border-b border-[var(--border-hairline)] last:border-b-0"
                             >
                               <td className="tabular-money whitespace-nowrap px-4 py-3 text-xs ink-secondary">
                                 {bill.purchaseDate}

@@ -81,7 +81,7 @@ interface AllocationGroup {
 }
 
 const MINI_BUTTON_CLASS =
-  'inline-flex min-h-11 items-center justify-center rounded-md border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2 py-1 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-9';
+  'inline-flex min-h-11 items-center justify-center rounded-md border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2 py-1 text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:opacity-50 lg:min-h-9';
 
 const MENU_ITEM_CLASS =
   'flex min-h-11 w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] focus:bg-[var(--surface-subtle)] focus:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:opacity-50';
@@ -343,7 +343,7 @@ export function PayoutColumnCard({
                   setConfirmDelete(false);
                   setMenuOpen(true);
                 }}
-                className="inline-flex h-11 w-11 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:opacity-50 sm:h-9 sm:w-9"
+                className="inline-flex h-11 w-11 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:opacity-50 lg:h-9 lg:w-9"
               >
                 <svg
                   aria-hidden="true"
@@ -452,7 +452,7 @@ export function PayoutColumnCard({
                   setConfirmDelete(false);
                   onDelete(plan);
                 }}
-                className="inline-flex min-h-11 items-center justify-center rounded-md border border-[var(--semantic-danger)] bg-[var(--semantic-danger-soft)] px-2.5 py-1 text-xs font-semibold text-semantic-danger transition-opacity hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-9"
+                className="inline-flex min-h-11 items-center justify-center rounded-md border border-[var(--semantic-danger)] bg-[var(--semantic-danger-soft)] px-2.5 py-1 text-xs font-semibold text-semantic-danger transition-opacity hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:opacity-50 lg:min-h-9"
               >
                 {isDeleting ? 'Deleting…' : 'Confirm'}
               </button>

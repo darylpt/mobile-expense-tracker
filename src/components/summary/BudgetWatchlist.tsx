@@ -150,7 +150,7 @@ export function BudgetWatchlist({
             variant="ghost"
             size="sm"
             onClick={onEditBudgets}
-            className="min-h-11 sm:min-h-9"
+            className="min-h-11 lg:min-h-9"
           >
             Edit Budgets
           </Button>
@@ -219,7 +219,7 @@ export function BudgetWatchlist({
             {formatSignedPhp(totalSpent, { hideAmounts })}
           </p>
         </div>
-        <div className="min-w-0 text-right">
+        <div className="min-w-0 sm:text-right">
           <p className="text-xs font-medium uppercase tracking-wide ink-muted">Difference</p>
           <p className={`tabular-money mt-0.5 break-words text-sm font-semibold ${totalDiffColor}`}>
             {formatSignedPhp(totalDifference, {
@@ -248,14 +248,15 @@ export function BudgetWatchlist({
             const isInactive = !row.hasActivity;
 
             return (
-              <div
-                key={row.category}
-                className={isInactive ? 'opacity-55' : undefined}
-              >
+              <div key={row.category}>
                 {/* Row top line: Category + status badge | Spent / Planned */}
                 <div className="mb-1.5 flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1 text-sm">
                   <div className="flex min-w-0 flex-wrap items-center gap-2">
-                    <span className="min-w-0 break-words font-medium ink-primary">
+                    <span
+                      className={`min-w-0 break-words font-medium ${
+                        isInactive ? 'ink-secondary' : 'ink-primary'
+                      }`}
+                    >
                       {row.category}
                     </span>
                     {row.status === 'over' && (
@@ -326,7 +327,7 @@ export function BudgetWatchlist({
           <button
             type="button"
             onClick={() => setShowInactive((prev) => !prev)}
-            className="inline-flex min-h-11 items-center rounded-md text-xs font-medium ink-secondary transition-colors hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] sm:min-h-9"
+            className="inline-flex min-h-11 items-center rounded-md text-xs font-medium ink-secondary transition-colors hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:min-h-9"
           >
             {showInactive
               ? `Hide ${inactiveRows.length} inactive ${inactiveRows.length === 1 ? 'category' : 'categories'}`

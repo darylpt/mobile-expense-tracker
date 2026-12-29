@@ -440,7 +440,7 @@ function ReorderButtons({
   onMove: (targetIndex: number) => void | Promise<void>;
 }) {
   const baseClass =
-    'inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:text-[var(--ink-disabled)] disabled:hover:bg-transparent';
+    'inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-[var(--ink-secondary)] lg:h-9 lg:w-9 transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:text-[var(--ink-disabled)] disabled:hover:bg-transparent';
   return (
     <span className="inline-flex items-center">
       <button
@@ -866,7 +866,7 @@ function AccountsSection({ accounts, onAdd, onUpdate, onDelete, onMoveTo }: Acco
       )}
 
       {/* ── Desktop table ── */}
-      <div className="hidden md:block overflow-x-auto">
+      <div className="hidden lg:block overflow-x-auto">
         <table className="min-w-full text-left text-sm">
           <caption className="sr-only">Accounts</caption>
           <thead>
@@ -992,7 +992,7 @@ function AccountsSection({ accounts, onAdd, onUpdate, onDelete, onMoveTo }: Acco
       </div>
 
       {/* ── Mobile cards ── */}
-      <div className="block md:hidden space-y-2">
+      <div className="block space-y-2 lg:hidden">
         {accounts.length === 0 && !addMode && (
           <p className="py-4 text-center text-sm text-[var(--ink-muted)]">No accounts configured.</p>
         )}
@@ -1068,7 +1068,7 @@ function AccountsSection({ accounts, onAdd, onUpdate, onDelete, onMoveTo }: Acco
                 <button
                   type="button"
                   onClick={() => startEdit(account)}
-                  className="inline-flex h-11 w-11 items-center justify-center rounded-lg text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--accent-text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
+                  className="inline-flex h-11 w-11 items-center justify-center rounded-lg text-[var(--ink-muted)] lg:h-9 lg:w-9 hover:bg-[var(--surface-subtle)] hover:text-[var(--accent-text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
                   aria-label={`Edit ${account.name}`}
                 >
                   <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" aria-hidden="true">
@@ -1078,7 +1078,7 @@ function AccountsSection({ accounts, onAdd, onUpdate, onDelete, onMoveTo }: Acco
                 <button
                   type="button"
                   onClick={() => handleDelete(account)}
-                  className="inline-flex h-11 w-11 items-center justify-center rounded-lg text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--semantic-danger)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
+                  className="inline-flex h-11 w-11 items-center justify-center rounded-lg text-[var(--ink-muted)] lg:h-9 lg:w-9 hover:bg-[var(--surface-subtle)] hover:text-[var(--semantic-danger)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
                   aria-label={`Delete ${account.name}`}
                 >
                   <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" aria-hidden="true">
@@ -1322,7 +1322,7 @@ function CategoriesSection({
             </h3>
 
             {/* Desktop table */}
-            <div className="hidden md:block overflow-x-auto">
+            <div className="hidden lg:block overflow-x-auto">
               <table className="min-w-full text-left text-sm">
                 <caption className="sr-only">{label} categories</caption>
                 <thead>
@@ -1434,7 +1434,7 @@ function CategoriesSection({
             </div>
 
             {/* Mobile cards */}
-            <div className="block md:hidden space-y-2">
+            <div className="block space-y-2 lg:hidden">
               {filtered.length === 0 && !isAdding && (
                 <p className="py-3 text-center text-sm text-[var(--ink-muted)]">
                   No {label.toLowerCase()} categories.
@@ -1479,7 +1479,7 @@ function CategoriesSection({
                       <button
                         type="button"
                         onClick={() => startEdit(cat)}
-                        className="inline-flex h-11 w-11 items-center justify-center rounded-lg text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--accent-text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
+                        className="inline-flex h-11 w-11 items-center justify-center rounded-lg text-[var(--ink-muted)] lg:h-9 lg:w-9 hover:bg-[var(--surface-subtle)] hover:text-[var(--accent-text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
                         aria-label={`Edit ${cat.name}`}
                       >
                         <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" aria-hidden="true">
@@ -1489,7 +1489,7 @@ function CategoriesSection({
                       <button
                         type="button"
                         onClick={() => handleDelete(cat)}
-                        className="inline-flex h-11 w-11 items-center justify-center rounded-lg text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--semantic-danger)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
+                        className="inline-flex h-11 w-11 items-center justify-center rounded-lg text-[var(--ink-muted)] lg:h-9 lg:w-9 hover:bg-[var(--surface-subtle)] hover:text-[var(--semantic-danger)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
                         aria-label={`Delete ${cat.name}`}
                       >
                         <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" aria-hidden="true">
@@ -1610,7 +1610,7 @@ function AppearanceSection() {
               data-testid={`theme-option-${option.value}`}
               onClick={() => setPreference(option.value)}
               onKeyDown={(event) => handleKeyDown(event, index)}
-              className={`flex-1 rounded-md px-3 py-1.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] sm:flex-none ${
+              className={`min-h-11 flex-1 rounded-md px-3 py-1.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:min-h-9 sm:flex-none ${
                 active
                   ? 'bg-[var(--accent-soft)] text-[var(--accent-text)] ring-1 ring-[var(--accent-primary)]'
                   : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'

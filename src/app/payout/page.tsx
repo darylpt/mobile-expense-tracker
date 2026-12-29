@@ -59,8 +59,8 @@ export default function PayoutPage() {
   const [totalAmount, setTotalAmount] = useState(0);
   const [splitMode, setSplitMode] = useState<'amount' | 'percentage'>('percentage');
   const [splits, setSplits] = useState<SplitRow[]>(() =>
-    DEFAULT_NAMES.map((name) => ({
-      id: crypto.randomUUID(),
+    DEFAULT_NAMES.map((name, index) => ({
+      id: `default-payout-row-${index}`,
       person: name,
       value: 0,
       subSplit: false,
@@ -262,7 +262,7 @@ export default function PayoutPage() {
                   setHasInteracted(true);
                   setTotalAmount(parseFloat(e.target.value) || 0);
                 }}
-                className="min-h-11 sm:min-h-9"
+                className="min-h-11 lg:min-h-9"
               />
             </section>
 
@@ -297,68 +297,79 @@ export default function PayoutPage() {
               <div className="divide-y divide-[var(--border-hairline)]">
                 {splits.map((split, idx) => (
                   <Fragment key={split.id}>
-                    <div className="flex items-end gap-3 p-4 sm:px-6">
-                      <div className="flex-1">
+                    <div className="flex flex-col gap-2 p-4 sm:flex-row sm:items-end sm:gap-3 sm:px-6">
+                      <div className="w-full min-w-0 sm:flex-1">
+                        {idx > 0 && (
+                          <label
+                            htmlFor={`payout-name-${split.id}`}
+                            className="mb-1 block text-sm font-medium text-[var(--ink-secondary)] sm:hidden"
+                          >
+                            Name
+                          </label>
+                        )}
                         <Input
-                          label={idx === 0 ? 'Person' : undefined}
+                          id={`payout-name-${split.id}`}
+                          label={idx === 0 ? 'Name' : undefined}
                           aria-label={`Person ${idx + 1} name`}
                           placeholder="Name"
                           value={split.person}
                           onChange={(e) => handlePersonChange(split.id, 'person', e.target.value)}
-                          className="min-h-11 sm:min-h-9"
+                          className="w-full min-w-0"
                         />
                       </div>
-                      <div className="w-32">
-                        <Input
-                          label={idx === 0 ? splitMode === 'percentage' ? 'Percent' : 'Amount' : undefined}
-                          aria-label={
-                            splitMode === 'percentage'
-                              ? `Person ${idx + 1} percentage`
-                              : `Person ${idx + 1} amount`
-                          }
-                          type="number"
-                          step="any"
-                          min={0}
-                          placeholder="0"
-                          value={split.value || ''}
-                          onChange={(e) => handlePersonChange(split.id, 'value', e.target.value)}
-                          className="min-h-11 sm:min-h-9"
-                          {...(splitMode === 'percentage'
-                            ? { trailing: <span>%</span> }
-                            : { leading: <span>₱</span> })}
-                        />
+                      <div className="flex items-end gap-2 sm:contents">
+                        <div className="min-w-0 flex-1 sm:w-32 sm:flex-none sm:shrink-0">
+                          <Input
+                            label={idx === 0 ? splitMode === 'percentage' ? 'Percent' : 'Amount' : undefined}
+                            aria-label={
+                              splitMode === 'percentage'
+                                ? `Person ${idx + 1} percentage`
+                                : `Person ${idx + 1} amount`
+                            }
+                            type="number"
+                            step="any"
+                            min={0}
+                            placeholder="0"
+                            value={split.value || ''}
+                            onChange={(e) => handlePersonChange(split.id, 'value', e.target.value)}
+                            className="w-full min-w-0"
+                            {...(splitMode === 'percentage'
+                              ? { trailing: <span>%</span> }
+                              : { leading: <span>₱</span> })}
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setHasInteracted(true);
+                            setSplits((prev) =>
+                              prev.map((s) => (s.id === split.id ? { ...s, subSplit: !s.subSplit } : s))
+                            );
+                          }}
+                          className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] sm:mb-1.5 lg:h-9 lg:w-9 ${
+                            split.subSplit
+                              ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                              : 'text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-secondary)]'
+                          }`}
+                          aria-label={split.subSplit ? 'Disable sub-split' : 'Enable sub-split'}
+                        >
+                          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="h-5 w-5" aria-hidden="true">
+                            <path d="M3.196 12.87l-.825.483a.75.75 0 000 1.294l7.25 4.25a.75.75 0 00.758 0l7.25-4.25a.75.75 0 000-1.294l-.825-.484-5.666 3.322a2.25 2.25 0 01-2.276 0L3.196 12.87z" />
+                            <path d="M3.196 8.87l-.825.483a.75.75 0 000 1.294l7.25 4.25a.75.75 0 00.758 0l7.25-4.25a.75.75 0 000-1.294l-.825-.484-5.666 3.322a2.25 2.25 0 01-2.276 0L3.196 8.87z" />
+                            <path d="M10.38 1.103a.75.75 0 00-.76 0l-7.25 4.25a.75.75 0 000 1.294l7.25 4.25a.75.75 0 00.76 0l7.25-4.25a.75.75 0 000-1.294l-7.25-4.25z" />
+                          </svg>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => removeSplit(split.id)}
+                          className="flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-[var(--ink-muted)] transition-colors hover:bg-[var(--semantic-danger-soft)] hover:text-[var(--semantic-danger)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] sm:mb-1.5 lg:h-9 lg:w-9"
+                          aria-label={`Remove ${split.person || 'person'}`}
+                        >
+                          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="h-5 w-5" aria-hidden="true">
+                            <path fillRule="evenodd" d="M8.75 1A2.75 2.75 0 006 3.75v.443c-.795.077-1.584.176-2.365.298a.75.75 0 10.23 1.482l.149-.022.841 10.518A2.75 2.75 0 007.596 19h4.807a2.75 2.75 0 002.742-2.53l.841-10.52.149.023a.75.75 0 00.23-1.482A41.03 41.03 0 0014 4.193V3.75A2.75 2.75 0 0011.25 1h-2.5zM10 4c-.84 0-1.673.025-2.5.075V3.75c0-.69.56-1.25 1.25-1.25h2.5c.69 0 1.25.56 1.25 1.25v.325C11.673 4.025 10.84 4 10 4zM8.58 7.72a.75.75 0 00-1.5.06l.3 7.5a.75.75 0 101.5-.06l-.3-7.5zm4.34.06a.75.75 0 10-1.5-.06l-.3 7.5a.75.75 0 101.5.06l.3-7.5z" clipRule="evenodd" />
+                          </svg>
+                        </button>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setHasInteracted(true);
-                          setSplits((prev) =>
-                            prev.map((s) => (s.id === split.id ? { ...s, subSplit: !s.subSplit } : s))
-                          );
-                        }}
-                        className={`mb-1.5 flex h-11 w-11 items-center justify-center rounded-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] sm:h-9 sm:w-9 ${
-                          split.subSplit
-                            ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
-                            : 'text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-secondary)]'
-                        }`}
-                        aria-label={split.subSplit ? 'Disable sub-split' : 'Enable sub-split'}
-                      >
-                        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="h-5 w-5" aria-hidden="true">
-                          <path d="M3.196 12.87l-.825.483a.75.75 0 000 1.294l7.25 4.25a.75.75 0 00.758 0l7.25-4.25a.75.75 0 000-1.294l-.825-.484-5.666 3.322a2.25 2.25 0 01-2.276 0L3.196 12.87z" />
-                          <path d="M3.196 8.87l-.825.483a.75.75 0 000 1.294l7.25 4.25a.75.75 0 00.758 0l7.25-4.25a.75.75 0 000-1.294l-.825-.484-5.666 3.322a2.25 2.25 0 01-2.276 0L3.196 8.87z" />
-                          <path d="M10.38 1.103a.75.75 0 00-.76 0l-7.25 4.25a.75.75 0 000 1.294l7.25 4.25a.75.75 0 00.76 0l7.25-4.25a.75.75 0 000-1.294l-7.25-4.25z" />
-                        </svg>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => removeSplit(split.id)}
-                        className="mb-1.5 flex h-11 w-11 items-center justify-center rounded-md text-[var(--ink-muted)] transition-colors hover:bg-[var(--semantic-danger-soft)] hover:text-[var(--semantic-danger)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] sm:h-9 sm:w-9"
-                        aria-label={`Remove ${split.person || 'person'}`}
-                      >
-                        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="h-5 w-5" aria-hidden="true">
-                          <path fillRule="evenodd" d="M8.75 1A2.75 2.75 0 006 3.75v.443c-.795.077-1.584.176-2.365.298a.75.75 0 10.23 1.482l.149-.022.841 10.518A2.75 2.75 0 007.596 19h4.807a2.75 2.75 0 002.742-2.53l.841-10.52.149.023a.75.75 0 00.23-1.482A41.03 41.03 0 0014 4.193V3.75A2.75 2.75 0 0011.25 1h-2.5zM10 4c-.84 0-1.673.025-2.5.075V3.75c0-.69.56-1.25 1.25-1.25h2.5c.69 0 1.25.56 1.25 1.25v.325C11.673 4.025 10.84 4 10 4zM8.58 7.72a.75.75 0 00-1.5.06l.3 7.5a.75.75 0 101.5-.06l-.3-7.5zm4.34.06a.75.75 0 10-1.5-.06l-.3 7.5a.75.75 0 101.5.06l.3-7.5z" clipRule="evenodd" />
-                        </svg>
-                      </button>
                     </div>
 
                     {/* ── Sub-Split (per-person) ──────────────────── */}
@@ -405,7 +416,7 @@ export default function PayoutPage() {
                                       max={100}
                                       value={split.savingsSplit[key] || ''}
                                       onChange={(e) => handleSubSplitChange(split.id, key, e.target.value)}
-                                      className="min-h-11 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-1.5 pr-7 text-sm text-[var(--ink-primary)] transition-colors focus:border-[var(--accent-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)] sm:min-h-9"
+                                      className="min-h-11 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-1.5 pr-7 text-sm text-[var(--ink-primary)] transition-colors focus:border-[var(--accent-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)] lg:min-h-9"
                                     />
                                     <span className="pointer-events-none absolute inset-y-0 right-2 flex items-center text-xs text-[var(--ink-muted)]">
                                       %
@@ -424,7 +435,7 @@ export default function PayoutPage() {
               </div>
 
               <div className="border-t border-[var(--border-hairline)] px-4 py-3 sm:px-6">
-                <Button variant="ghost" size="sm" onClick={addSplit} className="min-h-11 sm:min-h-9">
+                <Button variant="ghost" size="sm" onClick={addSplit} className="min-h-11 lg:min-h-9">
                   + Add Person
                 </Button>
               </div>

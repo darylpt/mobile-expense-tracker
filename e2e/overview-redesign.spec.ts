@@ -204,13 +204,14 @@ test('Overview keeps locked section order and a unified Expense-first Breakdown 
 
     const hero = page.getByRole('region', { name: 'Monthly overview' });
     const budget = page.getByRole('region', { name: 'Budget Watchlist' });
+    const trend = page.getByTestId('cash-flow-trend-chart');
     const accounts = page.getByRole('region', { name: 'Accounts' });
     const recent = page.getByRole('region', { name: 'Recent Transactions' });
     const balanceSheet = page.getByRole('region', { name: 'Balance Sheet' });
     const breakdown = page.getByRole('region', { name: 'Breakdown' });
     const breakdownHeading = breakdown.getByRole('heading', { name: 'Breakdown', exact: true });
 
-    for (const locator of [hero, budget, accounts, recent, balanceSheet, breakdown]) {
+    for (const locator of [hero, budget, trend, accounts, recent, balanceSheet, breakdown]) {
       await expect(locator).toBeVisible();
     }
     for (const group of ['Expenses', 'Income', 'Transfers'] as const) {
@@ -221,26 +222,31 @@ test('Overview keeps locked section order and a unified Expense-first Breakdown 
     const groupHeadings = await page.locator('main h3').allTextContents();
     expect(groupHeadings).toEqual(['Expenses', 'Income', 'Transfers']);
 
-    const [heroBox, budgetBox, accountsBox, recentBox, balanceBox, breakdownBox] =
+    const [heroBox, budgetBox, trendBox, accountsBox, recentBox, balanceBox, breakdownBox] =
       await Promise.all([
         hero.boundingBox(),
         budget.boundingBox(),
+        trend.boundingBox(),
         accounts.boundingBox(),
         recent.boundingBox(),
         balanceSheet.boundingBox(),
         breakdownHeading.boundingBox(),
       ]);
-    expect(heroBox && budgetBox && accountsBox && recentBox && balanceBox && breakdownBox).toBeTruthy();
-    if (!heroBox || !budgetBox || !accountsBox || !recentBox || !balanceBox || !breakdownBox) continue;
+    expect(heroBox && budgetBox && trendBox && accountsBox && recentBox && balanceBox && breakdownBox).toBeTruthy();
+    if (!heroBox || !budgetBox || !trendBox || !accountsBox || !recentBox || !balanceBox || !breakdownBox) continue;
 
     if (viewport.name === 'mobile') {
+      // Locked mobile order: Hero → Budget → Trend → Recent → Balance → Accounts → Breakdown.
       expect(budgetBox.y).toBeGreaterThanOrEqual(heroBox.y);
-      expect(accountsBox.y).toBeGreaterThan(budgetBox.y);
-      expect(recentBox.y).toBeGreaterThan(accountsBox.y);
+      expect(trendBox.y).toBeGreaterThan(budgetBox.y);
+      expect(recentBox.y).toBeGreaterThan(trendBox.y);
       expect(balanceBox.y).toBeGreaterThan(recentBox.y);
-      expect(breakdownBox.y).toBeGreaterThan(balanceBox.y);
+      expect(accountsBox.y).toBeGreaterThan(balanceBox.y);
+      expect(breakdownBox.y).toBeGreaterThan(accountsBox.y);
     } else {
-      // Top two-column pair: Budget left, Recent + Balance Sheet right.
+      // Left column: Budget + Trend; right column: Recent + Balance Sheet.
+      expect(Math.abs(trendBox.x - budgetBox.x)).toBeLessThanOrEqual(2);
+      expect(trendBox.y).toBeGreaterThan(budgetBox.y + budgetBox.height - 1);
       expect(recentBox.x).toBeGreaterThan(budgetBox.x);
       expect(Math.abs(balanceBox.x - recentBox.x)).toBeLessThanOrEqual(2);
       expect(balanceBox.y).toBeGreaterThan(recentBox.y);
@@ -249,7 +255,11 @@ test('Overview keeps locked section order and a unified Expense-first Breakdown 
       expect(accountsBox.width).toBeGreaterThan(budgetBox.width + 50);
       expect(accountsBox.width).toBeGreaterThan(recentBox.width + 50);
       expect(accountsBox.y).toBeGreaterThanOrEqual(
-        Math.max(budgetBox.y + budgetBox.height, balanceBox.y + balanceBox.height) - 2
+        Math.max(
+          budgetBox.y + budgetBox.height,
+          trendBox.y + trendBox.height,
+          balanceBox.y + balanceBox.height
+        ) - 2
       );
       expect(breakdownBox.y).toBeGreaterThanOrEqual(accountsBox.y + accountsBox.height - 1);
     }
@@ -307,7 +317,20 @@ test('Overview accounts snapshot shows all four values and archived accounts at 
     await page.setViewportSize(viewport);
     await page.goto('/');
     await expect(page.getByRole('heading', { name: 'Accounts', exact: true })).toBeVisible();
-    await expect(page.locator('main table')).toHaveCount(0);
+    expect(
+      await page.locator('main table').evaluateAll((tables) =>
+        tables.filter((table) => !table.closest('.sr-only')).length,
+      ),
+    ).toBe(0);
+    const monthButtons = await page
+      .locator('[data-testid^="cash-flow-month-"]')
+      .evaluateAll((buttons) =>
+        buttons.map((button) => button.getBoundingClientRect().width)
+      );
+    expect(monthButtons.length).toBe(6);
+    for (const width of monthButtons) {
+      expect(width).toBeGreaterThanOrEqual(44);
+    }
 
     const bankRow = page.getByTestId('account-snapshot-row-bank-a');
     await expect(bankRow).toBeVisible();
@@ -342,6 +365,32 @@ test('Overview accounts snapshot shows all four values and archived accounts at 
     await expect(bigCardRow.getByTestId('account-snapshot-ending')).toContainText(
       'Credit ₱1,234,567.89'
     );
+    // Overpaid Starting credit keeps the currency figure unbroken in the narrow grid cell.
+    const startingRects = await bigCardRow
+      .getByTestId('account-snapshot-starting')
+      .evaluate((dd) => {
+        const walker = document.createTreeWalker(dd, NodeFilter.SHOW_TEXT);
+        let node: Node | null;
+        while ((node = walker.nextNode())) {
+          if (node.textContent?.includes('1,234,567.89')) {
+            const range = document.createRange();
+            range.selectNodeContents(node);
+            return range.getClientRects().length;
+          }
+        }
+        return 0;
+      });
+    expect(startingRects).toBe(1);
+    const startingCreditBadgeHeight = await bigCardRow
+      .getByTestId('account-snapshot-starting')
+      .evaluate((dd) => {
+        const badge = Array.from(dd.querySelectorAll('span.rounded-full')).find(
+          (span) => span.textContent?.includes('Credit ₱1,234,567.89'),
+        );
+        return badge ? badge.getBoundingClientRect().height : 0;
+      });
+    expect(startingCreditBadgeHeight).toBeGreaterThan(0);
+    expect(startingCreditBadgeHeight).toBeLessThanOrEqual(24);
 
     // Budget summary totals are full text (no ellipsis/truncation) at 320/390.
     const budgetRegion = page.getByRole('region', { name: 'Budget Watchlist' });
@@ -429,4 +478,7 @@ test('Overview shows next-to-previous month spending context and masks it with h
   await expect(context).not.toContainText('₱500.00');
   const accountsRegion = page.getByRole('region', { name: 'Accounts' });
   await expect(accountsRegion).not.toContainText('₱');
+  const trendChart = page.getByTestId('cash-flow-trend-chart');
+  await expect(trendChart).not.toContainText('₱');
+  await expect(trendChart.getByTestId('cash-flow-selected-net')).toContainText('****');
 });

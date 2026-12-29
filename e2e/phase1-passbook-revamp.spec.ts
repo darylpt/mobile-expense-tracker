@@ -164,7 +164,7 @@ test.describe('Phase 1 Precision Passbook revamp', () => {
 
     // Enter a shortage on BPI Checking (21,500 vs expected 22,000 => -₱500.00 crimson)
     const bpiRow = page.locator('tr', { hasText: 'BPI Checking' }).first();
-    const bpiInput = bpiRow.locator('input[type="number"]').first();
+    const bpiInput = bpiRow.getByLabel('Current balance for BPI Checking');
     await bpiInput.fill('21500');
     await expect(bpiRow.getByText('-₱500.00')).toBeVisible();
 
@@ -179,4 +179,121 @@ test.describe('Phase 1 Precision Passbook revamp', () => {
     await cashRow.getByRole('button', { name: 'Enter total instead' }).click();
     await expect(cashRow.getByRole('button', { name: 'Use denominations' })).toBeVisible();
   });
+  test('available-balance placeholder fits pristine inputs at 320 and 390 without overflow', async ({
+    page,
+  }) => {
+    for (const width of [320, 390] as const) {
+      await page.setViewportSize({ width, height: 800 });
+      await page.goto('/available-balance');
+      const input = page.getByLabel('Current balance for BPI Checking').filter({ visible: true }).first();
+      await expect(input).toBeVisible();
+      await expect(input).toHaveAttribute('placeholder', 'Enter balance');
+      const box = await input.boundingBox();
+      expect(box).toBeTruthy();
+      expect(box?.width ?? 0).toBeGreaterThanOrEqual(112);
+      // Pristine state stays neutral with no Post Adjustment.
+      await expect(page.getByTestId('btn-post-adjustment')).toHaveCount(0);
+      const overflow = await page.evaluate(() => ({
+        docScroll: document.documentElement.scrollWidth,
+        docClient: document.documentElement.clientWidth,
+        bodyScroll: document.body.scrollWidth,
+        bodyClient: document.body.clientWidth,
+      }));
+      expect(overflow.docScroll).toBeLessThanOrEqual(overflow.docClient + 1);
+      expect(overflow.bodyScroll).toBeLessThanOrEqual(overflow.bodyClient + 1);
+    }
+  });
+
+});
+
+test('available-balance stays overflow-free at 320/390/768/1280 with readable pristine placeholders', async ({
+  page,
+}) => {
+  await seedIndexedDB(page, {
+    accounts: [
+      { id: 'acct-bank-uuid-001', name: 'BPI Checking', startingBalance: 10000 },
+      {
+        id: 'acct-card-uuid-003',
+        name: 'BPI Card',
+        startingBalance: -5000,
+      },
+      { id: 'acct-cash-uuid-002', name: 'Cash', startingBalance: 2000 },
+    ],
+    categories: [],
+    transactions: [],
+  });
+  await page.evaluate(async () => {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open('expense-tracker-db');
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction('accounts', 'readwrite');
+        const store = tx.objectStore('accounts');
+        const get = store.get('acct-card-uuid-003');
+        get.onsuccess = () => {
+          store.put({
+            ...(get.result as Record<string, unknown>),
+            accountClass: 'liability',
+            accountType: 'credit_card',
+            includeInSpendableTotal: false,
+          });
+        };
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    } finally {
+      db.close();
+    }
+  });
+
+  for (const viewport of [
+    { width: 320, height: 640 },
+    { width: 390, height: 844 },
+    { width: 768, height: 1024 },
+    { width: 1280, height: 900 },
+  ] as const) {
+    await page.setViewportSize(viewport);
+    await page.goto('/available-balance');
+
+    for (const check of [
+      { label: 'Current balance for BPI Checking', placeholder: 'Enter balance' },
+      { label: 'Current owed for BPI Card', placeholder: 'Enter owed' },
+    ]) {
+      const input = page.getByLabel(check.label).filter({ visible: true }).first();
+      await expect(input).toBeVisible();
+      await expect(input).toHaveAttribute('placeholder', check.placeholder);
+      const box = await input.boundingBox();
+      expect(box).toBeTruthy();
+      expect(box?.width ?? 0).toBeGreaterThanOrEqual(112);
+      expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(viewport.width + 1);
+    }
+
+    // Plain-number mode for Cash (after switching from denominations) also fits.
+    await page
+      .getByRole('button', { name: 'Enter total instead', exact: true })
+      .filter({ visible: true })
+      .first()
+      .click();
+    const cashInput = page
+      .getByLabel('Current balance for Cash')
+      .filter({ visible: true })
+      .first();
+    await expect(cashInput).toBeVisible();
+    await expect(cashInput).toHaveAttribute('placeholder', 'Enter balance');
+    const cashBox = await cashInput.boundingBox();
+    expect(cashBox).toBeTruthy();
+    expect((cashBox?.x ?? 0) + (cashBox?.width ?? 0)).toBeLessThanOrEqual(viewport.width + 1);
+
+    const overflow = await page.evaluate(() => ({
+      docScroll: document.documentElement.scrollWidth,
+      docClient: document.documentElement.clientWidth,
+      bodyScroll: document.body.scrollWidth,
+      bodyClient: document.body.clientWidth,
+    }));
+    expect(overflow.docScroll).toBeLessThanOrEqual(overflow.docClient + 1);
+    expect(overflow.bodyScroll).toBeLessThanOrEqual(overflow.bodyClient + 1);
+  }
 });

@@ -61,6 +61,7 @@ Query-only filter updates, clearing, page normalization, and restore use Next.js
 | `src/context/AuthContext.tsx` | Clear saved selections at identity boundaries |
 | `src/components/summary/TransactionList.test.tsx`, `src/context/AuthContext.test.tsx`, `src/lib/transaction-filters.test.ts` | StrictMode restore/settlement, empty-URL/stale-router settlement, restored controls, stale-router clear/update and page normalization, view-only URL precedence, consecutive writes, auth gating and identity isolation, remount, offline restore, and allowlist regression coverage |
 | `e2e/transaction-filter-persistence.spec.ts` | UI selection, direct-URL, clearing, tab-return, and full-load/reload restore regression tests |
+| `src/components/summary/TransactionList.tsx` (`v0.32.0`) | Filter behavior unchanged; Ledger KPI summary now renders at all widths (`grid-cols-2 … lg:grid-cols-4`) and mobile/tablet filter chips, `All time`, `+ Add`, and pill remove buttons meet ≥44px touch targets (desktop `lg:` compact). |
 | `playwright.prod.config.ts`, `e2e/serve-static.mjs` | Builds `out/` and serves the static export for the filter suite |
 | `package.json`, `package-lock.json` | Production-export Playwright command and package version |
 | `.gitignore` | Excludes generated Playwright test results from the working tree |

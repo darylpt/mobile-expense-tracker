@@ -871,4 +871,21 @@ describe('StocksPage section tabs, deletion confirms, and metric typography', ()
     expect(divTable.querySelector('caption')?.textContent).toBe('Dividend records');
     expect(within(divTable).getAllByRole('columnheader')[0].getAttribute('scope')).toBe('col');
   });
+  it('renders exactly one empty state when no stock tickers are configured', async () => {
+    startVerifiedOwnerA();
+    mockStocksState.stocks = [];
+    renderPage(() => undefined);
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(
+          'No stocks configured yet. Add your first ticker to start tracking holdings.',
+        ),
+      ).toBeTruthy();
+    });
+    expect(screen.getAllByText(/No stocks configured yet/)).toHaveLength(1);
+    expect(screen.queryByText('No stocks yet. Add your first ticker above.')).toBeNull();
+    expect(screen.getByRole('button', { name: '+ Add Ticker' })).toBeTruthy();
+  });
+
 });

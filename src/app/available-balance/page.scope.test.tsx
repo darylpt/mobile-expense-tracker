@@ -1852,4 +1852,73 @@ describe('AvailableBalancePage verification-only scope', () => {
     ).toBe(false);
     expect(staleUpserts.some(([, payload]) => payload.value === 0)).toBe(false);
   });
+  it('hydrates saved snapshots and resets raw draft inputs when the auth scope switches', async () => {
+    const { commits, onRender } = createCommitRecorder();
+    render(
+      <React.Profiler id="available-balance-scope" onRender={onRender}>
+        <AvailableBalancePage />
+      </React.Profiler>,
+    );
+
+    await waitFor(() => {
+      expect(commits.some(isOwnerASourceCommit)).toBe(true);
+    });
+    await waitFor(() => {
+      expect(screen.getAllByRole('button', { name: 'Disable sub-split' })).toHaveLength(2);
+    });
+    fireEvent.click(screen.getAllByRole('button', { name: 'Disable sub-split' })[0]);
+    const input = screen.getAllByLabelText(
+      `Current balance for ${OWNER_A_ACCOUNT_NAME}`,
+    )[0] as HTMLInputElement;
+    expect(input.value).toBe(String(OWNER_A_CURRENT_VALUE));
+
+    fireEvent.change(input, { target: { value: '777.5' } });
+    expect(input.value).toBe('777.5');
+    await waitFor(() => {
+      expect(
+        mockUpsertBalanceSnapshot.mock.calls.some(
+          ([accountId, payload]) =>
+            accountId === OWNER_A_ACCOUNT_ID && payload.value === 777.5,
+        ),
+      ).toBe(true);
+    });
+
+    const upsertsBeforeB = mockUpsertBalanceSnapshot.mock.calls.length;
+    mockGetBalanceSnapshots.mockResolvedValueOnce({});
+    const commitCountBeforeB = commits.length;
+    await act(async () => {
+      mockPublishIdentity(
+        { state: 'authenticated', userId: OWNER_B_USER_ID },
+        {
+          isScopeVerified: true,
+          accounts: mockOwnerBAccounts,
+          transactions: mockOwnerBTransactions,
+        },
+      );
+    });
+
+    const transitionCommits = commits.slice(commitCountBeforeB);
+    expect(transitionCommits.length).toBeGreaterThan(0);
+    for (const commit of transitionCommits) {
+      expect(commit.text).not.toContain('777.5');
+      expect(commit.inputValues).not.toContain('777.5');
+    }
+
+    await waitFor(() => {
+      expect(mockGetBalanceSnapshots).toHaveBeenCalledTimes(2);
+    });
+    const nextInput = screen.getAllByLabelText(
+      `Current balance for ${OWNER_B_ACCOUNT_NAME}`,
+    )[0] as HTMLInputElement;
+    await waitFor(() => {
+      expect(nextInput.value).toBe('');
+    });
+    expect(nextInput.placeholder).toBe('Enter balance');
+    expect(
+      mockUpsertBalanceSnapshot.mock.calls
+        .slice(upsertsBeforeB)
+        .some(([, payload]) => payload.value === 777.5),
+    ).toBe(false);
+  });
+
 });

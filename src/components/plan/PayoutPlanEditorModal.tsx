@@ -140,16 +140,16 @@ function buildInitialState(plan?: PayoutPlan | null): EditorState {
 }
 
 const FIELD_CLASS =
-  'w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-1.5 text-sm text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:border-[var(--accent-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:opacity-50';
+  'min-h-11 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-1.5 text-sm lg:min-h-9 text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:border-[var(--accent-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:opacity-50';
 
 const SECTION_LABEL_CLASS =
   'text-xs font-semibold uppercase tracking-wide text-[var(--ink-muted)]';
 
 const ADD_BUTTON_CLASS =
-  'inline-flex min-h-11 items-center justify-center gap-1 rounded-md border border-dashed border-[var(--border-hairline)] px-2.5 py-1.5 text-xs font-semibold text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-9';
+  'inline-flex min-h-11 items-center justify-center gap-1 rounded-md border border-dashed border-[var(--border-hairline)] px-2.5 py-1.5 text-xs font-semibold text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:opacity-50 lg:min-h-9';
 
 const REMOVE_BUTTON_CLASS =
-  'inline-flex min-h-11 shrink-0 items-center justify-center rounded-md px-2 py-1.5 text-xs font-semibold text-[var(--ink-muted)] transition-colors hover:bg-[var(--semantic-danger-soft)] hover:text-[var(--semantic-danger)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-9';
+  'inline-flex min-h-11 shrink-0 items-center justify-center rounded-md px-2 py-1.5 text-xs font-semibold text-[var(--ink-muted)] transition-colors hover:bg-[var(--semantic-danger-soft)] hover:text-[var(--semantic-danger)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:opacity-50 lg:min-h-9';
 
 export function PayoutPlanEditorModal({
   isOpen,
@@ -445,7 +445,7 @@ export function PayoutPlanEditorModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto overscroll-contain bg-black/40 p-3 sm:p-6"
+      className="fixed inset-0 z-50 flex items-center justify-center overflow-hidden bg-black/40 p-3 sm:p-6"
       onMouseDown={(event) => {
         if (event.target === event.currentTarget && !saving) onClose();
       }}
@@ -457,9 +457,9 @@ export function PayoutPlanEditorModal({
         aria-labelledby="payout-editor-title"
         data-testid="payout-editor-modal"
         tabIndex={-1}
-        className="passbook-card my-2 w-full max-w-3xl p-4 shadow-xl outline-none sm:my-6 sm:p-6"
+        className="passbook-card flex max-h-[90dvh] w-full max-w-3xl flex-col overflow-hidden shadow-xl outline-none"
       >
-        <div className="mb-4 flex items-start justify-between gap-3">
+        <div className="flex shrink-0 items-start justify-between gap-3 border-b border-[var(--border-hairline)] px-4 py-4 sm:px-6">
           <div>
             <h2
               id="payout-editor-title"
@@ -493,25 +493,17 @@ export function PayoutPlanEditorModal({
           </button>
         </div>
 
-        {readOnly && (
-          <p className="mb-3 rounded-lg bg-[var(--semantic-warning-soft)] px-3 py-2 text-xs font-medium text-[var(--semantic-warning)]">
-            Read-only: local data is locked to another account.
-          </p>
-        )}
-
-        {errors.length > 0 && (
+        <form onSubmit={handleSubmit} noValidate className="flex min-h-0 flex-1 flex-col">
           <div
-            role="alert"
-            data-testid="payout-editor-errors"
-            className="mb-4 rounded-lg border border-[var(--semantic-danger)]/30 bg-[var(--semantic-danger-soft)] px-3 py-2 text-xs text-[var(--semantic-danger)]"
+            data-testid="payout-editor-scroll-body"
+            className="min-h-0 flex-1 space-y-5 overflow-y-auto overscroll-contain px-4 py-4 sm:px-6"
           >
-            {errors.map((message, index) => (
-              <p key={`${message}-${index}`}>{message}</p>
-            ))}
-          </div>
-        )}
+            {readOnly && (
+              <p className="rounded-lg bg-[var(--semantic-warning-soft)] px-3 py-2 text-xs font-medium text-[var(--semantic-warning)]">
+                Read-only: local data is locked to another account.
+              </p>
+            )}
 
-        <form onSubmit={handleSubmit} noValidate className="space-y-5">
           {/* ── Cycle metadata ── */}
           <div className="grid gap-3 sm:grid-cols-2">
             <div className="flex flex-col gap-1.5">
@@ -959,12 +951,29 @@ export function PayoutPlanEditorModal({
             </button>
           </section>
 
+          </div>
+
           {/* ── Footer actions ── */}
-          <div className="flex items-center justify-end gap-2 border-t border-[var(--border-hairline)] pt-4">
+          <div
+            data-testid="payout-editor-footer"
+            className="shrink-0 border-t border-[var(--border-hairline)] bg-[var(--surface-card)] px-4 py-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:px-6"
+          >
+            {errors.length > 0 && (
+              <div
+                role="alert"
+                data-testid="payout-editor-errors"
+                className="mb-3 rounded-lg border border-[var(--semantic-danger)]/30 bg-[var(--semantic-danger-soft)] px-3 py-2 text-xs text-[var(--semantic-danger)]"
+              >
+                {errors.map((message, index) => (
+                  <p key={`${message}-${index}`}>{message}</p>
+                ))}
+              </div>
+            )}
+            <div className="flex items-center justify-end gap-2">
             <button
               type="button"
               data-testid="btn-cancel-payout"
-              className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--border-hairline)] px-3 py-2 text-sm font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-subtle)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-9"
+              className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--border-hairline)] px-3 py-2 text-sm font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-subtle)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:opacity-50 lg:min-h-9"
               disabled={saving}
               onClick={onClose}
             >
@@ -973,7 +982,7 @@ export function PayoutPlanEditorModal({
             <button
               type="submit"
               data-testid="btn-save-payout"
-              className="inline-flex min-h-11 items-center justify-center rounded-lg bg-[var(--accent-primary)] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[var(--accent-primary-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-9"
+              className="inline-flex min-h-11 items-center justify-center rounded-lg bg-[var(--accent-primary)] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[var(--accent-primary-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:opacity-50 lg:min-h-9"
               disabled={readOnly || saving}
             >
               {saving
@@ -982,6 +991,7 @@ export function PayoutPlanEditorModal({
                   ? 'Save Changes'
                   : 'Create Payout Plan'}
             </button>
+            </div>
           </div>
         </form>
       </div>

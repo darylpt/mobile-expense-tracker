@@ -146,3 +146,26 @@ test('payout persists after page reload', async ({ page }) => {
   const savingsSplit = payout.splits.find((s: { person: string }) => s.person === 'Savings');
   expect(savingsSplit?.value).toBe(50);
 });
+
+test('legacy payout rows keep a readable full-width name input at 390 and 320 with zero overflow', async ({
+  page,
+}) => {
+  for (const width of [390, 320] as const) {
+    await page.setViewportSize({ width, height: 800 });
+    await page.goto('/payout');
+    await page.waitForSelector('text=Total Amount');
+    const nameInput = page.getByLabel('Person 1 name');
+    await expect(nameInput).toBeVisible();
+    const box = await nameInput.boundingBox();
+    expect(box).toBeTruthy();
+    expect(box?.width ?? 0).toBeGreaterThanOrEqual(180);
+    const overflow = await page.evaluate(() => ({
+      docScroll: document.documentElement.scrollWidth,
+      docClient: document.documentElement.clientWidth,
+      bodyScroll: document.body.scrollWidth,
+      bodyClient: document.body.clientWidth,
+    }));
+    expect(overflow.docScroll).toBeLessThanOrEqual(overflow.docClient + 1);
+    expect(overflow.bodyScroll).toBeLessThanOrEqual(overflow.bodyClient + 1);
+  }
+});

@@ -654,8 +654,10 @@ describe('QuickAddSheet dialog behavior and revised copy', () => {
     fireEvent.click(trigger);
 
     const dialog = screen.getByRole('dialog', { name: 'Quick Add Transaction' });
-    expect(dialog.className).toContain('max-h-[92dvh]');
-    expect(dialog.className).toContain('overscroll-contain');
+    expect(dialog.className).toContain('max-h-[90dvh]');
+    expect(dialog.className).toContain('flex');
+    expect(dialog.className).toContain('flex-col');
+    expect(dialog.className).toContain('overflow-hidden');
     expect(document.body.style.overflow).toBe('hidden');
     expect(document.activeElement).toBe(screen.getByLabelText('Amount'));
 
@@ -663,7 +665,20 @@ describe('QuickAddSheet dialog behavior and revised copy', () => {
     expect(close.className).toContain('h-11 w-11');
     expect(close.className).toContain('focus-visible:ring-2');
 
+    // Sticky footer lives outside the scrollable body; Save is present in it.
+    const scrollBody = screen.getByTestId('quick-add-scroll-body');
+    const footer = screen.getByTestId('quick-add-sticky-footer');
+    expect(scrollBody.className).toContain('overflow-y-auto');
+    expect(scrollBody.className).toContain('min-h-0');
+    expect(scrollBody.className).toContain('flex-1');
+    expect(scrollBody.className).toContain('overscroll-contain');
+    expect(scrollBody.contains(footer)).toBe(false);
+    expect(footer.className).toContain('shrink-0');
+    expect(footer.contains(screen.getByLabelText('Amount'))).toBe(false);
+
     const submit = screen.getByRole('button', { name: 'Save Outflow' });
+    expect(submit.className).toContain('min-h-11');
+    expect(footer.contains(submit)).toBe(true);
     submit.focus();
     fireEvent.keyDown(document, { key: 'Tab' });
     expect(document.activeElement).toBe(close);
@@ -851,5 +866,122 @@ describe('QuickAddSheet archived account pickers', () => {
     fireEvent.click(within(categoryGroup).getByRole('button', { name: 'Food' }));
     fireEvent.click(screen.getByRole('button', { name: 'Save Outflow' }));
     expect(mockAddTransaction).not.toHaveBeenCalled();
+  });
+});
+
+
+describe('QuickAddSheet sticky footer and chip rail affordances', () => {
+  beforeEach(() => {
+    mockTransactionsLoading = false;
+    mockAccountsLoading = false;
+    mockAccounts = BASE_MOCK_ACCOUNTS;
+    mockAddTransaction.mockReset();
+    mockAddTransaction.mockResolvedValue('tx-new');
+  });
+
+  test('shows Save without it being inside the scrollable body and keeps >=44px chips/tabs below lg', () => {
+    render(
+      <QuickAddProvider>
+        <TestHarness />
+      </QuickAddProvider>
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Open Empty' }));
+
+    const scrollBody = screen.getByTestId('quick-add-scroll-body');
+    const footer = screen.getByTestId('quick-add-sticky-footer');
+    expect(footer.textContent).toContain('Save Outflow');
+    expect(scrollBody.contains(footer)).toBe(false);
+    expect(screen.getByTestId('quick-add-scroll-body').className).toContain('overflow-y-auto');
+
+    const typeGroup = screen.getByRole('group', { name: 'Transaction type' });
+    for (const label of ['Outflow', 'Inflow', 'Transfer']) {
+      expect(
+        within(typeGroup).getByRole('button', { name: label }).className
+      ).toContain('min-h-11');
+    }
+    expect(screen.getByTestId('toggle-refund-mode').className).toContain('min-h-11');
+    expect(screen.getByRole('button', { name: 'Hide pad' }).className).toContain('min-h-11');
+    const fromGroup = screen.getByRole('group', { name: 'From Account' });
+    expect(within(fromGroup).getByRole('button', { name: 'Cash' }).className).toContain('min-h-11');
+    const categoryGroup = screen.getByRole('group', { name: 'Category' });
+    expect(within(categoryGroup).getByRole('button', { name: 'Food' }).className).toContain('min-h-11');
+  });
+
+  test('toggles chip edge fades based on real overflow and scroll position, hidden when no overflow', () => {
+    render(
+      <QuickAddProvider>
+        <TestHarness />
+      </QuickAddProvider>
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Open Empty' }));
+    const fromGroup = screen.getByRole('group', { name: 'From Account' });
+    expect(screen.queryByTestId('chip-fade-right')).toBeNull();
+    expect(screen.queryByTestId('chip-fade-left')).toBeNull();
+
+    Object.defineProperty(fromGroup, 'scrollWidth', { configurable: true, value: 400 });
+    Object.defineProperty(fromGroup, 'clientWidth', { configurable: true, value: 200 });
+    fromGroup.scrollLeft = 0;
+    fireEvent.scroll(fromGroup);
+    expect(screen.getByTestId('chip-fade-right')).toBeTruthy();
+    expect(screen.queryByTestId('chip-fade-left')).toBeNull();
+
+    fromGroup.scrollLeft = 100;
+    fireEvent.scroll(fromGroup);
+    expect(screen.getByTestId('chip-fade-left')).toBeTruthy();
+    expect(screen.getByTestId('chip-fade-right')).toBeTruthy();
+
+    fromGroup.scrollLeft = 200;
+    fireEvent.scroll(fromGroup);
+    expect(screen.getByTestId('chip-fade-left')).toBeTruthy();
+    expect(screen.queryByTestId('chip-fade-right')).toBeNull();
+  });
+
+  test('auto-scrolls the selected chip into view on open/selection change and tolerates missing scrollIntoView', () => {
+    const scrollIntoView = jest.fn();
+    const originalScrollIntoView = HTMLElement.prototype.scrollIntoView;
+    const originalMatchMedia = window.matchMedia;
+    HTMLElement.prototype.scrollIntoView = scrollIntoView;
+    window.matchMedia = jest.fn().mockImplementation((query: string) => ({
+      matches: query.includes('prefers-reduced-motion'),
+      media: query,
+      onchange: null,
+      addListener: jest.fn(),
+      removeListener: jest.fn(),
+      addEventListener: jest.fn(),
+      removeEventListener: jest.fn(),
+      dispatchEvent: jest.fn(),
+    }));
+
+    try {
+      render(
+        <QuickAddProvider>
+          <TestHarness prefill={{ type: 'expense', fromAccount: 'acc-bpi', category: 'Food' }} />
+        </QuickAddProvider>
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Open Prefilled' }));
+      expect(scrollIntoView).toHaveBeenCalled();
+      expect(scrollIntoView).toHaveBeenLastCalledWith({
+        inline: 'nearest',
+        block: 'nearest',
+        behavior: 'auto',
+      });
+
+      scrollIntoView.mockClear();
+      const fromGroup = screen.getByRole('group', { name: 'From Account' });
+      fireEvent.click(within(fromGroup).getByRole('button', { name: 'GCash' }));
+      expect(scrollIntoView).toHaveBeenCalledWith(
+        expect.objectContaining({ inline: 'nearest', block: 'nearest', behavior: 'auto' })
+      );
+
+      // Guard: browsers without scrollIntoView must not throw.
+      scrollIntoView.mockClear();
+      HTMLElement.prototype.scrollIntoView = undefined as unknown as typeof HTMLElement.prototype.scrollIntoView;
+      fireEvent.click(within(fromGroup).getByRole('button', { name: 'Cash' }));
+      expect(screen.getByRole('dialog', { name: 'Quick Add Transaction' })).toBeTruthy();
+    } finally {
+      HTMLElement.prototype.scrollIntoView = originalScrollIntoView;
+      if (originalMatchMedia) window.matchMedia = originalMatchMedia;
+      else delete (window as unknown as { matchMedia?: unknown }).matchMedia;
+    }
   });
 });

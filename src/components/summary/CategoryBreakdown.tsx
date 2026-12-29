@@ -126,7 +126,7 @@ export function CategoryBreakdown() {
             type="button"
             onClick={() => setActiveTab('category')}
             aria-pressed={activeTab === 'category'}
-            className={`inline-flex min-h-11 min-w-11 items-center justify-center rounded-md px-3 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] sm:min-h-9 sm:min-w-9 ${
+            className={`inline-flex min-h-11 min-w-11 items-center justify-center rounded-md px-3 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:min-h-9 lg:min-w-9 ${
               activeTab === 'category'
                 ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
                 : 'ink-secondary hover:text-[var(--ink-primary)]'
@@ -138,7 +138,7 @@ export function CategoryBreakdown() {
             type="button"
             onClick={() => setActiveTab('account')}
             aria-pressed={activeTab === 'account'}
-            className={`inline-flex min-h-11 min-w-11 items-center justify-center rounded-md px-3 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] sm:min-h-9 sm:min-w-9 ${
+            className={`inline-flex min-h-11 min-w-11 items-center justify-center rounded-md px-3 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:min-h-9 lg:min-w-9 ${
               activeTab === 'account'
                 ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
                 : 'ink-secondary hover:text-[var(--ink-primary)]'
@@ -248,10 +248,14 @@ function CategoryBreakdownList({ items, hideAmounts }: BreakdownListProps) {
                 const safePct = Number.isFinite(item.percentage) ? item.percentage : 0;
 
                 return (
-                  <div key={`${type}-${item.category}`} className={isZero ? 'opacity-45' : ''}>
+                  <div key={`${type}-${item.category}`} >
                     <div className="mb-1 flex items-center justify-between text-sm">
                       <div className="flex min-w-0 items-center gap-2">
-                        <span className={`inline-block h-2 w-2 shrink-0 rounded-full ${DOT_CLASS[type]}`} />
+                        <span
+                          className={`inline-block h-2 w-2 shrink-0 rounded-full ${
+                            isZero ? 'bg-[var(--surface-subtle)]' : DOT_CLASS[type]
+                          }`}
+                        />
                         <span className={`truncate font-medium ${isZero ? 'ink-muted' : 'ink-primary'}`}>
                           {item.category}
                         </span>
@@ -263,7 +267,9 @@ function CategoryBreakdownList({ items, hideAmounts }: BreakdownListProps) {
                     {/* Progress bar */}
                     <div className="surface-subtle h-2 w-full overflow-hidden rounded-full">
                       <div
-                        className={`h-full rounded-full transition-[width] duration-300 ${BAR_CLASS[type]}`}
+                        className={`h-full rounded-full transition-[width] duration-300 ${
+                          isZero ? 'bg-[var(--surface-subtle)]' : BAR_CLASS[type]
+                        }`}
                         style={{ width: `${widthPct}%` }}
                       />
                     </div>

@@ -1039,3 +1039,42 @@ test('M3 desktop: plain copy in QuickAdd, Ledger, Plan bills and no raw emoji ic
   expect(planText).not.toMatch(/📈|📋|⚠/);
   await visibleTablesHaveCaptionAndScopes(page);
 });
+
+test('Settings accounts uses stacked cards at 768×1024 with zero clipping and the table at 1280', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 768, height: 1024 });
+  await seedTypedIndexedDB(page, {
+    accounts: [
+      assetAccount(BANK_ID, 'BPI Checking', 157250),
+      liabilityAccount(CARD_ID, 'BPI Visa', 38000, 'credit_card', {
+        creditLimit: 100000,
+      }),
+    ],
+    categories: [],
+    transactions: [],
+  });
+
+  for (const path of ['/settings?section=accounts', '/settings']) {
+    await page.goto(path);
+    await expect(page.getByRole('heading', { name: 'Accounts', exact: true })).toBeVisible();
+    await expect(page.locator('table:visible')).toHaveCount(0);
+    const editButton = page.getByRole('button', { name: 'Edit BPI Visa' }).filter({ visible: true }).first();
+    await expect(editButton).toBeVisible();
+    const editBox = await editButton.boundingBox();
+    expect(editBox).toBeTruthy();
+    expect((editBox?.x ?? 0) + (editBox?.width ?? 0)).toBeLessThanOrEqual(768 + 1);
+    const overflow = await page.evaluate(() => ({
+      docScroll: document.documentElement.scrollWidth,
+      docClient: document.documentElement.clientWidth,
+    }));
+    expect(overflow.docScroll).toBeLessThanOrEqual(overflow.docClient + 1);
+  }
+
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto('/settings?section=accounts');
+  const table = page.locator('table:visible');
+  await expect(table).toHaveCount(1);
+  await expect(page.getByRole('columnheader', { name: 'Actions' })).toBeVisible();
+  await expect(page.getByRole('columnheader', { name: 'Starting Balance' })).toBeVisible();
+});

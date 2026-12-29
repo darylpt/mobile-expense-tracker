@@ -640,7 +640,7 @@ function AccountsHubContent() {
       ? (creditOwedForUtilization / balanceSheet.creditLimitTotal) * 100
       : null;
   const creditOwedColorClass =
-    balanceSheet.creditOverpayment > 0
+    balanceSheet.creditOwed === 0 && balanceSheet.creditOverpayment > 0
       ? 'text-[var(--semantic-positive)]'
       : creditUtilizationPct !== null && creditUtilizationPct >= 80
         ? 'text-[var(--semantic-danger)]'
@@ -780,21 +780,21 @@ function AccountsHubContent() {
           ) : (
             <>
               {/* Balance Sheet Summary Bar */}
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                <div className="passbook-card p-3.5">
+              <div className="grid grid-cols-1 gap-3 min-[360px]:grid-cols-2 sm:grid-cols-4">
+                <div className="passbook-card min-w-0 p-3 sm:p-3.5">
                   <p className="text-xs font-medium uppercase tracking-wider text-[var(--ink-muted)]">
                     Spendable Cash
                   </p>
-                  <p className="mt-1 text-base font-bold tabular-money text-[var(--ink-primary)]">
+                  <p className="mt-1 whitespace-nowrap text-sm font-bold tabular-money text-[var(--ink-primary)] sm:text-base">
                     {formatSignedPhp(balanceSheet.spendableCash, { hideAmounts })}
                   </p>
                 </div>
 
-                <div className="passbook-card p-3.5">
+                <div className="passbook-card min-w-0 p-3 sm:p-3.5">
                   <p className="text-xs font-medium uppercase tracking-wider text-[var(--ink-muted)]">
                     Credit Owed
                   </p>
-                  <p className={`mt-1 text-base font-bold tabular-money ${creditOwedColorClass}`}>
+                  <p className={`mt-1 whitespace-nowrap text-sm font-bold tabular-money sm:text-base ${creditOwedColorClass}`}>
                     {formatSignedPhp(balanceSheet.creditOwed, { hideAmounts })}
                   </p>
                   {creditUtilizationPct !== null && (
@@ -804,21 +804,21 @@ function AccountsHubContent() {
                   )}
                 </div>
 
-                <div className="passbook-card p-3.5">
+                <div className="passbook-card min-w-0 p-3 sm:p-3.5">
                   <p className="text-xs font-medium uppercase tracking-wider text-[var(--ink-muted)]">
                     Savings &amp; Goals
                   </p>
-                  <p className="mt-1 text-base font-bold tabular-money text-[var(--ink-primary)]">
+                  <p className="mt-1 whitespace-nowrap text-sm font-bold tabular-money text-[var(--ink-primary)] sm:text-base">
                     {formatSignedPhp(balanceSheet.savingsAndGoals, { hideAmounts })}
                   </p>
                 </div>
 
-                <div className="passbook-card p-3.5">
+                <div className="passbook-card min-w-0 p-3 sm:p-3.5">
                   <p className="text-xs font-medium uppercase tracking-wider text-[var(--ink-muted)]">
                     Net Worth
                   </p>
                   <p
-                    className={`mt-1 text-base font-bold tabular-money ${
+                    className={`mt-1 whitespace-nowrap text-sm font-bold tabular-money sm:text-base ${
                       balanceSheet.netWorth < 0
                         ? 'text-semantic-danger'
                         : 'text-[var(--ink-primary)]'
@@ -971,26 +971,39 @@ function AccountsHubContent() {
                       value={reconcileDate}
                       onChange={(e) => setReconcileDate(e.target.value || getToday())}
                       aria-label="Reconciliation overview date"
-                      className="rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2 py-1 text-xs tabular-money text-[var(--ink-primary)] focus-visible:border-[var(--accent-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
+                      className="min-h-11 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2 py-1 text-xs tabular-money text-[var(--ink-primary)] focus-visible:border-[var(--accent-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:min-h-9"
                     />
                   </label>
                 </div>
 
                 <div className="passbook-card divide-y divide-[var(--border-hairline)] overflow-hidden">
                   {expectedRows.map((row) => {
-                    const savedCurrent = aux.snapshots[row.accountId]?.value ?? 0;
+                    const snapshotEntry = aux.snapshots[row.accountId];
+                    const hasSnapshot = snapshotEntry !== undefined;
+                    const savedCurrent = snapshotEntry?.value ?? 0;
                     const { difference, status } = calculateReconciliationDiff(
                       savedCurrent,
                       row.expected
                     );
                     const isSelected = activeReconcileAccount?.id === row.accountId;
+                    const isLiability = isLiabilityAccount({
+                      accountType: row.accountType,
+                    });
+                    const expectedDisplay = isLiability
+                      ? toDisplayLiabilityBalance(row.expected)
+                      : null;
+                    const currentDisplay =
+                      isLiability && hasSnapshot
+                        ? toDisplayLiabilityBalance(savedCurrent)
+                        : null;
                     const isCash = isCashAccount({
                       id: row.accountId,
                       name: row.accountName,
                       accountType: row.accountType,
                     });
-                    const diffClass =
-                      status === 'surplus'
+                    const diffClass = !hasSnapshot
+                      ? 'text-[var(--ink-muted)]'
+                      : status === 'surplus'
                         ? 'text-semantic-positive'
                         : status === 'shortage'
                           ? 'text-semantic-danger'
@@ -1000,6 +1013,7 @@ function AccountsHubContent() {
                       <button
                         key={row.accountId}
                         type="button"
+                        data-testid={`reconcile-row-${row.accountId}`}
                         onClick={() => setSelectedReconcileId(row.accountId)}
                         className={`flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent-ring)] ${
                           isSelected
@@ -1018,25 +1032,73 @@ function AccountsHubContent() {
                               </span>
                             )}
                           </div>
-                          <div className="mt-0.5 flex flex-wrap items-center gap-x-3 text-xs text-[var(--ink-muted)]">
-                            <span className="tabular-money">
-                              Expected: {formatSignedPhp(row.expected, { hideAmounts })}
+                          <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-[var(--ink-muted)]">
+                            <span
+                              data-testid={`reconcile-expected-${row.accountId}`}
+                              className="tabular-money"
+                            >
+                              {isLiability && expectedDisplay ? (
+                                <>
+                                  Expected Owed:{' '}
+                                  <span className="whitespace-nowrap">
+                                    {formatSignedPhp(expectedDisplay.amountOwed, { hideAmounts })}
+                                  </span>
+                                  {expectedDisplay.isOverpayment && (
+                                    <span className="ml-1 inline-flex whitespace-nowrap rounded-full bg-semantic-positive-soft px-1.5 py-0.5 text-xs font-semibold text-semantic-positive">
+                                      Credit{' '}
+                                      {formatSignedPhp(expectedDisplay.overpaymentAmount, { hideAmounts })}
+                                    </span>
+                                  )}
+                                </>
+                              ) : (
+                                <>
+                                  Expected: {formatSignedPhp(row.expected, { hideAmounts })}
+                                </>
+                              )}
                             </span>
-                            <span className="tabular-money">
-                              Current: {formatSignedPhp(savedCurrent, { hideAmounts })}
+                            <span
+                              data-testid={`reconcile-current-${row.accountId}`}
+                              className="tabular-money"
+                            >
+                              {!hasSnapshot ? (
+                                <>Current: —</>
+                              ) : isLiability && currentDisplay ? (
+                                <>
+                                  Current Owed:{' '}
+                                  <span className="whitespace-nowrap">
+                                    {formatSignedPhp(currentDisplay.amountOwed, { hideAmounts })}
+                                  </span>
+                                  {currentDisplay.isOverpayment && (
+                                    <span className="ml-1 inline-flex whitespace-nowrap rounded-full bg-semantic-positive-soft px-1.5 py-0.5 text-xs font-semibold text-semantic-positive">
+                                      Credit{' '}
+                                      {formatSignedPhp(currentDisplay.overpaymentAmount, { hideAmounts })}
+                                    </span>
+                                  )}
+                                </>
+                              ) : (
+                                <>Current: {formatSignedPhp(savedCurrent, { hideAmounts })}</>
+                              )}
                             </span>
                           </div>
                         </div>
 
                         <div className="shrink-0 text-right">
-                          <div className={`text-sm font-bold tabular-money ${diffClass}`}>
-                            {formatSignedPhp(difference, {
-                              showPlus: true,
-                              hideAmounts,
-                            })}
+                          <div
+                            data-testid={`reconcile-diff-${row.accountId}`}
+                            className={`text-sm font-bold tabular-money ${diffClass}`}
+                          >
+                            {hasSnapshot
+                              ? formatSignedPhp(difference, {
+                                  showPlus: true,
+                                  hideAmounts,
+                                })
+                              : '—'}
                           </div>
-                          <div className="text-xs uppercase tracking-wider text-[var(--ink-muted)]">
-                            {status}
+                          <div
+                            data-testid={`reconcile-status-${row.accountId}`}
+                            className="text-xs uppercase tracking-wider text-[var(--ink-muted)]"
+                          >
+                            {hasSnapshot ? status : '—'}
                           </div>
                         </div>
                       </button>

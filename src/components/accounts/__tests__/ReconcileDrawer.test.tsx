@@ -24,6 +24,21 @@ jest.mock('@/context/AuthContext', () => ({
   useAuth: () => mockUseAuth(),
 }));
 
+let mockCashTotalChange:
+  | ((total: number, meta?: { source: 'load' | 'edit' }) => void)
+  | null = null;
+
+jest.mock('@/components/available-balance/CashDenominationInput', () => ({
+  CashDenominationInput: ({
+    onTotalChange,
+  }: {
+    onTotalChange: (total: number, meta?: { source: 'load' | 'edit' }) => void;
+  }) => {
+    mockCashTotalChange = onTotalChange;
+    return <div data-testid="cash-denomination-input" />;
+  },
+}));
+
 jest.mock('next/link', () => ({
   __esModule: true,
   default: ({
@@ -68,6 +83,7 @@ const CASH_WALLET: Account = {
 beforeEach(() => {
   mockGetBalanceSnapshots.mockReset().mockResolvedValue({});
   mockUpsertBalanceSnapshot.mockReset().mockResolvedValue(undefined);
+  mockCashTotalChange = null;
   mockUseAuth.mockReturnValue({ state: 'disabled', user: null, authGeneration: 0 });
   mockUseTransactionContext.mockReturnValue({
     transactions: [],
@@ -156,4 +172,149 @@ describe('ReconcileDrawer liability presentation and persistence', () => {
     expect(await screen.findByText('Cash Denomination Breakdown')).toBeTruthy();
     expect(screen.queryByLabelText('Current balance for Main Wallet')).toBeNull();
   });
+  test('pristine load is neutral, hides Post Adjustment, and writes nothing', async () => {
+    render(<ReconcileDrawer account={CARD} />);
+
+    const input = (await screen.findByLabelText(
+      'Current owed for BPI Card',
+    )) as HTMLInputElement;
+    await waitFor(() => expect(input.placeholder).toBe('Enter owed'));
+    expect(input.value).toBe('');
+    expect(screen.getByTestId('reconcile-current-value').textContent).toBe('—');
+    expect(screen.getByTestId('reconcile-difference-value').textContent).toBe('—');
+    expect(screen.getByText('—', { selector: 'span' })).toBeTruthy();
+    expect(screen.queryByTestId('btn-post-adjustment')).toBeNull();
+    expect(screen.queryByText('Shortage')).toBeNull();
+    expect(screen.queryByText('Balanced')).toBeNull();
+    expect(mockUpsertBalanceSnapshot).not.toHaveBeenCalled();
+  });
+
+  test('allows intermediate drafts; a persisted explicit 0 retains its saved value after clearing', async () => {
+    render(<ReconcileDrawer account={CARD} />);
+    const input = (await screen.findByLabelText(
+      'Current owed for BPI Card',
+    )) as HTMLInputElement;
+
+    // Never-persisted draft returns to pristine neutral on clear.
+    fireEvent.change(input, { target: { value: '-' } });
+    expect(input.value).toBe('-');
+    expect(screen.getByTestId('reconcile-current-value').textContent).toBe('—');
+    expect(screen.getByTestId('reconcile-difference-value').textContent).toBe('—');
+    expect(mockUpsertBalanceSnapshot).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { value: '' } });
+    expect(input.value).toBe('');
+    expect(screen.getByTestId('reconcile-current-value').textContent).toBe('—');
+    expect(screen.getByTestId('reconcile-difference-value').textContent).toBe('—');
+    expect(mockUpsertBalanceSnapshot).not.toHaveBeenCalled();
+
+    fireEvent.change(input, { target: { value: '0.' } });
+    expect(input.value).toBe('0.');
+    await waitFor(() =>
+      expect(mockUpsertBalanceSnapshot).toHaveBeenCalledWith(
+        'card-1',
+        expect.objectContaining({ value: 0 }),
+      ),
+    );
+    expect(screen.getByTestId('reconcile-difference-value').textContent).toBe('+₱1,000.00');
+    expect(screen.getByTestId('btn-post-adjustment')).toBeTruthy();
+
+    const callsBeforeClear = mockUpsertBalanceSnapshot.mock.calls.length;
+    fireEvent.change(input, { target: { value: '' } });
+    // Already persisted: empty draft keeps the saved 0 and its difference/Post
+    // Adjustment state, with no 0 overwrite.
+    expect(input.value).toBe('');
+    expect(screen.getByTestId('reconcile-current-value').textContent).toContain('₱0.00');
+    expect(screen.getByTestId('reconcile-difference-value').textContent).toBe('+₱1,000.00');
+    expect(screen.getByTestId('btn-post-adjustment')).toBeTruthy();
+    expect(mockUpsertBalanceSnapshot.mock.calls.length).toBe(callsBeforeClear);
+  });
+
+  test('preserves cash denomination hydration when the snapshot read resolves later with no snapshot', async () => {
+    let resolveSnapshots: (value: Record<string, never>) => void = () => {};
+    mockGetBalanceSnapshots.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveSnapshots = resolve;
+      }),
+    );
+    mockUseTransactionContext.mockReturnValue({
+      transactions: [],
+      accounts: [CASH_WALLET],
+      isScopeVerified: true,
+      hideAmounts: false,
+      addTransaction: jest.fn(),
+      refreshTransactions: jest.fn(),
+    });
+
+    render(<ReconcileDrawer account={CASH_WALLET} />);
+    await waitFor(() => expect(mockCashTotalChange).not.toBeNull());
+    await act(async () => {
+      mockCashTotalChange?.(750, { source: 'load' });
+    });
+    expect(screen.getByTestId('reconcile-current-value').textContent).toContain('₱750.00');
+    expect(mockUpsertBalanceSnapshot).not.toHaveBeenCalled();
+
+    await act(async () => {
+      resolveSnapshots({});
+      await Promise.resolve();
+    });
+    expect(screen.getByTestId('reconcile-current-value').textContent).toContain('₱750.00');
+    expect(screen.getByTestId('reconcile-difference-value').textContent).not.toBe('—');
+  });
+
+  test('preserves an early user edit when the saved snapshot resolves later', async () => {
+    let resolveSnapshots: (
+      value: Record<string, { value: number; updatedAt: number }>,
+    ) => void = () => {};
+    mockGetBalanceSnapshots.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveSnapshots = resolve;
+      }),
+    );
+
+    render(<ReconcileDrawer account={CARD} />);
+    const input = (await screen.findByLabelText(
+      'Current owed for BPI Card',
+    )) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: '500' } });
+    await waitFor(() =>
+      expect(mockUpsertBalanceSnapshot).toHaveBeenCalledWith(
+        'card-1',
+        expect.objectContaining({ value: -500 }),
+      ),
+    );
+
+    await act(async () => {
+      resolveSnapshots({ 'card-1': { value: -1500, updatedAt: 1 } });
+      await Promise.resolve();
+    });
+    expect(input.value).toBe('500');
+    expect(screen.getByTestId('reconcile-current-value').textContent).toContain('₱500.00');
+  });
+
+  test('clearing a saved snapshot shows an empty draft without overwriting 0 until valid input', async () => {
+    mockGetBalanceSnapshots.mockResolvedValue({
+      'card-1': { value: -1500, updatedAt: 1_700_000_000_000 },
+    });
+    render(<ReconcileDrawer account={CARD} />);
+    const input = (await screen.findByLabelText(
+      'Current owed for BPI Card',
+    )) as HTMLInputElement;
+    await waitFor(() => expect(input.value).toBe('1500'));
+    expect(screen.getByTestId('btn-post-adjustment')).toBeTruthy();
+    mockUpsertBalanceSnapshot.mockClear();
+
+    fireEvent.change(input, { target: { value: '' } });
+    expect(input.value).toBe('');
+    expect(screen.getByTestId('reconcile-current-value').textContent).toContain('₱1,500.00');
+    expect(mockUpsertBalanceSnapshot).not.toHaveBeenCalled();
+
+    fireEvent.change(input, { target: { value: '3000' } });
+    await waitFor(() =>
+      expect(mockUpsertBalanceSnapshot).toHaveBeenCalledWith(
+        'card-1',
+        expect.objectContaining({ value: -3000 }),
+      ),
+    );
+  });
+
 });

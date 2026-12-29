@@ -114,7 +114,7 @@ export function OverviewHero({
             size="sm"
             onClick={onPreviousMonth}
             aria-label="Previous month"
-            className="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9"
+            className="min-h-11 min-w-11 lg:min-h-9 lg:min-w-9"
           >
             <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
@@ -133,7 +133,7 @@ export function OverviewHero({
             size="sm"
             onClick={onNextMonth}
             aria-label="Next month"
-            className="min-h-11 min-w-11 sm:min-h-9 sm:min-w-9"
+            className="min-h-11 min-w-11 lg:min-h-9 lg:min-w-9"
           >
             <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />

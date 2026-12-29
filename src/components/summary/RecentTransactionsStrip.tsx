@@ -78,7 +78,7 @@ export function RecentTransactionsStrip(): React.JSX.Element | null {
         <h2 className="text-base font-semibold ink-primary">Recent Transactions</h2>
         <Link
           href="/transactions"
-          className="inline-flex min-h-11 items-center py-1 text-xs font-medium text-accent transition-opacity hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] sm:min-h-6 sm:text-sm"
+          className="inline-flex min-h-11 items-center py-1 text-xs font-medium text-accent transition-opacity hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:min-h-6 sm:text-sm"
         >
           View all in Ledger
         </Link>
@@ -90,7 +90,7 @@ export function RecentTransactionsStrip(): React.JSX.Element | null {
           <button
             type="button"
             onClick={() => openQuickAdd()}
-            className="inline-flex min-h-11 items-center text-xs font-medium text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] sm:min-h-6"
+            className="inline-flex min-h-11 items-center text-xs font-medium text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:min-h-6"
           >
             Add a transaction
           </button>

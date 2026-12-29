@@ -1,8 +1,8 @@
 # Available Balance / Cash Reconciliation
 
-**Status:** ✅ Implemented
+**Status:** ✅ Implemented (updated `v0.32.0`: pristine unentered state, `current - expected` semantics, explicit Post Adjustment)
 
-A reconciliation screen that shows expected vs. actual current balance for each account.
+A reconciliation screen that shows expected vs. actual current balance for each account, with an explicit optional Post Adjustment that creates a reconciliation adjustment transaction.
 
 ---
 
@@ -12,7 +12,7 @@ A reconciliation screen that shows expected vs. actual current balance for each 
 
 ## Purpose
 
-Provide a daily reconciliation check: "Do my actual bank/cash balances match what the ledger says I should have?" This is a **read-only** reconciliation tool — no adjusting transactions are created.
+Provide a daily reconciliation check: "Do my actual bank/cash balances match what the ledger says I should have?" Comparing balances is observation-only; posting an adjustment is always an explicit per-account **Post Adjustment → Confirm / Cancel** step that creates a reconciliation adjustment transaction (`entryKind: 'reconciliation_adjustment'`), excluded from monthly income/expenses/budgets and bot summary.
 
 ## How It Works
 
@@ -35,13 +35,21 @@ Every account is included (even zero-balance) so all accounts can be reconciled.
 
 User enters the actual current balance per account manually. Stored in IndexedDB (`balanceSnapshots` store) and synced across devices via Supabase.
 
+- **Pristine / unentered rows:** an account with no saved snapshot starts in a neutral unentered state. `CurrencyInput` receives `null` and renders empty with `Enter balance` (assets) or `Enter owed` (liabilities); the Difference cell shows a neutral muted `—`; `Post Adjustment` is hidden; no snapshot write occurs on pristine load.
+- **Valid entry:** typing a valid finite number (including explicit `0`) marks the row entered and persists the snapshot as before. Draft strings allow intermediate values (`"-"`, `"0."`, `""`) without coercion to 0; explicit `0` is shown as `0` (never hidden by `value || ''`).
+- **Clearing drafts:** once a valid entry has been persisted (loaded snapshot or session upsert to IDB/syncQueue), clearing the input shows an empty draft while retaining the saved value, difference, and Post Adjustment (never overwriting with 0 until a valid input is entered). Only a never-persisted draft (for example `"-"` or a value cleared before its upsert ran in the current scope) returns to neutral unentered without writing 0. The same rule applies in `ReconcileDrawer` and keeps `/accounts?tab=reconcile` consistent with IDB/sync.
+- **Liability signs:** liability input accepts positive Amount Owed (and negative for overpaid credit) and persists the canonical signed snapshot value (`negative = owed`; `-0` normalized to `0`). Saved snapshots hydrate as positive owed display via `toDisplayOwedValue` / `toCanonicalSignedValue`.
+- **Scope fencing:** `draftInputs` reset on `scopeKey` change; stale drafts/snapshots never cross identity or verification transitions.
+- **Placeholder/input sizing (`v0.32.0` follow-up):** the current-balance input widens to `w-28 sm:w-32` so `Enter balance` / `Enter owed` and 6–7 figure values fit without clipping at 320/390; the mobile card Current row uses `flex-wrap` with right-aligned `ml-auto` controls so 320×640/390/768/1280 all have zero horizontal overflow while placeholders remain readable.
+- **Sibling reconciliation parity (`v0.32.0` follow-up):** `/accounts?tab=reconcile` and `ReconcileDrawer` honor the same pristine contract — missing snapshots show `Current: —`, a neutral muted `—` difference/status, `Enter balance` / `Enter owed` placeholder, and no Post Adjustment until a valid entry; intermediate drafts and explicit `0` work as above, clearing unsaved rows returns neutral without writing 0, clearing saved rows keeps the saved value without writing 0, and liability rows render positive `Expected Owed` / `Current Owed` / `Credit` via `toDisplayLiabilityBalance` instead of raw negative expected/current values. Saved snapshots still hydrate and persist canonical signed values under the same scope fences; an async snapshot read that settles after cash-denomination hydration or an early user edit preserves that populated state instead of clobbering it.
+
 ### Difference
 
 ```
-difference = expected − current
+difference = current − expected
 ```
 
-Positive (green) = have more than expected (surplus). Negative (red) = have less than expected (shortfall).
+Positive (jade surplus) = have more than expected. Negative (crimson shortfall) = have less than expected. Balanced shows neutral ink. Unentered rows show neutral muted `—` instead of a crimson/jade signed amount.
 
 ### Cash Account Special Handling
 
@@ -96,7 +104,8 @@ Card layout — each account is a separate card with the same fields stacked ver
 
 | Decision | Rationale |
 |----------|-----------|
-| **No adjusting entries** | Reconciliation is observation-only. User adjusts via regular transactions if needed. |
+| **Explicit Post Adjustment only** | Comparing is observation-only; differences post only after explicit per-account `Post Adjustment` → `Confirm` / `Cancel`. The resulting `reconciliation_adjustment` transaction converges expected balance but stays excluded from monthly income, spending, budgets, and bot summary. |
+| **Pristine unentered state** | Missing snapshots are not treated as 0; rows stay neutral (`—`, hidden Post Adjustment, zero writes) until the user enters/saves a value. |
 | **Per-account snapshots** | One `BalanceSnapshot` per account, keyed by `accountId`. Simpler than per-date history. |
 | **localStorage migration** | Initial version stored current balances in `localStorage`. Migrated to IDB (v8→v9) for cross-device sync. Legacy migration code preserved in page component. |
 | **Cash denomination grid** | Physical cash has a natural denomination breakdown. Entering counts is more accurate than typing a number. |
@@ -105,9 +114,11 @@ Card layout — each account is a separate card with the same fields stacked ver
 
 | File | Role |
 |------|------|
-| `src/app/available-balance/page.tsx` | Route page, state management, sub-split UI, cash denomination toggle |
+| `src/app/available-balance/page.tsx` | Route page, scope-fenced snapshot/draft state, pristine unentered presentation, sub-split UI, cash denomination toggle, explicit Post Adjustment |
 | `src/lib/reconciliation.ts` | Pure function: `calculateExpectedBalances()` |
 | `src/components/available-balance/CashDenominationInput.tsx` | Denomination grid for Cash account |
 | `src/types/index.d.ts` | `BalanceSnapshot` interface |
 | `src/lib/idb.ts` | `getBalanceSnapshots()`, `upsertBalanceSnapshot()` |
 | `src/lib/reconciliation.test.ts` | Unit tests for expected balance computation |
+| `src/app/available-balance/page.liability.test.tsx`, `page.scope.test.tsx` | Pristine neutral/no Post Adjustment, explicit 0, draft clearing, saved hydration, liability signs, scope-switch draft reset |
+| `src/app/accounts/page.test.tsx`, `src/components/accounts/__tests__/ReconcileDrawer.test.tsx` | Sibling reconciliation pristine/neutral rows, positive liability expected/current, saved hydration, draft/explicit-0/clear behavior, persisted-clear retention, async load-race preservation, zero pristine writes |

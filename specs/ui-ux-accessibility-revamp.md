@@ -38,6 +38,36 @@ Close the blockers, highs, mediums, and low findings from the 2026-12-27 Design 
 
 ---
 
+## v0.32.0 Design Review Fixes (Addendum)
+
+Implements the 2026-12-29 design review highs/mediums on unchanged IndexedDB v20/sync/auth contracts:
+
+| Area | Decision / Implementation |
+|---|---|
+| Touch targets | Below `lg` (320/390/768) interactive controls are ≥44px: shared `Button` (`sm` `min-h-11 lg:min-h-8`, `md` `min-h-11 lg:min-h-10`, `lg` `min-h-12`), `Input`/`Dropdown` (`min-h-11 lg:min-h-9`), Header icons/`+ Add` (`lg:` compact), QuickAdd tabs/refund/chips/presets/inputs/close, PayoutPlanBoard CTAs, PayoutColumnCard actions, Settings theme segmented buttons, Ledger add/filter controls/`All time`/pills, Reconcile/Installment/financial controls. Desktop (`lg+`) keeps compact sizing; former `sm:min-h-9` shrinking at tablet was replaced with `lg:min-h-9`. |
+| AA zero/inactive rows | Removed wrapper `opacity-45` (CategoryBreakdown zero rows) and `opacity-55` (BudgetWatchlist inactive rows). Text uses AA `ink-muted`/`ink-secondary` tokens; only decorative dot/bar tracks may use `surface-subtle`. Axe color-contrast checks pass in Light and Twilight. |
+| Available Balance pristine | Missing snapshots are not coerced to 0: neutral `—` difference, hidden Post Adjustment, empty `Enter balance`/`Enter owed` placeholder, zero writes. Explicit `0` is preserved; invalid drafts allowed while editing; clearing unsaved returns neutral, clearing saved shows empty draft without writing 0; saved snapshots/liability canonical signs hydrate as before. |
+| Ledger KPI summary | Income/Expenses/Net/Transfers `StatCard` grid is visible at all widths (`grid-cols-2 gap-2.5 lg:grid-cols-4 lg:gap-4`) with `min-w-0`, nowrap `.tabular-money`, responsive text size. |
+| QuickAdd mobile | Fixed header + scrollable body + sticky footer keeps Save visible without scrolling at 390×844/320×640; chip rails have dynamic left/right edge fades (scroll + ResizeObserver), horizontal snap, selected-chip `scrollIntoView` respecting reduced motion, and ≥44px chips below `lg`. Focus trap/Escape/scroll-lock/initial focus/restore preserved. |
+| Legacy `/payout` | Person rows stack below `sm` (full-width Name, line-2 amount + 44px icon buttons) and restore horizontal at `sm+`; name input stays ≥180px at 320/390 with zero overflow. |
+| Stocks offline | Lazy/online-only ticker catalog fetch with abort, zero requests on mount, single empty state, non-wrapping `+ Add Ticker`. |
+| Overview trends/layout | New order/layout and chart contracts are owned by [`overview-trend-charts.md`](./overview-trend-charts.md); tokens only (`--semantic-positive`, `--semantic-danger`, `--accent-soft`/`--accent-text`, `--surface-subtle`, `--border-hairline`), `hideAmounts` masks values and withheld geometry, sr-only tables/summaries. |
+
+### v0.32.0 Design Checker Follow-up
+
+Closes the second 2026-12-29 Design Checker review on unchanged v0.32.0:
+
+- **KPI number wrapping (High):** `/accounts` Balance Sheet KPI cards and `/accounts/detail/` Statement Summary cards use `whitespace-nowrap`, tighter `p-3 sm:p-3.5` padding, `text-sm sm:text-base`, and `grid-cols-1 min-[360px]:grid-cols-2 sm:grid-cols-4` so large figures never wrap mid-currency at 320/390.
+- **Mixed credit color (High):** `BalanceSheetSummary` and `/accounts` only use positive green for Credit Owed when `creditOwed === 0 && creditOverpayment > 0`; when another card still owes debt, utilization neutral/warning/danger colors apply.
+- **Sibling reconciliation parity (High):** `/accounts?tab=reconcile` rows and `ReconcileDrawer` share the Available Balance pristine contract (`Current: —`, neutral `—` difference/status, `Enter balance`/`Enter owed` placeholder, hidden Post Adjustment until valid entry, draft/clear semantics, zero pristine writes) and display liability expected/current as positive `Expected Owed`/`Current Owed`/`Credit` via `toDisplayLiabilityBalance` rather than raw negative values.
+- **Placeholder width (Medium):** Available Balance `CurrencyInput` widened to `w-28 sm:w-32` so `Enter balance`/`Enter owed` are not clipped; mobile Current rows wrap (`flex-wrap`, right-aligned controls) so 320×640 has zero horizontal overflow and 320/390/768/1280 all stay overflow-free.
+- **Remaining touch targets (Medium):** AccountPassbookTable expand toggle `h-11 w-11 lg:h-9 lg:w-9`; PayoutPlanEditorModal `FIELD_CLASS` and InstallmentBillModal `inputClass` + custom ratio input `min-h-11 lg:min-h-9`; accounts Reconcile `As of` date input `min-h-11 lg:min-h-9`.
+- **Settings tablet layout (Medium):** Accounts and Categories tables are desktop-only at `lg` (`hidden lg:block`) with stacked cards through `lg:hidden`; `/settings` and `/settings?section=accounts` have zero clipping at 320/390/768 and keep the table at 1280.
+- **Payout editor bounded scroll (Medium):** PayoutPlanEditorModal uses `flex max-h-[90dvh] flex-col overflow-hidden`, fixed header, `min-h-0 flex-1 overflow-y-auto overscroll-contain` body, and sticky Cancel/Save footer visible at 390×844 and 320×640 with focus trap/Escape/scroll lock preserved; validation errors render in the sticky footer above Cancel/Save (matching QuickAddSheet) so they stay visible after scrolling.
+- **Low polish:** BudgetWatchlist mobile summary Difference aligns left (`sm:text-right`); InstallmentBillsPanel drops inactive row/card `opacity-60` (badge/tokens remain AA); AccountsSnapshot overpaid `Credit` badge uses `text-xs` (12px floor), grid `grid-cols-1 min-[380px]:grid-cols-2 sm:grid-cols-3`, nowrap values, and `<wbr>` only before the currency amount with no `break-words`, so the badge stays single-line and figures never split mid-number at 320/390; CashFlowTrendChart month grid `grid-cols-3 sm:grid-cols-6` keeps each month button ≥44px wide at 320px without overflow. AccountPassbookTable `LiabilityBalanceValue` uses `text-xs` badges with an `align` prop: left-aligned (`justify-start`) in left-aligned Opening/Closing Owed KPI cards and right-aligned (`justify-end`) in passbook table cells; Statement Summary grid `grid-cols-1 min-[420px]:grid-cols-2 lg:grid-cols-4` keeps `₱0.00 Credit ₱1,250.00` single-line and overflow-free at 320/390/768/1280.
+
+---
+
 ## Architecture Decisions
 
 - **`src/hooks/useDialogBehavior.ts`** — shared client hook with module-level ref-counted body overflow lock and container-aware dialog stack for nested dialogs (`ConfirmDialog` over a modal).

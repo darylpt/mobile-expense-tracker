@@ -93,7 +93,7 @@ export function AccountsSnapshot({
                 <div className="min-w-0">
                   <Link
                     href={`/accounts/detail/?id=${encodeURIComponent(row.accountId)}`}
-                    className="inline-flex min-h-11 max-w-full items-center gap-1 py-1 font-medium ink-primary transition-colors hover:text-[var(--accent-text)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] sm:min-h-6"
+                    className="inline-flex min-h-11 max-w-full items-center gap-1 py-1 font-medium ink-primary transition-colors hover:text-[var(--accent-text)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:min-h-6"
                   >
                     <span className="break-words">{row.accountName}</span>
                     <svg
@@ -132,7 +132,9 @@ export function AccountsSnapshot({
                   <p className="text-xs ink-muted">Ending</p>
                   <p
                     data-testid="account-snapshot-ending"
-                    className={`tabular-money break-words text-base font-semibold ${
+                    className={`tabular-money text-base font-semibold ${
+                      liability ? 'min-w-0' : 'break-words'
+                    } ${
                       liability || row.endingBalance >= 0 ? 'ink-primary' : 'text-semantic-danger'
                     }`}
                   >
@@ -251,12 +253,12 @@ function SnapshotValueGrid({
   liability?: boolean;
 }): React.JSX.Element {
   return (
-    <dl className="mt-2 grid grid-cols-3 gap-2 border-t border-[var(--border-hairline)] pt-2 text-xs">
+    <dl className="mt-2 grid grid-cols-1 gap-1 border-t border-[var(--border-hairline)] pt-2 text-xs min-[380px]:grid-cols-2 min-[380px]:gap-2 sm:grid-cols-3">
       <div className="min-w-0">
         <dt className="ink-muted">Starting</dt>
         <dd
           data-testid="account-snapshot-starting"
-          className="tabular-money mt-0.5 break-words ink-secondary"
+          className="tabular-money mt-0.5 whitespace-nowrap ink-secondary"
         >
           {liability ? (
             <LiabilityBalanceValue
@@ -272,7 +274,7 @@ function SnapshotValueGrid({
         <dt className="ink-muted">Inflow</dt>
         <dd
           data-testid="account-snapshot-inflow"
-          className="tabular-money mt-0.5 break-words text-semantic-positive"
+          className="tabular-money mt-0.5 whitespace-nowrap text-semantic-positive"
         >
           {formatSignedPhp(row.inflow, { hideAmounts })}
         </dd>
@@ -281,7 +283,7 @@ function SnapshotValueGrid({
         <dt className="ink-muted">Outflow</dt>
         <dd
           data-testid="account-snapshot-outflow"
-          className="tabular-money mt-0.5 break-words ink-primary"
+          className="tabular-money mt-0.5 whitespace-nowrap ink-primary"
         >
           {formatSignedPhp(row.outflow, { hideAmounts })}
         </dd>
@@ -299,13 +301,14 @@ function LiabilityBalanceValue({
 }): React.JSX.Element {
   const display = toDisplayLiabilityBalance(signedBalance);
   return (
-    <span className="inline-flex min-w-0 max-w-full flex-wrap items-center justify-end gap-1.5">
+    <span className="inline-flex min-w-0 max-w-full flex-wrap items-center justify-end gap-x-1 gap-y-0.5">
       <span className="tabular-money shrink-0 whitespace-nowrap">
         {formatSignedPhp(display.amountOwed, { hideAmounts })}
       </span>
       {display.isOverpayment && (
-        <span className="tabular-money max-w-full break-words rounded-full bg-semantic-positive-soft px-1.5 py-0.5 text-xs font-semibold text-semantic-positive">
-          Credit {formatSignedPhp(display.overpaymentAmount, { hideAmounts })}
+        <span className="tabular-money inline-block min-w-0 max-w-full rounded-full bg-semantic-positive-soft px-1 py-0.5 text-xs font-semibold leading-tight text-semantic-positive min-[360px]:px-1.5">
+          Credit <wbr />
+          {formatSignedPhp(display.overpaymentAmount, { hideAmounts })}
         </span>
       )}
     </span>

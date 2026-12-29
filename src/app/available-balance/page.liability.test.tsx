@@ -170,4 +170,142 @@ describe('AvailableBalancePage liability and cash-wallet presentation', () => {
     expect(inputs[0].textContent).toBe('uuid-cash-wallet');
     expect(screen.queryByLabelText('Current balance for Main Wallet')).toBeNull();
   });
+  test('pristine load shows neutral difference, empty placeholder, hidden Post Adjustment, and zero writes', async () => {
+    render(<AvailableBalancePage />);
+    const inputs = (await screen.findAllByLabelText(
+      'Current owed for BPI Card',
+    )) as HTMLInputElement[];
+    expect(inputs.length).toBeGreaterThan(0);
+    expect(inputs[0].value).toBe('');
+    expect(inputs[0].placeholder).toBe('Enter owed');
+    expect(screen.getAllByText('—').length).toBeGreaterThan(0);
+    expect(screen.queryByTestId('btn-post-adjustment')).toBeNull();
+    expect(screen.queryByTestId('btn-confirm-adjustment')).toBeNull();
+    expect(screen.queryByText('-₱1,500.00')).toBeNull();
+    expect(screen.queryByText('+₱1,500.00')).toBeNull();
+    expect(screen.getByTestId('save-status').textContent).toBe('');
+    expect(mockUpsertBalanceSnapshot).not.toHaveBeenCalled();
+  });
+
+  test('typing explicit 0 marks the row entered, reveals the difference/Post Adjustment, and preserves 0 in the input', async () => {
+    render(<AvailableBalancePage />);
+    const inputs = (await screen.findAllByLabelText(
+      'Current owed for BPI Card',
+    )) as HTMLInputElement[];
+    fireEvent.change(inputs[0], { target: { value: '0' } });
+    expect(inputs[0].value).toBe('0');
+    await waitFor(() =>
+      expect(mockUpsertBalanceSnapshot).toHaveBeenCalledWith(
+        'card-1',
+        expect.objectContaining({ value: 0 }),
+      ),
+    );
+    expect(screen.getAllByText('+₱1,500.00').length).toBeGreaterThan(0);
+    expect(screen.getAllByTestId('btn-post-adjustment').length).toBeGreaterThan(0);
+    expect(screen.queryByText('—')).toBeNull();
+  });
+
+  test('allows intermediate drafts; only never-persisted drafts clear neutral, while a persisted row retains its saved value', async () => {
+    render(<AvailableBalancePage />);
+    const input = (await screen.findAllByLabelText(
+      'Current owed for BPI Card',
+    ))[0] as HTMLInputElement;
+
+    // Drafts cannot persist: "-" and clearing it return to pristine neutral.
+    fireEvent.change(input, { target: { value: '-' } });
+    expect(input.value).toBe('-');
+    expect(screen.getAllByText('—').length).toBeGreaterThan(0);
+    expect(mockUpsertBalanceSnapshot).not.toHaveBeenCalled();
+    fireEvent.change(input, { target: { value: '' } });
+    expect(input.value).toBe('');
+    expect(screen.getAllByText('—').length).toBeGreaterThan(0);
+    expect(screen.queryByTestId('btn-post-adjustment')).toBeNull();
+    expect(mockUpsertBalanceSnapshot).not.toHaveBeenCalled();
+
+    fireEvent.change(input, { target: { value: '0.' } });
+    expect(input.value).toBe('0.');
+    await waitFor(() =>
+      expect(mockUpsertBalanceSnapshot).toHaveBeenCalledWith(
+        'card-1',
+        expect.objectContaining({ value: 0 }),
+      ),
+    );
+
+    const callsBeforeClear = mockUpsertBalanceSnapshot.mock.calls.length;
+    fireEvent.change(input, { target: { value: '' } });
+    // The persisted 0 remains the saved value (empty draft, zero overwrite,
+    // difference/Post Adjustment stay visible) matching IDB/sync and sibling views.
+    expect(input.value).toBe('');
+    expect(screen.getAllByText('+₱1,500.00').length).toBeGreaterThan(0);
+    expect(screen.getAllByTestId('btn-post-adjustment').length).toBeGreaterThan(0);
+    expect(mockUpsertBalanceSnapshot.mock.calls.length).toBe(callsBeforeClear);
+    expect(
+      mockUpsertBalanceSnapshot.mock.calls.some(
+        ([, payload]) => payload.value === 0,
+      ),
+    ).toBe(true); // the earlier explicit "0." edit, not the clear
+  });
+
+  test('hydrates saved snapshots as today and keeps the saved value when a saved row draft is cleared', async () => {
+    mockGetBalanceSnapshots.mockResolvedValue({
+      'card-1': { value: -2500, updatedAt: 1_700_000_000_000 },
+    });
+    render(<AvailableBalancePage />);
+    const input = (await screen.findAllByLabelText(
+      'Current owed for BPI Card',
+    ))[0] as HTMLInputElement;
+    await waitFor(() => expect(input.value).toBe('2500'));
+    expect(screen.getAllByText('-₱1,000.00').length).toBeGreaterThan(0);
+    expect(screen.getAllByTestId('btn-post-adjustment').length).toBeGreaterThan(0);
+
+    await waitFor(() =>
+      expect(mockUpsertBalanceSnapshot).toHaveBeenCalledWith(
+        'card-1',
+        expect.objectContaining({ value: -2500 }),
+      ),
+    );
+    mockUpsertBalanceSnapshot.mockClear();
+    fireEvent.change(input, { target: { value: '' } });
+    expect(input.value).toBe('');
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(
+      mockUpsertBalanceSnapshot.mock.calls.some(
+        ([, payload]) => payload.value === 0 || payload.value === -0,
+      ),
+    ).toBe(false);
+
+    fireEvent.change(input, { target: { value: '3000' } });
+    await waitFor(() =>
+      expect(mockUpsertBalanceSnapshot).toHaveBeenCalledWith(
+        'card-1',
+        expect.objectContaining({ value: -3000 }),
+      ),
+    );
+  });
+
+  test('scope switch resets draft inputs and pending unentered state', async () => {
+    const { rerender } = render(<AvailableBalancePage />);
+    const input = (await screen.findAllByLabelText(
+      'Current owed for BPI Card',
+    ))[0] as HTMLInputElement;
+    fireEvent.change(input, { target: { value: '123' } });
+    expect(input.value).toBe('123');
+
+    mockUseAuth.mockReturnValue({
+      state: 'authenticated',
+      user: { id: 'user-2' },
+      authGeneration: 1,
+    });
+    rerender(<AvailableBalancePage />);
+    const nextInputs = (await screen.findAllByLabelText(
+      'Current owed for BPI Card',
+    )) as HTMLInputElement[];
+    await waitFor(() => {
+      expect(nextInputs.every((el) => el.value === '')).toBe(true);
+    });
+    expect(nextInputs.every((el) => el.placeholder === 'Enter owed')).toBe(true);
+  });
+
 });

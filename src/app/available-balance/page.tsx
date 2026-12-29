@@ -150,6 +150,39 @@ export default function AvailableBalancePage() {
   const currentBalances = bucket.balances;
   const phase = bucket.phase;
 
+  // Raw per-account input drafts while editing (scope-fenced, reset on scope
+  // transitions). Keeping the raw string lets intermediate values such as
+  // "-", "0.", and "" stay visible without coercing them to 0.
+  const [draftState, setDraftState] = useState<{
+    key: string;
+    inputs: Record<string, string>;
+  }>(() => ({ key: scopeKey, inputs: {} }));
+  let draftInputs = draftState.inputs;
+  if (draftState.key !== scopeKey) {
+    const nextDrafts = { key: scopeKey, inputs: {} };
+    setDraftState(nextDrafts);
+    draftInputs = nextDrafts.inputs;
+  }
+
+  // Account ids that have persisted snapshots in this scope (loaded from IDB
+  // or written by a session upsert). Clearing a persisted row keeps its saved
+  // value (shows an empty draft); clearing a never-persisted draft returns it
+  // to the pristine unentered state without writing 0.
+  const [hydratedIdsState, setHydratedIdsState] = useState<{
+    token: BalanceScopeToken;
+    ids: Set<string>;
+  }>(() => ({ token: scopeToken, ids: new Set() }));
+  if (hydratedIdsState.token !== scopeToken) {
+    setHydratedIdsState({ token: scopeToken, ids: new Set() });
+  }
+  const hydratedAccountIds = useMemo(
+    () =>
+      hydratedIdsState.token === scopeToken
+        ? hydratedIdsState.ids
+        : new Set<string>(),
+    [hydratedIdsState, scopeToken],
+  );
+
   // Scope-fenced save indicator state, reset on scope transitions.
   const [saveState, setSaveState] = useState<{
     key: string;
@@ -267,6 +300,11 @@ export default function AvailableBalancePage() {
       try {
         const loaded = await getBalanceSnapshots();
         if (!isCurrent()) return;
+        setHydratedIdsState((previous) =>
+          previous.token === token
+            ? { token, ids: new Set(Object.keys(loaded)) }
+            : previous,
+        );
         setBucketState((previous) =>
           previous.token === token
             ? { ...previous, balances: loaded, phase: 'ready' }
@@ -301,6 +339,7 @@ export default function AvailableBalancePage() {
 
     // ponytail: upsert all — the overhead is tiny for < 10 accounts
     const writes: Promise<void>[] = [];
+    const writtenAccountIds: string[] = [];
     for (const [accountId, entry] of entries) {
       if (!isCurrent()) break;
       writes.push(
@@ -310,6 +349,21 @@ export default function AvailableBalancePage() {
           subSplits: entry.subSplits,
         }),
       ); // fire-and-forget, best-effort persistence
+      writtenAccountIds.push(accountId);
+    }
+    if (writtenAccountIds.length > 0) {
+      setHydratedIdsState((previous) => {
+        if (previous.token !== token) return previous;
+        let changed = false;
+        const next = new Set(previous.ids);
+        for (const accountId of writtenAccountIds) {
+          if (!next.has(accountId)) {
+            next.add(accountId);
+            changed = true;
+          }
+        }
+        return changed ? { token, ids: next } : previous;
+      });
     }
 
     const settled: Promise<unknown> =
@@ -371,6 +425,20 @@ export default function AvailableBalancePage() {
     setAdjustConfirmAccountId((prev) => (prev === accountId ? null : prev));
   }, []);
 
+  const clearDraftInput = useCallback(
+    (accountId: string) => {
+      setDraftState((previous) => {
+        if (previous.key !== scopeKey || !(accountId in previous.inputs)) {
+          return previous;
+        }
+        const rest = { ...previous.inputs };
+        delete rest[accountId];
+        return { key: previous.key, inputs: rest };
+      });
+    },
+    [scopeKey],
+  );
+
   const beginUserEdit = useCallback(() => {
     setSaveState((previous) =>
       previous.token === scopeToken
@@ -388,19 +456,52 @@ export default function AvailableBalancePage() {
       return;
     }
     clearAdjustConfirmation(accountId);
+    setDraftState((previous) =>
+      previous.key === scopeKey
+        ? {
+            key: previous.key,
+            inputs: { ...previous.inputs, [accountId]: value },
+          }
+        : previous,
+    );
+
+    const trimmed = value.trim();
+    const parsed = Number(trimmed);
+    const isValid =
+      trimmed !== '' &&
+      trimmed !== '-' &&
+      trimmed !== '.' &&
+      trimmed !== '-.' &&
+      Number.isFinite(parsed);
+
+    if (!isValid) {
+      const wasSaved = hydratedAccountIds.has(accountId);
+      if (!wasSaved) {
+        updateBucketBalances(scopeToken, (balances) => {
+          if (!(accountId in balances)) return balances;
+          const rest = { ...balances };
+          delete rest[accountId];
+          return rest;
+        });
+        setSaveState((previous) =>
+          previous.token === scopeToken && previous.status === 'saving'
+            ? { ...previous, status: 'idle' }
+            : previous,
+        );
+      }
+      return;
+    }
+
     beginUserEdit();
-    const num = parseFloat(value);
-    const displayValue = Number.isFinite(num) ? num : 0;
+    const displayValue = parsed === 0 ? 0 : parsed;
     const storedValue = liability
       ? toCanonicalSignedValue(displayValue)
-      : displayValue === 0
-        ? 0
-        : displayValue;
+      : displayValue;
     updateBucketBalances(scopeToken, (balances) => ({
       ...balances,
       [accountId]: { value: storedValue, updatedAt: Date.now() },
     }));
-  }, [canReadLocalData, scopeToken, authGeneration, updateBucketBalances, clearAdjustConfirmation, beginUserEdit]);
+  }, [canReadLocalData, scopeKey, scopeToken, authGeneration, hydratedAccountIds, updateBucketBalances, clearAdjustConfirmation, beginUserEdit]);
 
   const handleCashTotalChange = useCallback(
     (accountId: string, total: number, meta?: { source: 'load' | 'edit' }) => {
@@ -408,6 +509,7 @@ export default function AvailableBalancePage() {
         return;
       }
       clearAdjustConfirmation(accountId);
+      clearDraftInput(accountId);
       const isHydration = meta?.source === 'load';
       if (!isHydration) beginUserEdit();
       updateBucketBalances(scopeToken, (balances) => ({
@@ -415,7 +517,7 @@ export default function AvailableBalancePage() {
         [accountId]: { value: total === 0 ? 0 : total, updatedAt: Date.now() },
       }));
     },
-    [canReadLocalData, scopeToken, authGeneration, updateBucketBalances, clearAdjustConfirmation, beginUserEdit]
+    [canReadLocalData, scopeToken, authGeneration, updateBucketBalances, clearAdjustConfirmation, clearDraftInput, beginUserEdit]
   );
 
   // ponytail: sub-split handlers — stable via useCallback, functional updater avoids closure deps
@@ -424,6 +526,7 @@ export default function AvailableBalancePage() {
       return;
     }
     clearAdjustConfirmation(accountId);
+    clearDraftInput(accountId);
     beginUserEdit();
     updateBucketBalances(scopeToken, (balances) => {
       const entry = balances[accountId];
@@ -450,7 +553,7 @@ export default function AvailableBalancePage() {
         },
       };
     });
-  }, [canReadLocalData, scopeToken, authGeneration, updateBucketBalances, clearAdjustConfirmation, beginUserEdit]);
+  }, [canReadLocalData, scopeToken, authGeneration, updateBucketBalances, clearAdjustConfirmation, clearDraftInput, beginUserEdit]);
 
   const handleSubSplitChange = useCallback(
     (
@@ -464,6 +567,7 @@ export default function AvailableBalancePage() {
         return;
       }
       clearAdjustConfirmation(accountId);
+      clearDraftInput(accountId);
       beginUserEdit();
       updateBucketBalances(scopeToken, (balances) => {
         const entry = balances[accountId];
@@ -481,7 +585,7 @@ export default function AvailableBalancePage() {
         };
       });
     },
-    [canReadLocalData, scopeToken, authGeneration, updateBucketBalances, clearAdjustConfirmation, beginUserEdit]
+    [canReadLocalData, scopeToken, authGeneration, updateBucketBalances, clearAdjustConfirmation, clearDraftInput, beginUserEdit]
   );
 
   const handleAddSubSplit = useCallback((accountId: string) => {
@@ -489,6 +593,7 @@ export default function AvailableBalancePage() {
       return;
     }
     clearAdjustConfirmation(accountId);
+    clearDraftInput(accountId);
     beginUserEdit();
     updateBucketBalances(scopeToken, (balances) => {
       const entry = balances[accountId];
@@ -502,7 +607,7 @@ export default function AvailableBalancePage() {
         },
       };
     });
-  }, [canReadLocalData, scopeToken, authGeneration, updateBucketBalances, clearAdjustConfirmation, beginUserEdit]);
+  }, [canReadLocalData, scopeToken, authGeneration, updateBucketBalances, clearAdjustConfirmation, clearDraftInput, beginUserEdit]);
 
   const handleRemoveSubSplit = useCallback(
     (accountId: string, subId: string, liability = false) => {
@@ -510,6 +615,7 @@ export default function AvailableBalancePage() {
         return;
       }
       clearAdjustConfirmation(accountId);
+      clearDraftInput(accountId);
       beginUserEdit();
       updateBucketBalances(scopeToken, (balances) => {
         const entry = balances[accountId];
@@ -523,7 +629,7 @@ export default function AvailableBalancePage() {
         };
       });
     },
-    [canReadLocalData, scopeToken, authGeneration, updateBucketBalances, clearAdjustConfirmation, beginUserEdit]
+    [canReadLocalData, scopeToken, authGeneration, updateBucketBalances, clearAdjustConfirmation, clearDraftInput, beginUserEdit]
   );
 
   const handleRequestAdjustment = useCallback((accountId: string) => {
@@ -699,7 +805,7 @@ export default function AvailableBalancePage() {
               value={asOfDate}
               onChange={(e) => setAsOfDate(e.target.value || getToday())}
               aria-label="As of date"
-              className="min-h-11 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2.5 py-1.5 text-xs tabular-money text-[var(--ink-primary)] focus-visible:border-[var(--accent-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] sm:min-h-9"
+              className="min-h-11 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2.5 py-1.5 text-xs tabular-money text-[var(--ink-primary)] focus-visible:border-[var(--accent-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:min-h-9"
             />
             {asOfDate !== todayIso && (
               <button
@@ -730,20 +836,34 @@ export default function AvailableBalancePage() {
                 </thead>
                 <tbody>
                   {expectedRows.map((row) => {
-                    const current = currentBalances[row.accountId]?.value ?? 0;
+                    const entry = currentBalances[row.accountId];
+                    const hasEnteredCurrent = entry !== undefined;
+                    const current = entry?.value ?? 0;
                     const { difference, status } = calculateReconciliationDiff(
                       current,
                       row.expected
                     );
-                    const updatedAt = currentBalances[row.accountId]?.updatedAt;
+                    const updatedAt = entry?.updatedAt;
                     const isLiability = isRowLiability(row);
+                    const rawDraft = draftInputs[row.accountId];
+                    const displayInput =
+                      rawDraft !== undefined
+                        ? rawDraft
+                        : entry !== undefined
+                          ? String(
+                              isLiability
+                                ? toDisplayOwedValue(entry.value)
+                                : entry.value
+                            )
+                          : null;
                     const isCash = isCashAccount({
                       id: row.accountId,
                       name: row.accountName,
                       accountType: row.accountType,
                     });
-                    const diffColorClass =
-                      status === 'surplus'
+                    const diffColorClass = !hasEnteredCurrent
+                      ? 'text-[var(--ink-muted)]'
+                      : status === 'surplus'
                         ? 'text-semantic-positive'
                         : status === 'shortage'
                           ? 'text-semantic-danger'
@@ -806,7 +926,8 @@ export default function AvailableBalancePage() {
                                         )
                                       ) : (
                                         <CurrencyInput
-                                          value={isLiability ? toDisplayOwedValue(current) : current}
+                                          value={displayInput}
+                                          placeholder={isLiability ? 'Enter owed' : 'Enter balance'}
                                           onChange={(v) =>
                                             handleCurrentChange(row.accountId, v, isLiability)
                                           }
@@ -882,7 +1003,8 @@ export default function AvailableBalancePage() {
                                     )
                                   ) : (
                                     <CurrencyInput
-                                      value={isLiability ? toDisplayOwedValue(current) : current}
+                                      value={displayInput}
+                                      placeholder={isLiability ? 'Enter owed' : 'Enter balance'}
                                       onChange={(v) =>
                                         handleCurrentChange(row.accountId, v, isLiability)
                                       }
@@ -941,9 +1063,13 @@ export default function AvailableBalancePage() {
                           className={`py-3 pr-4 pl-2 text-right tabular-money font-medium sm:pr-6 ${diffColorClass}`}
                         >
                           <div className="flex flex-col items-end gap-1">
-                            <span>{formatSignedPhp(difference, { showPlus: true, hideAmounts })}</span>
+                            {hasEnteredCurrent ? (
+                              <span>{formatSignedPhp(difference, { showPlus: true, hideAmounts })}</span>
+                            ) : (
+                              <span className="text-[var(--ink-muted)]">—</span>
+                            )}
                             {isScopeVerified &&
-                              (toCentavos(difference) !== 0 ||
+                              ((hasEnteredCurrent && toCentavos(difference) !== 0) ||
                                 adjustMessage?.accountId === row.accountId) && (
                                 <PostAdjustmentControl
                                   difference={difference}
@@ -981,20 +1107,34 @@ export default function AvailableBalancePage() {
         {/* Reconciliation cards — mobile. Keyed by scope for the same reason. */}
         <div key={`mobile-${scopeKey}`} className="space-y-3 lg:hidden">
           {expectedRows.map((row) => {
-            const current = currentBalances[row.accountId]?.value ?? 0;
+            const entry = currentBalances[row.accountId];
+            const hasEnteredCurrent = entry !== undefined;
+            const current = entry?.value ?? 0;
             const { difference, status } = calculateReconciliationDiff(
               current,
               row.expected
             );
-            const updatedAt = currentBalances[row.accountId]?.updatedAt;
+            const updatedAt = entry?.updatedAt;
             const isLiability = isRowLiability(row);
+            const rawDraft = draftInputs[row.accountId];
+            const displayInput =
+              rawDraft !== undefined
+                ? rawDraft
+                : entry !== undefined
+                  ? String(
+                      isLiability
+                        ? toDisplayOwedValue(entry.value)
+                        : entry.value
+                    )
+                  : null;
             const isCash = isCashAccount({
               id: row.accountId,
               name: row.accountName,
               accountType: row.accountType,
             });
-            const diffColorClass =
-              status === 'surplus'
+            const diffColorClass = !hasEnteredCurrent
+              ? 'text-[var(--ink-muted)]'
+              : status === 'surplus'
                 ? 'text-semantic-positive'
                 : status === 'shortage'
                   ? 'text-semantic-danger'
@@ -1062,11 +1202,11 @@ export default function AvailableBalancePage() {
                     </div>
                   ) : (
                     <>
-                      <div className="flex items-center justify-between gap-3 text-sm">
+                      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 text-sm">
                         <span className="shrink-0 text-[var(--ink-secondary)]">
                           {isLiability ? 'Current Owed' : 'Current'}
                         </span>
-                        <div className="flex items-center gap-2">
+                        <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2">
                           {(() => {
                             const mEntry = currentBalances[row.accountId];
                             const mIsSubSplit = mEntry?.useSubSplit;
@@ -1083,7 +1223,8 @@ export default function AvailableBalancePage() {
                               )
                             ) : (
                               <CurrencyInput
-                                value={isLiability ? toDisplayOwedValue(current) : current}
+                                value={displayInput}
+                                placeholder={isLiability ? 'Enter owed' : 'Enter balance'}
                                 onChange={(v) =>
                                   handleCurrentChange(row.accountId, v, isLiability)
                                 }
@@ -1158,13 +1299,17 @@ export default function AvailableBalancePage() {
                   {/* Difference */}
                   <div className="flex items-center justify-between text-sm">
                     <span className="text-[var(--ink-secondary)]">Difference</span>
-                    <span className={`tabular-money font-medium ${diffColorClass}`}>
-                      {formatSignedPhp(difference, { showPlus: true, hideAmounts })}
-                    </span>
+                    {hasEnteredCurrent ? (
+                      <span className={`tabular-money font-medium ${diffColorClass}`}>
+                        {formatSignedPhp(difference, { showPlus: true, hideAmounts })}
+                      </span>
+                    ) : (
+                      <span className="text-[var(--ink-muted)]">—</span>
+                    )}
                   </div>
 
                   {isScopeVerified &&
-                    (toCentavos(difference) !== 0 ||
+                    ((hasEnteredCurrent && toCentavos(difference) !== 0) ||
                       adjustMessage?.accountId === row.accountId) && (
                       <PostAdjustmentControl
                         difference={difference}
@@ -1239,14 +1384,14 @@ function PostAdjustmentControl({
               type="button"
               data-testid="btn-confirm-adjustment"
               onClick={onConfirm}
-              className="inline-flex min-h-11 items-center justify-center rounded-md bg-[var(--accent-primary)] px-2.5 py-1 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-primary-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] sm:min-h-9"
+              className="inline-flex min-h-11 items-center justify-center rounded-md bg-[var(--accent-primary)] px-2.5 py-1 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-primary-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:min-h-9"
             >
               Confirm
             </button>
             <button
               type="button"
               onClick={onCancel}
-              className="inline-flex min-h-11 items-center justify-center rounded-md px-2.5 py-1 text-xs font-medium text-[var(--ink-secondary)] transition hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] sm:min-h-9"
+              className="inline-flex min-h-11 items-center justify-center rounded-md px-2.5 py-1 text-xs font-medium text-[var(--ink-secondary)] transition hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:min-h-9"
             >
               Cancel
             </button>
@@ -1256,7 +1401,7 @@ function PostAdjustmentControl({
             type="button"
             data-testid="btn-post-adjustment"
             onClick={onRequest}
-            className="inline-flex min-h-11 items-center justify-center rounded-md border border-[var(--accent-primary)] px-2.5 py-1 text-xs font-semibold text-[var(--accent-text)] transition-colors hover:bg-[var(--accent-soft)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] sm:min-h-9"
+            className="inline-flex min-h-11 items-center justify-center rounded-md border border-[var(--accent-primary)] px-2.5 py-1 text-xs font-semibold text-[var(--accent-text)] transition-colors hover:bg-[var(--accent-soft)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:min-h-9"
           >
             Post Adjustment
           </button>
@@ -1284,25 +1429,28 @@ function CurrencyInput({
   value,
   onChange,
   ariaLabel,
+  placeholder = '0.00',
   allowNegative = false,
 }: {
-  value: number;
+  value: string | null;
   onChange: (v: string) => void;
   ariaLabel: string;
+  placeholder?: string;
   allowNegative?: boolean;
 }) {
   return (
     <div className="flex items-center rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] transition-colors focus-within:border-[var(--accent-primary)] focus-within:ring-2 focus-within:ring-[var(--accent-ring)]">
       <span className="pl-3 text-sm text-[var(--ink-muted)]">₱</span>
       <input
-        type="number"
-        step="any"
-        min={allowNegative ? undefined : 0}
-        placeholder="0.00"
-        value={value || ''}
+        type="text"
+        inputMode="decimal"
+        autoComplete="off"
+        placeholder={placeholder}
+        value={value ?? ''}
         onChange={(e) => onChange(e.target.value)}
         aria-label={ariaLabel}
-        className="min-h-11 w-24 bg-transparent px-2 py-1.5 text-right text-sm text-[var(--ink-primary)] outline-none sm:min-h-9"
+        data-allow-negative={allowNegative ? 'true' : undefined}
+        className="min-h-11 w-28 bg-transparent px-2 py-1.5 text-right text-sm text-[var(--ink-primary)] outline-none placeholder:text-[var(--ink-muted)] sm:w-32 lg:min-h-9"
       />
     </div>
   );
@@ -1372,7 +1520,7 @@ function SubSplitEditor({
           <button
             type="button"
             onClick={() => onRemoveSubSplit(ss.id)}
-            className="flex h-8 w-8 items-center justify-center rounded text-[var(--ink-muted)] transition-colors hover:bg-[var(--semantic-danger-soft)] hover:text-[var(--semantic-danger)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
+            className="flex h-11 w-11 items-center justify-center rounded text-[var(--ink-muted)] transition-colors hover:bg-[var(--semantic-danger-soft)] hover:text-[var(--semantic-danger)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:h-9 lg:w-9"
             aria-label="Remove sub-split"
           >
             <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" className="h-3.5 w-3.5">

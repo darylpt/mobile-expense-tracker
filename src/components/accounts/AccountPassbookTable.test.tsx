@@ -299,8 +299,35 @@ describe('AccountPassbookTable', () => {
     render(<AccountPassbookTable account={CREDIT_CARD_ACCOUNT} />);
 
     // Starting owed 1000, paid 1500 -> overpaid 500 -> owed 0 with inline Credit badge
-    expect(screen.getAllByText('Credit ₱500.00').length).toBeGreaterThan(0);
+    const badges = screen.getAllByText('Credit ₱500.00');
+    expect(badges.length).toBeGreaterThan(0);
     expect(screen.getAllByText('₱0.00').length).toBeGreaterThan(0);
+    for (const badge of badges) {
+      expect(badge.className).toContain('text-xs');
+      expect(badge.className).not.toContain('text-[10px]');
+    }
+
+    // Left-aligned KPI cards align owed/Credit values to the start.
+    for (const label of ['Opening Owed', 'Closing Owed']) {
+      const labelEl = screen
+        .getAllByText(label)
+        .find((el) => el.tagName === 'P') as HTMLElement;
+      const value = labelEl.nextElementSibling as HTMLElement;
+      const outer = value.querySelector('span.inline-flex') as HTMLElement | null;
+      expect(outer?.className).toContain('justify-start');
+      expect(outer?.className).not.toContain('justify-end');
+    }
+    const closingLabel = screen
+      .getAllByText('Closing Owed')
+      .find((el) => el.tagName === 'P') as HTMLElement;
+    const closingValue = closingLabel.nextElementSibling as HTMLElement;
+    expect(within(closingValue).getByText('Credit ₱500.00')).toBeTruthy();
+    // Passbook table cells stay right-aligned.
+    const tableBadges = within(screen.getByRole('table')).getAllByText('Credit ₱500.00');
+    expect(tableBadges.length).toBeGreaterThan(0);
+    for (const badge of tableBadges) {
+      expect(badge.parentElement?.className).toContain('justify-end');
+    }
   });
 
   it('renders Category name for empty, whitespace, or undefined descriptions and never "No description"', () => {
@@ -492,4 +519,21 @@ describe('AccountPassbookTable', () => {
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
     expect(document.getElementById(detailsId!)).toBeNull();
   });
+  it('keeps statement summary values nowrap with single-column 320px layout and 44px expand toggles below lg', () => {
+    render(<AccountPassbookTable account={BPI_ACCOUNT} />);
+    for (const label of ['Opening Balance', 'Inflow', 'Outflow', 'Closing Balance']) {
+      const labelEl = screen
+        .getAllByText(label)
+        .find((el) => el.tagName === 'P') as HTMLElement;
+      const value = labelEl.nextElementSibling as HTMLElement;
+      expect(value.className).toContain('tabular-money');
+      expect(value.className).toContain('whitespace-nowrap');
+    }
+    expect(document.querySelector('.grid.min-\\[420px\\]\\:grid-cols-2')).toBeTruthy();
+    const expandButtons = screen.getAllByRole('button', { name: /Toggle details for/ });
+    expect(expandButtons.length).toBeGreaterThan(0);
+    expect(expandButtons[0].className).toContain('h-11 w-11');
+    expect(expandButtons[0].className).toContain('lg:h-9 lg:w-9');
+  });
+
 });

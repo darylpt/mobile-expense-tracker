@@ -28,6 +28,8 @@ Separate tracking layer — no integration with expense ledger.
 - Single-ticker and batch fetch
 - Manual price override for funds (no API price)
 - Rate-limit/network error handling → null
+- **Offline-safe ticker catalog (`v0.32.0`):** `ManageTickers` does **not** fetch the Phisix stock catalog on mount. It lazy-fetches only when the user opens Add mode and focuses/types the Stock ticker input, online (`navigator.onLine !== false`), with a missing/stale cache, and only once per mount; the request uses an `AbortController` aborted on Add-mode close/unmount, and abort/network errors are swallowed. Cancelling Add mode mid-fetch resets the per-mount attempted flag so reopening/focusing the Stock ticker field retries the catalog fetch. Manual ticker entry works offline; `/stocks` and `/settings` mount make zero external requests on blank-env/offline loads.
+- **Single empty state (`v0.32.0`):** the Stocks page delegates its empty state to `ManageTickers`, which renders one message (`No stocks configured yet. Add your first ticker to start tracking holdings.`); `+ Add Ticker` stays `shrink-0 whitespace-nowrap` in a `flex-wrap` header so it remains single-line at 390px.
 
 ### 4. Transactions + Dividends + Holdings (`stock-transactions`) ✅
 

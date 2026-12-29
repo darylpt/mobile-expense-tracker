@@ -479,13 +479,13 @@ export function TransactionList() {
 
           <span className="h-5 w-px bg-[var(--border-hairline)]" />
 
-          <button type="button" onClick={goToPrevMonth} className="inline-flex h-11 w-11 items-center justify-center rounded ink-secondary hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] sm:h-8 sm:w-8" aria-label="Previous month">
+          <button type="button" onClick={goToPrevMonth} className="inline-flex h-11 w-11 items-center justify-center rounded ink-secondary hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:h-8 lg:w-8" aria-label="Previous month">
             <svg aria-hidden="true" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" /></svg>
           </button>
           <span className="min-w-[140px] text-center text-sm font-medium ink-primary">
             {isAllMode ? 'All time' : formatMonthYear(displayMonthYear)}
           </span>
-          <button type="button" onClick={goToNextMonth} className="inline-flex h-11 w-11 items-center justify-center rounded ink-secondary hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] sm:h-8 sm:w-8" aria-label="Next month">
+          <button type="button" onClick={goToNextMonth} className="inline-flex h-11 w-11 items-center justify-center rounded ink-secondary hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:h-8 lg:w-8" aria-label="Next month">
             <svg aria-hidden="true" className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" /></svg>
           </button>
           <button
@@ -516,9 +516,9 @@ export function TransactionList() {
       </div>
 
       {/* ================================================================ */}
-      {/* Desktop summary stats — 4 metric cards (signed Net, calm ink)    */}
+      {/* Summary stats — 4 metric cards (signed Net, calm ink), all widths */}
       {/* ================================================================ */}
-      <div className="hidden lg:grid lg:grid-cols-4 lg:gap-4 lg:mb-4">
+      <div className="mb-4 grid grid-cols-2 gap-2.5 lg:grid-cols-4 lg:gap-4">
         <StatCard
           label="Income"
           value={formatSignedPhp(summaryStats.income, { hideAmounts })}
@@ -640,7 +640,7 @@ export function TransactionList() {
               <button
                 type="button"
                 onClick={() => isAllMode ? removeParam('month') : setParam('month', 'all')}
-                className={`inline-flex min-h-11 items-center text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] ${isAllMode ? 'text-accent' : 'ink-secondary hover:text-[var(--ink-primary)]'}`}
+                className={`inline-flex min-h-11 min-w-11 items-center justify-center text-xs font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] ${isAllMode ? 'text-accent' : 'ink-secondary hover:text-[var(--ink-primary)]'}`}
               >
                 All time
               </button>
@@ -799,7 +799,7 @@ export function TransactionList() {
           </p>
           <Link
             href="/settings"
-            className="mt-3 inline-block rounded-lg bg-[var(--accent-primary)] px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-[var(--accent-primary-hover)]"
+            className="mt-3 inline-flex min-h-11 items-center rounded-lg bg-[var(--accent-primary)] px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-[var(--accent-primary-hover)]"
           >
             Open Settings
           </Link>
@@ -811,7 +811,7 @@ export function TransactionList() {
           </p>
           <button
             onClick={clearFilters}
-            className="mt-2 text-xs font-medium text-accent hover:opacity-80"
+            className="mt-2 inline-flex min-h-11 items-center text-xs font-medium text-accent hover:opacity-80"
           >
             Clear filters
           </button>
@@ -1466,7 +1466,7 @@ function LedgerAddButton({ className = '' }: { className?: string }) {
       variant="secondary"
       size="sm"
       onClick={() => openQuickAdd()}
-      className={`min-h-9 focus-visible:ring-[var(--accent-ring)] ${className}`.trim()}
+      className={`min-h-11 focus-visible:ring-[var(--accent-ring)] lg:min-h-9 ${className}`.trim()}
     >
       + Add
     </Button>
@@ -1475,9 +1475,11 @@ function LedgerAddButton({ className = '' }: { className?: string }) {
 
 function StatCard({ label, value, color }: { label: string; value: string; color: string }) {
   return (
-    <div className="passbook-card p-3 shadow-xs">
+    <div className="passbook-card min-w-0 p-3 shadow-xs">
       <p className="text-xs font-medium ink-muted">{label}</p>
-      <p className={`mt-1 text-base font-semibold tabular-money ${color}`}>{value}</p>
+      <p className={`mt-1 whitespace-nowrap text-sm font-semibold tabular-money sm:text-base ${color}`}>
+        {value}
+      </p>
     </div>
   );
 }
