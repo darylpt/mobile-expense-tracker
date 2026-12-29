@@ -331,6 +331,9 @@ describe('BudgetWatchlist', () => {
     expect(actualTotal.className).not.toContain('truncate');
     const diffTotal = screen.getByText('-₱350.00');
     expect(diffTotal).toBeTruthy();
+    const diffBlock = screen.getByText('Difference').parentElement as HTMLElement;
+    expect(diffBlock.className).toContain('sm:text-right');
+    expect(diffBlock.className.split(' ')).not.toContain('text-right');
     expect(diffTotal.className).not.toContain('truncate');
 
     // Category names wrap instead of truncating, and top lines can wrap.
@@ -353,7 +356,15 @@ describe('BudgetWatchlist', () => {
     expect(toggle.className).toContain('focus-visible:ring-2');
     expect(toggle.className).toContain('focus-visible:ring-[var(--accent-ring)]');
     fireEvent.click(toggle);
-    expect(screen.getByText('Travel')).toBeTruthy();
+    const travelLabel = screen.getByText('Travel');
+    expect(travelLabel).toBeTruthy();
+    expect(travelLabel.className).not.toContain('opacity');
+    expect(travelLabel.className).toContain('ink-secondary');
+    let travelRow: HTMLElement | null = travelLabel;
+    while (travelRow && travelRow.textContent?.includes('Travel')) {
+      expect(travelRow.className).not.toMatch(/opacity-(45|55)/);
+      travelRow = travelRow.parentElement;
+    }
   });
 
   test('renders 0% progress bar width (never NaN%) on empty months', () => {
@@ -552,10 +563,9 @@ describe('MonthlySummaryCard', () => {
     });
 
     // Negative Net Cash Flow must show leading '-' (never stripped via Math.abs)
-    const negativeNetMatches = screen.getAllByText('-₱1,500.00');
-    expect(negativeNetMatches).toHaveLength(1); // Hero only; no duplicate Net stat card
-    expect(screen.queryByText('Net')).toBeNull();
-    expect(screen.queryByText('Transactions')).toBeNull();
+    expect(screen.getByTestId('overview-net-cash-flow').textContent).toBe('-₱1,500.00');
+    expect(screen.queryAllByText('Net').filter((el) => el.tagName === 'P')).toHaveLength(0);
+    expect(screen.queryAllByText('Transactions').filter((el) => el.tagName === 'P')).toHaveLength(0);
 
     // BudgetWatchlist is mounted without hidden class
     const watchlist = screen.getByRole('region', { name: 'Budget Watchlist' });
@@ -612,8 +622,13 @@ describe('MonthlySummaryCard', () => {
     expect(within(saved).getByText('₱250.00')).toBeTruthy();
     expect(within(saved).getByText('this month')).toBeTruthy();
 
-    // Overview uses the compact accounts snapshot instead of any wide table.
-    expect(container.querySelector('table')).toBeNull();
+    // Overview uses the compact accounts snapshot instead of any wide accounts
+    // table (the chart's sr-only data table is hidden from visual layout).
+    expect(
+      Array.from(container.querySelectorAll('table')).every((table) =>
+        table.closest('.sr-only'),
+      ),
+    ).toBe(true);
     expect(screen.queryByText('Income Breakdown')).toBeNull();
     expect(screen.queryByText('Saved this month:')).toBeNull();
     expect(container.textContent).not.toContain('Unallocated');
@@ -699,6 +714,17 @@ describe('MonthlySummaryCard', () => {
     expect(overpaidEnding.textContent).toContain('Credit ₱500.00');
     const creditBadge = within(overpaidEnding).getByText('Credit ₱500.00');
     expect(creditBadge.className).toContain('text-semantic-positive');
+    expect(creditBadge.className).toContain('text-xs');
+    expect(creditBadge.className).not.toContain('text-[10px]');
+    // The overpayment badge offers a break only before the amount, never mid-figure.
+    expect(creditBadge.querySelector('wbr')).toBeTruthy();
+    expect(creditBadge.className).not.toContain('break-words');
+    expect(within(overpaidRow).getByTestId('account-snapshot-starting').querySelector('wbr')).toBeTruthy();
+    expect(
+      within(overpaidRow)
+        .getByTestId('account-snapshot-starting')
+        .closest('dl')?.className,
+    ).toContain('min-[380px]:grid-cols-2');
   });
 
   test('renders compact AccountsSnapshot with all four values, rollups, TOTAL, orphan link, archived accounts, and internal transfer note', async () => {
@@ -771,7 +797,12 @@ describe('MonthlySummaryCard', () => {
     render(<MonthlySummaryCard />);
     await waitFor(() => expect(mockGetAllBudgetTargets).toHaveBeenCalled());
 
-    expect(screen.queryByRole('table')).toBeNull();
+    expect(screen.queryByRole('table', { name: 'Monthly cash flow trend' })).toBeTruthy();
+    expect(
+      Array.from(document.querySelectorAll('main table, table')).every((table) =>
+        table.closest('.sr-only'),
+      ),
+    ).toBe(true);
     expect(screen.queryByText(/Swipe left/)).toBeNull();
 
     const cashRow = screen.getByTestId('account-snapshot-row-cash');
@@ -1111,7 +1142,7 @@ describe('MonthlySummaryCard', () => {
     expect(within(balanceRegion).getByText('Custodial / Shared')).toBeTruthy();
     expect(within(balanceRegion).getByText('₱4,500.00')).toBeTruthy();
     expect(within(balanceRegion).getByText('Excluded from Net Worth')).toBeTruthy();
-    expect(within(balanceRegion).getByText('Net Worth')).toBeTruthy();
+    expect(within(balanceRegion).getAllByText('Net Worth').length).toBeGreaterThan(0);
     expect(within(balanceRegion).getByText('+₱34,000.00')).toBeTruthy();
 
     // Label-to-amount proximity stays within 6 ancestors.
@@ -1131,13 +1162,14 @@ describe('MonthlySummaryCard', () => {
     ).toBeTruthy();
   });
 
-  test('renders Overview sections in locked DOM order with an Expense-first unified Breakdown on all viewports', async () => {
+  test('renders Overview sections in locked DOM order with trend chart, desktop pairing, and unified Breakdown', async () => {
     setupMocks();
     const { container } = render(<MonthlySummaryCard />);
     await waitFor(() => expect(mockGetAllBudgetTargets).toHaveBeenCalled());
 
     const hero = screen.getByRole('region', { name: 'Monthly overview' });
     const budget = screen.getByRole('region', { name: 'Budget Watchlist' });
+    const trend = screen.getByTestId('cash-flow-trend-chart');
     const accounts = screen.getByRole('region', { name: 'Accounts' });
     const recent = screen.getByRole('region', { name: 'Recent Transactions' });
     const balanceSheet = screen.getByRole('region', { name: 'Balance Sheet' });
@@ -1147,23 +1179,32 @@ describe('MonthlySummaryCard', () => {
     const expectBefore = (before: Node, after: Node) => {
       expect(before.compareDocumentPosition(after) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     };
-    // Mobile DOM/visual order stays Hero → Budget → Accounts → Recent → Balance → Breakdown.
+    // Locked DOM/mobile order: Hero → Budget → Trend → Recent → Balance → Accounts → Breakdown.
     expectBefore(hero, budget);
-    expectBefore(budget, accounts);
-    expectBefore(accounts, recent);
+    expectBefore(budget, trend);
+    expectBefore(trend, recent);
     expectBefore(recent, balanceSheet);
-    expectBefore(balanceSheet, breakdown);
+    expectBefore(balanceSheet, accounts);
+    expectBefore(accounts, breakdown);
 
-    // Desktop grid placement: Budget top-left, Recent+Balance top-right,
-    // Accounts full width below the two-column pair, Breakdown below.
-    expect(budget.parentElement?.className).toContain('lg:col-span-7');
-    expect(budget.parentElement?.className).toContain('lg:row-start-1');
+    // Desktop pairing: Budget + Trend in the left column; Recent + Balance
+    // Sheet in the right column; Accounts and Breakdown full width below.
+    const leftCol = budget.parentElement!;
+    const rightCol = recent.parentElement!;
+    const grid = leftCol.parentElement!;
+    expect(grid.className).toContain('grid');
+    expect(grid.className).toContain('lg:grid-cols-12');
+    expect(grid.className).not.toContain('row-start');
+    expect(leftCol.className).toContain('lg:col-span-7');
+    expect(leftCol.className).toContain('flex');
+    expect(leftCol.className).toContain('flex-col');
+    expect(trend.parentElement).toBe(leftCol);
+    expect(rightCol.className).toContain('lg:col-span-5');
+    expect(rightCol.className).toContain('flex');
+    expect(rightCol.className).toContain('flex-col');
+    expect(balanceSheet.parentElement).toBe(rightCol);
     expect(accounts.parentElement?.className).toContain('lg:col-span-12');
-    expect(accounts.parentElement?.className).toContain('lg:row-start-2');
-    expect(recent.parentElement?.className).toContain('lg:col-span-5');
-    expect(recent.parentElement?.className).toContain('lg:row-start-1');
-    expect(recent.parentElement?.className).toContain('space-y-6');
-    expect(balanceSheet.parentElement).toBe(recent.parentElement);
+    expect(breakdown.parentElement?.className).toContain('lg:col-span-12');
 
     // Unified Breakdown renders on desktop too (no old mobile-only wrapper).
     expect(breakdownHeading.closest('.md\\:hidden')).toBeNull();
@@ -1393,13 +1434,22 @@ describe('MonthlySummaryCard', () => {
     expect(screen.queryByRole('region', { name: 'Balance Sheet' })).toBeNull();
   });
 
-  test('renders the loading skeleton instead of loaded Overview content while loading', () => {
+  test('renders the loading skeleton mirroring the new Overview layout instead of loaded content', () => {
     setupMocks({ isLoading: true });
     const { container } = render(<MonthlySummaryCard />);
 
     expect(container.querySelector('.animate-pulse')).toBeTruthy();
     expect(screen.queryByText('Net Cash Flow')).toBeNull();
     expect(screen.queryByText('No data yet')).toBeNull();
+    // Skeleton mirrors left (Budget + Trend) / right (Recent + Balance) columns
+    // plus full-width Accounts and Breakdown rows.
+    const leftCol = container.querySelector('.lg\\:col-span-7');
+    const rightCol = container.querySelector('.lg\\:col-span-5');
+    expect(leftCol).toBeTruthy();
+    expect(rightCol).toBeTruthy();
+    expect(leftCol?.querySelectorAll('.animate-pulse').length ?? 0).toBeGreaterThanOrEqual(4);
+    expect(container.querySelectorAll('.lg\\:col-span-12').length).toBe(2);
+    expect(container.querySelector('.lg\\:col-start-8')).toBeNull();
   });
 
   test('shows the one-time savings migration notice and dismisses it permanently', async () => {
@@ -1539,6 +1589,28 @@ describe('BalanceSheetSummary', () => {
     expect(positiveCreditRow.querySelector('.tabular-money')?.className).toContain(
       'text-semantic-positive'
     );
+
+    // Mixed portfolio: one card overpaid while another still owes — owed debt
+    // must keep utilization coloring (never turn green from the overpayment).
+    rerender(
+      <BalanceSheetSummaryCard
+        balanceSheet={{
+          ...base,
+          creditOwed: 600,
+          creditOwedWithLimit: 600,
+          creditLimitTotal: 1000,
+          creditOverpayment: 250,
+        }}
+      />
+    );
+    const mixedCreditRow = screen.getByText('Credit & Payables').closest('div.flex')!;
+    expect(mixedCreditRow.textContent).toContain('60% utilized');
+    expect(mixedCreditRow.querySelector('.tabular-money')?.className).toContain(
+      'text-semantic-warning'
+    );
+    expect(mixedCreditRow.querySelector('.tabular-money')?.className).not.toContain(
+      'text-semantic-positive'
+    );
   });
 
   test('masks amounts with hideAmounts and omits the saved-this-month memo', () => {
@@ -1612,6 +1684,16 @@ describe('CategoryBreakdown', () => {
       .getAllByRole('heading', { level: 3 })
       .map((heading) => heading.textContent);
     expect(groupHeadings).toEqual(['Expenses', 'Transfers']);
+
+    // Zero rows use AA ink tokens and never dim via wrapper opacity.
+    const foodLabel = screen.getByText('Food');
+    expect(foodLabel.className).toContain('ink-muted');
+    let zeroRow: HTMLElement | null = foodLabel;
+    while (zeroRow && zeroRow.textContent?.includes('Food')) {
+      expect(zeroRow.className).not.toMatch(/opacity-(45|55)/);
+      zeroRow = zeroRow.parentElement;
+    }
+    expect(container.querySelector('.opacity-45')).toBeNull();
   });
 
   test('orders groups Expenses, Income, Transfers and keeps Category/Account aria-pressed toggle', () => {

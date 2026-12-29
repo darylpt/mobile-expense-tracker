@@ -286,7 +286,7 @@ export function Header({ title = 'Expense Tracker', showTabs = true }: HeaderPro
                         key={item.href}
                         href={item.href}
                         aria-current={active ? 'page' : undefined}
-                        className={`inline-flex items-center whitespace-nowrap rounded-lg px-2.5 py-2 text-sm font-medium leading-none transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:px-3 ${
+                        className={`inline-flex min-h-11 items-center whitespace-nowrap rounded-lg px-2.5 py-2 text-sm font-medium leading-none transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:min-h-9 lg:px-3 ${
                           active
                             ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
                             : 'text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]'
@@ -307,7 +307,7 @@ export function Header({ title = 'Expense Tracker', showTabs = true }: HeaderPro
             <button
               type="button"
               onClick={() => openQuickAdd()}
-              className="hidden items-center gap-1 rounded-lg bg-[var(--accent-primary)] px-3 py-1.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[var(--accent-primary-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] active:opacity-90 md:inline-flex"
+              className="hidden min-h-11 items-center gap-1 rounded-lg bg-[var(--accent-primary)] px-3 py-1.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[var(--accent-primary-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] active:opacity-90 md:inline-flex lg:min-h-9"
             >
               <PlusIcon className="h-3.5 w-3.5" />
               <span>Add</span>
@@ -325,7 +325,7 @@ export function Header({ title = 'Expense Tracker', showTabs = true }: HeaderPro
               <button
                 type="button"
                 onClick={handleRetrySync}
-                className="inline-flex min-h-11 items-center gap-1 rounded-full bg-[var(--semantic-warning-soft)] px-2 py-0.5 text-xs font-medium text-[var(--semantic-warning)] transition-opacity hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] md:min-h-9"
+                className="inline-flex min-h-11 items-center gap-1 rounded-full bg-[var(--semantic-warning-soft)] px-2 py-0.5 text-xs font-medium text-[var(--semantic-warning)] transition-opacity hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:min-h-9"
                 title={`${failureSummary.paused} paused, ${failureSummary.blocked} need review, ${failureSummary.manual} need manual reconciliation, ${failureSummary.ownership} belong to another account. Click to retry paused uploads.`}
               >
                 <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.75} stroke="currentColor" className="h-3.5 w-3.5 shrink-0">
@@ -342,7 +342,7 @@ export function Header({ title = 'Expense Tracker', showTabs = true }: HeaderPro
                 type="button"
                 onClick={handleSync}
                 disabled={isSyncing}
-                className="inline-flex h-11 w-11 items-center justify-center rounded-lg text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:opacity-50 md:h-9 md:w-9"
+                className="inline-flex h-11 w-11 items-center justify-center rounded-lg text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:opacity-50 lg:h-9 lg:w-9"
                 aria-label="Sync now"
                 title={lastSync ? `Last synced ${timeAgo(lastSync)}` : 'Sync now'}
               >
@@ -356,7 +356,7 @@ export function Header({ title = 'Expense Tracker', showTabs = true }: HeaderPro
               onClick={toggleHideAmounts}
               aria-label="Toggle hide amounts"
               aria-pressed={hideAmounts}
-              className={`inline-flex h-11 w-11 items-center justify-center rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] md:h-9 md:w-9 ${
+              className={`inline-flex h-11 w-11 items-center justify-center rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:h-9 lg:w-9 ${
                 hideAmounts
                   ? 'bg-[var(--surface-subtle)] text-[var(--ink-primary)]'
                   : 'text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]'
@@ -375,7 +375,7 @@ export function Header({ title = 'Expense Tracker', showTabs = true }: HeaderPro
               href="/settings"
               aria-label="Settings"
               aria-current={isSettingsActive ? 'page' : undefined}
-              className={`inline-flex h-11 w-11 items-center justify-center rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] md:h-9 md:w-9 ${
+              className={`inline-flex h-11 w-11 items-center justify-center rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:h-9 lg:w-9 ${
                 isSettingsActive
                   ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
                   : 'text-[var(--ink-secondary)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)]'
@@ -402,7 +402,7 @@ export function Header({ title = 'Expense Tracker', showTabs = true }: HeaderPro
                   disabled={isSigningOut}
                   aria-label="Sign out"
                   title="Sign out"
-                  className="inline-flex h-11 min-w-11 items-center justify-center gap-1 rounded-lg text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:opacity-50 md:h-9 md:min-w-9 md:px-2.5"
+                  className="inline-flex h-11 min-w-11 items-center justify-center gap-1 rounded-lg text-xs font-medium text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:opacity-50 lg:h-9 lg:min-w-9 lg:px-2.5"
                 >
                   <ArrowRightOnRectangleIcon className="h-4 w-4 sm:h-[18px] sm:w-[18px]" />
                   <span className="hidden lg:inline">Sign out</span>

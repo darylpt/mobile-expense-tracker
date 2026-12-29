@@ -239,7 +239,11 @@ test.describe('Mobile accounts summary', () => {
 
     const main = page.locator('main');
     await expect(main.getByRole('heading', { name: 'Accounts', exact: true })).toBeVisible();
-    await expect(main.locator('table')).toHaveCount(0);
+    expect(
+      await main.locator('table').evaluateAll((tables) =>
+        tables.filter((table) => !table.closest('.sr-only')).length,
+      ),
+    ).toBe(0);
 
     const cashRow = page.getByTestId('account-snapshot-row-cash');
     await expect(cashRow).toBeVisible();
@@ -318,5 +322,45 @@ test.describe('Empty-state onboarding guidance', () => {
       await expect(main.getByRole('link', { name: 'Open Settings' })).toHaveAttribute('href', /^\/settings\/?$/);
       await expect(main.getByRole('link', { name: /import/i })).toHaveCount(0);
     }
+  });
+});
+
+test.describe('Quick Add sticky mobile footer', () => {
+  test('390x844: Save stays visible in the viewport without scrolling the sheet body; Escape restores trigger focus', async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await seedIndexedDB(page, DEFAULT_SEED);
+    await openDashboard(page);
+
+    const trigger = page.getByRole('button', { name: 'Quick Add', exact: true });
+    await trigger.click();
+    const dialog = page.getByRole('dialog', { name: 'Quick Add Transaction' });
+    await expect(dialog).toBeVisible();
+
+    const submit = dialog.getByRole('button', { name: 'Save Outflow', exact: true });
+    await expect(submit).toBeVisible();
+    const box = await submit.boundingBox();
+    expect(box).toBeTruthy();
+    if (!box) return;
+    expect(box.y + box.height).toBeLessThanOrEqual(844);
+
+    const layout = await dialog.evaluate((root) => {
+      const body = root.querySelector('[data-testid="quick-add-scroll-body"]');
+      const footer = root.querySelector('[data-testid="quick-add-sticky-footer"]');
+      const button = footer?.querySelector('button[type="submit"]') ?? null;
+      return {
+        inBody: Boolean(body && button && body.contains(button)),
+        inFooter: Boolean(footer && button && footer.contains(button)),
+        scrollTop: body ? (body as HTMLElement).scrollTop : -1,
+      };
+    });
+    expect(layout.inBody).toBe(false);
+    expect(layout.inFooter).toBe(true);
+    expect(layout.scrollTop).toBe(0);
+
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await expect(trigger).toBeFocused();
   });
 });

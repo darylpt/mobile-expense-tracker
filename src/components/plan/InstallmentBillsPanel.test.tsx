@@ -265,7 +265,7 @@ describe('InstallmentBillsPanel', () => {
     ]) {
       const button = screen.getByTestId(testId);
       expect(button.className).toContain('min-h-11');
-      expect(button.className).toContain('sm:min-h-9');
+      expect(button.className).toContain('lg:min-h-9');
     }
 
     const bnplGroup = screen.getByTestId('account-bills-group-acct-bnpl');
@@ -347,6 +347,12 @@ describe('InstallmentBillsPanel', () => {
     fireEvent.click(toggle);
     expect(toggle.getAttribute('aria-pressed')).toBe('true');
     expect(screen.getByText('Tablet')).toBeTruthy();
+    // Inactive bills keep the Inactive badge/tokens but never dim the whole row/card.
+    const inactiveBill =
+      screen.queryByTestId('bill-row-bill-headphones') ??
+      screen.getByTestId('bill-card-bill-headphones');
+    expect(inactiveBill.className).not.toContain('opacity-60');
+    expect(within(inactiveBill).getByText('Inactive')).toBeTruthy();
 
     // Paused bill shows Resume and calls onUpdateBill with active: true
     const tabletToggle = screen.getByTestId(

@@ -68,6 +68,14 @@ interface Payout {
 | **Savings sub-split hardcoded** | 4 categories (Emergency 50%, Wants 15%, Investment 20%, Motor 15%) based on user's existing budget system. Per-person independent percentages via later refactor. |
 | **Saves one canonical sub-split** | When saving, only the first person with sub-split enabled is saved as `savingsSubSplit`. Simplifies the data model — sufficient for single-person savings tracking. |
 
+## Responsive Rows (`v0.32.0`)
+
+Person/savings input rows stack below `sm` so the Name input stays readable at 320px/390px:
+
+- Line 1: full-width Name input (`w-full min-w-0`) with a visible **Name** label on mobile.
+- Line 2: `flex items-end gap-2` with amount `flex-1 min-w-0` plus `h-11 w-11 shrink-0` sub-split and delete buttons.
+- At `sm+` the row restores the horizontal layout (`sm:flex-1` name, `sm:w-32 shrink-0` amount, `shrink-0` buttons; desktop compact `lg:h-9 lg:w-9`), and inputs/buttons use `min-h-11 lg:min-h-9` touch sizing.
+
 ## E2E Tests
 
 `e2e/payout-calculator.spec.ts` covers:
@@ -75,6 +83,7 @@ interface Payout {
 - Percentage vs amount mode switching
 - Validation warnings
 - Save flow
+- 390px/320px responsive row width (`Person 1 name` input ≥ 180px) and zero horizontal overflow
 
 ## Files
 

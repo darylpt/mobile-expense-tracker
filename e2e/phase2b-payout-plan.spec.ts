@@ -668,3 +668,54 @@ test('Journey 3 (desktop): legacy standalone /payout calculator and banner link'
   await expect(page).toHaveURL(/\/plan\/?\?tab=payout$/);
   await expect(page.getByTestId('payout-plan-board')).toBeVisible();
 });
+
+test('Payout editor stays within 90dvh with visible sticky footer at 390x844 and 320x640', async ({
+  page,
+}) => {
+  await seedBaseAccounts(page);
+  for (const viewport of [
+    { width: 390, height: 844 },
+    { width: 320, height: 640 },
+  ] as const) {
+    await page.setViewportSize(viewport);
+    await page.goto('/plan?tab=payout');
+    await expect(page.getByTestId('payout-plan-board')).toBeVisible();
+    await page.getByTestId('btn-new-payout').click();
+    const dialog = page.getByTestId('payout-editor-modal');
+    await expect(dialog).toBeVisible();
+
+    const box = await dialog.boundingBox();
+    expect(box).toBeTruthy();
+    expect((box?.height ?? 0)).toBeLessThanOrEqual(viewport.height * 0.9 + 2);
+    expect((box?.y ?? 0)).toBeGreaterThanOrEqual(0);
+    expect((box?.y ?? 0) + (box?.height ?? 0)).toBeLessThanOrEqual(viewport.height + 1);
+
+    const footer = page.getByTestId('payout-editor-footer');
+    await expect(footer).toBeVisible();
+    const save = page.getByTestId('btn-save-payout');
+    await expect(save).toBeVisible();
+    const saveBox = await save.boundingBox();
+    expect(saveBox).toBeTruthy();
+    expect((saveBox?.y ?? 0) + (saveBox?.height ?? 0)).toBeLessThanOrEqual(viewport.height + 1);
+
+    const layout = await dialog.evaluate((root) => {
+      const body = root.querySelector('[data-testid="payout-editor-scroll-body"]');
+      const footerEl = root.querySelector('[data-testid="payout-editor-footer"]');
+      return {
+        inBody: Boolean(body && footerEl && body.contains(footerEl)),
+        overflowY: body ? getComputedStyle(body).overflowY : '',
+        scrollTop: body ? (body as HTMLElement).scrollTop : -1,
+      };
+    });
+    expect(layout.inBody).toBe(false);
+    expect(layout.overflowY).toBe('auto');
+    expect(layout.scrollTop).toBe(0);
+
+    const dateInput = page.getByTestId('payout-date-input');
+    const dateBox = await dateInput.boundingBox();
+    expect(dateBox?.height ?? 0).toBeGreaterThanOrEqual(44);
+
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+  }
+});

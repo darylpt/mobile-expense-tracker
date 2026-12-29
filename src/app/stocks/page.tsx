@@ -465,7 +465,6 @@ function StocksContent() {
       ) : !hasStocks ? (
         /* Empty state — show manage tickers inline */
         <div className="space-y-6">
-          <p className="text-center text-sm text-[var(--ink-muted)]">No stocks configured yet.</p>
           <ManageTickers stocks={stocks} onAdd={addStock} onUpdate={updateStock} onDelete={deleteStock} onMoveTo={moveStockTo} />
         </div>
       ) : (

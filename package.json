@@ -1,6 +1,6 @@
 {
   "name": "temp-expense-tracker",
-  "version": "0.31.0",
+  "version": "0.32.0",
   "private": true,
   "scripts": {
     "dev": "next dev",
@@ -22,7 +22,9 @@
     "test:e2e:prod": "playwright test --config=playwright.prod.config.ts",
     "version:bump": "node scripts/bump-version.mjs",
     "check:version": "node scripts/check-version-sync.mjs",
-    "check:schema": "node scripts/check-supabase-schema.mjs"
+    "check:docs": "node scripts/check-docs.mjs",
+    "check:schema": "node scripts/check-supabase-schema.mjs",
+    "audit:seed": "node scripts/seed-design-audit.mjs"
   },
   "engines": {
     "node": ">=22"

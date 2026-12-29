@@ -28,9 +28,9 @@ const variantStyles: Record<ButtonVariant, string> = {
 };
 
 const sizeStyles: Record<ButtonSize, string> = {
-  sm: 'px-3 py-1.5 text-sm rounded-md',
-  md: 'px-4 py-2 text-sm rounded-lg',
-  lg: 'px-6 py-3 text-base rounded-lg',
+  sm: 'min-h-11 px-3 py-1.5 text-sm rounded-md lg:min-h-8',
+  md: 'min-h-11 px-4 py-2 text-sm rounded-lg lg:min-h-10',
+  lg: 'min-h-12 px-6 py-3 text-base rounded-lg',
 };
 
 export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(

@@ -56,6 +56,10 @@ interface SnapshotBucket {
   readonly useSubSplit?: boolean;
   readonly subSplits?: { id: string; label: string; amount: number }[];
   readonly loaded: boolean;
+  /** True once a snapshot is hydrated or the user enters a valid number. */
+  readonly hasSnapshot: boolean;
+  /** True when a persisted snapshot (or loaded cash denominations) existed at load. */
+  readonly hydratedSnapshot: boolean;
 }
 
 function isScopeCurrent(
@@ -132,6 +136,8 @@ export function ReconcileDrawer({
     inputText: '',
     updatedAt: null,
     loaded: false,
+    hasSnapshot: false,
+    hydratedSnapshot: false,
   }));
 
   let bucket = bucketState;
@@ -143,6 +149,8 @@ export function ReconcileDrawer({
       inputText: '',
       updatedAt: null,
       loaded: false,
+      hasSnapshot: false,
+      hydratedSnapshot: false,
     };
     setBucketState(bucket);
   }
@@ -186,21 +194,48 @@ export function ReconcileDrawer({
       .then((snapshots) => {
         if (!isCurrent()) return;
         const snap = snapshots[account.id];
-        const storedValue = snap?.value ?? 0;
+        if (!snap) {
+          setBucketState((prev) => {
+            if (prev.token !== token) return prev;
+            if (prev.hasSnapshot || prev.inputText !== '') {
+              // Cash-denomination hydration or an early user edit already
+              // populated this scope; never clobber it with an empty snapshot.
+              return { ...prev, loaded: true };
+            }
+            return {
+              ...prev,
+              value: 0,
+              inputText: '',
+              updatedAt: null,
+              useSubSplit: undefined,
+              subSplits: undefined,
+              loaded: true,
+              hasSnapshot: false,
+              hydratedSnapshot: false,
+            };
+          });
+          return;
+        }
+        const storedValue = snap.value;
         const displayValue = toDisplaySnapshotValue(storedValue, isLiability);
-        setBucketState((prev) =>
-          prev.token === token
-            ? {
-                ...prev,
-                value: storedValue,
-                inputText: displayValue !== 0 ? String(displayValue) : '',
-                updatedAt: snap?.updatedAt ?? null,
-                useSubSplit: snap?.useSubSplit,
-                subSplits: snap?.subSplits,
-                loaded: true,
-              }
-            : prev
-        );
+        setBucketState((prev) => {
+          if (prev.token !== token) return prev;
+          if (prev.hasSnapshot || prev.inputText !== '') {
+            // Preserve an already-started edit or cash-denomination load.
+            return { ...prev, loaded: true };
+          }
+          return {
+            ...prev,
+            value: storedValue,
+            inputText: String(displayValue),
+            updatedAt: snap.updatedAt ?? null,
+            useSubSplit: snap.useSubSplit,
+            subSplits: snap.subSplits,
+            loaded: true,
+            hasSnapshot: true,
+            hydratedSnapshot: true,
+          };
+        });
       })
       .catch(() => {
         if (!isCurrent()) return;
@@ -229,6 +264,8 @@ export function ReconcileDrawer({
               inputText: nextInputText,
               updatedAt: now,
               loaded: true,
+              hasSnapshot: true,
+              hydratedSnapshot: true,
             }
           : prev
       );
@@ -261,32 +298,65 @@ export function ReconcileDrawer({
 
   const handleManualInputChange = useCallback(
     (raw: string) => {
-      const parsed = parseFloat(raw);
-      const displayValue = Number.isFinite(parsed) ? parsed : 0;
+      if (!canReadLocalData || getAuthGeneration() !== authGeneration) {
+        return;
+      }
+      setAdjustState((prev) =>
+        prev.key === scopeKey
+          ? { ...prev, step: 'idle', status: 'idle', message: null }
+          : prev
+      );
+      const trimmed = raw.trim();
+      const parsed = Number(trimmed);
+      const isValid =
+        trimmed !== '' &&
+        trimmed !== '-' &&
+        trimmed !== '.' &&
+        trimmed !== '-.' &&
+        Number.isFinite(parsed);
+      if (!isValid) {
+        setBucketState((prev) => {
+          if (prev.token !== scopeToken) return prev;
+          if (!prev.hydratedSnapshot) {
+            return {
+              ...prev,
+              inputText: raw,
+              value: 0,
+              hasSnapshot: false,
+            };
+          }
+          return { ...prev, inputText: raw };
+        });
+        return;
+      }
+      const displayValue = parsed === 0 ? 0 : parsed;
       const nextValue = toCanonicalSnapshotValue(displayValue, isLiability);
       persistValue(nextValue, raw);
     },
-    [persistValue, isLiability]
+    [canReadLocalData, authGeneration, persistValue, isLiability, scopeKey, scopeToken]
   );
 
   const handleCashTotalChange = useCallback(
     (total: number, meta?: { source: 'load' | 'edit' }) => {
       if (meta?.source === 'load') {
-        // Hydrate displayed value only when user hasn't entered one; never trigger an IDB write on mount.
+        // Hydrate displayed value only when no snapshot/entry exists; never trigger an IDB write on mount.
         const storedTotal = toCanonicalSnapshotValue(total, isLiability);
         setBucketState((prev) =>
-          prev.token === scopeToken && prev.value === 0
+          prev.token === scopeToken && !prev.hasSnapshot
             ? {
                 ...prev,
                 value: storedTotal,
-                inputText: total !== 0 ? String(total) : '',
+                inputText: String(total),
+                hasSnapshot: true,
+                hydratedSnapshot: true,
+                loaded: true,
               }
             : prev
         );
         return;
       }
       const storedTotal = toCanonicalSnapshotValue(total, isLiability);
-      persistValue(storedTotal, total !== 0 ? String(total) : '');
+      persistValue(storedTotal, String(total));
     },
     [persistValue, scopeToken, isLiability]
   );
@@ -304,12 +374,17 @@ export function ReconcileDrawer({
   );
 
   const hasAdjustment =
-    canReadLocalData && isScopeVerified && bucket.loaded && toCentavos(difference) !== 0;
+    canReadLocalData &&
+    isScopeVerified &&
+    bucket.loaded &&
+    bucket.hasSnapshot &&
+    toCentavos(difference) !== 0;
 
   const handleConfirmAdjustment = useCallback(async () => {
     if (!canReadLocalData || !isScopeVerified) return;
     if (getAuthGeneration() !== authGeneration) return;
     if (adjustInFlightRef.current) return;
+    if (!bucket.hasSnapshot) return;
     if (toCentavos(difference) === 0) return;
 
     const token = scopeToken;
@@ -357,6 +432,7 @@ export function ReconcileDrawer({
     isScopeVerified,
     authGeneration,
     difference,
+    bucket.hasSnapshot,
     scopeToken,
     scopeKey,
     addTransaction,
@@ -365,22 +441,27 @@ export function ReconcileDrawer({
     asOfDate,
   ]);
 
-  const diffColorClass =
-    status === 'surplus'
+  const hasEnteredCurrent = bucket.hasSnapshot;
+
+  const diffColorClass = !hasEnteredCurrent
+    ? 'text-[var(--ink-muted)]'
+    : status === 'surplus'
       ? 'text-semantic-positive'
       : status === 'shortage'
         ? 'text-semantic-danger'
         : 'text-[var(--ink-secondary)]';
 
-  const statusBadgeClass =
-    status === 'surplus'
+  const statusBadgeClass = !hasEnteredCurrent
+    ? 'bg-[var(--surface-subtle)] text-[var(--ink-secondary)]'
+    : status === 'surplus'
       ? 'bg-[var(--semantic-positive-soft)] text-semantic-positive'
       : status === 'shortage'
         ? 'bg-[var(--semantic-danger-soft)] text-semantic-danger'
         : 'bg-[var(--surface-subtle)] text-[var(--ink-secondary)]';
 
-  const statusLabel =
-    status === 'surplus'
+  const statusLabel = !hasEnteredCurrent
+    ? '—'
+    : status === 'surplus'
       ? 'Surplus'
       : status === 'shortage'
         ? 'Shortage'
@@ -427,7 +508,7 @@ export function ReconcileDrawer({
               value={asOfDate}
               onChange={(e) => setAsOfDate(e.target.value || getToday())}
               aria-label={`Reconciliation date for ${account.name}`}
-              className="min-h-11 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2 py-1 text-xs tabular-money text-[var(--ink-primary)] focus:border-[var(--accent-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)] sm:min-h-9"
+              className="min-h-11 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2 py-1 text-xs tabular-money text-[var(--ink-primary)] focus:border-[var(--accent-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)] lg:min-h-9"
             />
           </label>
           {onClose && (
@@ -481,15 +562,28 @@ export function ReconcileDrawer({
           <p className="text-xs font-medium uppercase tracking-wider text-[var(--ink-muted)]">
             {isLiability ? 'Current Owed' : 'Actual / Current'}
           </p>
-          {isLiability ? (
-            <p className="mt-1 text-base font-bold tabular-money text-[var(--ink-primary)]">
+          {!hasEnteredCurrent ? (
+            <p
+              data-testid="reconcile-current-value"
+              className="mt-1 text-base font-bold tabular-money text-[var(--ink-muted)]"
+            >
+              —
+            </p>
+          ) : isLiability ? (
+            <p
+              data-testid="reconcile-current-value"
+              className="mt-1 text-base font-bold tabular-money text-[var(--ink-primary)]"
+            >
               <LiabilityBalanceValue
                 signedBalance={bucket.value}
                 hideAmounts={hideAmounts}
               />
             </p>
           ) : (
-            <p className="mt-1 text-base font-bold tabular-money text-[var(--ink-primary)]">
+            <p
+              data-testid="reconcile-current-value"
+              className="mt-1 text-base font-bold tabular-money text-[var(--ink-primary)]"
+            >
               {formatSignedPhp(bucket.value, { hideAmounts })}
             </p>
           )}
@@ -499,8 +593,13 @@ export function ReconcileDrawer({
           <p className="text-xs font-medium uppercase tracking-wider text-[var(--ink-muted)]">
             Difference
           </p>
-          <p className={`mt-1 text-base font-bold tabular-money ${diffColorClass}`}>
-            {formatSignedPhp(difference, { showPlus: true, hideAmounts })}
+          <p
+            data-testid="reconcile-difference-value"
+            className={`mt-1 text-base font-bold tabular-money ${diffColorClass}`}
+          >
+            {hasEnteredCurrent
+              ? formatSignedPhp(difference, { showPlus: true, hideAmounts })
+              : '—'}
           </p>
         </div>
       </div>
@@ -526,7 +625,7 @@ export function ReconcileDrawer({
                     type="button"
                     data-testid="btn-confirm-adjustment"
                     onClick={handleConfirmAdjustment}
-                    className="inline-flex min-h-11 items-center justify-center rounded-lg bg-[var(--accent-primary)] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-primary-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] sm:min-h-9"
+                    className="inline-flex min-h-11 items-center justify-center rounded-lg bg-[var(--accent-primary)] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-primary-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:min-h-9"
                   >
                     Confirm
                   </button>
@@ -539,7 +638,7 @@ export function ReconcileDrawer({
                           : prev
                       )
                     }
-                    className="inline-flex min-h-11 items-center justify-center rounded-lg px-3 py-1.5 text-xs font-medium text-[var(--ink-secondary)] transition hover:bg-[var(--surface-card)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] sm:min-h-9"
+                    className="inline-flex min-h-11 items-center justify-center rounded-lg px-3 py-1.5 text-xs font-medium text-[var(--ink-secondary)] transition hover:bg-[var(--surface-card)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:min-h-9"
                   >
                     Cancel
                   </button>
@@ -567,7 +666,7 @@ export function ReconcileDrawer({
                         : prev
                     )
                   }
-                  className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--accent-primary)] px-3 py-1.5 text-xs font-semibold text-[var(--accent-text)] transition-colors hover:bg-[var(--accent-soft)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] sm:min-h-9"
+                  className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--accent-primary)] px-3 py-1.5 text-xs font-semibold text-[var(--accent-text)] transition-colors hover:bg-[var(--accent-soft)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:min-h-9"
                 >
                   Post Adjustment
                 </button>
@@ -643,9 +742,10 @@ export function ReconcileDrawer({
               <span className="pl-3 text-sm text-[var(--ink-muted)]">₱</span>
               <input
                 id={`reconcile-input-${account.id}`}
-                type="number"
-                step="any"
-                placeholder="0.00"
+                type="text"
+                inputMode="decimal"
+                autoComplete="off"
+                placeholder={isLiability ? 'Enter owed' : 'Enter balance'}
                 value={bucket.inputText}
                 onChange={(e) => handleManualInputChange(e.target.value)}
                 aria-label={
@@ -653,7 +753,7 @@ export function ReconcileDrawer({
                     ? `Current owed for ${account.name}`
                     : `Current balance for ${account.name}`
                 }
-                className="min-h-11 w-full bg-transparent px-3 py-2 text-right text-sm tabular-money text-[var(--ink-primary)] outline-none sm:min-h-9"
+                className="min-h-11 w-full bg-transparent px-3 py-2 text-right text-sm tabular-money text-[var(--ink-primary)] outline-none placeholder:text-[var(--ink-muted)] lg:min-h-9"
               />
             </div>
             {isLiability && (

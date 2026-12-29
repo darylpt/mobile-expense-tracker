@@ -3,8 +3,9 @@
 //
 // Owns Overview data/orchestration (month, budgets, migration
 // notice, loading/empty gates) and composes the loaded dashboard:
-// Hero → BudgetWatchlist → AccountsSnapshot →
-// RecentTransactionsStrip → BalanceSheetSummary → CategoryBreakdown.
+// Hero → BudgetWatchlist/editor → CashFlowTrendChart →
+// RecentTransactionsStrip → BalanceSheetSummary → AccountsSnapshot →
+// CategoryBreakdown.
 // ============================================================
 
 'use client';
@@ -32,8 +33,10 @@ import { BudgetWatchlist } from './BudgetWatchlist';
 import { AccountsSnapshot } from './AccountsSnapshot';
 import { RecentTransactionsStrip } from './RecentTransactionsStrip';
 import { BalanceSheetSummary } from './BalanceSheetSummary';
+import { CashFlowTrendChart } from './CashFlowTrendChart';
 import { CategoryBreakdown } from './CategoryBreakdown';
-import type { BudgetTarget } from '@/types';
+import { calculateOverviewTrends } from '@/lib/trends';
+import type { BudgetTarget, MonthYear } from '@/types';
 
 const EMPTY_BALANCE_SHEET: BalanceSheetData = {
   spendableCash: 0,
@@ -244,6 +247,11 @@ export function MonthlySummaryCard() {
     [monthTransactions, categories, rawBudgetTargets, monthStr]
   );
 
+  const trendSeries = useMemo(
+    () => calculateOverviewTrends(ctx.transactions, ctx.accounts, monthYear, 6),
+    [ctx.transactions, ctx.accounts, monthYear]
+  );
+
   // Move focus into the inline editor on open (it replaces BudgetWatchlist),
   // and restore focus to the Edit Budgets button after Cancel/Save.
   useEffect(() => {
@@ -307,6 +315,12 @@ export function MonthlySummaryCard() {
     restoreEditBudgetsFocusRef.current = false;
     setEditingBudgets(false);
     setMonthYear(getNextMonthYear(monthYear));
+  };
+
+  const handleSelectTrendMonth = (nextMonthYear: MonthYear) => {
+    restoreEditBudgetsFocusRef.current = false;
+    setEditingBudgets(false);
+    setMonthYear(nextMonthYear);
   };
 
   if (isLoading || !canReadLocalData) {
@@ -375,7 +389,7 @@ export function MonthlySummaryCard() {
                 onChange={(e) =>
                   setBudgetEdits({ ...budgetEdits, [cat]: e.target.value })
                 }
-                className="tabular-money surface-card border-hairline ink-primary w-full rounded-lg border py-1.5 pl-8 pr-3 text-sm transition-colors focus-visible:border-[var(--accent-ring)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
+                className="tabular-money surface-card border-hairline ink-primary min-h-11 w-full rounded-lg border py-1.5 pl-8 pr-3 text-sm transition-colors focus-visible:border-[var(--accent-ring)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:min-h-9"
               />
             </div>
           </div>
@@ -409,13 +423,15 @@ export function MonthlySummaryCard() {
       />
 
       {/*
-        Mobile DOM/visual order stays Hero → Budget/editor → Accounts →
-        Recent → Balance Sheet → Breakdown. Desktop uses grid placement:
-        Budget/editor top-left, Recent + Balance Sheet top-right, Accounts
-        full width below that pair, Breakdown full width below.
+        DOM/reading order (mobile and desktop):
+        Hero → Budget/editor → Cash Flow Trend → Recent →
+        Balance Sheet → Accounts → Breakdown.
+        Desktop pairs the Budget/editor + Trend left column with the
+        Recent + Balance Sheet right column; Accounts and Breakdown
+        span full width below.
       */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        <div className="lg:col-span-7 lg:col-start-1 lg:row-start-1 xl:col-span-8">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start">
+        <div className="flex min-w-0 flex-col gap-6 lg:col-span-7">
           {editingBudgets ? (
             budgetEditor
           ) : (
@@ -432,9 +448,24 @@ export function MonthlySummaryCard() {
               prioritizeAlerts
             />
           )}
+          <CashFlowTrendChart
+            series={trendSeries}
+            selectedMonthKey={monthStr}
+            hideAmounts={hideAmounts}
+            onSelectMonth={handleSelectTrendMonth}
+          />
         </div>
 
-        <div className="lg:col-span-12 lg:col-start-1 lg:row-start-2">
+        <div className="flex min-w-0 flex-col gap-6 lg:col-span-5">
+          <RecentTransactionsStrip />
+          <BalanceSheetSummary
+            balanceSheet={balanceSheetSummary}
+            hideAmounts={hideAmounts}
+            trendSeries={trendSeries}
+          />
+        </div>
+
+        <div className="min-w-0 lg:col-span-12">
           <AccountsSnapshot
             rows={accountBalances}
             accounts={ctx.accounts}
@@ -443,16 +474,10 @@ export function MonthlySummaryCard() {
           />
         </div>
 
-        <div className="space-y-6 lg:col-span-5 lg:col-start-8 lg:row-start-1 xl:col-span-4 xl:col-start-9">
-          <RecentTransactionsStrip />
-          <BalanceSheetSummary
-            balanceSheet={balanceSheetSummary}
-            hideAmounts={hideAmounts}
-          />
+        <div className="min-w-0 lg:col-span-12">
+          <CategoryBreakdown />
         </div>
       </div>
-
-      <CategoryBreakdown />
     </div>
   );
 }
@@ -484,20 +509,18 @@ function LoadingSkeleton() {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-        <div className="lg:col-span-7 lg:col-start-1 lg:row-start-1 xl:col-span-8">
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start">
+        <div className="flex min-w-0 flex-col gap-6 lg:col-span-7">
           <div className="surface-card border-hairline rounded-xl border p-4 shadow-xs sm:p-6">
             <div className="mb-4 h-6 w-36 animate-pulse rounded bg-[var(--surface-subtle)]" />
             <div className="h-40 animate-pulse rounded bg-[var(--surface-subtle)]" />
           </div>
-        </div>
-        <div className="lg:col-span-12 lg:col-start-1 lg:row-start-2">
           <div className="surface-card border-hairline rounded-xl border p-4 shadow-xs sm:p-6">
-            <div className="mb-4 h-6 w-24 animate-pulse rounded bg-[var(--surface-subtle)]" />
-            <div className="h-40 animate-pulse rounded bg-[var(--surface-subtle)]" />
+            <div className="mb-4 h-6 w-40 animate-pulse rounded bg-[var(--surface-subtle)]" />
+            <div className="h-36 animate-pulse rounded bg-[var(--surface-subtle)]" />
           </div>
         </div>
-        <div className="space-y-6 lg:col-span-5 lg:col-start-8 lg:row-start-1 xl:col-span-4 xl:col-start-9">
+        <div className="flex min-w-0 flex-col gap-6 lg:col-span-5">
           <div className="surface-card border-hairline rounded-xl border p-4 shadow-xs sm:p-6">
             <div className="mb-4 h-6 w-40 animate-pulse rounded bg-[var(--surface-subtle)]" />
             <div className="h-32 animate-pulse rounded bg-[var(--surface-subtle)]" />
@@ -507,11 +530,18 @@ function LoadingSkeleton() {
             <div className="h-32 animate-pulse rounded bg-[var(--surface-subtle)]" />
           </div>
         </div>
-      </div>
-
-      <div className="surface-card border-hairline rounded-xl border p-4 shadow-xs sm:p-6">
-        <div className="mb-4 h-6 w-28 animate-pulse rounded bg-[var(--surface-subtle)]" />
-        <div className="h-40 animate-pulse rounded bg-[var(--surface-subtle)]" />
+        <div className="min-w-0 lg:col-span-12">
+          <div className="surface-card border-hairline rounded-xl border p-4 shadow-xs sm:p-6">
+            <div className="mb-4 h-6 w-24 animate-pulse rounded bg-[var(--surface-subtle)]" />
+            <div className="h-40 animate-pulse rounded bg-[var(--surface-subtle)]" />
+          </div>
+        </div>
+        <div className="min-w-0 lg:col-span-12">
+          <div className="surface-card border-hairline rounded-xl border p-4 shadow-xs sm:p-6">
+            <div className="mb-4 h-6 w-28 animate-pulse rounded bg-[var(--surface-subtle)]" />
+            <div className="h-40 animate-pulse rounded bg-[var(--surface-subtle)]" />
+          </div>
+        </div>
       </div>
     </div>
   );

@@ -8,7 +8,7 @@
 import { Input } from '@/components/common/Input';
 import { Button } from '@/components/common/Button';
 import { ConfirmDialog } from '@/components/common/ConfirmDialog';
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import type { Stock } from '@/types';
 
 interface ManageTickersProps {
@@ -38,8 +38,16 @@ export function ManageTickers({ stocks, onAdd, onUpdate, onDelete, onMoveTo }: M
     return [];
   });
   const [showTickerDropdown, setShowTickerDropdown] = useState(false);
+  const catalogAttemptedRef = useRef(false);
+  const catalogAbortRef = useRef<AbortController | null>(null);
 
-  useEffect(() => {
+  // Lazy, online-only ticker catalog fetch: only when the user opens Add mode
+  // and focuses/types in the Stock ticker field. Manual entry always works
+  // offline; no request is made on mount.
+  const loadTickerCatalog = () => {
+    if (catalogAttemptedRef.current) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+
     let stale = true;
     try {
       const cached = localStorage.getItem('pse_stocks_cache');
@@ -50,14 +58,54 @@ export function ManageTickers({ stocks, onAdd, onUpdate, onDelete, onMoveTo }: M
     } catch { /* corrupt cache */ }
     if (!stale) return;
 
-    fetch('https://phisix-api3.appspot.com/stocks.json')
-      .then(r => r.json())
-      .then((data: { stock: Array<{ symbol: string; name: string }> }) => {
-        const mapped = data.stock.map(s => ({ symbol: s.symbol, name: s.name }));
-        setPseStocks(mapped);
-        localStorage.setItem('pse_stocks_cache', JSON.stringify({ data: mapped, ts: Date.now() }));
+    catalogAttemptedRef.current = true;
+    const controller = new AbortController();
+    catalogAbortRef.current = controller;
+    fetch('https://phisix-api3.appspot.com/stocks.json', { signal: controller.signal })
+      .then((r) => {
+        if (!r.ok) throw new Error('Ticker catalog request failed');
+        return r.json();
       })
-      .catch(() => { /* fetch failed — dropdown won't appear */ });
+      .then((data: { stock?: Array<{ symbol: string; name: string }> }) => {
+        if (controller.signal.aborted) return;
+        const mapped = (data.stock ?? []).map((entry) => ({
+          symbol: entry.symbol,
+          name: entry.name,
+        }));
+        setPseStocks(mapped);
+        localStorage.setItem(
+          'pse_stocks_cache',
+          JSON.stringify({ data: mapped, ts: Date.now() }),
+        );
+      })
+      .catch(() => {
+        /* aborted or offline/network failure — manual entry remains available */
+      })
+      .finally(() => {
+        if (catalogAbortRef.current === controller) {
+          catalogAbortRef.current = null;
+        }
+      });
+  };
+
+  useEffect(() => {
+    if (addMode) return;
+    if (catalogAbortRef.current) {
+      catalogAbortRef.current.abort();
+      catalogAbortRef.current = null;
+      // Closing Add mode mid-fetch aborts that attempt; reopening may retry.
+      catalogAttemptedRef.current = false;
+    }
+  }, [addMode]);
+
+  useEffect(() => {
+    return () => {
+      if (catalogAbortRef.current) {
+        catalogAbortRef.current.abort();
+        catalogAbortRef.current = null;
+        catalogAttemptedRef.current = false;
+      }
+    };
   }, []);
 
   const startEdit = (stock: Stock) => {
@@ -178,7 +226,7 @@ export function ManageTickers({ stocks, onAdd, onUpdate, onDelete, onMoveTo }: M
 
   return (
     <section className="space-y-4">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 className="text-base font-semibold text-[var(--ink-primary)]">Stocks</h2>
           <p className="text-sm text-[var(--ink-muted)]">
@@ -186,7 +234,14 @@ export function ManageTickers({ stocks, onAdd, onUpdate, onDelete, onMoveTo }: M
           </p>
         </div>
         {!addMode && (
-          <Button variant="primary" size="sm" onClick={startAdd}>+ Add Ticker</Button>
+          <Button
+            variant="primary"
+            size="sm"
+            onClick={startAdd}
+            className="shrink-0 whitespace-nowrap"
+          >
+            + Add Ticker
+          </Button>
         )}
       </div>
 
@@ -240,8 +295,14 @@ export function ManageTickers({ stocks, onAdd, onUpdate, onDelete, onMoveTo }: M
                 <>
                   <Input
                     value={editValues.ticker ?? ''}
-                    onChange={(e) => setEditValues({ ...editValues, ticker: e.target.value.toUpperCase() })}
-                    onFocus={() => setShowTickerDropdown(true)}
+                    onChange={(e) => {
+                      setEditValues({ ...editValues, ticker: e.target.value.toUpperCase() });
+                      loadTickerCatalog();
+                    }}
+                    onFocus={() => {
+                      setShowTickerDropdown(true);
+                      loadTickerCatalog();
+                    }}
                     onBlur={() => setShowTickerDropdown(false)}
                     placeholder="Ticker (e.g. BDO)"
                     className="w-28"
@@ -290,7 +351,7 @@ export function ManageTickers({ stocks, onAdd, onUpdate, onDelete, onMoveTo }: M
       {/* Stock list */}
       {sorted.length === 0 && !addMode ? (
         <p className="py-6 text-center text-sm text-[var(--ink-secondary)]">
-          No stocks yet. Add your first ticker above.
+          No stocks configured yet. Add your first ticker to start tracking holdings.
         </p>
       ) : (
         <div className="overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)]">

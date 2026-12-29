@@ -113,19 +113,26 @@ function getTypeLabel(type: PassbookRow['type']): string {
 function LiabilityBalanceValue({
   signedBalance,
   hideAmounts,
+  align = 'end',
 }: {
   signedBalance: number;
   hideAmounts: boolean;
+  align?: 'start' | 'end';
 }) {
   const display = toDisplayLiabilityBalance(signedBalance);
   return (
-    <span className="inline-flex items-center justify-end gap-1.5">
-      <span className="tabular-money">
+    <span
+      className={`inline-flex min-w-0 max-w-full flex-wrap items-center gap-1.5 ${
+        align === 'start' ? 'justify-start' : 'justify-end'
+      }`}
+    >
+      <span className="tabular-money shrink-0 whitespace-nowrap">
         {formatSignedPhp(display.amountOwed, { hideAmounts })}
       </span>
       {display.isOverpayment && (
-        <span className="rounded-full bg-semantic-positive-soft px-1.5 py-0.5 text-xs font-semibold text-semantic-positive">
-          Credit {formatSignedPhp(display.overpaymentAmount, { hideAmounts })}
+        <span className="tabular-money inline-block min-w-0 max-w-full rounded-full bg-semantic-positive-soft px-1.5 py-0.5 text-xs font-semibold leading-tight text-semantic-positive">
+          Credit <wbr />
+          {formatSignedPhp(display.overpaymentAmount, { hideAmounts })}
         </span>
       )}
     </span>
@@ -321,13 +328,13 @@ export function AccountPassbookTable({
       )}
 
       {/* Statement Summary Bar */}
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <div className="passbook-card p-3.5">
+      <div className="grid grid-cols-1 gap-3 min-[420px]:grid-cols-2 lg:grid-cols-4">
+        <div className="passbook-card min-w-0 p-3 sm:p-3.5">
           <p className="text-xs font-medium uppercase tracking-wider text-[var(--ink-muted)]">
             {effectiveIsLiability ? 'Opening Owed' : 'Opening Balance'}
           </p>
           <p
-            className={`mt-1 text-base font-bold tabular-money ${
+            className={`mt-1 whitespace-nowrap text-sm font-bold tabular-money sm:text-base ${
               effectiveIsLiability
                 ? 'text-[var(--ink-primary)]'
                 : statement.openingBalance < 0
@@ -339,6 +346,7 @@ export function AccountPassbookTable({
               <LiabilityBalanceValue
                 signedBalance={statement.openingBalance}
                 hideAmounts={hideAmounts}
+                align="start"
               />
             ) : (
               formatSignedPhp(statement.openingBalance, { hideAmounts })
@@ -346,11 +354,11 @@ export function AccountPassbookTable({
           </p>
         </div>
 
-        <div className="passbook-card p-3.5">
+        <div className="passbook-card min-w-0 p-3 sm:p-3.5">
           <p className="text-xs font-medium uppercase tracking-wider text-[var(--ink-muted)]">
             {effectiveIsLiability ? 'Payments' : 'Inflow'}
           </p>
-          <p className="mt-1 text-base font-bold tabular-money text-semantic-positive">
+          <p className="mt-1 whitespace-nowrap text-sm font-bold tabular-money text-semantic-positive sm:text-base">
             {formatSignedPhp(statement.totalInflow, {
               showPlus: statement.totalInflow > 0,
               hideAmounts,
@@ -358,21 +366,21 @@ export function AccountPassbookTable({
           </p>
         </div>
 
-        <div className="passbook-card p-3.5">
+        <div className="passbook-card min-w-0 p-3 sm:p-3.5">
           <p className="text-xs font-medium uppercase tracking-wider text-[var(--ink-muted)]">
             {effectiveIsLiability ? 'Charges' : 'Outflow'}
           </p>
-          <p className="mt-1 text-base font-bold tabular-money text-[var(--ink-primary)]">
+          <p className="mt-1 whitespace-nowrap text-sm font-bold tabular-money text-[var(--ink-primary)] sm:text-base">
             {formatSignedPhp(statement.totalOutflow, { hideAmounts })}
           </p>
         </div>
 
-        <div className="passbook-card p-3.5">
+        <div className="passbook-card min-w-0 p-3 sm:p-3.5">
           <p className="text-xs font-medium uppercase tracking-wider text-[var(--ink-muted)]">
             {effectiveIsLiability ? 'Closing Owed' : 'Closing Balance'}
           </p>
           <p
-            className={`mt-1 text-base font-bold tabular-money ${
+            className={`mt-1 whitespace-nowrap text-sm font-bold tabular-money sm:text-base ${
               effectiveIsLiability
                 ? 'text-[var(--ink-primary)]'
                 : statement.closingBalance < 0
@@ -384,6 +392,7 @@ export function AccountPassbookTable({
               <LiabilityBalanceValue
                 signedBalance={statement.closingBalance}
                 hideAmounts={hideAmounts}
+                align="start"
               />
             ) : (
               formatSignedPhp(statement.closingBalance, { hideAmounts })
@@ -458,7 +467,7 @@ export function AccountPassbookTable({
                               aria-expanded={isExpanded}
                               aria-controls={detailsId}
                               aria-label={`Toggle details for ${headline}`}
-                              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-md text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
+                              className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:h-9 lg:w-9"
                             >
                               <svg
                                 xmlns="http://www.w3.org/2000/svg"

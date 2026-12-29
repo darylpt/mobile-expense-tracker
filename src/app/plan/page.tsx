@@ -397,7 +397,7 @@ function BudgetsTab() {
             size="sm"
             onClick={handlePrevMonth}
             aria-label="Previous month"
-            className="min-h-11 min-w-11 sm:min-h-8 sm:min-w-8"
+            className="min-h-11 min-w-11 lg:min-h-8 lg:min-w-8"
           >
             <svg
               className="h-4 w-4"
@@ -422,7 +422,7 @@ function BudgetsTab() {
             size="sm"
             onClick={handleNextMonth}
             aria-label="Next month"
-            className="min-h-11 min-w-11 sm:min-h-8 sm:min-w-8"
+            className="min-h-11 min-w-11 lg:min-h-8 lg:min-w-8"
           >
             <svg
               className="h-4 w-4"

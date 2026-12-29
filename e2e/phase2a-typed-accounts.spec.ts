@@ -512,3 +512,255 @@ test('Journey 3 (mobile): Credit card passbook shows positive owed balances and 
     page.getByText(/Liability account: Credit increases amount owed, Debit decreases amount owed/i)
   ).toBeVisible();
 });
+
+// ============================================================
+// v0.32.0 Design Checker — KPI wrapping, reconciliation siblings
+// ============================================================
+
+const LARGE_BALANCE_ACCOUNTS: TypedSeedAccount[] = [
+  {
+    id: 'acct-bank',
+    name: 'BPI Checking',
+    startingBalance: 157250,
+    accountClass: 'asset',
+    accountType: 'bank',
+    includeInSpendableTotal: true,
+    creditLimit: null,
+    statementDay: null,
+    paymentDueDay: null,
+    rollupGroup: null,
+  },
+  {
+    id: 'acct-card',
+    name: 'BPI Credit Card',
+    startingBalance: -38000,
+    accountClass: 'liability',
+    accountType: 'credit_card',
+    includeInSpendableTotal: false,
+    creditLimit: 100000,
+    statementDay: 5,
+    paymentDueDay: 25,
+    rollupGroup: null,
+  },
+];
+
+async function expectSingleLineNoOverflow(locator: import('@playwright/test').Locator) {
+  const metrics = await locator.evaluate((el) => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const rects = Array.from(range.getClientRects()).filter(
+      (rect) => rect.width > 0 && rect.height > 0
+    );
+    const top = rects.length ? Math.min(...rects.map((rect) => rect.top)) : 0;
+    const bottom = rects.length ? Math.max(...rects.map((rect) => rect.bottom)) : 0;
+    const style = getComputedStyle(el);
+    const lineHeight =
+      parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.2;
+    return {
+      scrollWidth: el.scrollWidth,
+      clientWidth: el.clientWidth,
+      contentHeight: bottom - top,
+      lineHeight,
+    };
+  });
+  expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.clientWidth + 1);
+  expect(metrics.contentHeight).toBeLessThanOrEqual(metrics.lineHeight * 1.5 + 2);
+}
+
+test('Accounts KPI and passbook Statement Summary figures stay single-line and unclipped at 320 and 390', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await seedTypedIndexedDB(page, {
+    accounts: LARGE_BALANCE_ACCOUNTS,
+    categories: [],
+    transactions: [],
+  });
+  for (const width of [320, 390] as const) {
+    await page.setViewportSize({ width, height: 800 });
+
+    await page.goto('/accounts');
+    await expect(page.getByRole('heading', { name: 'Credit Cards & Payables' })).toBeVisible();
+    for (const label of ['Spendable Cash', 'Credit Owed', 'Savings & Goals', 'Net Worth']) {
+      const value = page.getByText(label, { exact: true }).locator('xpath=following-sibling::p[1]');
+      await expect(value).toBeVisible();
+      await expectSingleLineNoOverflow(value);
+    }
+    let overflow = await page.evaluate(() => ({
+      docScroll: document.documentElement.scrollWidth,
+      docClient: document.documentElement.clientWidth,
+    }));
+    expect(overflow.docScroll).toBeLessThanOrEqual(overflow.docClient + 1);
+
+    await page.goto('/accounts/detail/?id=acct-bank');
+    for (const label of ['Opening Balance', 'Inflow', 'Outflow', 'Closing Balance']) {
+      const value = page
+        .getByText(label, { exact: true })
+        .filter({ visible: true })
+        .first()
+        .locator('xpath=following-sibling::p[1]');
+      await expect(value).toBeVisible();
+      await expectSingleLineNoOverflow(value);
+    }
+    overflow = await page.evaluate(() => ({
+      docScroll: document.documentElement.scrollWidth,
+      docClient: document.documentElement.clientWidth,
+    }));
+    expect(overflow.docScroll).toBeLessThanOrEqual(overflow.docClient + 1);
+
+    await page.goto('/accounts/detail/?id=acct-card');
+    for (const label of ['Opening Owed', 'Closing Owed']) {
+      const value = page
+        .getByText(label, { exact: true })
+        .filter({ visible: true })
+        .first()
+        .locator('xpath=following-sibling::p[1]');
+      await expect(value).toBeVisible();
+      await expect(value).toContainText('₱38,000.00');
+      await expectSingleLineNoOverflow(value);
+    }
+  }
+});
+
+test('Reconcile tab list and drawer keep pristine rows neutral and show positive liability expected/current', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await seedTypedIndexedDB(page, {
+    accounts: LARGE_BALANCE_ACCOUNTS,
+    categories: [],
+    transactions: [],
+  });
+
+  await page.goto('/accounts?tab=reconcile');
+  await expect(page.getByTestId('reconcile-row-acct-card')).toBeVisible();
+
+  // Pristine asset row: neutral — difference/status, no fabricated shortage.
+  const bankRow = page.getByTestId('reconcile-row-acct-bank');
+  await expect(bankRow).toContainText('Expected: ₱157,250.00');
+  await expect(bankRow).toContainText('Current: —');
+  await expect(page.getByTestId('reconcile-diff-acct-bank')).toHaveText('—');
+  await expect(page.getByTestId('reconcile-status-acct-bank')).toHaveText('—');
+  await expect(bankRow).not.toContainText('shortage');
+
+  // Liability row displays positive Expected Owed, never raw negative expected,
+  // and stays neutral until entered (no green surplus).
+  const cardRow = page.getByTestId('reconcile-row-acct-card');
+  await expect(cardRow).toContainText('Expected Owed: ₱38,000.00');
+  await expect(cardRow).not.toContainText('-₱38,000.00');
+  await expect(cardRow).toContainText('Current: —');
+  await expect(page.getByTestId('reconcile-diff-acct-card')).toHaveText('—');
+  await expect(cardRow).not.toContainText('surplus');
+
+  // Drawer for the pristine selected account shows neutral current/difference
+  // and hides Post Adjustment until valid entry.
+  const drawer = page.locator('section[aria-label="Reconcile BPI Checking"]');
+  await expect(drawer).toBeVisible();
+  const input = drawer.getByLabel('Current balance for BPI Checking');
+  await expect(input).toHaveAttribute('placeholder', 'Enter balance');
+  await expect(input).toHaveValue('');
+  await expect(drawer.getByTestId('reconcile-current-value')).toHaveText('—');
+  await expect(drawer.getByTestId('reconcile-difference-value')).toHaveText('—');
+  await expect(drawer.getByTestId('btn-post-adjustment')).toHaveCount(0);
+
+  await input.fill('150000');
+  await expect(drawer.getByTestId('reconcile-difference-value')).toHaveText('-₱7,250.00');
+  await expect(drawer.getByTestId('btn-post-adjustment')).toBeVisible();
+
+  // Selecting the liability row uses owed-positive placeholder and writes canonical sign.
+  await cardRow.click();
+  const cardDrawer = page.locator('section[aria-label="Reconcile BPI Credit Card"]');
+  await expect(cardDrawer).toBeVisible();
+  const cardInput = cardDrawer.getByLabel('Current owed for BPI Credit Card');
+  await expect(cardInput).toHaveAttribute('placeholder', 'Enter owed');
+  await cardInput.fill('39000');
+  await expect(cardDrawer.getByTestId('reconcile-difference-value')).toHaveText('-₱1,000.00');
+  await expect.poll(async () =>
+    page.evaluate(async () => {
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const request = indexedDB.open('expense-tracker-db');
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      try {
+        return await new Promise<number | null>((resolve, reject) => {
+          const tx = db.transaction('balanceSnapshots', 'readonly');
+          const request = tx.objectStore('balanceSnapshots').get('acct-card');
+          request.onsuccess = () => resolve((request.result as { value?: number } | undefined)?.value ?? null);
+          request.onerror = () => reject(request.error);
+        });
+      } finally {
+        db.close();
+      }
+    })
+  ).toBe(-39000);
+});
+
+test('overpaid liability detail aligns KPI Credit badge left and keeps it single-line/no-overflow at 320/390/768/1280', async ({
+  page,
+}) => {
+  const OVERPAID_CARD: TypedSeedAccount[] = [
+    {
+      id: 'acct-overpaid',
+      name: 'BPI Rewards Card',
+      startingBalance: 1250,
+      accountClass: 'liability',
+      accountType: 'credit_card',
+      includeInSpendableTotal: false,
+      creditLimit: 50000,
+      statementDay: 5,
+      paymentDueDay: 25,
+      rollupGroup: null,
+    },
+  ];
+  await seedTypedIndexedDB(page, {
+    accounts: OVERPAID_CARD,
+    categories: [],
+    transactions: [],
+  });
+
+  for (const viewport of [
+    { width: 320, height: 640 },
+    { width: 390, height: 844 },
+    { width: 768, height: 1024 },
+    { width: 1280, height: 900 },
+  ] as const) {
+    await page.setViewportSize(viewport);
+    await page.goto('/accounts/detail/?id=acct-overpaid');
+
+    for (const label of ['Opening Owed', 'Closing Owed']) {
+      const labelEl = page
+        .getByText(label, { exact: true })
+        .filter({ visible: true })
+        .first();
+      await expect(labelEl).toBeVisible();
+      const value = labelEl.locator('xpath=following-sibling::p[1]');
+      await expect(value).toBeVisible();
+      await expect(value).toContainText('₱0.00');
+      await expect(value).toContainText('Credit ₱1,250.00');
+      await expectSingleLineNoOverflow(value);
+      const badgeMetrics = await value.evaluate((el) => {
+        const outer = el.querySelector('span.inline-flex') as HTMLElement | null;
+        const badges = Array.from(el.querySelectorAll('span')).filter((span) =>
+          span.textContent?.trim().startsWith('Credit ₱1,250.00'),
+        );
+        const badge = badges[badges.length - 1] as HTMLElement | undefined;
+        return {
+          justify: outer ? getComputedStyle(outer).justifyContent : '',
+          badgeHeight: badge ? badge.getBoundingClientRect().height : 0,
+          outerLeft: outer ? outer.getBoundingClientRect().left : -1,
+          valueLeft: el.getBoundingClientRect().left,
+        };
+      });
+      expect(badgeMetrics.justify).toBe('flex-start');
+      expect(badgeMetrics.badgeHeight).toBeGreaterThan(0);
+      expect(badgeMetrics.badgeHeight).toBeLessThanOrEqual(24);
+      expect(badgeMetrics.outerLeft - badgeMetrics.valueLeft).toBeLessThanOrEqual(2);
+      const overflow = await page.evaluate(() => ({
+        docScroll: document.documentElement.scrollWidth,
+        docClient: document.documentElement.clientWidth,
+      }));
+      expect(overflow.docScroll).toBeLessThanOrEqual(overflow.docClient + 1);
+    }
+  }
+});

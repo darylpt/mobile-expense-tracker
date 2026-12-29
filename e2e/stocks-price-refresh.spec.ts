@@ -199,3 +199,34 @@ test.describe('stocks price refresh', () => {
     expect(afterReturn.stockQueueCount).toBe(0);
   });
 });
+
+test('stocks empty state makes zero Phisix requests, shows one empty message, and keeps Add Ticker single-line at 390', async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const phisixRequests: string[] = [];
+  page.on('request', (request) => {
+    if (request.url().includes('phisix-api3')) phisixRequests.push(request.url());
+  });
+
+  await page.goto('/stocks');
+  const emptyMessage = page.getByText(
+    'No stocks configured yet. Add your first ticker to start tracking holdings.',
+  );
+  await expect(emptyMessage).toBeVisible();
+  await expect(page.getByText(/No stocks configured yet/)).toHaveCount(1);
+  await expect(page.getByText('No stocks yet. Add your first ticker above.')).toHaveCount(0);
+
+  const addButton = page.getByRole('button', { name: '+ Add Ticker' });
+  await expect(addButton).toBeVisible();
+  const box = await addButton.boundingBox();
+  expect(box).toBeTruthy();
+  expect(box?.height ?? 0).toBeLessThanOrEqual(48);
+  expect(
+    await addButton.evaluate((el) => getComputedStyle(el).whiteSpace)
+  ).toBe('nowrap');
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= document.documentElement.clientWidth + 1)).toBe(true);
+
+  await page.waitForTimeout(150);
+  expect(phisixRequests).toEqual([]);
+});

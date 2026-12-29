@@ -1,9 +1,9 @@
 project: "mobile-expense-tracker"
-version: "0.31.0"
+version: "0.32.0"
 phase: "build"
 current_epic: "personal-expense-bot-cutover"
-current_story: "overview-redesign"
-last_action: "2026-12-28 — Implemented Overview tab redesign and Design Checker fixes (v0.31.0): inline focus-managed Budget Targets editor replacing watchlist in top-left slot, OverviewHero (single Net Cash Flow, metrics, prior-month context, left-aligned mobile Net block), all-breakpoint AccountsSnapshot (all four values, archived visible, 44px mobile links, wrapped Ending alignment, hardened large liability badges, full width below desktop pair), moved RecentTransactionsStrip (non-truncating date), compact BalanceSheetSummary (nowrap figures, no Saved-this-month memo), Overview-only BudgetWatchlist health summary + alert-first ordering (no-ellipsis 320px summary, wrapping category rows, focus ring), unified Expense-first CategoryBreakdown (named region/groups), preserved orchestrator/budget/migration/empty/loading contracts, updated tests/E2E/specs/docs; no schema/sync/dependency/math changes."
+current_story: "overview-trend-charts"
+last_action: "2026-12-29 — Implemented v0.32.0 design-review fixes + Overview trend charts and second Design Checker follow-up (KPI nowrap/single-col <360, mixed-credit color guard, sibling reconcile pristine/liability parity, wider placeholder, remaining ≥44px below-lg controls, Settings card/table lg breakpoint, bounded PayoutPlanEditorModal scroll/sticky footer, BudgetWatchlist alignment, no inactive bill opacity, accounts-snapshot non-breaking Credit badge, 3-col trend month buttons ≥44px at 320px): Overview locked order/layout + CashFlowTrendChart/BalanceSheetSummary sparkline (trailing 6-month trends.ts, hideAmounts geometry masking), Available Balance pristine neutral/zero-write/draft/explicit-0 state, Ledger all-width KPI summary, ≥44px below-lg touch targets with compact desktop, QuickAdd sticky Save footer + chip-rail fades/auto-scroll, AA no-opacity zero/inactive rows, responsive legacy /payout rows, Stocks lazy online-only AbortController catalog fetch + single empty state; updated specs/DESIGN/ARCHITECTURE_MAP; no dependency/schema/sync/auth/aggregation-math changes."
 story_end: "2026-12-28T00:00:00Z"
 stories:
   - "stock-schema"
@@ -27,11 +27,12 @@ stories:
   - "ui-ux-accessibility-revamp"
   - "account-archive-hide"
   - "overview-redesign"
+  - "overview-trend-charts"
   - "personal-writer-single-principal-verify"
 metrics:
   total_skills_simulated: 97
   lifecycle_strictness: "maximum"
-  tests_passing: "943/943 Jest tests in 71 suites; Playwright 135 passed / 1 pre-existing viewport skip (chromium+mobile), prod static-export 8/8; manual-blocked 4/4 and Household Assistant 108/108 unchanged (not re-run)"
+  tests_passing: "984/984 Jest tests in 77 suites passed (v0.32.0, --runInBand); lint 0 errors/0 warnings and tsc clean; blank-env static build success (13 routes); targeted Playwright accounts/settings/plan/available-balance/overview/reconciliation specs 117 passed / 1 pre-existing viewport-conditional skip (10 specs, chromium+mobile, workers=1, retries=0) plus available-balance 320/390/768/1280 overflow regression 2/2 passed and final Pass 2 Low #1 follow-up overview/passbook/phase1/phase2a 36/36 passed and independent review fixes targeted overview/passbook/phase1/phase2a/phase2b/phase3/accessibility/stocks 96/96 passed (2026-12-29)"
   eslint_errors: 0
   eslint_warnings: 0
   ts_errors: 0

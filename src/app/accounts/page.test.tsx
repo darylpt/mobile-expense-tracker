@@ -1,0 +1,271 @@
+import React from 'react';
+import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import AccountsPage from './page';
+import type { Account, AccountBalanceRow, Transaction } from '@/types';
+import type { BalanceSheetSummary } from '@/lib/aggregations';
+
+let mockSearchParams = new URLSearchParams();
+const mockReplace = jest.fn();
+
+const mockGetBalanceSnapshots = jest.fn();
+const mockGetAllStockTransactions = jest.fn();
+const mockGetAllDividends = jest.fn();
+const mockUseTransactionContext = jest.fn();
+const mockUseAuth = jest.fn();
+const mockUseTransactions = jest.fn();
+
+jest.mock('next/navigation', () => ({
+  useRouter: () => ({ replace: mockReplace, push: jest.fn(), back: jest.fn() }),
+  useSearchParams: () => mockSearchParams,
+}));
+
+jest.mock('next/link', () => ({
+  __esModule: true,
+  default: 'a',
+}));
+
+jest.mock('@/components/layout/Header', () => ({
+  Header: () => null,
+}));
+
+jest.mock('@/components/accounts/ReconcileDrawer', () => ({
+  ReconcileDrawer: () => <div data-testid="reconcile-drawer-stub" />,
+}));
+
+jest.mock('@/components/summary/PortfolioSummaryCard', () => ({
+  PortfolioSummaryCard: () => null,
+}));
+
+jest.mock('@/context/QuickAddContext', () => ({
+  useQuickAdd: () => ({ openQuickAdd: jest.fn() }),
+}));
+
+jest.mock('@/context/TransactionContext', () => ({
+  useTransactionContext: () => mockUseTransactionContext(),
+}));
+
+jest.mock('@/context/AuthContext', () => ({
+  useAuth: () => mockUseAuth(),
+}));
+
+jest.mock('@/hooks/useTransactions', () => ({
+  useTransactions: () => mockUseTransactions(),
+}));
+
+jest.mock('@/hooks/useStocks', () => ({
+  useStocks: () => ({ stocks: [], isLoading: false }),
+}));
+
+jest.mock('@/lib/idb', () => ({
+  getBalanceSnapshots: (...args: unknown[]) => mockGetBalanceSnapshots(...args),
+  getAllStockTransactions: (...args: unknown[]) => mockGetAllStockTransactions(...args),
+  getAllDividends: (...args: unknown[]) => mockGetAllDividends(...args),
+}));
+
+const CHECKING: Account = {
+  id: 'bank-checking',
+  name: 'BPI Checking',
+  startingBalance: 1000,
+  sortOrder: 0,
+  accountClass: 'asset',
+  accountType: 'bank',
+  includeInSpendableTotal: true,
+  createdAt: 1,
+  updatedAt: 1,
+};
+
+const CARD: Account = {
+  id: 'card-bpi',
+  name: 'BPI Credit Card',
+  startingBalance: -14250,
+  sortOrder: 1,
+  accountClass: 'liability',
+  accountType: 'credit_card',
+  includeInSpendableTotal: false,
+  creditLimit: 50000,
+  statementDay: 5,
+  paymentDueDay: 25,
+  rollupGroup: null,
+  createdAt: 1,
+  updatedAt: 1,
+};
+
+const MONTH_YEAR = { year: 2026, month: 11 };
+
+const BALANCE_SHEET: BalanceSheetSummary = {
+  spendableCash: 1000,
+  savingsAndGoals: 0,
+  custodialTotal: 0,
+  creditOwed: 500,
+  creditOwedWithLimit: 500,
+  creditLimitTotal: 1000,
+  creditOverpayment: 250,
+  netWorth: 157250,
+  grossTotalWithCustodial: 157250,
+  rollups: [],
+  monthlySaved: 0,
+  internalTransfersTotal: 0,
+};
+
+const ACCOUNT_BALANCES: AccountBalanceRow[] = [
+  {
+    accountId: CHECKING.id,
+    accountName: CHECKING.name,
+    startingBalance: 1000,
+    inflow: 0,
+    outflow: 0,
+    endingBalance: 1000,
+  },
+  {
+    accountId: CARD.id,
+    accountName: CARD.name,
+    startingBalance: -14250,
+    inflow: 0,
+    outflow: 0,
+    endingBalance: -14250,
+  },
+  {
+    accountId: 'TOTAL',
+    accountName: 'TOTAL',
+    startingBalance: -13250,
+    inflow: 0,
+    outflow: 0,
+    endingBalance: -13250,
+  },
+];
+
+function setup(overrides?: {
+  accounts?: Account[];
+  transactions?: Transaction[];
+  balanceSheet?: Partial<BalanceSheetSummary>;
+}) {
+  mockUseTransactions.mockReturnValue({
+    accountBalances: ACCOUNT_BALANCES,
+    monthYear: MONTH_YEAR,
+    setMonthYear: jest.fn(),
+    isLoading: false,
+    balanceSheet: { ...BALANCE_SHEET, ...overrides?.balanceSheet },
+  });
+  mockUseTransactionContext.mockReturnValue({
+    accounts: overrides?.accounts ?? [CHECKING, CARD],
+    transactions: overrides?.transactions ?? [],
+    categories: [],
+    isScopeVerified: true,
+    hideAmounts: false,
+  });
+  mockUseAuth.mockReturnValue({ state: 'disabled', user: null, authGeneration: 0 });
+}
+
+beforeEach(() => {
+  mockSearchParams = new URLSearchParams();
+  mockReplace.mockReset();
+  mockGetBalanceSnapshots.mockReset().mockResolvedValue({});
+  mockGetAllStockTransactions.mockReset().mockResolvedValue([]);
+  mockGetAllDividends.mockReset().mockResolvedValue([]);
+  setup();
+});
+
+afterEach(() => {
+  cleanup();
+  jest.clearAllMocks();
+});
+
+test('accounts KPI values are nowrap, use responsive single-column under 360px, and mixed debt is not green', () => {
+  render(<AccountsPage />);
+
+  const grid = screen.getByText('Spendable Cash').closest('div.grid') as HTMLElement;
+  expect(grid.className).toContain('grid-cols-1');
+  expect(grid.className).toContain('min-[360px]:grid-cols-2');
+  expect(grid.className).toContain('sm:grid-cols-4');
+  for (const label of ['Spendable Cash', 'Credit Owed', 'Savings & Goals', 'Net Worth']) {
+    const value = screen.getByText(label).nextElementSibling as HTMLElement;
+    expect(value.className).toContain('tabular-money');
+    expect(value.className).toContain('whitespace-nowrap');
+  }
+
+  // Owed debt with another card overpaid keeps utilization color, not positive green.
+  const creditValue = screen.getByText('Credit Owed').nextElementSibling as HTMLElement;
+  expect(creditValue.textContent).toBe('₱500.00');
+  expect(creditValue.className).toContain('text-[var(--semantic-warning)]');
+  expect(creditValue.className).not.toContain('text-[var(--semantic-positive)]');
+});
+
+test('accounts KPI Credit Owed is green only when nothing is owed and a card is overpaid', () => {
+  setup({
+    balanceSheet: {
+      creditOwed: 0,
+      creditOwedWithLimit: 0,
+      creditOverpayment: 250,
+    },
+  });
+  render(<AccountsPage />);
+  const creditValue = screen.getByText('Credit Owed').nextElementSibling as HTMLElement;
+  expect(creditValue.textContent).toBe('₱0.00');
+  expect(creditValue.className).toContain('text-[var(--semantic-positive)]');
+});
+
+test('reconcile account list keeps pristine rows neutral and formats liability expected/current as positive owed', async () => {
+  mockSearchParams = new URLSearchParams('tab=reconcile');
+  render(<AccountsPage />);
+
+  await waitFor(() => {
+    expect(screen.getByTestId(`reconcile-row-${CARD.id}`)).toBeTruthy();
+  });
+  expect(screen.getByLabelText('Reconciliation overview date').className).toContain('min-h-11');
+  expect(screen.getByLabelText('Reconciliation overview date').className).toContain('lg:min-h-9');
+
+  const checkingRow = screen.getByTestId(`reconcile-row-${CHECKING.id}`);
+  expect(within(checkingRow).getByTestId(`reconcile-current-${CHECKING.id}`).textContent).toContain(
+    'Current: —',
+  );
+  expect(within(checkingRow).getByTestId(`reconcile-diff-${CHECKING.id}`).textContent).toBe('—');
+  expect(within(checkingRow).getByTestId(`reconcile-status-${CHECKING.id}`).textContent).toBe('—');
+  expect(within(checkingRow).getByTestId(`reconcile-expected-${CHECKING.id}`).textContent).toContain(
+    'Expected: ₱1,000.00',
+  );
+  expect(checkingRow.textContent).not.toContain('shortage');
+
+  const cardRow = screen.getByTestId(`reconcile-row-${CARD.id}`);
+  expect(within(cardRow).getByTestId(`reconcile-expected-${CARD.id}`).textContent).toContain(
+    'Expected Owed: ₱14,250.00',
+  );
+  expect(cardRow.textContent).not.toContain('-₱14,250.00');
+  expect(within(cardRow).getByTestId(`reconcile-current-${CARD.id}`).textContent).toContain(
+    'Current: —',
+  );
+  expect(within(cardRow).getByTestId(`reconcile-diff-${CARD.id}`).textContent).toBe('—');
+  expect(cardRow.textContent).not.toContain('surplus');
+  expect(cardRow.textContent).not.toContain('shortage');
+});
+
+test('reconcile account list hydrates saved snapshots with canonical liability signs', async () => {
+  mockSearchParams = new URLSearchParams('tab=reconcile');
+  mockGetBalanceSnapshots.mockResolvedValue({
+    [CHECKING.id]: { value: 1200, updatedAt: 1 },
+    [CARD.id]: { value: -15000, updatedAt: 1 },
+  });
+  render(<AccountsPage />);
+
+  await waitFor(() => {
+    expect(
+      within(screen.getByTestId(`reconcile-current-${CHECKING.id}`)).getByText(/Current: ₱1,200\.00/)
+    ).toBeTruthy();
+  });
+  const checkingRow = screen.getByTestId(`reconcile-row-${CHECKING.id}`);
+  expect(within(checkingRow).getByTestId(`reconcile-diff-${CHECKING.id}`).textContent).toBe(
+    '+₱200.00',
+  );
+  expect(within(checkingRow).getByTestId(`reconcile-status-${CHECKING.id}`).textContent).toBe(
+    'surplus',
+  );
+
+  await waitFor(() => {
+    expect(
+      screen.getByTestId(`reconcile-current-${CARD.id}`).textContent,
+    ).toContain('Current Owed: ₱15,000.00');
+  });
+  const cardRow = screen.getByTestId(`reconcile-row-${CARD.id}`);
+  expect(within(cardRow).getByTestId(`reconcile-diff-${CARD.id}`).textContent).toBe('-₱750.00');
+  expect(within(cardRow).getByTestId(`reconcile-status-${CARD.id}`).textContent).toBe('shortage');
+  expect(cardRow.textContent).not.toContain('-₱15,000.00');
+});

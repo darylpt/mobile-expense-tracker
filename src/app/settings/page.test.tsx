@@ -1049,3 +1049,36 @@ it('re-checks verified scope when confirming re-sync all', async () => {
   expect(mockResyncAll).not.toHaveBeenCalled();
   expect(screen.getAllByText('Local data is locked to another account.').length).toBeGreaterThan(0);
 });
+
+
+it('keeps the accounts desktop table at lg+ and uses stacked cards below lg', () => {
+  mockAccounts = [
+    {
+      id: 'acct-liability',
+      name: 'BPI Credit Card',
+      startingBalance: -14250,
+      sortOrder: 0,
+      accountClass: 'liability',
+      accountType: 'credit_card',
+      includeInSpendableTotal: false,
+      creditLimit: 50000,
+      statementDay: 5,
+      paymentDueDay: 25,
+      rollupGroup: null,
+      createdAt: 1,
+      updatedAt: 1,
+    },
+  ];
+  render(<SettingsPage />);
+  const accountsTable = screen.getByRole('table', { name: 'Accounts' });
+  const tableWrapper = accountsTable.parentElement as HTMLElement;
+  expect(tableWrapper.className).toContain('hidden');
+  expect(tableWrapper.className).toContain('lg:block');
+  expect(tableWrapper.className).not.toContain('md:block');
+  expect(
+    Array.from(document.querySelectorAll('div')).some(
+      (el) =>
+        el.className.includes('space-y-2') && el.className.includes('lg:hidden'),
+    ),
+  ).toBe(true);
+});

@@ -1,7 +1,9 @@
 # Spec: Overview Tab Redesign
 
-**Status:** ✅ Done (`v0.31.0`)
+**Status:** ✅ Done (`v0.31.0`; section order/layout/grid/loading **superseded in `v0.32.0`** by [`overview-trend-charts.md`](./overview-trend-charts.md))
 **Scope:** Overview route (`/`) only — visual/UX hierarchy and responsive layout. No IndexedDB schema/version, sync, auth, storage, dependency, or aggregation-math changes.
+
+> **v0.32.0 superseding note:** The locked DOM/mobile order and desktop grid placement below were superseded by the trend-chart layout in [`overview-trend-charts.md`](./overview-trend-charts.md). Current order is **Hero → BudgetWatchlist/editor → CashFlowTrendChart → RecentTransactionsStrip → BalanceSheetSummary → AccountsSnapshot → CategoryBreakdown**. Desktop now pairs Budget/editor + Cash Flow Trend in the left column (`lg:col-span-7` flex column) with Recent + Balance Sheet in the right column (`lg:col-span-5` flex column), followed by full-width AccountsSnapshot and CategoryBreakdown rows; old explicit `row-start`/`col-start` placement was removed and the loading skeleton mirrors the new layout. All v0.31.0 Hero, Budget watchlist/editor, AccountsSnapshot, Recent, Balance Sheet, unified Breakdown, hidden-amount, liability, archive, and accessibility contracts remain in force.
 
 ---
 
@@ -47,7 +49,7 @@ When none match, the health area shows a calm empty hint instead of zero-count p
 |---|---|
 | Keep `MonthlySummaryCard` as the single Overview orchestrator | Preserves existing month/budget/migration/scope/loading/empty contracts and export name while sections become focused presentational components. |
 | `page.tsx` renders Header, `<main id="main-content">` with `<MonthlySummaryCard />`, footer | `RecentTransactionsStrip` and `CategoryBreakdown` move inside the orchestrator so loading, empty-state, migration, and scope gates cover the whole Overview. |
-| Loaded DOM order: Hero → BudgetWatchlist (or inline Budget Targets editor) → AccountsSnapshot → RecentTransactionsStrip → BalanceSheetSummary → CategoryBreakdown | Mobile/tablet stack in this exact order. Desktop `lg+` keeps this DOM/reading order (keyboard/tab order unchanged across breakpoints) while CSS grid places Budget/editor top-left, Recent + Balance Sheet top-right, and AccountsSnapshot full width below the pair; Breakdown stays full width below. |
+| Loaded DOM order *(v0.32.0 superseded — see note above)*: Hero → BudgetWatchlist/editor → CashFlowTrendChart → RecentTransactionsStrip → BalanceSheetSummary → AccountsSnapshot → CategoryBreakdown | Current order/layout lives in [`overview-trend-charts.md`](./overview-trend-charts.md): mobile one column in this DOM order; desktop left column Budget/editor + Trend, right column Recent + Balance Sheet, full-width AccountsSnapshot and Breakdown below. |
 | Mobile/tablet single column; desktop `lg+` 12-column grid | Top pair: left Budget/editor `lg:col-span-7 xl:col-span-8`; right Recent + compact Balance Sheet `lg:col-span-5 xl:col-span-4`. `AccountsSnapshot` moves to full-width `lg:col-span-12` below that pair, followed by full-width Breakdown. Removes the desktop right-rail void while preserving the locked mobile order. |
 | Budget Targets editor replaces `BudgetWatchlist` in the top-left slot | Editing opens the editor exactly where the Edit Budgets button was (right after Hero on mobile), keeping `h2 Budget Targets` as the parent of numeric inputs. Opening focuses the heading (`tabIndex={-1}`); Cancel/Save restore focus to Edit Budgets. |
 | Design Checker legibility and accessibility fixes | 320px-safe typography (stacked budget totals with no ellipsis, wrapping category rows, nowrap financial figures, wrapped Ending blocks right-aligned via `ml-auto`, wrapping liability credit badges), 44px mobile account links, left-aligned wrapping mobile Net Cash Flow, named `Breakdown` region + named groups, inactive-toggle focus ring, and non-truncating Recent date sibling. |
@@ -117,6 +119,7 @@ Applied after the live audit of the first v0.31.0 implementation:
 | Low: Breakdown card landmark | Outer card is `<section aria-label="Breakdown">`; inner groups are named regions (`Expenses`, `Income`, `Transfers`); loading placeholder is also a named section. |
 | Low: inactive toggle focus ring | `BudgetWatchlist` inactive toggle adds `focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]`. |
 | Low: Recent date clipping | Date moved to a `shrink-0 whitespace-nowrap` sibling span so it stays visible while category/account text truncates. |
+| v0.32.0 follow-up: Overpaid Credit badge wrapping | `AccountsSnapshot` grids use `grid-cols-1 min-[380px]:grid-cols-2 sm:grid-cols-3` with nowrap values; overpaid `Credit` badges use `text-xs` (12px floor), a `<wbr>` only before the amount, and no `break-words`, so the badge stays single-line and the figure never breaks mid-number at 320/390. |
 
 ---
 

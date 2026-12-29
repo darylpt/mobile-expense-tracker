@@ -7,6 +7,8 @@ This version has breaking changes — APIs, conventions, and file structure may 
 <!-- BEGIN:delegation-rules -->
 # Implementation and review
 
+Before scouting or editing, read the [architecture map](ARCHITECTURE_MAP.md) (navigation/change-surface index for routes, shared consumers, persistence/sync, migrations, writer contracts, invariants and verification; update it in the same checkpoint when those change).
+
 Edit source directly. Dispatch one read-only review agent over the checkpoint diff
 before the commit, and treat that review as independent: it reads the diff, not
 the intent behind it.
