@@ -17,6 +17,8 @@ export interface ConfirmDialogProps {
   open: boolean;
   title: string;
   description: string;
+  /** Optional structured detail below the concise aria-describedby summary. */
+  extraContent?: React.ReactNode;
   confirmLabel: string;
   cancelLabel?: string;
   variant?: 'danger' | 'primary';
@@ -29,6 +31,7 @@ export function ConfirmDialog({
   open,
   title,
   description,
+  extraContent,
   confirmLabel,
   cancelLabel = 'Cancel',
   variant = 'danger',
@@ -81,6 +84,7 @@ export function ConfirmDialog({
         <p id={descriptionId} className="mt-2 text-sm text-[var(--ink-secondary)]">
           {description}
         </p>
+        {extraContent ? <div className="mt-3">{extraContent}</div> : null}
         <div className="mt-5 flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
           <Button
             ref={cancelButtonRef}

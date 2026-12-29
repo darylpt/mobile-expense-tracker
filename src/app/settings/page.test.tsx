@@ -14,7 +14,19 @@ let mockAuthState: 'disabled' | 'loading' | 'authenticated' | 'unauthenticated' 
 let mockUserId: string | null = 'user-1';
 let mockAuthGeneration = 0;
 const mockImportAllData = jest.fn(async () => {});
-const mockResyncAll = jest.fn(async () => {});
+const mockResyncAll = jest.fn(async () => ({ enqueued: 0, skipped: 0 }));
+let mockSyncOverview: {
+  paused: number;
+  blocked: number;
+  manual: number;
+  ownership: number;
+  upgrade: number;
+  pending: number;
+  recoverableDeletionsCount: number;
+  datasetMarkerStatus: 'applied' | 'pending' | 'conflict' | 'failed' | null;
+  datasetMarkerError: string | null;
+  lastSyncTime: number | null;
+};
 let mockSearchParams = new URLSearchParams();
 const mockPush = jest.fn();
 const mockReplace = jest.fn();
@@ -98,6 +110,9 @@ jest.mock('@/components/layout/Header', () => ({ Header: () => null }));
 jest.mock('@/components/stocks/ManageTickers', () => ({ ManageTickers: () => null }));
 jest.mock('@/lib/idb', () => ({
   getDatasetReplacementMarker: async () => mockMarker,
+  getRecoverableSyncDeletions: async () => [],
+  restoreDeletedSnapshotAsNewCopy: jest.fn(async () => ({ storeName: 'stocks', newRecordId: 'new' })),
+  dismissSyncDeletionSnapshot: jest.fn(async () => true),
   getOrphanAccountGroups: async () => [],
   getAutoBackup: () => mockAutoBackup,
   importAllData: (backup: unknown) => {
@@ -133,8 +148,21 @@ jest.mock('@/lib/sync', () => ({
   backgroundSync: jest.fn(),
   resolveReplacementConflict: jest.fn(),
   retryPausedEntries: jest.fn(async () => 2),
-  getSyncFailureSummary: jest.fn(async () => ({ paused: 0, blocked: 0, manual: 0, ownership: 0 })),
+  getSyncFailureSummary: jest.fn(async () => ({
+    paused: 0, blocked: 0, manual: 0, ownership: 0, upgrade: 0,
+  })),
   resolveRevisionBlockedUploads: jest.fn(async () => 0),
+  getSyncStatusOverview: jest.fn(async () => mockSyncOverview),
+  getSyncIssueItems: jest.fn(async () => []),
+  fetchCloudComparisonRow: jest.fn(async () => ({ status: 'missing' })),
+  keepLocalRevisionEntry: jest.fn(async () => 'requeued'),
+  useCloudCopyForEntry: jest.fn(async () => 'applied'),
+  restoreBlockedDelete: jest.fn(async () => 'restored-local'),
+  confirmBlockedDelete: jest.fn(async () => 'requeued'),
+  discardManualEntry: jest.fn(async () => true),
+  discardManualBlockedUploads: jest.fn(async () => 0),
+  retrySyncEntry: jest.fn(async () => true),
+  retryUpgradeBlockedEntries: jest.fn(async () => 0),
 }));
 
 beforeEach(() => {
@@ -172,6 +200,11 @@ beforeEach(() => {
     userId: 'user-1', generation: 2, snapshotId: 'snapshot', status: 'applied', snapshot: null,
     remoteGeneration: null, attempts: 0, lastError: null, updatedAt: 1,
   };
+  mockSyncOverview = {
+    paused: 0, blocked: 0, manual: 0, ownership: 0, upgrade: 0, pending: 0,
+    recoverableDeletionsCount: 0, datasetMarkerStatus: 'applied',
+    datasetMarkerError: null, lastSyncTime: null,
+  };
 });
 
 it.each(['Data Tools', 'Import / Export Data'])(
@@ -188,18 +221,17 @@ it.each(['Data Tools', 'Import / Export Data'])(
     });
     await screen.findByRole('button', { name: 'Replace cloud data with this snapshot' });
     expect(screen.queryByText('Saved locally and replaced in the cloud.')).toBeNull();
-    expect(panel.getByRole('status').textContent).toContain('Cloud records conflict with local edits.');
-    expect(panel.getByRole('status').textContent).toContain('Local edits waiting.');
-    expect(panel.queryByText(/another device/i)).toBeNull();
-    expect(panel.getByText(/Replace the entire cloud dataset/).textContent).toContain('Cloud records conflict with local edits.');
+    expect(panel.getByRole('status').textContent).toContain('A full import conflicts with newer cloud data.');
+    expect(panel.getByRole('status').textContent).not.toContain('Local edits waiting.');
+    expect(panel.getByText(/Replace the entire cloud dataset/).textContent).toContain('A full import conflicts with newer cloud data.');
 
     await act(async () => {
       mockMarker = { ...mockMarker!, remoteGeneration: 3, lastError: 'Cloud generation 3. Local edits waiting.' };
       window.dispatchEvent(new CustomEvent('sync-complete'));
     });
-    await waitFor(() => expect(panel.getByRole('status').textContent).toContain('The cloud dataset was replaced by another device.'));
-    expect(panel.getByRole('status').textContent).toContain('Cloud generation 3.');
-    expect(panel.getByText(/Replace the entire cloud dataset/).textContent).toContain('The cloud dataset was replaced by another device.');
+    await waitFor(() => expect(panel.getByRole('status').textContent).toContain('Another device replaced your cloud data with a newer import.'));
+    expect(panel.getByRole('status').textContent).not.toContain('Cloud generation 3.');
+    expect(panel.getByText(/Replace the entire cloud dataset/).textContent).toContain('Another device replaced your cloud data with a newer import.');
     expect(panel.queryByText(/after this import/)).toBeNull();
 
     await act(async () => {
@@ -208,7 +240,9 @@ it.each(['Data Tools', 'Import / Export Data'])(
     });
     await screen.findByRole('button', { name: 'Retry cloud replacement' });
     expect(screen.queryByRole('button', { name: 'Replace cloud data with this snapshot' })).toBeNull();
-    expect(panel.getByRole('status').textContent).toContain('Permission denied');
+    expect(panel.getByRole('status').textContent).toContain('Your last full import couldn’t finish replacing cloud data. Retry cloud replacement below.');
+    expect(panel.getByRole('status').textContent).not.toContain('Permission denied');
+    expect(panel.getAllByText(/couldn’t finish replacing cloud data/).length).toBeGreaterThan(0);
 
     await act(async () => {
       mockMarker = { ...mockMarker!, status: 'applied', lastError: null };
@@ -226,6 +260,7 @@ it.each(['Data Tools', 'Import / Export Data'])(
 );
 
 it('re-arms paused uploads from the cloud sync controls', async () => {
+  mockSyncOverview = { ...mockSyncOverview, paused: 2 };
   const { retryPausedEntries, backgroundSync } = jest.requireMock('@/lib/sync') as {
     retryPausedEntries: jest.Mock;
     backgroundSync: jest.Mock;
@@ -233,10 +268,10 @@ it('re-arms paused uploads from the cloud sync controls', async () => {
 
   render(<SettingsPage />);
   fireEvent.click(screen.getAllByRole('button', { name: /Preferences/ })[0]);
-  fireEvent.click(await screen.findByRole('button', { name: 'Retry paused uploads' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
 
   await waitFor(() => expect(retryPausedEntries).toHaveBeenCalledTimes(1));
-  await screen.findByText('Paused work synced.');
+  await screen.findByText('Retried 2 paused changes.');
   expect(backgroundSync).toHaveBeenCalled();
 });
 
@@ -248,12 +283,17 @@ it('does not claim a completed sync while a replacement conflict is unresolved',
     lastError: 'Local edits waiting.',
   };
 
+  mockSyncOverview = {
+    ...mockSyncOverview,
+    datasetMarkerStatus: 'conflict',
+    datasetMarkerError: 'Local edits waiting.',
+  };
   render(<SettingsPage />);
   fireEvent.click(screen.getAllByRole('button', { name: /Preferences/ })[0]);
-  fireEvent.click(await screen.findByRole('button', { name: 'Sync now' }));
-
-  await screen.findByText('Cloud replacement conflict — review it below.');
-  expect(screen.queryByText('Synced!')).toBeNull();
+  await screen.findByText('Cloud replacement conflict');
+  expect(screen.getByRole('link', { name: 'Review import conflict' }).getAttribute('href'))
+    .toBe('/settings?section=data#cloud-replacement');
+  expect(screen.queryByText('Synced all changes.')).toBeNull();
   expect(localStorage.getItem('last_sync_time')).toBeNull();
 });
 
@@ -1038,6 +1078,7 @@ it('re-checks verified scope when confirming re-sync all', async () => {
   const { rerender } = render(<SettingsPage />);
   fireEvent.click(screen.getAllByRole('button', { name: /Preferences.*Sync/ })[0]);
 
+  fireEvent.click(await screen.findByText('Advanced'));
   fireEvent.click(screen.getByRole('button', { name: 'Re-sync all' }));
   expect(screen.getByRole('alertdialog').textContent).toContain('Re-sync All Data');
 

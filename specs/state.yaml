@@ -1,9 +1,9 @@
 project: "mobile-expense-tracker"
-version: "0.32.1"
+version: "0.33.0"
 phase: "build"
 current_epic: "personal-expense-bot-cutover"
-current_story: "overview-trend-charts"
-last_action: "2026-12-29 — v0.32.1 hygiene: reconciled user-data-isolation §8 with landed revision protocol/receipts and remaining gaps; truth-up personal Host 1 cutover status in deploy/README.md, specs/expense-integration.md, specs/README.md, project-spec/ARCHITECTURE_MAP/README while preserving historical HS-09/synthetic staging evidence; extended design-audit seed fixture with deterministic payoutPlans (2 cycles) and installmentBills (active/paused/completed) and verified /plan payout/bills states; no schema/IDB/sync/auth/runtime behavior change."
+current_story: "sync-conflict-hardening"
+last_action: "2026-12-29 — v0.33.0 sync/conflict hardening: migration 020 non-managed write lockdown (local/reviewable, unapplied to hosting) with SQL suites; no direct PostgREST DML fallback + UpgradeRequiredSyncError/missing-revision read-only state machine; atomic local-delete archive/recovery for all 11 delete APIs + tombstone-safe restore; resyncAll 12 stores; honest last_sync_time gating; unified CloudSyncSection + sync-presentation (priority states, itemized decisions, Local-vs-Cloud comparison, masking, archive recovery, accurate dialogs, focus/ARIA/touch/contrast), Header/GlobalErrorBanner/ConfirmDialog/anchor fixes; scope-fenced hook refresh; deterministic seedSyncScenario fixtures + E2E matrix for all 10 UX states; docs/version 0.33.0; independent General Reviewer + Design Checker fix pass: cloud comparison fetch recovery, balance snapshot UUID restore/parent guards, plain dataset copy, reduced-motion Button, async ConfirmDialog lock, locked deep-link scroll, grammar/offline Try again/chaining/blockReason cleanup/discard semantics/archive-on-cloud-delete, user-scoped GlobalErrorBanner, Header title/version/pill responsive layout, GlobalErrorBanner 320px layout, Twilight badge contrast, deep-link in-viewport retry, duplicate stock labels/delete badges, offline strike icon."
 story_end: "2026-12-28T00:00:00Z"
 stories:
   - "stock-schema"
@@ -29,10 +29,11 @@ stories:
   - "overview-redesign"
   - "overview-trend-charts"
   - "personal-writer-single-principal-verify"
+  - "sync-conflict-hardening"
 metrics:
   total_skills_simulated: 97
   lifecycle_strictness: "maximum"
-  tests_passing: "984/984 Jest tests in 77 suites passed (v0.32.1, --runInBand); lint 0 errors/0 warnings and tsc clean; blank-env static build success (13 routes); design-audit seed verified against blank-env static export on PORT=4181 (9 accounts, 11 categories, 24 transactions, 10 budgets, 2 payout plans, 3 installment bills; 0 blocked non-local requests; 2026-12-29)"
+  tests_passing: "1055/1055 Jest tests in 80 suites passed (v0.33.0, --runInBand); lint 0 errors/0 warnings and tsc clean; SQL suites expense-integration, migration roles (27 scenarios) and staging-db (4 suites/78 tests) passed on disposable local PostgreSQL; blank-env static build success (13 routes); manual-blocked Playwright (settings-manual-blocked + sync-ux-hardening) 34/34 passed; targeted blank-env Playwright (settings-delete-blocked, settings-orphan-review-deeplink, accessibility-revamp) 120/120 passed across chromium/firefox/webkit/mobile/tablet/desktop (2026-12-29)"
   eslint_errors: 0
   eslint_warnings: 0
   ts_errors: 0

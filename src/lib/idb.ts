@@ -82,14 +82,15 @@ export interface SyncQueueEntry {
   state?: 'pending' | 'paused' | 'blocked';
   /**
    * Why automatic replay is refused: another account's work, a revision
-   * conflict, or a receipt whose content cannot be verified.
+   * conflict, a receipt whose content cannot be verified, or a server/app
+   * version that rejects the revision protocol.
    */
-  blockReason?: 'ownership' | 'revision' | 'manual';
+  blockReason?: 'ownership' | 'revision' | 'manual' | 'upgrade';
   /** Last failure message, kept for the paused/retry UI and export. */
   lastError?: string | null;
 }
 
-/** Durable snapshot of a record removed because the cloud row was deleted. */
+/** Durable snapshot of a record removed by a pull or a local delete. */
 export interface SyncDeletionSnapshot {
   id: string;
   storeName: string;
@@ -98,6 +99,12 @@ export interface SyncDeletionSnapshot {
   deletedAt: number;
   reason: 'remote-tombstone' | 'stale-dataset-generation' | 'local-delete';
   remoteDeletedAt: string | null;
+  /** Account that owned the cache when the snapshot was archived. */
+  ownerId?: string | null;
+  /** Queue entry that caused a `local-delete` snapshot (for cleanup). */
+  queueEntryId?: string | null;
+  /** Shared group id for cascade / bulk local deletes. */
+  cascadeGroupId?: string | null;
 }
 
 /**
@@ -838,6 +845,11 @@ export function setActiveDatasetGeneration(generation: number): void {
   activeDatasetGeneration = generation;
 }
 
+/** Current applied dataset generation for new local mutations. */
+export function getActiveDatasetGeneration(): number {
+  return activeDatasetGeneration;
+}
+
 // Debounced auto-sync: every enqueue triggers a push to Supabase after
 // a quiet period, so rapid edits (bulk import, batch deletes) collapse
 // into a single sync cycle instead of hammering the API per entry.
@@ -865,11 +877,13 @@ function enqueueSyncEntryInTx(
   storeName: string,
   recordId: string,
   operation: SyncOperation,
-  payload: unknown
-): void {
+  payload: unknown,
+  ownerId: string | null = readOwnerMarker()
+): string {
   const seq = ++syncSeqCounter;
+  const id = generateId();
   syncStore.add({
-    id: generateId(),
+    id,
     storeName,
     recordId,
     operation,
@@ -880,9 +894,45 @@ function enqueueSyncEntryInTx(
     // Same ownership contract as enqueueSyncEntry: the normal CRUD path must
     // preserve the account that produced the mutation, not rely on later
     // adoption.
-    ownerId: readOwnerMarker(),
+    ownerId,
     state: 'pending',
   } satisfies SyncQueueEntry);
+  return id;
+}
+
+/**
+ * Archive the pre-delete record and queue its delete in the same transaction.
+ * The snapshot shares the queue entry id so an acknowledged delete can prune
+ * exactly the linked snapshot without touching unrelated archives.
+ */
+function enqueueLocalDeleteInTx(
+  deletionStore: IDBPObjectStore<ExpenseTrackerDB, (typeof STORES)[keyof typeof STORES][], typeof STORES.SYNC_DELETIONS, 'readwrite'>,
+  syncStore: IDBPObjectStore<ExpenseTrackerDB, (typeof STORES)[keyof typeof STORES][], typeof STORES.SYNC_QUEUE, 'readwrite'>,
+  storeName: string,
+  recordId: string,
+  payload: unknown,
+  cascadeGroupId: string | null = null
+): string {
+  const queueEntryId = enqueueSyncEntryInTx(
+    syncStore,
+    storeName,
+    recordId,
+    'delete',
+    null,
+  );
+  deletionStore.put({
+    id: `local-delete:${queueEntryId}`,
+    storeName,
+    recordId,
+    payload: payload ?? null,
+    deletedAt: Date.now(),
+    reason: 'local-delete',
+    remoteDeletedAt: null,
+    ownerId: readOwnerMarker(),
+    queueEntryId,
+    cascadeGroupId,
+  } satisfies SyncDeletionSnapshot);
+  return queueEntryId;
 }
 
 export async function enqueueSyncEntry<T>(
@@ -1166,9 +1216,20 @@ export function countTransactionsForCategory(
  */
 export async function deleteTransaction(id: string): Promise<void> {
   const db = await getDB();
-  const idbTx = db.transaction([STORES.TRANSACTIONS, STORES.SYNC_QUEUE], 'readwrite');
-  await idbTx.objectStore(STORES.TRANSACTIONS).delete(id);
-  enqueueSyncEntryInTx(idbTx.objectStore(STORES.SYNC_QUEUE), STORES.TRANSACTIONS, id, 'delete', null);
+  const idbTx = db.transaction(
+    [STORES.TRANSACTIONS, STORES.SYNC_QUEUE, STORES.SYNC_DELETIONS],
+    'readwrite'
+  );
+  const store = idbTx.objectStore(STORES.TRANSACTIONS);
+  const existing = await store.get(id);
+  await store.delete(id);
+  enqueueLocalDeleteInTx(
+    idbTx.objectStore(STORES.SYNC_DELETIONS),
+    idbTx.objectStore(STORES.SYNC_QUEUE),
+    STORES.TRANSACTIONS,
+    id,
+    existing
+  );
   await idbTx.done;
   requestSync();
 }
@@ -1277,9 +1338,20 @@ export async function updateAccount(
  */
 export async function deleteAccount(id: string): Promise<void> {
   const db = await getDB();
-  const idbTx = db.transaction([STORES.ACCOUNTS, STORES.SYNC_QUEUE], 'readwrite');
-  await idbTx.objectStore(STORES.ACCOUNTS).delete(id);
-  enqueueSyncEntryInTx(idbTx.objectStore(STORES.SYNC_QUEUE), STORES.ACCOUNTS, id, 'delete', null);
+  const idbTx = db.transaction(
+    [STORES.ACCOUNTS, STORES.SYNC_QUEUE, STORES.SYNC_DELETIONS],
+    'readwrite'
+  );
+  const store = idbTx.objectStore(STORES.ACCOUNTS);
+  const existing = await store.get(id);
+  await store.delete(id);
+  enqueueLocalDeleteInTx(
+    idbTx.objectStore(STORES.SYNC_DELETIONS),
+    idbTx.objectStore(STORES.SYNC_QUEUE),
+    STORES.ACCOUNTS,
+    id,
+    existing
+  );
   await idbTx.done;
   requestSync();
 }
@@ -1498,9 +1570,20 @@ export async function updateCategory(
  */
 export async function deleteCategory(id: string): Promise<void> {
   const db = await getDB();
-  const idbTx = db.transaction([STORES.CATEGORIES, STORES.SYNC_QUEUE], 'readwrite');
-  await idbTx.objectStore(STORES.CATEGORIES).delete(id);
-  enqueueSyncEntryInTx(idbTx.objectStore(STORES.SYNC_QUEUE), STORES.CATEGORIES, id, 'delete', null);
+  const idbTx = db.transaction(
+    [STORES.CATEGORIES, STORES.SYNC_QUEUE, STORES.SYNC_DELETIONS],
+    'readwrite'
+  );
+  const store = idbTx.objectStore(STORES.CATEGORIES);
+  const existing = await store.get(id);
+  await store.delete(id);
+  enqueueLocalDeleteInTx(
+    idbTx.objectStore(STORES.SYNC_DELETIONS),
+    idbTx.objectStore(STORES.SYNC_QUEUE),
+    STORES.CATEGORIES,
+    id,
+    existing
+  );
   await idbTx.done;
   requestSync();
 }
@@ -1580,9 +1663,20 @@ export async function addCashDenomination(
  */
 export async function deleteCashDenomination(id: string): Promise<void> {
   const db = await getDB();
-  const idbTx = db.transaction([STORES.CASH_DENOMINATIONS, STORES.SYNC_QUEUE], 'readwrite');
-  await idbTx.objectStore(STORES.CASH_DENOMINATIONS).delete(id);
-  enqueueSyncEntryInTx(idbTx.objectStore(STORES.SYNC_QUEUE), STORES.CASH_DENOMINATIONS, id, 'delete', null);
+  const idbTx = db.transaction(
+    [STORES.CASH_DENOMINATIONS, STORES.SYNC_QUEUE, STORES.SYNC_DELETIONS],
+    'readwrite'
+  );
+  const store = idbTx.objectStore(STORES.CASH_DENOMINATIONS);
+  const existing = await store.get(id);
+  await store.delete(id);
+  enqueueLocalDeleteInTx(
+    idbTx.objectStore(STORES.SYNC_DELETIONS),
+    idbTx.objectStore(STORES.SYNC_QUEUE),
+    STORES.CASH_DENOMINATIONS,
+    id,
+    existing
+  );
   await idbTx.done;
   requestSync();
 }
@@ -1593,13 +1687,26 @@ export async function deleteCashDenomination(id: string): Promise<void> {
  */
 export async function deleteCashDenominationsByDate(date: string): Promise<void> {
   const db = await getDB();
-  const tx = db.transaction([STORES.CASH_DENOMINATIONS, STORES.SYNC_QUEUE], 'readwrite');
+  const tx = db.transaction(
+    [STORES.CASH_DENOMINATIONS, STORES.SYNC_QUEUE, STORES.SYNC_DELETIONS],
+    'readwrite'
+  );
   const store = tx.objectStore(STORES.CASH_DENOMINATIONS);
   const syncStore = tx.objectStore(STORES.SYNC_QUEUE);
+  const deletionStore = tx.objectStore(STORES.SYNC_DELETIONS);
+  const cascadeGroupId = generateId();
   const index = store.index('date');
   let cursor = await index.openCursor(date);
   while (cursor) {
-    enqueueSyncEntryInTx(syncStore, STORES.CASH_DENOMINATIONS, cursor.value.id, 'delete', null);
+    const record = cursor.value;
+    enqueueLocalDeleteInTx(
+      deletionStore,
+      syncStore,
+      STORES.CASH_DENOMINATIONS,
+      record.id,
+      record,
+      cascadeGroupId
+    );
     await cursor.delete();
     cursor = await cursor.continue();
   }
@@ -1638,9 +1745,16 @@ export async function getBalanceSnapshots(): Promise<Record<string, { value: num
 export async function upsertBalanceSnapshot(accountId: string, data: { value: number; useSubSplit?: boolean; subSplits?: { id: string; label: string; amount: number }[] }): Promise<void> {
   const db = await getDB();
   const now = Date.now();
-  const existing = await db.get(STORES.BALANCE_SNAPSHOTS, accountId);
+  // Snapshots are logically one-per-account. Restored copies may carry a fresh
+  // UUID id while keeping the parent accountId, so locate by either key.
+  const existingAll = await db.getAll(STORES.BALANCE_SNAPSHOTS);
+  const existing = existingAll.find(
+    (item) => item.accountId === accountId || item.id === accountId,
+  );
+  const recordId = existing?.id ?? accountId;
   const snapshot: BalanceSnapshot = {
-    id: accountId,
+    ...existing,
+    id: recordId,
     accountId,
     value: data.value,
     updatedAt: now,
@@ -1651,7 +1765,7 @@ export async function upsertBalanceSnapshot(accountId: string, data: { value: nu
   const operation: SyncOperation = existing ? 'update' : 'create';
   const tx = db.transaction([STORES.BALANCE_SNAPSHOTS, STORES.SYNC_QUEUE], 'readwrite');
   await tx.objectStore(STORES.BALANCE_SNAPSHOTS).put(snapshot);
-  enqueueSyncEntryInTx(tx.objectStore(STORES.SYNC_QUEUE), STORES.BALANCE_SNAPSHOTS, accountId, operation, snapshot);
+  enqueueSyncEntryInTx(tx.objectStore(STORES.SYNC_QUEUE), STORES.BALANCE_SNAPSHOTS, recordId, operation, snapshot);
   await tx.done;
   requestSync();
 }
@@ -1706,9 +1820,20 @@ export async function updatePayout(payout: Payout): Promise<void> {
  */
 export async function deletePayout(id: string): Promise<void> {
   const db = await getDB();
-  const idbTx = db.transaction([STORES.PAYOUTS, STORES.SYNC_QUEUE], 'readwrite');
-  await idbTx.objectStore(STORES.PAYOUTS).delete(id);
-  enqueueSyncEntryInTx(idbTx.objectStore(STORES.SYNC_QUEUE), STORES.PAYOUTS, id, 'delete', null);
+  const idbTx = db.transaction(
+    [STORES.PAYOUTS, STORES.SYNC_QUEUE, STORES.SYNC_DELETIONS],
+    'readwrite'
+  );
+  const store = idbTx.objectStore(STORES.PAYOUTS);
+  const existing = await store.get(id);
+  await store.delete(id);
+  enqueueLocalDeleteInTx(
+    idbTx.objectStore(STORES.SYNC_DELETIONS),
+    idbTx.objectStore(STORES.SYNC_QUEUE),
+    STORES.PAYOUTS,
+    id,
+    existing
+  );
   await idbTx.done;
   requestSync();
 }
@@ -1789,9 +1914,20 @@ export async function updatePayoutPlan(
 /** Delete a payout plan by ID. */
 export async function deletePayoutPlan(id: string): Promise<void> {
   const db = await getDB();
-  const idbTx = db.transaction([STORES.PAYOUT_PLANS, STORES.SYNC_QUEUE], 'readwrite');
-  await idbTx.objectStore(STORES.PAYOUT_PLANS).delete(id);
-  enqueueSyncEntryInTx(idbTx.objectStore(STORES.SYNC_QUEUE), STORES.PAYOUT_PLANS, id, 'delete', null);
+  const idbTx = db.transaction(
+    [STORES.PAYOUT_PLANS, STORES.SYNC_QUEUE, STORES.SYNC_DELETIONS],
+    'readwrite'
+  );
+  const store = idbTx.objectStore(STORES.PAYOUT_PLANS);
+  const existing = await store.get(id);
+  await store.delete(id);
+  enqueueLocalDeleteInTx(
+    idbTx.objectStore(STORES.SYNC_DELETIONS),
+    idbTx.objectStore(STORES.SYNC_QUEUE),
+    STORES.PAYOUT_PLANS,
+    id,
+    existing
+  );
   await idbTx.done;
   requestSync();
 }
@@ -1878,9 +2014,20 @@ export async function updateInstallmentBill(
 /** Delete an installment bill by ID. */
 export async function deleteInstallmentBill(id: string): Promise<void> {
   const db = await getDB();
-  const idbTx = db.transaction([STORES.INSTALLMENT_BILLS, STORES.SYNC_QUEUE], 'readwrite');
-  await idbTx.objectStore(STORES.INSTALLMENT_BILLS).delete(id);
-  enqueueSyncEntryInTx(idbTx.objectStore(STORES.SYNC_QUEUE), STORES.INSTALLMENT_BILLS, id, 'delete', null);
+  const idbTx = db.transaction(
+    [STORES.INSTALLMENT_BILLS, STORES.SYNC_QUEUE, STORES.SYNC_DELETIONS],
+    'readwrite'
+  );
+  const store = idbTx.objectStore(STORES.INSTALLMENT_BILLS);
+  const existing = await store.get(id);
+  await store.delete(id);
+  enqueueLocalDeleteInTx(
+    idbTx.objectStore(STORES.SYNC_DELETIONS),
+    idbTx.objectStore(STORES.SYNC_QUEUE),
+    STORES.INSTALLMENT_BILLS,
+    id,
+    existing
+  );
   await idbTx.done;
   requestSync();
 }
@@ -2060,17 +2207,42 @@ export async function deleteStock(id: string): Promise<void> {
   const db = await getDB();
   // ponytail: cascade-delete stockTransactions + dividends for this stock
   const idbTx = db.transaction(
-    [STORES.STOCKS, STORES.STOCK_TRANSACTIONS, STORES.DIVIDENDS, STORES.SYNC_QUEUE],
+    [
+      STORES.STOCKS,
+      STORES.STOCK_TRANSACTIONS,
+      STORES.DIVIDENDS,
+      STORES.SYNC_QUEUE,
+      STORES.SYNC_DELETIONS,
+    ],
     'readwrite'
   );
-  await idbTx.objectStore(STORES.STOCKS).delete(id);
-  enqueueSyncEntryInTx(idbTx.objectStore(STORES.SYNC_QUEUE), STORES.STOCKS, id, 'delete', null);
+  const syncStore = idbTx.objectStore(STORES.SYNC_QUEUE);
+  const deletionStore = idbTx.objectStore(STORES.SYNC_DELETIONS);
+  const cascadeGroupId = generateId();
+  const stockStore = idbTx.objectStore(STORES.STOCKS);
+  const existingStock = await stockStore.get(id);
+  await stockStore.delete(id);
+  enqueueLocalDeleteInTx(
+    deletionStore,
+    syncStore,
+    STORES.STOCKS,
+    id,
+    existingStock,
+    cascadeGroupId
+  );
 
   // Delete stock transactions for this stock
   const txnIndex = idbTx.objectStore(STORES.STOCK_TRANSACTIONS).index('stockId');
   let txnCursor = await txnIndex.openCursor(id);
   while (txnCursor) {
-    enqueueSyncEntryInTx(idbTx.objectStore(STORES.SYNC_QUEUE), STORES.STOCK_TRANSACTIONS, txnCursor.value.id, 'delete', null);
+    enqueueLocalDeleteInTx(
+      deletionStore,
+      syncStore,
+      STORES.STOCK_TRANSACTIONS,
+      txnCursor.value.id,
+      txnCursor.value,
+      cascadeGroupId
+    );
     await txnCursor.delete();
     txnCursor = await txnCursor.continue();
   }
@@ -2079,7 +2251,14 @@ export async function deleteStock(id: string): Promise<void> {
   const divIndex = idbTx.objectStore(STORES.DIVIDENDS).index('stockId');
   let divCursor = await divIndex.openCursor(id);
   while (divCursor) {
-    enqueueSyncEntryInTx(idbTx.objectStore(STORES.SYNC_QUEUE), STORES.DIVIDENDS, divCursor.value.id, 'delete', null);
+    enqueueLocalDeleteInTx(
+      deletionStore,
+      syncStore,
+      STORES.DIVIDENDS,
+      divCursor.value.id,
+      divCursor.value,
+      cascadeGroupId
+    );
     await divCursor.delete();
     divCursor = await divCursor.continue();
   }
@@ -2145,9 +2324,20 @@ export async function addStockTransaction(tx: Omit<StockTransaction, 'id' | 'cre
 
 export async function deleteStockTransaction(id: string): Promise<void> {
   const db = await getDB();
-  const idbTx = db.transaction([STORES.STOCK_TRANSACTIONS, STORES.SYNC_QUEUE], 'readwrite');
-  await idbTx.objectStore(STORES.STOCK_TRANSACTIONS).delete(id);
-  enqueueSyncEntryInTx(idbTx.objectStore(STORES.SYNC_QUEUE), STORES.STOCK_TRANSACTIONS, id, 'delete', null);
+  const idbTx = db.transaction(
+    [STORES.STOCK_TRANSACTIONS, STORES.SYNC_QUEUE, STORES.SYNC_DELETIONS],
+    'readwrite'
+  );
+  const store = idbTx.objectStore(STORES.STOCK_TRANSACTIONS);
+  const existing = await store.get(id);
+  await store.delete(id);
+  enqueueLocalDeleteInTx(
+    idbTx.objectStore(STORES.SYNC_DELETIONS),
+    idbTx.objectStore(STORES.SYNC_QUEUE),
+    STORES.STOCK_TRANSACTIONS,
+    id,
+    existing
+  );
   await idbTx.done;
   requestSync();
 }
@@ -2174,9 +2364,20 @@ export async function addDividend(d: Omit<Dividend, 'id' | 'createdAt' | 'update
 
 export async function deleteDividend(id: string): Promise<void> {
   const db = await getDB();
-  const idbTx = db.transaction([STORES.DIVIDENDS, STORES.SYNC_QUEUE], 'readwrite');
-  await idbTx.objectStore(STORES.DIVIDENDS).delete(id);
-  enqueueSyncEntryInTx(idbTx.objectStore(STORES.SYNC_QUEUE), STORES.DIVIDENDS, id, 'delete', null);
+  const idbTx = db.transaction(
+    [STORES.DIVIDENDS, STORES.SYNC_QUEUE, STORES.SYNC_DELETIONS],
+    'readwrite'
+  );
+  const store = idbTx.objectStore(STORES.DIVIDENDS);
+  const existing = await store.get(id);
+  await store.delete(id);
+  enqueueLocalDeleteInTx(
+    idbTx.objectStore(STORES.SYNC_DELETIONS),
+    idbTx.objectStore(STORES.SYNC_QUEUE),
+    STORES.DIVIDENDS,
+    id,
+    existing
+  );
   await idbTx.done;
   requestSync();
 }
@@ -2761,17 +2962,12 @@ export async function resyncAll(): Promise<{ enqueued: number; skipped: number }
     (await db.getAll(STORES.SYNC_QUEUE)).map((entry) => `${entry.storeName}:${entry.recordId}`),
   );
 
-  // Dependency order: parents before the records that reference them.
-  const ordered: Array<[string, Array<{ id: string }>]> = [
-    [STORES.ACCOUNTS, await db.getAll(STORES.ACCOUNTS)],
-    [STORES.PAYOUT_PLANS, await db.getAll(STORES.PAYOUT_PLANS)],
-    [STORES.INSTALLMENT_BILLS, await db.getAll(STORES.INSTALLMENT_BILLS)],
-    [STORES.CATEGORIES, await db.getAll(STORES.CATEGORIES)],
-    [STORES.CASH_DENOMINATIONS, await db.getAll(STORES.CASH_DENOMINATIONS)],
-    [STORES.PAYOUTS, await db.getAll(STORES.PAYOUTS)],
-    [STORES.BUDGET_TARGETS, await db.getAll(STORES.BUDGET_TARGETS)],
-    [STORES.TRANSACTIONS, await db.getAll(STORES.TRANSACTIONS)],
-  ];
+  // Iterate the shared dependency order so every one of the 12 financial
+  // stores is covered and parents come before the records that reference them.
+  const ordered: Array<[string, Array<{ id: string }>]> = [];
+  for (const storeName of REENQUEUE_ORDER) {
+    ordered.push([storeName, await db.getAll(storeName)]);
+  }
 
   let enqueued = 0;
   let skipped = 0;
@@ -2788,6 +2984,240 @@ export async function resyncAll(): Promise<{ enqueued: number; skipped: number }
     }
   }
   return { enqueued, skipped };
+}
+
+// ============================================================
+// Sync deletion archive recovery
+// ============================================================
+
+function snapshotBelongsToUser(
+  snapshot: SyncDeletionSnapshot,
+  userId: string,
+  ownerMarker: string | null = readOwnerMarker(),
+): boolean {
+  return (
+    snapshot.ownerId === userId ||
+    (snapshot.ownerId == null && ownerMarker === userId)
+  );
+}
+
+/** Linked pre-delete snapshot for an acknowledged or blocked delete entry. */
+export async function getLocalDeleteSnapshotByQueueId(
+  queueEntryId: string,
+): Promise<SyncDeletionSnapshot | null> {
+  const db = await getDB();
+  const snapshots = await db.getAll(STORES.SYNC_DELETIONS);
+  return (
+    snapshots.find(
+      (snapshot) =>
+        snapshot.reason === 'local-delete' &&
+        snapshot.queueEntryId === queueEntryId,
+    ) ?? null
+  );
+}
+
+/**
+ * Recoverable archive entries written by pulls (`remote-tombstone` or
+ * `stale-dataset-generation`), scoped to the verified cache owner.
+ */
+export async function getRecoverableSyncDeletions(
+  userId: string,
+): Promise<SyncDeletionSnapshot[]> {
+  const db = await getDB();
+  const marker = readOwnerMarker();
+  const snapshots = await db.getAll(STORES.SYNC_DELETIONS);
+  return snapshots
+    .filter(
+      (snapshot) =>
+        (snapshot.reason === 'remote-tombstone' ||
+          snapshot.reason === 'stale-dataset-generation') &&
+        snapshotBelongsToUser(snapshot, userId, marker),
+    )
+    .sort((a, b) => b.deletedAt - a.deletedAt);
+}
+
+/** Remove one archived snapshot after explicit user confirmation. */
+export async function dismissSyncDeletionSnapshot(
+  snapshotId: string,
+  userId: string,
+): Promise<boolean> {
+  const db = await getDB();
+  const tx = db.transaction(STORES.SYNC_DELETIONS, 'readwrite');
+  const store = tx.objectStore(STORES.SYNC_DELETIONS);
+  const snapshot = await store.get(snapshotId);
+  if (!snapshot || !snapshotBelongsToUser(snapshot, userId)) {
+    await tx.done;
+    return false;
+  }
+  await store.delete(snapshotId);
+  await tx.done;
+  return true;
+}
+
+/**
+ * Re-add an archived record as a fresh local copy under a new identity, then
+ * queue its create. Never runs without a verified scope and parent checks.
+ */
+export async function restoreDeletedSnapshotAsNewCopy(
+  snapshotId: string,
+  userId: string,
+): Promise<{ storeName: string; newRecordId: string }> {
+  const db = await getDB();
+  const initial = await db.get(STORES.SYNC_DELETIONS, snapshotId);
+  if (!initial || !snapshotBelongsToUser(initial, userId)) {
+    throw new Error('Archived item not found.');
+  }
+  if (
+    initial.reason !== 'remote-tombstone' &&
+    initial.reason !== 'stale-dataset-generation' &&
+    initial.reason !== 'local-delete'
+  ) {
+    throw new Error('Archived item cannot be restored.');
+  }
+  const payload = initial.payload;
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+    throw new Error('Archived item has no restorable record.');
+  }
+
+  const storeName = initial.storeName;
+  const record = payload as Record<string, unknown>;
+  let newRecordId = generateId();
+
+  if (storeName === STORES.BALANCE_SNAPSHOTS) {
+    // Restore as a fresh UUID copy (a server tombstone may still own the old
+    // accountId PK). The record keeps the parent accountId relation; restore
+    // only while that account exists and no snapshot already targets it.
+    const accountId =
+      typeof record.accountId === 'string' && record.accountId
+        ? record.accountId
+        : initial.recordId;
+    newRecordId = generateId();
+    const tx = db.transaction(
+      [
+        STORES.ACCOUNTS,
+        STORES.BALANCE_SNAPSHOTS,
+        STORES.SYNC_QUEUE,
+        STORES.SYNC_DELETIONS,
+      ],
+      'readwrite',
+    );
+    const snapshot = await tx.objectStore(STORES.SYNC_DELETIONS).get(snapshotId);
+    if (!snapshot || !snapshotBelongsToUser(snapshot, userId)) {
+      await tx.done;
+      throw new Error('Archived item not found.');
+    }
+    const parent = await tx.objectStore(STORES.ACCOUNTS).get(accountId);
+    if (!parent) {
+      await tx.done;
+      throw new Error('The account for this balance snapshot no longer exists.');
+    }
+    const existing = await tx.objectStore(STORES.BALANCE_SNAPSHOTS).getAll();
+    if (
+      existing.some(
+        (item) => item.id === accountId || item.accountId === accountId,
+      )
+    ) {
+      await tx.done;
+      throw new Error('A balance snapshot already exists for this account.');
+    }
+    const now = Date.now();
+    const restored = {
+      ...record,
+      id: newRecordId,
+      accountId,
+      updatedAt: now,
+      createdAt: typeof record.createdAt === 'number' ? record.createdAt : now,
+    };
+    await tx.objectStore(STORES.BALANCE_SNAPSHOTS).put(restored as never);
+    enqueueSyncEntryInTx(
+      tx.objectStore(STORES.SYNC_QUEUE),
+      STORES.BALANCE_SNAPSHOTS,
+      newRecordId,
+      'create',
+      restored,
+      userId,
+    );
+    await tx.objectStore(STORES.SYNC_DELETIONS).delete(snapshotId);
+    await tx.done;
+    return { storeName, newRecordId };
+  }
+
+  if (
+    storeName === STORES.STOCK_TRANSACTIONS ||
+    storeName === STORES.DIVIDENDS
+  ) {
+    const stockId =
+      typeof record.stockId === 'string' ? record.stockId : '';
+    const tx = db.transaction(
+      [
+        STORES.STOCKS,
+        storeName,
+        STORES.SYNC_QUEUE,
+        STORES.SYNC_DELETIONS,
+      ],
+      'readwrite',
+    );
+    const snapshot = await tx.objectStore(STORES.SYNC_DELETIONS).get(snapshotId);
+    if (!snapshot || !snapshotBelongsToUser(snapshot, userId)) {
+      await tx.done;
+      throw new Error('Archived item not found.');
+    }
+    const parent = stockId
+      ? await tx.objectStore(STORES.STOCKS).get(stockId)
+      : undefined;
+    if (!parent) {
+      await tx.done;
+      throw new Error('The stock for this archived item no longer exists.');
+    }
+    const now = Date.now();
+    const restored = {
+      ...record,
+      id: newRecordId,
+      updatedAt: now,
+      createdAt: typeof record.createdAt === 'number' ? record.createdAt : now,
+    };
+    await tx.objectStore(storeName).put(restored as never);
+    enqueueSyncEntryInTx(
+      tx.objectStore(STORES.SYNC_QUEUE),
+      storeName,
+      newRecordId,
+      'create',
+      restored,
+      userId,
+    );
+    await tx.objectStore(STORES.SYNC_DELETIONS).delete(snapshotId);
+    await tx.done;
+    return { storeName, newRecordId };
+  }
+
+  const tx = db.transaction(
+    [storeName, STORES.SYNC_QUEUE, STORES.SYNC_DELETIONS],
+    'readwrite',
+  );
+  const snapshot = await tx.objectStore(STORES.SYNC_DELETIONS).get(snapshotId);
+  if (!snapshot || !snapshotBelongsToUser(snapshot, userId)) {
+    await tx.done;
+    throw new Error('Archived item not found.');
+  }
+  const now = Date.now();
+  const restored = {
+    ...record,
+    id: newRecordId,
+    updatedAt: now,
+    createdAt: typeof record.createdAt === 'number' ? record.createdAt : now,
+  };
+  await tx.objectStore(storeName).put(restored as never);
+  enqueueSyncEntryInTx(
+    tx.objectStore(STORES.SYNC_QUEUE),
+    storeName,
+    newRecordId,
+    'create',
+    restored,
+    userId,
+  );
+  await tx.objectStore(STORES.SYNC_DELETIONS).delete(snapshotId);
+  await tx.done;
+  return { storeName, newRecordId };
 }
 
 // ============================================================

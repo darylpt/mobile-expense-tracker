@@ -22,6 +22,7 @@ import {
   resetRevisionProtocolState,
   resolveRevisionBlockedUploads,
   retryPausedEntries,
+  retryUpgradeBlockedEntries,
 } from './sync';
 import {
   addAccount,
@@ -55,7 +56,7 @@ interface MockState {
 jest.mock('./supabase', () => {
   const state: MockState = {
     failWrites: false,
-    revisionMode: 'absent',
+    revisionMode: 'applied',
     dropWrites: false,
     skipUpdates: false,
     pulls: {},
@@ -132,8 +133,14 @@ jest.mock('./supabase', () => {
     supabase: {
       auth: { getUser: jest.fn(async () => ({ data: { user: { id: 'user-1' } }, error: null })) },
       from: jest.fn((table: string) => createQuery(table)),
-      rpc: jest.fn(async (name: string) => {
+      rpc: jest.fn(async (name: string, params: Record<string, unknown>) => {
         if (name === 'apply_revision_write') {
+          if (state.failWrites) {
+            return { data: null, error: { message: 'network down' } };
+          }
+          if (state.dropWrites) {
+            return { data: null, error: { message: 'Server did not persist write' } };
+          }
           if (state.revisionMode === 'absent') {
             return { data: null, error: { code: 'PGRST202', message: 'function not found' } };
           }
@@ -145,6 +152,14 @@ jest.mock('./supabase', () => {
           }
           if (state.revisionMode === 'manual_mismatch') {
             return { data: { status: 'manual_reconciliation', reason: 'request_mismatch', revision: 5 }, error: null };
+          }
+          const table = String(params.p_store ?? '');
+          const record = params.p_record as Record<string, unknown> | null;
+          if (table && record && typeof record === 'object') {
+            state.pulls[table] = [
+              ...(state.pulls[table] ?? []).filter((row) => row.id !== record.id),
+              { ...record, revision: 5 },
+            ];
           }
           return { data: { status: state.revisionMode, revision: 5 }, error: null };
         }
@@ -186,6 +201,12 @@ function appliedMarker() {
 function defaultRpcImplementation(name: string, params: Record<string, unknown>) {
   state.rpcCalls.push({ name, params });
   if (name === 'apply_revision_write') {
+    if (state.failWrites) {
+      return { data: null, error: { message: 'network down' } };
+    }
+    if (state.dropWrites) {
+      return { data: null, error: { message: 'Server did not persist write' } };
+    }
     if (state.revisionMode === 'absent') {
       return { data: null, error: { code: 'PGRST202', message: 'function not found' } };
     }
@@ -198,6 +219,14 @@ function defaultRpcImplementation(name: string, params: Record<string, unknown>)
     if (state.revisionMode === 'manual_mismatch') {
       return { data: { status: 'manual_reconciliation', reason: 'request_mismatch', revision: 5 }, error: null };
     }
+    const table = String(params.p_store ?? '');
+    const record = params.p_record as Record<string, unknown> | null;
+    if (table && record && typeof record === 'object') {
+      state.pulls[table] = [
+        ...(state.pulls[table] ?? []).filter((row) => row.id !== record.id),
+        { ...record, revision: 5 },
+      ];
+    }
     return { data: { status: state.revisionMode, revision: 5 }, error: null };
   }
   const record = params.p_record as Record<string, unknown> | null;
@@ -207,7 +236,7 @@ function defaultRpcImplementation(name: string, params: Record<string, unknown>)
 beforeEach(async () => {
   Object.defineProperty(navigator, 'onLine', { value: true, configurable: true });
   state.failWrites = false;
-  state.revisionMode = 'absent';
+  state.revisionMode = 'applied';
   state.dropWrites = false;
   state.skipUpdates = false;
   state.pulls = {};
@@ -279,9 +308,11 @@ test('retrying paused work re-arms the same payload and then clears it', async (
 
   state.failWrites = false;
   state.upserts = [];
+  state.rpcCalls = [];
   await processSyncQueue(GENERATION);
 
-  expect(state.upserts).toHaveLength(1);
+  expect(state.upserts).toHaveLength(0);
+  expect(state.rpcCalls.filter((call) => call.name === 'apply_revision_write')).toHaveLength(1);
   expect(await getSyncQueueCount()).toBe(0);
 });
 
@@ -352,8 +383,9 @@ test('unowned work is claimed only when the marker names the signed-in account',
   await DBLeaveUnownedEntry();
   await processSyncQueue(GENERATION);
 
-  // Adoption claims the entry, the push acknowledges it, and the payload is sent.
-  expect(state.upserts).toHaveLength(1);
+  // Adoption claims the entry, the push acknowledges it via the RPC.
+  expect(state.upserts).toHaveLength(0);
+  expect(state.rpcCalls.filter((call) => call.name === 'apply_revision_write')).toHaveLength(1);
   expect(await getSyncQueueCount()).toBe(0);
 });
 
@@ -387,9 +419,9 @@ test('a successful write records the server revision as the next baseline', asyn
 
   await processSyncQueue(GENERATION);
 
-  const persisted = state.pulls.balance_snapshots.find((row) => row.id === SNAPSHOT.id);
+  expect(state.upserts).toHaveLength(0);
   const baseline = await getSyncBaseline(STORES.BALANCE_SNAPSHOTS, SNAPSHOT.id);
-  expect(baseline?.baselineRevision).toBe(persisted?.updated_at ?? persisted?.created_at);
+  expect(baseline?.revision).toBe(5);
   expect(await getSyncQueueCount()).toBe(0);
 });
 
@@ -402,7 +434,7 @@ test('a changed remote revision blocks the edit instead of overwriting it', asyn
   );
   await enqueueSyncEntry(STORES.BALANCE_SNAPSHOTS, SNAPSHOT.id, 'update', SNAPSHOT);
   state.pulls.balance_snapshots = [
-    { id: SNAPSHOT.id, user_id: USER, updated_at: '2026-04-01T00:00:00.000Z' },
+    { id: SNAPSHOT.id, user_id: USER, revision: 9, updated_at: '2026-04-01T00:00:00.000Z' },
   ];
 
   await processSyncQueue(GENERATION);
@@ -518,7 +550,7 @@ test('a cash deletion follows the managed RPC path', async () => {
 test('an update with no baseline blocks instead of overwriting the remote row', async () => {
   await enqueueSyncEntry(STORES.BALANCE_SNAPSHOTS, SNAPSHOT.id, 'update', SNAPSHOT);
   state.pulls.balance_snapshots = [
-    { id: SNAPSHOT.id, user_id: USER, actualBalance: 999, updated_at: '2026-07-01T00:00:00.000Z' },
+    { id: SNAPSHOT.id, user_id: USER, revision: 9, actualBalance: 999, updated_at: '2026-07-01T00:00:00.000Z' },
   ];
 
   await processSyncQueue(GENERATION);
@@ -527,14 +559,14 @@ test('an update with no baseline blocks instead of overwriting the remote row', 
   const [entry] = await getDB().then((db) => db.getAll(STORES.SYNC_QUEUE));
   expect(entry.state).toBe('blocked');
   expect(entry.blockReason).toBe('revision');
-  expect(entry.lastError).toContain('No recorded baseline');
+  expect(entry.lastError).toMatch(/baseline|reconcil/i);
   expect(entry.payload).toEqual(SNAPSHOT);
 });
 
 test('a delete with no baseline blocks instead of deleting an arbitrary row', async () => {
   await enqueueSyncEntry(STORES.BALANCE_SNAPSHOTS, SNAPSHOT.id, 'delete', SNAPSHOT);
   state.pulls.balance_snapshots = [
-    { id: SNAPSHOT.id, user_id: USER, updated_at: '2026-07-01T00:00:00.000Z' },
+    { id: SNAPSHOT.id, user_id: USER, revision: 9, updated_at: '2026-07-01T00:00:00.000Z' },
   ];
 
   await processSyncQueue(GENERATION);
@@ -544,21 +576,23 @@ test('a delete with no baseline blocks instead of deleting an arbitrary row', as
   expect(entry.lastError).toContain('No recorded baseline for this delete');
 });
 
-test('a skipped update is not acknowledged: the stored row differs from the intent', async () => {
-  await putSyncBaseline(STORES.BALANCE_SNAPSHOTS, SNAPSHOT.id, USER, '2026-07-01T00:00:00.000Z');
+test('a server revision conflict on update blocks instead of overwriting the cloud row', async () => {
+  await putSyncBaseline(STORES.BALANCE_SNAPSHOTS, SNAPSHOT.id, USER, '2026-07-01T00:00:00.000Z', 4);
   await enqueueSyncEntry(STORES.BALANCE_SNAPSHOTS, SNAPSHOT.id, 'update', SNAPSHOT);
   state.pulls.balance_snapshots = [
-    { id: SNAPSHOT.id, user_id: USER, actualBalance: 4242, updated_at: '2026-07-01T00:00:00.000Z' },
+    { id: SNAPSHOT.id, user_id: USER, revision: 9, actualBalance: 4242, updated_at: '2026-07-01T00:00:00.000Z' },
   ];
-  state.skipUpdates = true; // prevent_older_update() keeps the existing row
+  state.revisionMode = 'conflict';
 
   await processSyncQueue(GENERATION);
 
   expect(await getSyncQueueCount()).toBe(1);
   const [entry] = await getDB().then((db) => db.getAll(STORES.SYNC_QUEUE));
   expect(entry.state).toBe('blocked');
-  expect(entry.lastError).toContain('different row');
+  expect(entry.blockReason).toBe('revision');
+  expect(entry.lastError).toMatch(/conflict/i);
   expect(entry.payload).toEqual(SNAPSHOT);
+  expect(state.upserts).toHaveLength(0);
 });
 
 test('the failure badge counts queue state and retry re-arms only pauses', async () => {
@@ -577,13 +611,13 @@ test('the failure badge counts queue state and retry re-arms only pauses', async
     ownerId: USER, state: 'blocked', blockReason: 'ownership',
   });
 
-  expect(await getSyncFailureSummary(USER)).toEqual({ paused: 1, blocked: 1, manual: 0, ownership: 1 });
+  expect(await getSyncFailureSummary(USER)).toEqual({ paused: 1, blocked: 1, manual: 0, ownership: 1, upgrade: 0 });
   expect(await retryPausedEntries('user-b')).toBe(0);
   expect(await retryPausedEntries(USER)).toBe(1);
 
   const entries = await db.getAll(STORES.SYNC_QUEUE);
   expect(entries.find((entry) => entry.id === 'blocked-1')?.state).toBe('blocked');
-  expect(await getSyncFailureSummary(USER)).toEqual({ paused: 0, blocked: 1, manual: 0, ownership: 1 });
+  expect(await getSyncFailureSummary(USER)).toEqual({ paused: 0, blocked: 1, manual: 0, ownership: 1, upgrade: 0 });
 
   await db.delete(STORES.SYNC_QUEUE, 'blocked-ownership');
 
@@ -671,7 +705,7 @@ test('a legacy revision receipt blocks for manual reconciliation without fallbac
   expect(entry.blockReason).toBe('manual');
   expect(entry.lastError).toMatch(/predates|manually/i);
   expect(entry.payload).toEqual(SNAPSHOT);
-  expect(await getSyncFailureSummary(USER)).toEqual({ paused: 0, blocked: 0, manual: 1, ownership: 0 });
+  expect(await getSyncFailureSummary(USER)).toEqual({ paused: 0, blocked: 0, manual: 1, ownership: 0, upgrade: 0 });
 
   // The revision-conflict resolver must not silently clear manual work.
   expect(await resolveRevisionBlockedUploads(USER)).toBe(0);
@@ -693,7 +727,7 @@ test('a changed revision request blocks for manual reconciliation without fallba
   expect(entry.blockReason).toBe('manual');
   expect(entry.lastError).toMatch(/different content|manual reconciliation/i);
   expect(entry.payload).toEqual(SNAPSHOT);
-  expect(await getSyncFailureSummary(USER)).toEqual({ paused: 0, blocked: 0, manual: 1, ownership: 0 });
+  expect(await getSyncFailureSummary(USER)).toEqual({ paused: 0, blocked: 0, manual: 1, ownership: 0, upgrade: 0 });
 });
 
 test('manual reconciliation can be explicitly discarded without a server write', async () => {
@@ -706,7 +740,7 @@ test('manual reconciliation can be explicitly discarded without a server write',
 
   expect(await getSyncQueueCount()).toBe(0);
   expect(state.upserts).toHaveLength(0);
-  expect(await getSyncFailureSummary(USER)).toEqual({ paused: 0, blocked: 0, manual: 0, ownership: 0 });
+  expect(await getSyncFailureSummary(USER)).toEqual({ paused: 0, blocked: 0, manual: 0, ownership: 0, upgrade: 0 });
 });
 
 test('revision RPC receives snake_case table names for camelCase stores', async () => {
@@ -742,7 +776,7 @@ test('an existing identical cloud row acknowledges a create conflict without a b
 
   expect(await getSyncQueueCount()).toBe(0);
   expect(await getSyncFailureSummary(USER)).toEqual({
-    paused: 0, blocked: 0, manual: 0, ownership: 0,
+    paused: 0, blocked: 0, manual: 0, ownership: 0, upgrade: 0,
   });
 });
 
@@ -905,7 +939,7 @@ test('a deleted cloud row is not resurrected by create resolution', async () => 
   expect(await getSyncQueueCount()).toBe(2);
 });
 
-test('a resolved revision block with the RPC absent becomes manual, not a legacy CAS loop', async () => {
+test('a resolved revision block with the RPC absent blocks as upgrade, not a legacy write', async () => {
   const db = await getDB();
   await db.put(STORES.SYNC_QUEUE, {
     id: 'resolved-absent', storeName: STORES.BALANCE_SNAPSHOTS, recordId: SNAPSHOT.id,
@@ -932,17 +966,21 @@ test('a resolved revision block with the RPC absent becomes manual, not a legacy
 
   entry = await db.get(STORES.SYNC_QUEUE, 'resolved-absent');
   expect(entry?.state).toBe('blocked');
-  expect(entry?.blockReason).toBe('manual');
+  expect(entry?.blockReason).toBe('upgrade');
   expect(entry?.payload).toEqual(SNAPSHOT);
-  expect(entry?.lastError).toMatch(/revision RPC is unavailable/i);
+  expect(entry?.lastError).toMatch(/unavailable|Refresh|update/i);
   expect(state.upserts).toHaveLength(0);
   expect(await getSyncQueueCount()).toBe(1);
+  expect(await discardManualBlockedUploads(USER)).toBe(0);
 
-  expect(await discardManualBlockedUploads(USER)).toBe(1);
+  state.revisionMode = 'applied';
+  state.rpcCalls = [];
+  expect(await retryUpgradeBlockedEntries(USER)).toBe(1);
+  await processSyncQueue(GENERATION);
   expect(await getSyncQueueCount()).toBe(0);
 });
 
-test('a resolved delete with the RPC absent uses the safe legacy soft-delete fallback', async () => {
+test('a resolved delete with the RPC absent blocks as upgrade without direct DML', async () => {
   const db = await getDB();
   await db.put(STORES.SYNC_QUEUE, {
     id: 'resolved-delete-absent', storeName: STORES.BALANCE_SNAPSHOTS,
@@ -966,10 +1004,13 @@ test('a resolved delete with the RPC absent uses the safe legacy soft-delete fal
   state.upserts = [];
   await processSyncQueue(GENERATION);
 
-  expect(await getSyncQueueCount()).toBe(0);
+  expect(await getSyncQueueCount()).toBe(1);
   expect(state.upserts).toHaveLength(0);
+  const entry = await db.get(STORES.SYNC_QUEUE, 'resolved-delete-absent');
+  expect(entry?.state).toBe('blocked');
+  expect(entry?.blockReason).toBe('upgrade');
   const remote = state.pulls.balance_snapshots.find((row) => row.id === 'delete-safe');
-  expect(remote?.deleted_at).toBeTruthy();
+  expect(remote?.deleted_at).toBeFalsy();
 });
 
 test('a resolved update with no numeric revision becomes manual instead of stale CAS', async () => {
@@ -1000,7 +1041,7 @@ test('a resolved update with no numeric revision becomes manual instead of stale
 
   const entry = await db.get(STORES.SYNC_QUEUE, 'resolved-no-revision');
   expect(entry?.state).toBe('blocked');
-  expect(entry?.blockReason).toBe('manual');
+  expect(entry?.blockReason).toBe('upgrade');
   expect(entry?.payload).toEqual(SNAPSHOT);
   expect(entry?.lastError).toMatch(/no numeric revision/i);
   expect(state.upserts).toHaveLength(0);
@@ -1059,26 +1100,30 @@ test('manual summary and discard require the verified account, not a stale marke
   localStorage.setItem('lastUserId', USER);
 
   expect(await getSyncFailureSummary('user-b')).toEqual({
-    paused: 0, blocked: 0, manual: 0, ownership: 0,
+    paused: 0, blocked: 0, manual: 0, ownership: 0, upgrade: 0,
   });
   expect(await discardManualBlockedUploads('user-b')).toBe(0);
   expect(await getSyncQueueCount()).toBe(1);
 
   expect(await getSyncFailureSummary(USER)).toEqual({
-    paused: 0, blocked: 0, manual: 1, ownership: 0,
+    paused: 0, blocked: 0, manual: 1, ownership: 0, upgrade: 0,
   });
   expect(await discardManualBlockedUploads(USER)).toBe(1);
   expect(await getSyncQueueCount()).toBe(0);
 });
 
-test('an absent RPC falls back to the proven write path', async () => {
+test('an absent RPC blocks as upgrade instead of direct PostgREST DML', async () => {
   state.revisionMode = 'absent';
   await enqueueSyncEntry(STORES.BALANCE_SNAPSHOTS, SNAPSHOT.id, 'create', SNAPSHOT);
 
   await processSyncQueue(GENERATION);
 
-  expect(state.upserts).toHaveLength(1);
-  expect(await getSyncQueueCount()).toBe(0);
+  expect(state.upserts).toHaveLength(0);
+  expect(await getSyncQueueCount()).toBe(1);
+  const [entry] = await getDB().then((db) => db.getAll(STORES.SYNC_QUEUE));
+  expect(entry.state).toBe('blocked');
+  expect(entry.blockReason).toBe('upgrade');
+  expect(entry.payload).toEqual(SNAPSHOT);
 });
 
 test('a later mutation for the same non-managed record stays queued after an earlier failure', async () => {

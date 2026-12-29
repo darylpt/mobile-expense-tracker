@@ -48,6 +48,8 @@ async function checkRpc(label, fn, body, migration) {
 
 await checkTable('accounts', 'accounts', '001_schema.sql');
 await checkTable('dataset generations', 'dataset_generations', '007_dataset_generation.sql');
+await checkTable('payout plans', 'payout_plans', '017_payout_plans_and_installments.sql');
+await checkTable('installment bills', 'installment_bills', '017_payout_plans_and_installments.sql');
 
 await checkRpc(
   'managed write',
@@ -60,6 +62,20 @@ await checkRpc(
     p_record: null,
   },
   '007_dataset_generation.sql',
+);
+
+await checkRpc(
+  'revision write',
+  'apply_revision_write',
+  {
+    p_store: 'stocks',
+    p_operation: 'create',
+    p_record_id: '00000000-0000-0000-0000-000000000000',
+    p_expected_revision: 0,
+    p_record: {},
+    p_operation_id: '00000000-0000-0000-0000-000000000000',
+  },
+  '009_revision_write_rpc.sql',
 );
 
 // Phase 3B groundwork — informational until a client adopts revisions.

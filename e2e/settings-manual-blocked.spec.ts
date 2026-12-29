@@ -114,12 +114,13 @@ async function openSyncSection(page: Page): Promise<void> {
     .filter({ visible: true });
   await expect(preferences).toBeVisible();
   await preferences.click();
-  await expect(page.getByText(/need manual reconciliation/)).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Cloud Sync' })).toBeVisible();
+  await expect(page.getByText(/couldn’t be matched automatically/)).toBeVisible();
 }
 
-function visibleStuckBadge(page: Page) {
+function visibleIssuePill(page: Page) {
   return page
-    .locator('button[title*="need manual reconciliation"]')
+    .locator('header a[href*="section=preferences#cloud-sync"]')
     .filter({ visible: true });
 }
 
@@ -163,44 +164,47 @@ test('manual-blocked sync work requires confirmation and preserves revision work
 
   await openSyncSection(page);
 
-  await expect(page.getByText(/1 upload need manual reconciliation/)).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Discard 1 manual', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Resolve 1 blocked', exact: true })).toBeVisible();
-  await expect(visibleStuckBadge(page)).toHaveAttribute('title', /1 need manual reconciliation/);
-  await expect(visibleStuckBadge(page)).toContainText('2');
+  await expect(page.getByRole('heading', { name: 'Needs your decision' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Discard local change' })).toBeVisible();
+  await expect(page.getByRole('button', { name: "Keep this device's edit" })).toBeVisible();
+  await expect(visibleIssuePill(page)).toHaveAttribute(
+    'aria-label',
+    '2 sync issues need attention — open Cloud Sync',
+  );
+  await expect(visibleIssuePill(page)).toContainText('2');
 
   // Cancel through the themed alertdialog: local manual work stays queued.
-  await page.getByRole('button', { name: 'Discard 1 manual', exact: true }).click();
+  await page.getByRole('button', { name: 'Discard local change' }).click();
   const confirmDialog = page.getByRole('alertdialog');
   await expect(confirmDialog).toBeVisible();
   await expect(page.getByTestId('confirm-dialog')).toBeVisible();
-  await expect(confirmDialog).toContainText('Discard Manual Uploads');
-  await expect(confirmDialog).toContainText('Discard 1 upload');
+  await expect(confirmDialog).toContainText('Discard Local Change?');
+  await expect(confirmDialog).toContainText('unsynced edit on this device');
   await expect(page.getByTestId('confirm-dialog-cancel')).toBeFocused();
   await page.getByTestId('confirm-dialog-cancel').click();
   await expect(confirmDialog).toBeHidden();
 
-  await expect(page.getByText(/1 upload need manual reconciliation/)).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Discard 1 manual', exact: true })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Resolve 1 blocked', exact: true })).toBeVisible();
-  await expect(visibleStuckBadge(page)).toHaveAttribute('title', /1 need manual reconciliation/);
-  await expect(visibleStuckBadge(page)).toContainText('2');
+  await expect(page.getByRole('button', { name: 'Discard local change' })).toBeVisible();
+  await expect(page.getByRole('button', { name: "Keep this device's edit" })).toBeVisible();
+  await expect(visibleIssuePill(page)).toContainText('2');
   expect((await readBlockedQueue(page)).filter((entry) => entry.blockReason === 'manual'))
     .toHaveLength(1);
 
   // Confirm through the alertdialog: only manual work is discarded.
-  await page.getByRole('button', { name: 'Discard 1 manual', exact: true }).click();
+  await page.getByRole('button', { name: 'Discard local change' }).click();
   await expect(confirmDialog).toBeVisible();
-  await expect(page.getByTestId('confirm-dialog-confirm')).toContainText('Discard Manual Uploads');
+  await expect(page.getByTestId('confirm-dialog-confirm')).toContainText('Discard Local Change');
   await page.getByTestId('confirm-dialog-confirm').click();
   await expect(confirmDialog).toBeHidden();
 
-  await expect(page.getByText('Discarded 1 manual upload.')).toBeVisible();
-  await expect(page.getByText(/need manual reconciliation/)).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Discard 1 manual', exact: true })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Resolve 1 blocked', exact: true })).toBeVisible();
-  await expect(visibleStuckBadge(page)).toHaveAttribute('title', /0 need manual reconciliation/);
-  await expect(visibleStuckBadge(page)).toContainText('1');
+  await expect(page.getByText('Discarded 1 local change.')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Discard local change' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: "Keep this device's edit" })).toBeVisible();
+  await expect(visibleIssuePill(page)).toHaveAttribute(
+    'aria-label',
+    '1 sync issue needs attention — open Cloud Sync',
+  );
+  await expect(visibleIssuePill(page)).toContainText('1');
 
   const queue = await readBlockedQueue(page);
   expect(queue).toHaveLength(1);

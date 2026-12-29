@@ -158,3 +158,29 @@ For every matrix cell and opened surface:
   finding).
 - **Reduced motion:** transitions/animations and smooth scrolling are disabled;
   no layout jump or hidden content results.
+
+
+## 6. Deterministic sync/conflict scenarios (v0.33.0)
+
+For Cloud Sync / conflict UI review without a live Supabase project, use the
+shared Playwright helpers in `e2e/fixtures.ts`:
+
+- `installSyncNetworkMock(context, fixture, requests)` — synthetic Supabase
+  route mock for auth `getUser`, PostgREST table GETs, and RPC outcomes; aborts
+  every other non-loopback request and records requests for leak assertions.
+- `seedSyncScenario(page, scenario, options)` — installs the synthetic auth
+  shell (except `local-only`), seeds IDB v20 for the chosen scenario, reloads
+  once, and returns `{ requests, releaseRpc }`. Scenarios: `local-only` (use
+  the blank-env `out/` static export), `synced`, `offline-pending`, `paused`,
+  `revision-conflict-edit`, `blocked-local-delete`, `manual-conflict`,
+  `remote-tombstone-archive`, `dataset-conflict`, `ownership-locked`,
+  `upgrade-required`. Options include `theme` (`light`/`twilight`/`system`),
+  `systemDark`, `reducedMotion`, and `deferRpc` for frozen loading states.
+
+`e2e/sync-ux-hardening.spec.ts` exercises all states across the viewport/theme/
+reduced-motion matrix with overflow, >=44px touch targets and gaps, AA
+contrast, masking, focus/ARIA and zero-console-error assertions. Run it with
+`CI=1 NEXT_PUBLIC_SUPABASE_URL='' NEXT_PUBLIC_SUPABASE_ANON_KEY='' npx
+playwright test e2e/sync-ux-hardening.spec.ts
+--config=playwright.manual-blocked.config.ts --workers=1 --retries=0
+--reporter=list` after the blank-env build (for the local-only static export).

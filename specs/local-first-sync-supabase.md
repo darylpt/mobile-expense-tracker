@@ -149,9 +149,12 @@ policy set:
   dropped; writes must go through `apply_managed_write` or
   `replace_user_dataset`, which run as `SECURITY DEFINER` and enforce the
   dataset generation.
-- **Remaining synced tables** (`stocks`, `stock_transactions`, `dividends`,
-  `balance_snapshots`): SELECT/INSERT/UPDATE/DELETE, all gated on
-  `auth.uid() = user_id`.
+- **Revision-protocol tables** (`stocks`, `stock_transactions`, `dividends`,
+  `balance_snapshots`, `payout_plans`, `installment_bills`): after migration
+  `020`, direct INSERT/UPDATE/DELETE policies are dropped and `authenticated`
+  has SELECT-only table grants; writes go through `apply_revision_write`
+  (`SECURITY DEFINER`, `auth.uid()` owner binding). `sync_operation_receipts`
+  is SELECT-only to `authenticated`, and RLS gates it on `auth.uid() = user_id`.
 - **`dataset_generations`**: `SELECT USING (auth.uid() = user_id)` only; the
   RPCs own inserts and updates.
 
@@ -174,6 +177,9 @@ syncQueue {
     retryCount: number;
     datasetGeneration?: number; // managed writes carry the hydrated generation
     state?: 'pending' | 'paused' | 'blocked';
+    blockReason?: 'ownership' | 'revision' | 'manual' | 'upgrade';
+    expectedRevision?: number;    // frozen before first RPC attempt
+    requiresRevisionRpc?: boolean;
     lastError?: string | null;    // retained with the payload
     ownerId?: string | null;      // account that produced the mutation
   }
@@ -186,10 +192,11 @@ keeps its payload and error and moves to `state: 'paused'`; background cycles
 skip it, and Settings → Cloud Sync → “Retry paused uploads” resets it to
 `pending` with `retryCount: 0`.
 
-`last_sync_time` advances only when the queue is empty **and** the dataset
-replacement marker is `applied`. A pending, failed, or conflicting replacement
-is reported instead of “Synced!”, so an empty queue never by itself claims the
-cloud state is settled.
+`last_sync_time` is written by `backgroundSync()` only, and advances only when
+all 12 `pullStore()` calls returned `true`, the queue count is `0`, and the
+`datasetMarkers` entry for the user is `applied` at the cycle's generation. A
+pull error, pending item, paused/blocked work, or pending/failed/conflicting
+replacement keeps the previous time instead of claiming “Synced!”.
 
 ### Ownership and proof before acknowledgement
 
@@ -268,18 +275,27 @@ p_record, p_operation_id)`.
   tombstone, is manual/open and never written. Resolve never resurrects a
   tombstone; that requires a separate explicit decision, and the local payload
   is retained until the operator discards it.
-- The capability is probed, not configured: the first call that answers
-  `PGRST202` marks the protocol absent for the session and every later write uses
-  the proven legacy path. No error other than "function does not exist" falls
-  back.
+- The capability is probed, not configured: `PGRST202`, `42501`, HTTP 403,
+  an unsupported-store RPC error, or a remote row lacking a numeric revision
+  blocks the entry with `blockReason: 'upgrade'` (`UpgradeRequiredSyncError`).
+  There is **no** silent direct PostgREST DML fallback for the six
+  revision-protocol stores. The payload stays on disk; the UI shows the plain
+  “App update required” state and `Refresh app` / `Export backup`, and
+  `retryUpgradeBlockedEntries`/`retrySyncEntry` re-arm it after the app update
+  or server capability probe reset.
 - Managed stores keep `apply_managed_write` and its dataset-generation fence;
   adopting them is a later gate.
 
-Activation order: this client (inert while the function is absent) → apply 008 →
-apply 009 → apply 013. Applying 009 activates the protocol for new writes;
-013 binds receipts to full request content and requires this client's
-`manual_reconciliation` handling. Existing rows without a numeric revision keep
-using the legacy path until a pull records one.
+Activation order: deploy this `v0.33.0` client first (all six non-managed
+stores already write only through `apply_revision_write`) → apply `008` →
+`009` → `013` → `017` → `019` → `020`. Existing local rows without a numeric
+revision use the read-only SELECT state machine: delete satisfied when the
+remote row is missing/deleted; update satisfied + `syncMeta` backfill when the
+remote row already matches the intended business values; a matching
+`baselineRevision` + numeric `remote.revision` backfills `syncMeta.revision`
+and calls the RPC; missing/deleted remote on update blocks `manual`; changed or
+missing baseline blocks `revision` (or `manual` when `requiresRevisionRpc`);
+and a remote row without numeric `revision` blocks `upgrade`.
 
 ### Blocked work is resolved, not retried
 
@@ -314,10 +330,25 @@ using the legacy path until a pull records one.
 
 ### Deletion archive
 
-`STORES.SYNC_DELETIONS` (DB v15) keeps a recoverable copy of any local record a
-pull removes because the cloud row was tombstoned or belongs to a superseded
-dataset generation. Entries record `storeName`, `recordId`, the local payload,
-`reason`, and the remote `deleted_at`.
+`STORES.SYNC_DELETIONS` (DB v15) keeps recoverable snapshots with `storeName`,
+`recordId`, payload, `deletedAt`, `reason` (`remote-tombstone`,
+`stale-dataset-generation`, or `local-delete`), `remoteDeletedAt`, and optional
+`ownerId`, `queueEntryId`, `cascadeGroupId` metadata (backup v2 round-trips
+unchanged). Every local `delete*` API archives the pre-delete record atomically
+with its queued delete in the same IDB transaction (`id =
+local-delete:<queueEntryId>`), including cascade stock deletes and bulk
+by-date cash denomination deletes (shared `cascadeGroupId`). An acknowledged
+delete removes the linked `local-delete` snapshot in the same cleanup
+transaction. `getLocalDeleteSnapshotByQueueId`, `getRecoverableSyncDeletions`
+(owner-scoped, newest first, excludes `local-delete`),
+`dismissSyncDeletionSnapshot`, and `restoreDeletedSnapshotAsNewCopy` back the
+recovery UI. Restoring a blocked local delete prefers the active cloud copy
+online, restores the local snapshot offline/unavailable, and creates a new UUID
+copy when the remote row is already tombstoned; restoring from Recently removed
+by sync always creates a fresh UUID identity (balance snapshots keep their
+parent `accountId` relation with parent/no-existing-snapshot guards and
+`upsertBalanceSnapshot` preserves the restored UUID; stock children require the
+parent stock).
 
 ### Atomic Enqueue
 
@@ -352,7 +383,7 @@ async-boundary leaks:
 
 ### Conflict Resolution: Last-Writer-Wins
 
-Non-managed pushes use direct upserts; managed pushes use the generation-fenced RPC and verify the persisted row before acknowledging a queued create or update. A rejected managed edit remains queued and enters actionable conflict state, including when the generation is unchanged. Explicit resolution replaces the entire cloud managed dataset with the current local snapshot at a newer generation.
+Non-managed pushes use only the transactional `apply_revision_write` RPC (no direct PostgREST insert/update/delete fallback) with owner binding, frozen `expectedRevision`, same-cycle revision chaining, and atomic cleanup of queue entry + `syncMeta` + linked `local-delete` snapshot. Managed pushes use the generation-fenced RPC and verify the persisted row before acknowledging a queued create or update. A rejected managed edit remains queued and enters actionable conflict state, including when the generation is unchanged. Explicit resolution replaces the entire cloud managed dataset with the current local snapshot at a newer generation.
 
 Pulls compare per-record timestamps, preserve queued local edits, and validate the applied marker inside the managed-store write transaction. See the correction details below for replacement-time replay and stale-cycle fencing.
 
@@ -379,18 +410,16 @@ commit the versioned flag suppresses the scan on later syncs.
 
 ### resyncAll() recovery
 
-Clears the entire sync queue and re-enqueues all local data in dependency order:
-
-1. Accounts
-2. Categories
-3. Cash denominations
-4. Payouts
-5. Budget targets
-6. Transactions
-
-This ensures FK dependencies are satisfied when pushing to Supabase (accounts
-must exist before transactions referencing them). Button in Settings with
-confirmation dialog.
+`resyncAll()` iterates the 12-store `REENQUEUE_ORDER` dependency order
+(`accounts`, `payoutPlans`, `installmentBills`, `categories`,
+`cashDenominations`, `payouts`, `budgetTargets`, `balanceSnapshots`, `stocks`,
+`stockTransactions`, `dividends`, `transactions`) and enqueues creates only for
+records with no existing queue entry for `storeName:recordId`. Existing paused,
+blocked, manual/upgrade, and delete queue entries are preserved untouched; the
+queue is never cleared. This satisfies FK dependencies while keeping local
+pending work recoverable. Settings → Cloud Sync → Advanced exposes it with
+confirmation copy stating that existing paused or conflicted changes stay
+untouched.
 
 ### Auto-sync after CRUD
 
@@ -423,7 +452,10 @@ absent   rpc   replace dataset (replace_dataset)          — apply 007_dataset_
 As a result, managed stores (accounts, categories, transactions, cash
 denominations, payouts, budget targets) have not been able to reach this project
 since the dataset-generation routing landed, while non-managed stores (stocks,
-stock transactions, dividends, balance snapshots) still use plain REST.
+stock transactions, dividends, balance snapshots) still used plain REST at
+that historical probe; the v0.33.0 client writes all six revision-protocol
+stores only through `apply_revision_write` and migration `020` locks down
+direct DML.
 
 Ordering, when the gap is closed:
 
@@ -443,8 +475,9 @@ Ordering, when the gap is closed:
 6. Apply `013_revision_receipt_fingerprint.sql` after 012. It adds the
    fingerprint column and enforces full request matching; legacy receipts are
    flagged for manual reconciliation.
-7. Re-run `npm run check:schema` and confirm every line reads `ok`.
-8. Run the authenticated acceptance journeys before trusting sync again.
+7. Deploy the `v0.33.0` client (all six non-managed stores write through `apply_revision_write`; no direct DML fallback), then apply `020_lockdown_non_managed_writes.sql` as the migration owner. Verify `authenticated` has SELECT-only grants on the six tables + receipts and EXECUTE on `apply_revision_write`, while `anon`/writer roles have no access.
+8. Re-run `npm run check:schema` and confirm every line reads `ok` (including `payout_plans`, `installment_bills`, `apply_revision_write`).
+9. Run the authenticated acceptance journeys before trusting sync again.
 
 ---
 
@@ -559,13 +592,14 @@ async function pullStore(storeName, userId):
 13. `013_revision_receipt_fingerprint.sql` — content fingerprint for revision receipts; exact replay only, legacy/changed requests become manual reconciliation
 14–18. `014`–`018` — read-only summary/ledger actions, typed account metadata, payout plans/installments, and Phase 3 ledger semantics (see [project-spec](project-spec.md#4-supabase-schema))
 19. `019_account_archive_hide.sql` — `accounts.archived` plus 018-cloned `apply_managed_write`/`replace_user_dataset` preserving omitted archive flags; reviewable local migration, **not** applied to frozen staging; no bot contract change
+20. `020_lockdown_non_managed_writes.sql` — fail-closed prerequisite guard (008/009/013/017/019), drops direct write policies on `stocks`, `stock_transactions`, `dividends`, `balance_snapshots`, `payout_plans`, `installment_bills`, revokes direct DML/TRUNCATE/REFERENCES/TRIGGER on those six tables and `sync_operation_receipts` while keeping `SELECT` for `authenticated` and `EXECUTE` on `apply_revision_write` for `authenticated` only, notifies PostgREST; deploy v0.33.0 client first, then apply; reviewable local migration, **not** applied to frozen staging or personal production
 
 After running migrations, `NOTIFY pgrst, 'reload schema'` or refresh the
 Supabase API schema cache in Dashboard → API.
 
 **Production status:** migration 007 is already applied in production following the user-confirmed successful pre-migration backup. Production postflight confirmed the generation table, six generation columns, both RPCs, and zero direct managed-write policies. Do not rerun migration 007 in production. Apply `011_revoke_public_managed_writes.sql` forward to remove the `PUBLIC` execution default that the original 007/009 left on the managed-write RPCs; it retains the `authenticated` grants. If 009 is already applied, also apply `012_bind_revision_write_owner.sql` forward: it binds revision-protocol creates to `auth.uid()` and repairs replay receipt identity, and it fails closed if 008/009 are absent. Then apply `013_revision_receipt_fingerprint.sql`: new receipts bind to full request content, exact retries replay, and legacy or changed requests are flagged for manual reconciliation. Do not rerun 009. Run 011/012 as the documented `postgres`/migration owner: `CREATE OR REPLACE` preserves `proowner`, so a non-owner non-superuser fails loudly, while a superuser replacing a pre-existing attacker-owned function leaves that owner in place. Verify function ownership in preflight when pre-existing objects are possible.
 
-**Fresh deployments:** apply the migration sequence above, including 007, before enabling client sync. Without 007, `backgroundSync` stops before push/pull and leaves local data and the queue intact.
+**Fresh deployments:** apply the migration sequence above, including 007 and 020, before enabling client sync. Without 007, `backgroundSync` stops before push/pull and leaves local data and the queue intact. For existing hosting, deploy the `v0.33.0` client before applying `020`; older clients receive Postgres `42501`/HTTP 403 on direct DML, retry 5× and pause safely without dropping payloads. Migration `020` remains local/unapplied in this repo's checkpoints and must be applied by the operator only after the client rollout.
 
 ## 7. Key Decisions
 

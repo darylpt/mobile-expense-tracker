@@ -167,7 +167,7 @@ describe('EditTransactionModal', () => {
     expect((screen.getByRole('button', { name: 'Close' }) as HTMLButtonElement).disabled).toBe(true);
     expect(
       (screen.getByRole('button', { name: 'Save Changes' }) as HTMLButtonElement).querySelector(
-        'svg.animate-spin',
+        'svg.motion-safe\\:animate-spin',
       ),
     ).toBeTruthy();
 

@@ -321,6 +321,37 @@ export default function AvailableBalancePage() {
     return () => { cancelled = true; };
   }, [scopeToken, canReadLocalData, authGeneration]);
 
+  // Sync pulls/restores may update snapshots without a local edit; reload the
+  // mounted verified scope on completion without crossing identity boundaries.
+  useEffect(() => {
+    if (typeof window === 'undefined' || !canReadLocalData) return;
+    const token = scopeToken;
+    const generation = authGeneration;
+    const isCurrent = () =>
+      canReadLocalData &&
+      isScopeCurrent(token, generation, scopeTokenRef.current);
+    const handleSyncComplete = () => {
+      if (!isCurrent()) return;
+      getBalanceSnapshots()
+        .then((loaded) => {
+          if (!isCurrent()) return;
+          setHydratedIdsState((previous) =>
+            previous.token === token
+              ? { token, ids: new Set(Object.keys(loaded)) }
+              : previous,
+          );
+          setBucketState((previous) =>
+            previous.token === token
+              ? { ...previous, balances: loaded, phase: 'ready' }
+              : previous,
+          );
+        })
+        .catch(() => {});
+    };
+    window.addEventListener('sync-complete', handleSyncComplete);
+    return () => window.removeEventListener('sync-complete', handleSyncComplete);
+  }, [canReadLocalData, scopeToken, authGeneration]);
+
   // Persist to IDB on every change (for sync across devices). Only a ready,
   // still-authorized bucket may write, and each entry is fenced individually.
   useEffect(() => {

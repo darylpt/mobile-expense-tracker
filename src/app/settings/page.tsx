@@ -45,15 +45,11 @@ import {
 import { toDisplayLiabilityBalance } from '@/lib/passbook';
 import type { Account, AccountType, Category, Transaction, TransactionType } from '@/types';
 import { parseCsv, type ParsedCsv } from '@/lib/csv-import';
-import { getSyncQueueCount, resyncAll } from '@/lib/idb';
 import {
   backgroundSync,
   resolveReplacementConflict,
-  retryPausedEntries,
-  discardManualBlockedUploads,
-  resolveRevisionBlockedUploads,
-  getSyncFailureSummary,
 } from '@/lib/sync';
+import { CloudSyncSection } from '@/components/settings/CloudSyncSection';
 import {
   LOCAL_DATASET_OWNER,
   type DatasetReplacementMarker,
@@ -195,6 +191,7 @@ function SettingsContent() {
   } = useStocks();
 
   const { refreshTransactions, transactions = [] } = useTransactionContext();
+  const { state: authState } = useAuth();
   const router = useRouter();
   const searchParams = useSearchParams();
   const urlSection = parseSettingsSection(searchParams.get('section'));
@@ -210,51 +207,138 @@ function SettingsContent() {
   // Server and first client render must agree, so external URL state is
   // reconciled after hydration.
   const [selectedSection, setSelectedSection] = useState<SettingsSection | null>(urlSection);
-  const [orphanHash, setOrphanHash] = useState(false);
-  const [pendingOrphanScroll, setPendingOrphanScroll] = useState(false);
+  const [hashTarget, setHashTarget] = useState<
+    'orphan-review' | 'cloud-sync' | 'cloud-replacement' | null
+  >(null);
+  const [pendingHashScroll, setPendingHashScroll] = useState(false);
   const isLoading = accountsLoading || categoriesLoading || stocksLoading;
 
   /* eslint-disable react-hooks/set-state-in-effect -- the fragment and URL are external state read after hydration */
   useEffect(() => {
-    if (window.location.hash !== '#orphan-review') return;
-    setOrphanHash(true);
-    setPendingOrphanScroll(true);
+    const hash = window.location.hash.slice(1);
+    if (
+      hash === 'orphan-review' ||
+      hash === 'cloud-sync' ||
+      hash === 'cloud-replacement'
+    ) {
+      setHashTarget(hash);
+      setPendingHashScroll(true);
+    }
   }, []);
 
   useEffect(() => {
     setSelectedSection(urlSection);
-    const hashIsOrphan =
-      typeof window !== 'undefined' && window.location.hash === '#orphan-review';
-    if (!hashIsOrphan) {
-      setOrphanHash(false);
+    const hash =
+      typeof window !== 'undefined' ? window.location.hash.slice(1) : '';
+    const recognized =
+      hash === 'orphan-review' ||
+      hash === 'cloud-sync' ||
+      hash === 'cloud-replacement'
+        ? hash
+        : null;
+    setHashTarget(recognized);
+    if (recognized) {
+      // Client-side section/anchor transitions must arm the scroll again; the
+      // target may not be mounted yet (e.g. ImportSection marker loads async).
+      setPendingHashScroll(true);
+    } else {
+      setPendingHashScroll(false);
     }
   }, [urlSection]);
 
   useEffect(() => {
-    if (!pendingOrphanScroll || isLoading) return;
-    document.getElementById('orphan-review')?.scrollIntoView({ block: 'start' });
-    setPendingOrphanScroll(false);
-  }, [pendingOrphanScroll, isLoading, orphanHash]);
+    if (
+      !pendingHashScroll ||
+      !hashTarget ||
+      isLoading ||
+      authState === 'loading'
+    ) {
+      return;
+    }
+    let cancelled = false;
+    let observer: MutationObserver | null = null;
+    let settleTimer: number | null = null;
+    let retry1: number | null = null;
+    let retry2: number | null = null;
+    let hardTimer: number | null = null;
+
+    const scrollToTarget = (): boolean => {
+      if (cancelled) return false;
+      const target = document.getElementById(hashTarget);
+      if (!target) return false;
+      // Sticky Header is h-14 (56px); reserve scroll-mt-24 (96px) clearance.
+      // Temporarily opt out of CSS smooth scrolling so deep links land
+      // immediately in every engine (including reduced-motion contexts).
+      const root = document.documentElement;
+      const previous = root.style.scrollBehavior;
+      root.style.scrollBehavior = 'auto';
+      const y = Math.max(
+        0,
+        target.getBoundingClientRect().top + window.scrollY - 96,
+      );
+      window.scrollTo(0, y);
+      root.style.scrollBehavior = previous;
+      return true;
+    };
+
+    const attempt = () => {
+      if (cancelled) return;
+      if (scrollToTarget()) {
+        if (settleTimer !== null) window.clearTimeout(settleTimer);
+        settleTimer = window.setTimeout(() => {
+          if (!cancelled) setPendingHashScroll(false);
+        }, 250);
+      }
+    };
+
+    attempt();
+    retry1 = window.setTimeout(attempt, 80);
+    retry2 = window.setTimeout(attempt, 250);
+    observer = new MutationObserver(attempt);
+    observer.observe(document.body, { childList: true, subtree: true });
+    hardTimer = window.setTimeout(() => {
+      if (!cancelled) setPendingHashScroll(false);
+    }, 3000);
+
+    return () => {
+      cancelled = true;
+      observer?.disconnect();
+      if (settleTimer !== null) window.clearTimeout(settleTimer);
+      if (retry1 !== null) window.clearTimeout(retry1);
+      if (retry2 !== null) window.clearTimeout(retry2);
+      if (hardTimer !== null) window.clearTimeout(hardTimer);
+    };
+  }, [pendingHashScroll, isLoading, hashTarget, authState]);
   /* eslint-enable react-hooks/set-state-in-effect */
 
-  const resolvedSection: SettingsSection | null = orphanHash ? 'data' : selectedSection;
+  const resolvedSection: SettingsSection | null =
+    hashTarget === 'cloud-sync'
+      ? 'preferences'
+      : hashTarget === 'orphan-review' || hashTarget === 'cloud-replacement'
+        ? 'data'
+        : selectedSection;
   const desktopActive: SettingsSection = resolvedSection ?? 'accounts';
+
+  const clearHashTarget = () => {
+    setHashTarget(null);
+    setPendingHashScroll(false);
+  };
 
   const selectDesktopSection = (section: SettingsSection) => {
     setSelectedSection(section);
-    setOrphanHash(false);
+    clearHashTarget();
     router.replace(`/settings?section=${section}`, { scroll: false });
   };
 
   const openMobileSection = (section: SettingsSection) => {
     setSelectedSection(section);
-    setOrphanHash(false);
+    clearHashTarget();
     router.push(`/settings?section=${section}`);
   };
 
   const backToSettingsHub = () => {
     setSelectedSection(null);
-    setOrphanHash(false);
+    clearHashTarget();
     router.push('/settings');
   };
 
@@ -297,7 +381,7 @@ function SettingsContent() {
           <div className="space-y-6">
             <AppearanceSection />
             <PassbookPreferencesSection />
-            <SyncSection />
+            <CloudSyncSection />
           </div>
         );
       case 'data':
@@ -1932,10 +2016,9 @@ function BackupSection() {
 // ============================================================
 
 function replacementConflictMessage(marker: DatasetReplacementMarker): string {
-  const condition = marker.remoteGeneration !== null && marker.remoteGeneration > marker.generation
-    ? 'The cloud dataset was replaced by another device.'
-    : 'Cloud records conflict with local edits.';
-  return `${condition}${marker.lastError ? ` ${marker.lastError}` : ''}`;
+  return marker.remoteGeneration !== null && marker.remoteGeneration > marker.generation
+    ? 'Another device replaced your cloud data with a newer import.'
+    : 'A full import conflicts with newer cloud data.';
 }
 
 function replacementStatusMessage(marker: DatasetReplacementMarker | null, cloudEnabled: boolean): string {
@@ -1947,7 +2030,7 @@ function replacementStatusMessage(marker: DatasetReplacementMarker | null, cloud
     case 'applied':
       return 'Saved locally and replaced in the cloud.';
     case 'failed':
-      return `Saved locally. Cloud replacement is blocked${marker.lastError ? `: ${marker.lastError}` : ''}. Retry from Cloud Sync.`;
+      return 'Saved locally. Your last full import couldn’t finish replacing cloud data. Retry cloud replacement below.';
     case 'conflict':
       return `Saved locally. ${replacementConflictMessage(marker)}`;
   }
@@ -2204,10 +2287,13 @@ Date,Amount,Description,Type,Category,From Account,To Account
       )}
 
       {marker?.status === 'failed' && (
-        <div className="mb-3 rounded-lg border border-[var(--semantic-warning)] bg-[var(--semantic-warning-soft)] p-3 text-sm text-[var(--semantic-warning)]">
+        <div
+          id="cloud-replacement"
+          className="mb-3 scroll-mt-24 rounded-lg border border-[var(--semantic-warning)] bg-[var(--semantic-warning-soft)] p-3 text-sm text-[var(--semantic-warning)]"
+        >
           <p>
-            The last import is saved on this device, but the cloud replacement is
-            blocked{marker.lastError ? `: ${marker.lastError}` : '.'}
+            Your last full import is saved on this device, but it couldn’t finish
+            replacing cloud data. Retry cloud replacement below.
           </p>
           <Button variant="secondary" size="sm" className="mt-2" onClick={retryCloudReplacement}>
             Retry cloud replacement
@@ -2216,7 +2302,10 @@ Date,Amount,Description,Type,Category,From Account,To Account
       )}
 
       {marker?.status === 'conflict' && (
-        <div className="mb-3 rounded-lg border border-[var(--semantic-danger)] bg-[var(--semantic-danger-soft)] p-3 text-sm text-[var(--semantic-danger)]">
+        <div
+          id="cloud-replacement"
+          className="mb-3 scroll-mt-24 rounded-lg border border-[var(--semantic-danger)] bg-[var(--semantic-danger-soft)] p-3 text-sm text-[var(--semantic-danger)]"
+        >
           <p>
             {replacementConflictMessage(marker)} Replace the entire cloud dataset
             with this local snapshot only if it is the copy you want to keep.
@@ -2268,429 +2357,6 @@ Date,Amount,Description,Type,Category,From Account,To Account
       />
     </>
   );
-}
-
-// ============================================================
-// Sync Section
-// ============================================================
-
-function SyncSection() {
-  const { state: authState, user, authGeneration = 0 } = useAuth();
-  const { isScopeVerified } = useTransactionContext();
-  const userId = user?.id ?? null;
-  const mountedRef = useRef(true);
-  const summaryRequestIdRef = useRef(0);
-  const pendingScopeRef = useRef<string | null>(null);
-
-  const currentScopeMarker = () =>
-    verifiedScopeMarker(authState, userId, authGeneration, isScopeVerified);
-
-  const captureScopeForDialog = (): boolean => {
-    const current = currentScopeMarker();
-    if (!current) {
-      setSyncMsg(SCOPE_LOCKED_MESSAGE);
-      return false;
-    }
-    pendingScopeRef.current = current;
-    return true;
-  };
-
-  const consumeConfirmedScope = (): boolean => {
-    const current = currentScopeMarker();
-    const pending = pendingScopeRef.current;
-    pendingScopeRef.current = null;
-    if (current && pending && current === pending) return true;
-    setSyncMsg(SCOPE_LOCKED_MESSAGE);
-    return false;
-  };
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
-  const router = useRouter();
-  const [syncMsg, setSyncMsg] = useState<string | null>(null);
-  const [isSyncing, setIsSyncing] = useState(false);
-  const [confirmResolveOpen, setConfirmResolveOpen] = useState(false);
-  const [confirmDiscardOpen, setConfirmDiscardOpen] = useState(false);
-  const [confirmResyncOpen, setConfirmResyncOpen] = useState(false);
-  const [summaryState, setSummaryState] = useState<{
-    userId: string;
-    blocked: number;
-    manual: number;
-    ownership: number;
-  } | null>(null);
-  const activeSummary = userId && summaryState?.userId === userId ? summaryState : null;
-  const blockedCount = activeSummary?.blocked ?? 0;
-  const manualCount = activeSummary?.manual ?? 0;
-  const ownershipCount = activeSummary?.ownership ?? 0;
-
-  useEffect(() => {
-    if (!userId) return;
-    let cancelled = false;
-    const refresh = () => {
-      const reqId = ++summaryRequestIdRef.current;
-      getSyncFailureSummary(userId).then(
-        (summary) => {
-          if (!cancelled && mountedRef.current && summaryRequestIdRef.current === reqId) {
-            setSummaryState({
-              userId,
-              blocked: summary.blocked,
-              manual: summary.manual,
-              ownership: summary.ownership,
-            });
-          }
-        },
-        () => {
-          if (!cancelled && mountedRef.current && summaryRequestIdRef.current === reqId) {
-            setSummaryState({ userId, blocked: 0, manual: 0, ownership: 0 });
-          }
-        },
-      );
-    };
-    refresh();
-    window.addEventListener('sync-status-changed', refresh);
-    window.addEventListener('sync-complete', refresh);
-    return () => {
-      cancelled = true;
-      window.removeEventListener('sync-status-changed', refresh);
-      window.removeEventListener('sync-complete', refresh);
-    };
-  }, [userId]);
-
-  /**
-   * An empty queue is not a finished sync: a pending, failed, or conflicting
-   * dataset replacement still leaves cloud state unresolved.
-   */
-  const replacementBlocker = async (): Promise<string | null> => {
-    if (!user) return null;
-    const marker = await getDatasetReplacementMarker(user.id);
-    if (!marker) return null;
-    if (marker.status === 'conflict') {
-      return 'Cloud replacement conflict — review it below.';
-    }
-    if (marker.status === 'failed') {
-      return marker.lastError
-        ? `Cloud replacement is blocked: ${marker.lastError}`
-        : 'Cloud replacement is blocked.';
-    }
-    if (marker.status === 'pending') return 'Cloud replacement is still pending.';
-    return null;
-  };
-  const [lastSync, setLastSync] = useState<string | null>(() => {
-    if (typeof window === 'undefined') return null;
-    const stored = localStorage.getItem('last_sync_time');
-    return stored ? formatSyncTime(Number(stored)) : null;
-  });
-
-  if (authState !== 'authenticated') return null;
-
-  const handleSync = async () => {
-    setIsSyncing(true);
-    setSyncMsg(null);
-    try {
-      await backgroundSync();
-      const remaining = await getSyncQueueCount();
-      if (remaining === 0) {
-        const blocker = await replacementBlocker();
-        if (blocker) {
-          setSyncMsg(blocker);
-          return;
-        }
-        const now = Date.now();
-        localStorage.setItem('last_sync_time', String(now));
-        setLastSync(formatSyncTime(now));
-        setSyncMsg('Synced!');
-      } else {
-        setSyncMsg(`${remaining} entr${remaining === 1 ? 'y' : 'ies'} couldn't be synced — check connection.`);
-      }
-    } catch {
-      setSyncMsg('Sync failed — check connection.');
-    } finally {
-      setIsSyncing(false);
-      router.refresh();
-    }
-  };
-
-  const handleRetryPaused = async () => {
-    if (!user) return;
-    setIsSyncing(true);
-    setSyncMsg(null);
-    try {
-      const resumed = await retryPausedEntries(user.id);
-      if (resumed === 0) {
-        setSyncMsg('No paused uploads.');
-        return;
-      }
-      setSyncMsg(`Retrying ${resumed} paused upload${resumed === 1 ? '' : 's'}…`);
-      await backgroundSync();
-      const remaining = await getSyncQueueCount();
-      if (remaining === 0) {
-        setSyncMsg((await replacementBlocker()) ?? 'Paused work synced.');
-      } else {
-        setSyncMsg(`${remaining} entr${remaining === 1 ? 'y' : 'ies'} still queued.`);
-      }
-    } catch {
-      setSyncMsg('Retry failed — check connection.');
-    } finally {
-      setIsSyncing(false);
-      router.refresh();
-    }
-  };
-
-  const handleResolveBlocked = () => {
-    if (!userId) return;
-    if (!captureScopeForDialog()) return;
-    setConfirmResolveOpen(true);
-  };
-
-  const confirmResolveBlocked = async () => {
-    if (!userId) return;
-    if (!consumeConfirmedScope()) {
-      setConfirmResolveOpen(false);
-      return;
-    }
-    const activeUserId = userId;
-    setIsSyncing(true);
-    setSyncMsg(null);
-    try {
-      const resolved = await resolveRevisionBlockedUploads(activeUserId);
-      if (!mountedRef.current) return;
-      setSyncMsg(
-        resolved > 0
-          ? `Re-queued ${resolved} blocked upload${resolved === 1 ? '' : 's'}.`
-          : 'No blocked uploads can be resolved automatically.',
-      );
-      if (resolved > 0) {
-        await backgroundSync();
-      }
-      const reqId = ++summaryRequestIdRef.current;
-      const summary = await getSyncFailureSummary(activeUserId);
-      if (mountedRef.current && summaryRequestIdRef.current === reqId) {
-        setSummaryState({
-          userId: activeUserId,
-          blocked: summary.blocked,
-          manual: summary.manual,
-          ownership: summary.ownership,
-        });
-      }
-    } catch {
-      if (mountedRef.current) {
-        setSyncMsg('Could not resolve blocked uploads.');
-      }
-    } finally {
-      if (mountedRef.current) {
-        setIsSyncing(false);
-        setConfirmResolveOpen(false);
-        router.refresh();
-      }
-    }
-  };
-
-  const handleDiscardManual = () => {
-    if (!userId) return;
-    if (!captureScopeForDialog()) return;
-    setConfirmDiscardOpen(true);
-  };
-
-  const confirmDiscardManual = async () => {
-    if (!userId) return;
-    if (!consumeConfirmedScope()) {
-      setConfirmDiscardOpen(false);
-      return;
-    }
-    const activeUserId = userId;
-    setIsSyncing(true);
-    setSyncMsg(null);
-    try {
-      const discarded = await discardManualBlockedUploads(activeUserId);
-      const reqId = ++summaryRequestIdRef.current;
-      const summary = await getSyncFailureSummary(activeUserId);
-      if (!mountedRef.current) return;
-      if (summaryRequestIdRef.current === reqId) {
-        setSummaryState({
-          userId: activeUserId,
-          blocked: summary.blocked,
-          manual: summary.manual,
-          ownership: summary.ownership,
-        });
-      }
-      setSyncMsg(
-        discarded > 0
-          ? `Discarded ${discarded} manual upload${discarded === 1 ? '' : 's'}.`
-          : 'No manual uploads were discarded.',
-      );
-    } catch {
-      if (mountedRef.current) {
-        setSyncMsg('Could not discard manual uploads.');
-      }
-    } finally {
-      if (mountedRef.current) {
-        setIsSyncing(false);
-        setConfirmDiscardOpen(false);
-        router.refresh();
-      }
-    }
-  };
-
-  const handleResync = () => {
-    if (!captureScopeForDialog()) return;
-    setConfirmResyncOpen(true);
-  };
-
-  const confirmResync = async () => {
-    if (!consumeConfirmedScope()) {
-      setConfirmResyncOpen(false);
-      return;
-    }
-    setIsSyncing(true);
-    setSyncMsg('Re-enqueuing all data…');
-    try {
-      await resyncAll();
-      setSyncMsg('Queue rebuilt. Syncing…');
-      await backgroundSync();
-      const remaining = await getSyncQueueCount();
-      if (remaining === 0) {
-        const blocker = await replacementBlocker();
-        if (blocker) {
-          setSyncMsg(blocker);
-          return;
-        }
-        const now = Date.now();
-        localStorage.setItem('last_sync_time', String(now));
-        setLastSync(formatSyncTime(now));
-        setSyncMsg('All data synced!');
-      } else {
-        setSyncMsg(`Synced — ${remaining} entries still pending. Try again.`);
-      }
-    } catch {
-      setSyncMsg('Re-sync failed — check connection.');
-    } finally {
-      setIsSyncing(false);
-      setConfirmResyncOpen(false);
-      router.refresh();
-    }
-  };
-
-  return (
-    <>
-      <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] p-4 shadow-sm sm:p-6">
-      <h2 className="mb-3 text-sm font-semibold text-[var(--ink-primary)]">
-        Cloud Sync
-      </h2>
-      <p className="mb-4 text-sm text-[var(--ink-muted)]">
-        Push local changes to the cloud and pull the latest data.
-      </p>
-      <div className="flex flex-wrap items-center gap-3">
-        <Button variant="secondary" size="sm" onClick={handleSync} disabled={isSyncing}>
-          {isSyncing ? 'Syncing…' : 'Sync now'}
-        </Button>
-        <Button variant="ghost" size="sm" onClick={handleRetryPaused} disabled={isSyncing}>
-          Retry paused uploads
-        </Button>
-        {blockedCount > 0 && (
-          <Button variant="ghost" size="sm" onClick={handleResolveBlocked} disabled={isSyncing}>
-            Resolve {blockedCount} blocked
-          </Button>
-        )}
-        {manualCount > 0 && (
-          <>
-            <span className="text-xs font-medium text-[var(--semantic-warning)]">
-              {manualCount} upload{manualCount === 1 ? '' : 's'} need manual reconciliation
-              and will not retry.
-            </span>
-            <Button variant="ghost" size="sm" onClick={handleDiscardManual} disabled={isSyncing}>
-              Discard {manualCount} manual
-            </Button>
-          </>
-        )}
-        {ownershipCount > 0 && (
-          <span className="text-xs font-medium text-[var(--semantic-warning)]">
-            {ownershipCount} upload{ownershipCount === 1 ? '' : 's'} belong to another account
-            and need that account to sync.
-          </span>
-        )}
-        <Button variant="ghost" size="sm" onClick={handleResync} disabled={isSyncing}
-          className="text-[var(--semantic-danger)] hover:text-[var(--semantic-danger)]">
-          Re-sync all
-        </Button>
-        {lastSync && (
-          <span className="text-xs text-[var(--ink-muted)]">
-            Last sync: {lastSync}
-          </span>
-        )}
-      </div>
-      {syncMsg && (
-        <p role="status" aria-live="polite" className="mt-3 text-sm text-[var(--ink-secondary)]">
-          {syncMsg}
-        </p>
-      )}
-      </section>
-
-      <ConfirmDialog
-        open={confirmResolveOpen}
-        title="Re-apply Blocked Edits"
-        description={`Re-apply ${blockedCount} blocked local edit${blockedCount === 1 ? '' : 's'} on top of the current cloud row? The cloud version is replaced by your local version.`}
-        confirmLabel="Re-apply Blocked Edits"
-        variant="danger"
-        isLoading={isSyncing}
-        onConfirm={confirmResolveBlocked}
-        onCancel={() => {
-          pendingScopeRef.current = null;
-          setConfirmResolveOpen(false);
-        }}
-      />
-      <ConfirmDialog
-        open={confirmDiscardOpen}
-        title="Discard Manual Uploads"
-        description={`Discard ${manualCount} upload${manualCount === 1 ? '' : 's'} that need manual reconciliation? This removes their local queue payloads without changing the cloud. Export a backup first if you need to keep them.`}
-        confirmLabel="Discard Manual Uploads"
-        variant="danger"
-        isLoading={isSyncing}
-        onConfirm={confirmDiscardManual}
-        onCancel={() => {
-          pendingScopeRef.current = null;
-          setConfirmDiscardOpen(false);
-        }}
-      />
-      <ConfirmDialog
-        open={confirmResyncOpen}
-        title="Re-sync All Data"
-        description="Re-enqueue all local data for sync? This will clear the current sync queue and push everything again."
-        confirmLabel="Re-sync All Data"
-        variant="danger"
-        isLoading={isSyncing}
-        onConfirm={confirmResync}
-        onCancel={() => {
-          pendingScopeRef.current = null;
-          setConfirmResyncOpen(false);
-        }}
-      />
-    </>
-  );
-}
-
-function formatSyncTime(ts: number): string {
-  const d = new Date(ts);
-  const now = new Date();
-  const diffMs = now.getTime() - d.getTime();
-  const diffMin = Math.floor(diffMs / 60000);
-
-  if (diffMin < 1) return 'just now';
-  if (diffMin < 60) return `${diffMin}m ago`;
-
-  const hours = d.getHours().toString().padStart(2, '0');
-  const mins = d.getMinutes().toString().padStart(2, '0');
-  const sameDay =
-    d.getFullYear() === now.getFullYear() &&
-    d.getMonth() === now.getMonth() &&
-    d.getDate() === now.getDate();
-  if (sameDay) return `today at ${hours}:${mins}`;
-
-  const month = (d.getMonth() + 1).toString().padStart(2, '0');
-  const day = d.getDate().toString().padStart(2, '0');
-  return `${month}/${day} ${hours}:${mins}`;
 }
 
 // ============================================================
