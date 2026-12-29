@@ -1216,7 +1216,241 @@ def scenario_absent_unprivileged(cluster):
         f"SELECT count(*) FROM pg_catalog.pg_roles WHERE rolname = '{ROLE}'") == '0'
 
 
+LOCKDOWN_TABLES = (
+    'stocks', 'stock_transactions', 'dividends',
+    'balance_snapshots', 'payout_plans', 'installment_bills',
+)
+LOCKDOWN_ALL_TABLES = LOCKDOWN_TABLES + ('sync_operation_receipts',)
+
+
+def scenario_lockdown_020_missing_deps(cluster):
+    # Missing 019 (accounts.archived) after 018.
+    database = 'lockdown_020_no_019_db'
+    create_database(cluster, 'mig_owner', database, createrole=True)
+    prepare_database(cluster, 'mig_owner', database)
+    apply_migrations(cluster, 'mig_owner', database,
+                     upto='018_phase3_ledger_semantics.sql')
+    failed = cluster.psql(
+        'mig_owner', database, '-1', '-f',
+        str(ROOT / 'supabase/migrations/020_lockdown_non_managed_writes.sql'),
+        check=False)
+    assert failed.returncode != 0, '020 did not fail without 019'
+    assert 'migration 020 requires migrations 008, 009, 013, 017 and 019' in failed.stderr, failed.stderr
+    assert 'public.accounts.archived' in failed.stderr, failed.stderr
+    # Nothing was mutated: direct write policies still exist before 020.
+    for table in LOCKDOWN_TABLES:
+        assert cluster.scalar(
+            'bootstrap', database,
+            "SELECT count(*) FROM pg_policies "
+            f"WHERE schemaname = 'public' AND tablename = '{table}' "
+            "AND policyname IN ('" + table + "_insert','" + table + "_update','" + table + "_delete')"
+        ) == '3', table
+
+    # Missing 017 (payout_plans/installment_bills) after 016.
+    # (Separate scenario/database because 010 creates cluster-wide roles.)
+
+
+def scenario_lockdown_020_no_017(cluster):
+    database = 'lockdown_020_no_017_db'
+    create_database(cluster, 'mig_owner', database, createrole=True)
+    prepare_database(cluster, 'mig_owner', database)
+    apply_migrations(cluster, 'mig_owner', database,
+                     upto='016_typed_accounts_and_rollups.sql')
+    failed = cluster.psql(
+        'mig_owner', database, '-1', '-f',
+        str(ROOT / 'supabase/migrations/020_lockdown_non_managed_writes.sql'),
+        check=False)
+    assert failed.returncode != 0, '020 did not fail without 017'
+    assert 'migration 020 requires migrations 008, 009, 013, 017 and 019' in failed.stderr, failed.stderr
+    assert 'public.payout_plans' in failed.stderr, failed.stderr
+    assert 'public.installment_bills' in failed.stderr, failed.stderr
+
+
+def scenario_lockdown_020(cluster):
+    database = 'lockdown_020_db'
+    user = 'eeeeeeee-5555-4555-8555-eeeeeeeeeeee'
+    create_database(cluster, 'mig_owner', database, createrole=True)
+    prepare_database(cluster, 'mig_owner', database)
+    apply_migrations(cluster, 'mig_owner', database)
+    cluster.sql('bootstrap', database,
+                f"INSERT INTO auth.users (id) VALUES ('{user}');")
+
+    writer = 'exp020_writer'
+    cluster.sql('bootstrap', 'postgres', f'CREATE ROLE {writer} LOGIN')
+    cluster.sql('bootstrap', 'postgres', f'GRANT {ROLE} TO {writer}')
+
+    for table in LOCKDOWN_TABLES:
+        policies = cluster.scalar(
+            'bootstrap', database,
+            "SELECT string_agg(policyname, ',' ORDER BY policyname) FROM pg_policies "
+            f"WHERE schemaname = 'public' AND tablename = '{table}'"
+        )
+        assert policies == f'{table}_select', (table, policies)
+    assert cluster.scalar(
+        'bootstrap', database,
+        "SELECT string_agg(policyname, ',' ORDER BY policyname) FROM pg_policies "
+        "WHERE schemaname = 'public' AND tablename = 'sync_operation_receipts'"
+    ) == 'sync_operation_receipts_select'
+    for table in LOCKDOWN_ALL_TABLES:
+        assert cluster.scalar(
+            'bootstrap', database,
+            f"SELECT relrowsecurity FROM pg_class WHERE oid = 'public.{table}'::regclass"
+        ) == 't', table
+
+    signature = 'public.apply_revision_write(text,text,text,bigint,jsonb,text)'
+    assert cluster.scalar(
+        'bootstrap', database,
+        f"SELECT has_function_privilege('authenticated', '{signature}', 'EXECUTE')"
+    ) == 't'
+    for role in ('public', 'anon', 'service_role', ROLE, writer):
+        assert cluster.scalar(
+            'bootstrap', database,
+            f"SELECT has_function_privilege('{role}', '{signature}', 'EXECUTE')"
+        ) == 'f', role
+
+    for table in LOCKDOWN_ALL_TABLES:
+        assert cluster.scalar(
+            'bootstrap', database,
+            f"SELECT has_table_privilege('authenticated', 'public.{table}', 'SELECT')"
+        ) == 't', table
+        for privilege in ('INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER'):
+            assert cluster.scalar(
+                'bootstrap', database,
+                f"SELECT has_table_privilege('authenticated', 'public.{table}', '{privilege}')"
+            ) == 'f', (table, privilege)
+        for role in ('public', 'anon', 'service_role', ROLE, writer):
+            for privilege in ('SELECT', 'INSERT', 'UPDATE', 'DELETE'):
+                assert cluster.scalar(
+                    'bootstrap', database,
+                    f"SELECT has_table_privilege('{role}', 'public.{table}', '{privilege}')"
+                ) == 'f', (role, table, privilege)
+
+    denied_writer = cluster.psql(
+        writer, database, input='SELECT count(*) FROM public.stocks;', check=False)
+    assert denied_writer.returncode != 0, 'writer read lockdown table'
+    assert 'permission denied' in denied_writer.stderr, denied_writer.stderr
+
+    # Seed a row per table as the owner, then prove authenticated direct DML is
+    # denied while SELECT stays RLS-scoped and RPC writes still succeed.
+    stock_id = '30000000-0000-4000-8000-000000000001'
+    account_id = '30000000-0000-4000-8000-000000000002'
+    cluster.sql('bootstrap', database, f'''
+        INSERT INTO public.accounts (id, user_id, name, starting_balance)
+            VALUES ('{account_id}', '{user}', 'Snap', 0);
+        INSERT INTO public.stocks (id, ticker, type, name, user_id)
+            VALUES ('{stock_id}', 'LOCK', 'stock', 'Locked', '{user}');
+        INSERT INTO public.stock_transactions
+            (id, stock_id, date, type, shares, price_per_share, fees, total_amount, user_id)
+            VALUES ('30000000-0000-4000-8000-000000000003', '{stock_id}',
+                    '2026-01-02', 'buy', 1, 10, 0, 10, '{user}');
+        INSERT INTO public.dividends
+            (id, stock_id, date, type, amount, user_id)
+            VALUES ('30000000-0000-4000-8000-000000000004', '{stock_id}',
+                    '2026-01-03', 'cash', 1, '{user}');
+        INSERT INTO public.balance_snapshots (id, account_id, value, user_id)
+            VALUES ('30000000-0000-4000-8000-000000000005', '{account_id}', 5, '{user}');
+        INSERT INTO public.payout_plans
+            (id, user_id, payout_date, income_sources, allocations, savings_splits)
+            VALUES ('30000000-0000-4000-8000-000000000006', '{user}',
+                    '2026-01-05', '[]'::jsonb, '[]'::jsonb, '[]'::jsonb);
+        INSERT INTO public.installment_bills
+            (id, user_id, account_id, billing_day, purchase_date, product, monthly_bill)
+            VALUES ('30000000-0000-4000-8000-000000000007', '{user}', '{account_id}',
+                    5, '2026-01-01', 'Phone', 100);
+    ''')
+    assert call_as_authenticated(
+        cluster, database, user, 'SELECT count(*) FROM public.stocks;') == '1'
+    for table in LOCKDOWN_TABLES:
+        for statement in (
+            f"INSERT INTO public.{table} (id, user_id) VALUES ('30000000-0000-4000-8000-000000000099', '{user}');",
+            f"UPDATE public.{table} SET user_id = '{user}' WHERE id = '30000000-0000-4000-8000-000000000001';",
+            f"DELETE FROM public.{table} WHERE id = '30000000-0000-4000-8000-000000000001';",
+        ):
+            denied = cluster.psql(
+                'bootstrap', database,
+                input=(f"SET request.jwt.claim.sub = '{user}';\n"
+                       "SET ROLE authenticated;\n"
+                       f"{statement}\n"
+                       "RESET ROLE;"),
+                check=False)
+            assert denied.returncode != 0, (table, statement)
+            assert 'permission denied' in denied.stderr, (table, denied.stderr)
+    denied_receipt = cluster.psql(
+        'bootstrap', database,
+        input=(f"SET request.jwt.claim.sub = '{user}';\n"
+               "SET ROLE authenticated;\n"
+               "INSERT INTO public.sync_operation_receipts "
+               "(user_id, operation_id, store, record_id, operation, result) "
+               f"VALUES ('{user}', 'forged', 'stocks', 'x', 'create', '{{}}'::jsonb);\n"
+               "RESET ROLE;"),
+        check=False)
+    assert denied_receipt.returncode != 0 and 'permission denied' in denied_receipt.stderr, denied_receipt.stderr
+
+    revision_records = (
+        ('stocks', {
+            'ticker': 'RPCX', 'type': 'stock', 'name': 'RPC Stock',
+            'sort_order': 0,
+            'created_at': '2026-01-01T00:00:00Z', 'updated_at': '2026-01-01T00:00:00Z',
+        }),
+        ('stock_transactions', {
+            'stock_id': stock_id, 'date': '2026-02-01', 'type': 'buy',
+            'shares': 2, 'price_per_share': 100, 'fees': 0, 'total_amount': 200,
+            'created_at': '2026-01-01T00:00:00Z', 'updated_at': '2026-01-01T00:00:00Z',
+        }),
+        ('dividends', {
+            'stock_id': stock_id, 'date': '2026-02-10', 'ex_date': '2026-02-10',
+            'pay_date': '2026-02-10', 'type': 'cash', 'amount': 12.5,
+            'qty': 2, 'rate': 6.25, 'fee': 0,
+            'created_at': '2026-01-01T00:00:00Z', 'updated_at': '2026-01-01T00:00:00Z',
+        }),
+        ('balance_snapshots', {
+            'account_id': account_id, 'value': 1234.5,
+            'use_sub_split': False, 'sub_splits': [],
+            'created_at': '2026-01-01T00:00:00Z', 'updated_at': '2026-01-01T00:00:00Z',
+        }),
+        ('payout_plans', {
+            'payout_date': '2026-03-15', 'label': 'RPC Plan',
+            'income_sources': [], 'allocations': [], 'savings_splits': [],
+            'created_at': '2026-01-01T00:00:00Z', 'updated_at': '2026-01-01T00:00:00Z',
+        }),
+        ('installment_bills', {
+            'account_id': account_id, 'billing_day': 5,
+            'purchase_date': '2026-01-01', 'product': 'RPC Bill',
+            'monthly_bill': 100, 'created_at': '2026-01-01T00:00:00Z',
+            'updated_at': '2026-01-01T00:00:00Z',
+        }),
+    )
+    for index, (store, record) in enumerate(revision_records):
+        record_id = f'30000000-0000-4000-8000-{index + 100:012d}'
+        call = ("SELECT public.apply_revision_write("
+                f"'{store}', 'create', '{record_id}', 0, "
+                f"'{json.dumps(record)}'::jsonb, 'lockdown-{index}');")
+        result = json.loads(call_as_authenticated(
+            cluster, database, user, call))
+        assert result['status'] == 'applied' and result['revision'] == 1, (store, result)
+    assert call_as_authenticated(
+        cluster, database, user,
+        'SELECT count(*) FROM public.sync_operation_receipts;') == '6'
+
+    # Idempotent re-application preserves the locked-down state.
+    apply_migration(cluster, 'mig_owner', database,
+                    '020_lockdown_non_managed_writes.sql')
+    for table in LOCKDOWN_TABLES:
+        assert cluster.scalar(
+            'bootstrap', database,
+            "SELECT string_agg(policyname, ',' ORDER BY policyname) FROM pg_policies "
+            f"WHERE schemaname = 'public' AND tablename = '{table}'"
+        ) == f'{table}_select', table
+    assert cluster.scalar(
+        'bootstrap', database,
+        f"SELECT has_function_privilege('authenticated', '{signature}', 'EXECUTE')"
+    ) == 't'
+
+
 SCENARIOS = [
+    ('lockdown_020_missing_deps', scenario_lockdown_020_missing_deps),
+    ('lockdown_020_no_017', scenario_lockdown_020_no_017),
+    ('lockdown_020', scenario_lockdown_020),
     ('created', scenario_created),
     ('safe_preexisting', scenario_safe_preexisting),
     ('safe_precreated_by_runner', scenario_safe_precreated_by_runner),

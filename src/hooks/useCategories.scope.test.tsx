@@ -1505,4 +1505,24 @@ describe('useCategories auth-scope isolation', () => {
     expect(latestRender(renders).isLoading).toBe(false);
     expect(latestRender(renders).error).toBeNull();
   });
+
+  it('refreshes the verified scope when sync-complete fires', async () => {
+    const categoryA = makeOwnerAExpenseCategory();
+    const refreshed = { ...categoryA, name: 'Refreshed Category' };
+    mockGetAllCategories.mockResolvedValueOnce([categoryA]).mockResolvedValueOnce([refreshed]);
+    mockPublishAuth({ state: 'authenticated', userId: OWNER_A_USER_ID });
+    mockSetVerification(true);
+    const renders: ProbeRender[] = [];
+    render(<CategoriesProbe onRender={(probeRender) => renders.push(probeRender)} />);
+    await waitFor(() => expect(screen.queryByText(categoryA.name)).not.toBeNull());
+
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent('sync-complete'));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => expect(screen.queryByText('Refreshed Category')).not.toBeNull());
+    expect(mockGetAllCategories).toHaveBeenCalledTimes(2);
+  });
 });

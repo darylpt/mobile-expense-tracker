@@ -12,7 +12,7 @@ const PORT = 3217;
 
 export default defineConfig({
   testDir: './e2e',
-  testMatch: /settings-manual-blocked\.spec\.ts/,
+  testMatch: /(?:settings-manual-blocked|sync-ux-hardening)\.spec\.ts/,
   timeout: 60_000,
   expect: { timeout: 10_000 },
   fullyParallel: false,

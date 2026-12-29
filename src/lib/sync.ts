@@ -23,14 +23,20 @@ import {
   getDB,
   ensureUuids,
   type SyncMetaEntry,
+  type SyncQueueEntry,
   getDatasetReplacementMarker,
   prepareConflictReplacement,
   setActiveDatasetGeneration,
   adoptUnownedQueueEntries,
   getSyncBaseline,
   putSyncBaseline,
+  getSyncQueueCount,
+  getActiveDatasetGeneration,
+  getLocalDeleteSnapshotByQueueId,
+  getRecoverableSyncDeletions,
 } from './idb';
 import { STORES, LAST_USER_STORAGE_KEY } from './constants';
+import { generateId } from './utils';
 import type { Account, Transaction } from '@/types';
 import { normalizeAccountMetadata } from './account-types';
 import { normalizeTransactionSemantics } from './transaction-semantics';
@@ -179,12 +185,80 @@ class ManualRevisionReconciliationError extends Error {
   }
 }
 
+/**
+ * The server rejected the revision protocol or returned a row without a
+ * numeric revision. Retrying cannot fix it: the user must refresh/update the
+ * app (or the server must apply the required migration) before this work can
+ * sync. The queued payload stays on disk.
+ */
+export class UpgradeRequiredSyncError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'UpgradeRequiredSyncError';
+  }
+}
+
+export interface SyncFailureSummary {
+  paused: number;
+  blocked: number;
+  manual: number;
+  ownership: number;
+  upgrade: number;
+}
+
+export interface SyncStatusOverview extends SyncFailureSummary {
+  pending: number;
+  recoverableDeletionsCount: number;
+  datasetMarkerStatus: DatasetReplacementMarker['status'] | null;
+  datasetMarkerError: string | null;
+  lastSyncTime: number | null;
+}
+
+export interface SyncIssueItem {
+  entry: SyncQueueEntry;
+  bucket: 'paused' | 'revision' | 'manual' | 'upgrade';
+  localSnapshot: Record<string, unknown> | null;
+  localRecord: Record<string, unknown> | null;
+}
+
+export type CloudComparisonResult =
+  | { status: 'found'; record: Record<string, unknown>; updatedAt: number | null }
+  | { status: 'deleted'; deletedAt: number | null }
+  | { status: 'missing' }
+  | { status: 'offline' }
+  | { status: 'error' };
+
 function errorCode(error: unknown): string | null {
   if (typeof error === 'object' && error !== null && 'code' in error) {
     const code = (error as { code?: unknown }).code;
     return typeof code === 'string' ? code : null;
   }
   return null;
+}
+
+function errorStatus(error: unknown): number | null {
+  if (typeof error !== 'object' || error === null) return null;
+  const record = error as Record<string, unknown>;
+  for (const key of ['status', 'statusCode', 'status_code']) {
+    const value = record[key];
+    if (typeof value === 'number' && Number.isFinite(value)) return value;
+  }
+  return null;
+}
+
+function errorMessage(error: unknown): string {
+  if (error instanceof Error) return error.message;
+  if (typeof error === 'object' && error !== null && 'message' in error) {
+    return String((error as { message: unknown }).message);
+  }
+  return String(error);
+}
+
+function isUpgradeRequiredFailure(error: unknown): boolean {
+  const code = errorCode(error);
+  if (code === 'PGRST202' || code === '42501') return true;
+  if (errorStatus(error) === 403) return true;
+  return /does not serve store/i.test(errorMessage(error));
 }
 
 function samePersistedValue(left: unknown, right: unknown): boolean {
@@ -307,9 +381,10 @@ function readRevisionWriteResponse(value: unknown): RevisionWriteResponse | null
 }
 
 /**
- * Try the transactional revision write. Returns false when the server does not
- * have the RPC yet, so the caller keeps the proven legacy path. Any other error
- * propagates: a real failure must not silently fall back.
+ * Try the transactional revision write. Capability absence (`PGRST202`),
+ * permission rejection (`42501`/HTTP 403), or an unsupported store throws
+ * `UpgradeRequiredSyncError` so the entry blocks as `upgrade`; there is no
+ * silent direct PostgREST DML fallback. Other errors propagate for retry.
  */
 /** Test seam: forget the capability-probe result. */
 export function resetRevisionProtocolState(): void {
@@ -327,7 +402,11 @@ async function tryRevisionWrite(
   expectedRevision: number,
   record: Record<string, unknown> | null,
 ): Promise<RevisionWriteOutcome> {
-  if (revisionProtocolState === 'absent') return { handled: false, revision: null };
+  if (revisionProtocolState === 'absent') {
+    throw new UpgradeRequiredSyncError(
+      'The revision sync service is unavailable. Refresh or update the app before syncing again.',
+    );
+  }
   const tableName = storeNameToTable(entry.storeName);
   const { data, error } = await supabase!.rpc('apply_revision_write', {
     p_store: tableName,
@@ -338,9 +417,13 @@ async function tryRevisionWrite(
     p_operation_id: entry.id,
   });
   if (error) {
-    if (errorCode(error) === 'PGRST202') {
-      revisionProtocolState = 'absent';
-      return { handled: false, revision: null };
+    if (isUpgradeRequiredFailure(error)) {
+      if (errorCode(error) === 'PGRST202') revisionProtocolState = 'absent';
+      throw new UpgradeRequiredSyncError(
+        errorCode(error) === 'PGRST202'
+          ? 'The revision sync service is unavailable. Refresh or update the app before syncing again.'
+          : 'The server rejected this change. Refresh or update the app before syncing again.',
+      );
     }
     throw error;
   }
@@ -369,12 +452,23 @@ async function tryRevisionWrite(
       }
       if (remote && record &&
           persistedMatchesIntended(remote, withoutServerMetadata(record))) {
+        const remoteRevision = rowRevisionNumber(remote);
+        if (remoteRevision === null) {
+          throw new UpgradeRequiredSyncError(
+            'The cloud returned a row without a numeric revision. Refresh or update the app before syncing again.',
+          );
+        }
         // The create already exists with exactly the intended business values.
-        return { handled: true, revision: rowRevisionNumber(remote) };
+        return { handled: true, revision: remoteRevision };
       }
     }
     throw new RemoteRevisionChangedError(
       'Server revision conflict; the queued edit needs reconciliation.',
+    );
+  }
+  if (response.revision === null) {
+    throw new UpgradeRequiredSyncError(
+      'The cloud did not return a numeric revision. Refresh or update the app before syncing again.',
     );
   }
   return { handled: true, revision: response.revision };
@@ -459,7 +553,12 @@ export async function processSyncQueue(generation: number): Promise<void> {
   // IndexedDB transactions auto-commit when control returns to the event loop,
   // so we cannot hold one open across an await boundary.
   const drops: Array<{
-    id: string; storeName: string; recordId: string; revision: number | null;
+    id: string;
+    storeName: string;
+    recordId: string;
+    operation: string;
+    revision: number | null;
+    baselineRevision?: string | null;
   }> = [];
   const retries: Array<typeof allEntries[number]> = [];
   let conflict: ManagedWriteConflictError | null = null;
@@ -467,16 +566,26 @@ export async function processSyncQueue(generation: number): Promise<void> {
   const appliedRevisions = new Map<string, number>();
   const blockedRecords = new Set<string>();
 
+  const incrementFailedCount = () => {
+    try {
+      const prev = parseInt(localStorage.getItem('sync_failed_count') ?? '0', 10);
+      localStorage.setItem('sync_failed_count', String(prev + 1));
+    } catch { /* localStorage unavailable */ }
+  };
+
   for (const entry of allEntries) {
     const recordKey = `${entry.storeName}:${entry.recordId}`;
-    // Paused work waits for an explicit retry; revision conflicts wait for an
-    // explicit resolution. Neither is attempted or dropped automatically.
+    // Paused work waits for an explicit retry; revision/manual/upgrade blocks
+    // wait for an explicit resolution or app refresh. None is attempted or
+    // dropped automatically.
     if (entry.state === 'paused') {
       blockedRecords.add(recordKey);
       continue;
     }
     if (entry.state === 'blocked' &&
-      (entry.blockReason === 'revision' || entry.blockReason === 'manual')) {
+      (entry.blockReason === 'revision' ||
+        entry.blockReason === 'manual' ||
+        entry.blockReason === 'upgrade')) {
       blockedRecords.add(recordKey);
       continue;
     }
@@ -495,21 +604,30 @@ export async function processSyncQueue(generation: number): Promise<void> {
             ? 'Queued work belongs to a different account'
             : 'Queued work has no proven owner',
         });
-        try {
-          const prev = parseInt(localStorage.getItem('sync_failed_count') ?? '0', 10);
-          localStorage.setItem('sync_failed_count', String(prev + 1));
-        } catch { /* localStorage unavailable */ }
+        incrementFailedCount();
       }
       continue;
     }
 
     if (blockedRecords.has(recordKey)) continue;
 
+    const persistExpectedRevision = async (expected: number) => {
+      if (entry.expectedRevision !== undefined) return;
+      const current = await db.get(STORES.SYNC_QUEUE, entry.id);
+      if (!current) {
+        throw new StaleSyncCycleError('Queue entry changed during sync.');
+      }
+      await db.put(STORES.SYNC_QUEUE, { ...entry, expectedRevision: expected });
+      entry.expectedRevision = expected;
+    };
+
     try {
       const tableName = storeNameToTable(entry.storeName);
       const managed = isManagedStore(entry.storeName);
       await requireAppliedGeneration(user.id, generation);
       let appliedRevision: number | null = null;
+      let appliedBaseline: string | null | undefined;
+      let satisfiedDrop = false;
 
       switch (entry.operation) {
         case 'create':
@@ -552,129 +670,106 @@ export async function processSyncQueue(generation: number): Promise<void> {
               );
             }
           } else {
-            // Non-managed stores have no server-side generation check. Where the
-            // server offers the transactional revision RPC, use it; otherwise
-            // prove the write locally: compare-and-set against the recorded
-            // baseline, then compare the persisted row with what it intended.
-            const intended = withoutServerMetadata(remotePayload);
-            const baseline = await getSyncBaseline(entry.storeName, entry.recordId);
-
-            if (REVISION_PROTOCOL_STORES[entry.storeName]) {
-              const revisionKey = `${entry.storeName}:${entry.recordId}`;
-              const expected = entry.expectedRevision ??
-                (entry.operation === 'create'
-                  ? 0
-                  : appliedRevisions.get(revisionKey) ?? baseline?.revision);
-              if (typeof expected === 'number') {
-                if (entry.expectedRevision === undefined) {
-                  const current = await db.get(STORES.SYNC_QUEUE, entry.id);
-                  if (!current) {
-                    throw new StaleSyncCycleError('Queue entry changed during sync.');
-                  }
-                  await db.put(STORES.SYNC_QUEUE, { ...entry, expectedRevision: expected });
-                  entry.expectedRevision = expected;
-                }
-                const outcome = await tryRevisionWrite(
-                  entry, user.id, expected, remotePayload);
-                if (!outcome.handled && entry.requiresRevisionRpc) {
-                  throw new ManualRevisionReconciliationError(
-                    'The revision RPC is unavailable; this resolved edit cannot safely fall back to legacy writes. Reconcile or discard it manually.',
-                  );
-                }
-                if (outcome.handled) {
-                  appliedRevision = outcome.revision;
-                  if (typeof outcome.revision === 'number') {
-                    appliedRevisions.set(revisionKey, outcome.revision);
-                  }
-                  break;
-                }
-              } else if (entry.requiresRevisionRpc) {
-                throw new ManualRevisionReconciliationError(
-                  'The revision RPC cannot be used because no numeric revision is available; reconcile or discard this resolved update manually.',
-                );
-              }
+            // Non-managed stores write only through the transactional revision
+            // RPC. There is no silent direct PostgREST DML fallback: a server
+            // without the RPC (or rejecting the write) blocks as upgrade-required.
+            if (!REVISION_PROTOCOL_STORES[entry.storeName]) {
+              throw new UpgradeRequiredSyncError(
+                'This record type requires a newer sync protocol. Refresh or update the app before syncing again.',
+              );
             }
+            const intended = withoutServerMetadata(remotePayload);
+            const revisionKey = `${entry.storeName}:${entry.recordId}`;
+            let expected: number | null | undefined;
 
             if (entry.operation === 'create') {
-              const { error: insertError } = await supabase.from(tableName).insert(remotePayload);
-              if (insertError && errorCode(insertError) !== '23505') throw insertError;
-            } else if (!baseline?.baselineRevision) {
-              // No trustworthy pre-edit base: an update must not become an
-              // upsert that overwrites whatever is on the server now.
-              const remote = await fetchRemoteRow(tableName, entry.recordId, user.id);
-              if (!remote || remote.deleted_at) {
-                throw new RemoteRevisionChangedError(
-                  'Remote row is gone; the queued edit needs an explicit create or recovery decision.',
-                );
-              }
-              if (!persistedMatchesIntended(remote, intended)) {
-                throw new RemoteRevisionChangedError(
-                  'No recorded baseline for this row; the queued edit needs reconciliation.',
-                );
-              }
-              // Already exactly what the queued edit asks for.
-              await putSyncBaseline(
-                entry.storeName,
-                entry.recordId,
-                user.id,
-                rowRevision(remote),
-              );
-              break;
+              expected = entry.expectedRevision ?? 0;
             } else {
-              const { data, error } = await supabase
-                .from(tableName)
-                .update(remotePayload)
-                .eq('id', entry.recordId)
-                .eq('user_id', user.id)
-                .eq('updated_at', baseline.baselineRevision)
-                .select('*');
-              if (error) throw error;
-              const applied = data?.[0];
-              if (!applied) {
+              expected =
+                entry.expectedRevision ??
+                appliedRevisions.get(revisionKey) ??
+                (await getSyncBaseline(entry.storeName, entry.recordId))?.revision;
+              if (typeof expected !== 'number') {
+                // Missing local numeric revision: read-only SELECT only. Never
+                // direct DML. Resolve safely: satisfied, backfill, manual,
+                // revision, or upgrade when the remote row lacks a revision.
                 const remote = await fetchRemoteRow(tableName, entry.recordId, user.id);
-                if (remote && !remote.deleted_at && persistedMatchesIntended(remote, intended)) {
+                if (!remote || remote.deleted_at) {
+                  throw new ManualRevisionReconciliationError(
+                    'Cloud row is deleted; reconcile or discard this local edit manually.',
+                  );
+                }
+                if (persistedMatchesIntended(remote, intended)) {
+                  // The server already holds exactly the intended business values.
+                  const matchedRevision = rowRevisionNumber(remote);
+                  if (matchedRevision !== null) {
+                    appliedRevisions.set(revisionKey, matchedRevision);
+                  }
+                  drops.push({
+                    id: entry.id,
+                    storeName: entry.storeName,
+                    recordId: entry.recordId,
+                    operation: entry.operation,
+                    revision: matchedRevision,
+                    baselineRevision: rowRevision(remote),
+                  });
+                  satisfiedDrop = true;
+                  break;
+                }
+                const remoteRevision = rowRevisionNumber(remote);
+                if (remoteRevision === null) {
+                  throw new UpgradeRequiredSyncError(
+                    'The cloud row has no numeric revision. Refresh or update the app before syncing again.',
+                  );
+                }
+                const baseline = await getSyncBaseline(entry.storeName, entry.recordId);
+                if (
+                  baseline?.baselineRevision &&
+                  baseline.baselineRevision === rowRevision(remote) &&
+                  !entry.requiresRevisionRpc
+                ) {
                   await putSyncBaseline(
                     entry.storeName,
                     entry.recordId,
                     user.id,
                     rowRevision(remote),
+                    remoteRevision,
                   );
-                  break;
+                  expected = remoteRevision;
+                  appliedBaseline = rowRevision(remote);
+                } else if (entry.requiresRevisionRpc) {
+                  throw new ManualRevisionReconciliationError(
+                    'This resolved edit cannot be verified without a numeric revision; reconcile or discard it manually.',
+                  );
+                } else {
+                  throw new RemoteRevisionChangedError(
+                    'Remote row changed since the recorded baseline; the queued edit needs reconciliation.',
+                  );
                 }
-                throw new RemoteRevisionChangedError(
-                  'Remote row changed since the recorded baseline; the queued edit needs reconciliation.',
-                );
               }
-              if (!persistedMatchesIntended(applied, intended)) {
-                throw new RemoteRevisionChangedError(
-                  'Server stored a different row than the queued edit; it needs reconciliation.',
-                );
-              }
-              await putSyncBaseline(
-                entry.storeName,
-                entry.recordId,
-                user.id,
-                rowRevision(applied),
-              );
-              break;
             }
 
-            // Create path: confirm the row exists and matches what was sent.
-            const row = await fetchRemoteRow(tableName, entry.recordId, user.id);
-            if (!row || row.deleted_at) {
-              throw new Error('Server did not confirm the create; local change kept in the queue.');
-            }
-            if (!persistedMatchesIntended(row, intended)) {
-              throw new RemoteRevisionChangedError(
-                'A different row already uses this id; the queued create needs reconciliation.',
+            if (typeof expected !== 'number') {
+              throw new ManualRevisionReconciliationError(
+                'The revision RPC cannot be used because no numeric revision is available; reconcile or discard this resolved update manually.',
               );
             }
-            await putSyncBaseline(
-              entry.storeName,
-              entry.recordId,
+            await persistExpectedRevision(expected);
+            const outcome = await tryRevisionWrite(
+              entry,
               user.id,
-              rowRevision(row),
+              expected,
+              remotePayload,
             );
+            if (!outcome.handled) {
+              throw new UpgradeRequiredSyncError(
+                'The revision sync service is unavailable. Refresh or update the app before syncing again.',
+              );
+            }
+            appliedRevision = outcome.revision;
+            if (typeof outcome.revision === 'number') {
+              appliedRevisions.set(revisionKey, outcome.revision);
+            }
           }
           break;
         }
@@ -690,63 +785,74 @@ export async function processSyncQueue(generation: number): Promise<void> {
             if (error) throw error;
             assertManagedWriteApplied(data, 'delete');
           } else {
-            if (REVISION_PROTOCOL_STORES[entry.storeName]) {
+            if (!REVISION_PROTOCOL_STORES[entry.storeName]) {
+              throw new UpgradeRequiredSyncError(
+                'This record type requires a newer sync protocol. Refresh or update the app before syncing again.',
+              );
+            }
+            const revisionKey = `${entry.storeName}:${entry.recordId}`;
+            let expected: number | null | undefined =
+              entry.expectedRevision ??
+              appliedRevisions.get(revisionKey) ??
+              (await getSyncBaseline(entry.storeName, entry.recordId))?.revision;
+
+            if (typeof expected !== 'number') {
+              const remote = await fetchRemoteRow(tableName, entry.recordId, user.id);
+              if (!remote || remote.deleted_at) {
+                // Already satisfied locally: drop the delete and its snapshot.
+                drops.push({
+                  id: entry.id,
+                  storeName: entry.storeName,
+                  recordId: entry.recordId,
+                  operation: entry.operation,
+                  revision: null,
+                });
+                satisfiedDrop = true;
+                break;
+              }
+              const remoteRevision = rowRevisionNumber(remote);
+              if (remoteRevision === null) {
+                throw new UpgradeRequiredSyncError(
+                  'The cloud row has no numeric revision. Refresh or update the app before syncing again.',
+                );
+              }
               const baseline = await getSyncBaseline(entry.storeName, entry.recordId);
-              const revisionKey = `${entry.storeName}:${entry.recordId}`;
-              const expected = entry.expectedRevision ??
-                appliedRevisions.get(revisionKey) ?? baseline?.revision;
-              if (typeof expected === 'number') {
-                if (entry.expectedRevision === undefined) {
-                  const current = await db.get(STORES.SYNC_QUEUE, entry.id);
-                  if (!current) {
-                    throw new StaleSyncCycleError('Queue entry changed during sync.');
-                  }
-                  await db.put(STORES.SYNC_QUEUE, { ...entry, expectedRevision: expected });
-                  entry.expectedRevision = expected;
-                }
-                const outcome = await tryRevisionWrite(entry, user.id, expected, null);
-                // A resolved delete may safely use the legacy soft-delete
-                // fallback: it sets updated_at to now, so the LWW trigger
-                // accepts it. Resolved updates still refuse the legacy path.
-                if (outcome.handled) {
-                  appliedRevision = outcome.revision;
-                  if (typeof outcome.revision === 'number') {
-                    appliedRevisions.set(revisionKey, outcome.revision);
-                  }
-                  break;
-                }
+              if (
+                baseline?.baselineRevision &&
+                baseline.baselineRevision === rowRevision(remote)
+              ) {
+                await putSyncBaseline(
+                  entry.storeName,
+                  entry.recordId,
+                  user.id,
+                  rowRevision(remote),
+                  remoteRevision,
+                );
+                expected = remoteRevision;
+                appliedBaseline = rowRevision(remote);
+              } else {
+                throw new RemoteRevisionChangedError(
+                  'No recorded baseline for this delete; it needs reconciliation.',
+                );
               }
             }
-            // Soft-delete, pinned to the recorded baseline. Without one, the
-            // delete must not guess which row it is deleting.
-            const remote = await fetchRemoteRow(tableName, entry.recordId, user.id);
-            if (!remote || remote.deleted_at) break; // already satisfied
-            const baseline = await getSyncBaseline(entry.storeName, entry.recordId);
-            if (!baseline?.baselineRevision) {
-              throw new RemoteRevisionChangedError(
-                'No recorded baseline for this delete; it needs reconciliation.',
+            await persistExpectedRevision(expected);
+            const outcome = await tryRevisionWrite(entry, user.id, expected, null);
+            if (!outcome.handled) {
+              throw new UpgradeRequiredSyncError(
+                'The revision sync service is unavailable. Refresh or update the app before syncing again.',
               );
             }
-            const now = new Date().toISOString();
-            const { data, error } = await supabase
-              .from(tableName)
-              .update({ deleted_at: now, updated_at: now })
-              .eq('id', entry.recordId)
-              .eq('user_id', user.id)
-              .eq('updated_at', baseline.baselineRevision)
-              .select('*');
-            if (error) throw error;
-            if (!data || data.length === 0) {
-              const after = await fetchRemoteRow(tableName, entry.recordId, user.id);
-              if (after?.deleted_at) break; // another client already deleted it
-              throw new RemoteRevisionChangedError(
-                'Remote row changed before the delete; the queued delete needs reconciliation.',
-              );
+            appliedRevision = outcome.revision;
+            if (typeof outcome.revision === 'number') {
+              appliedRevisions.set(revisionKey, outcome.revision);
             }
           }
           break;
         }
       }
+
+      if (satisfiedDrop) continue;
 
       // Success — drop from the queue and persist any revision in the same
       // final transaction so an interrupted cleanup retries the same request.
@@ -754,19 +860,24 @@ export async function processSyncQueue(generation: number): Promise<void> {
         id: entry.id,
         storeName: entry.storeName,
         recordId: entry.recordId,
+        operation: entry.operation,
         revision: appliedRevision,
+        ...(appliedBaseline !== undefined ? { baselineRevision: appliedBaseline } : {}),
       });
     } catch (err) {
       if (err instanceof StaleSyncCycleError) throw err;
+      if (err instanceof UpgradeRequiredSyncError) {
+        blockedRecords.add(recordKey);
+        retries.push({ ...entry, state: 'blocked', blockReason: 'upgrade', lastError: err.message });
+        incrementFailedCount();
+        continue;
+      }
       if (err instanceof ManualRevisionReconciliationError) {
         // Never fall back to a direct write or drop the payload: the operation
         // id is already tied to content the server cannot verify or match.
         blockedRecords.add(recordKey);
         retries.push({ ...entry, state: 'blocked', blockReason: 'manual', lastError: err.message });
-        try {
-          const prev = parseInt(localStorage.getItem('sync_failed_count') ?? '0', 10);
-          localStorage.setItem('sync_failed_count', String(prev + 1));
-        } catch { /* localStorage unavailable */ }
+        incrementFailedCount();
         continue;
       }
       if (err instanceof RemoteRevisionChangedError) {
@@ -774,10 +885,7 @@ export async function processSyncQueue(generation: number): Promise<void> {
         // server now holds. Keep it, blocked, with its payload.
         blockedRecords.add(recordKey);
         retries.push({ ...entry, state: 'blocked', blockReason: 'revision', lastError: err.message });
-        try {
-          const prev = parseInt(localStorage.getItem('sync_failed_count') ?? '0', 10);
-          localStorage.setItem('sync_failed_count', String(prev + 1));
-        } catch { /* localStorage unavailable */ }
+        incrementFailedCount();
         continue;
       }
       if (err instanceof ManagedWriteConflictError) {
@@ -788,24 +896,27 @@ export async function processSyncQueue(generation: number): Promise<void> {
         managedFailure = err;
         break;
       }
+      if (isUpgradeRequiredFailure(err)) {
+        blockedRecords.add(recordKey);
+        retries.push({
+          ...entry,
+          state: 'blocked',
+          blockReason: 'upgrade',
+          lastError: errorMessage(err),
+        });
+        incrementFailedCount();
+        continue;
+      }
       blockedRecords.add(recordKey);
       console.warn('[Sync] Failed to sync entry, retrying later:', entry.id, err);
       entry.retryCount++;
-      entry.lastError =
-        err instanceof Error
-          ? err.message
-          : typeof err === 'object' && err !== null && 'message' in err
-            ? String((err as { message: unknown }).message)
-            : String(err);
+      entry.lastError = errorMessage(err);
       if (entry.retryCount >= 5) {
         // Never delete work because it failed: pause it with its payload so the
         // user can retry or export it.
         console.warn('[Sync] Pausing queue entry after 5 failed attempts:', entry.id);
         retries.push({ ...entry, state: 'paused' });
-        try {
-          const prev = parseInt(localStorage.getItem('sync_failed_count') ?? '0', 10);
-          localStorage.setItem('sync_failed_count', String(prev + 1));
-        } catch { /* localStorage unavailable */ }
+        incrementFailedCount();
       } else {
         retries.push(entry);
       }
@@ -814,7 +925,7 @@ export async function processSyncQueue(generation: number): Promise<void> {
 
   // ── 3. Write — fresh readwrite transaction (no network calls) ──
   const tx = db.transaction(
-    [STORES.SYNC_QUEUE, STORES.DATASET_MARKERS, STORES.SYNC_META],
+    [STORES.SYNC_QUEUE, STORES.DATASET_MARKERS, STORES.SYNC_META, STORES.SYNC_DELETIONS],
     'readwrite',
   );
   const currentMarker = await tx.objectStore(STORES.DATASET_MARKERS).get(user.id);
@@ -824,15 +935,19 @@ export async function processSyncQueue(generation: number): Promise<void> {
   }
   const queue = tx.objectStore(STORES.SYNC_QUEUE);
   const meta = tx.objectStore(STORES.SYNC_META);
+  const deletions = tx.objectStore(STORES.SYNC_DELETIONS);
   for (const drop of drops) {
     await queue.delete(drop.id);
-    if (drop.revision !== null) {
+    if (drop.operation === 'delete') {
+      await deletions.delete(`local-delete:${drop.id}`);
+    }
+    if (drop.revision !== null || drop.baselineRevision !== undefined) {
       const entry: SyncMetaEntry = {
         id: `${drop.storeName}:${drop.recordId}`,
         storeName: drop.storeName,
         recordId: drop.recordId,
         ownerId: user.id,
-        baselineRevision: null,
+        baselineRevision: drop.baselineRevision ?? null,
         revision: drop.revision,
         updatedAt: Date.now(),
       };
@@ -865,8 +980,8 @@ export async function pullStore(
   storeName: string,
   userId: string,
   generation: number
-): Promise<void> {
-  if (!supabase) return;
+): Promise<boolean> {
+  if (!supabase) return false;
 
   const tableName = storeNameToTable(storeName);
   const { data: remoteRecords, error } = await supabase
@@ -876,10 +991,10 @@ export async function pullStore(
 
   if (error) {
     console.error(`[Sync] Failed to pull ${storeName}:`, error);
-    return;
+    return false;
   }
 
-  if (!remoteRecords || remoteRecords.length === 0) return;
+  if (!remoteRecords || remoteRecords.length === 0) return true;
 
   const managed = isManagedStore(storeName);
   const isStale = (record: Record<string, unknown>): boolean => {
@@ -951,7 +1066,7 @@ export async function pullStore(
   const cacheBelongsToUser = localStorage.getItem('lastUserId') === userId;
   if (!cacheBelongsToUser) {
     await tx.done;
-    return;
+    return false;
   }
 
   // Apply: archive purged rows, delete them, write merged
@@ -971,6 +1086,7 @@ export async function pullStore(
         deletedAt: Date.now(),
         reason: remote?.deleted_at ? 'remote-tombstone' : 'stale-dataset-generation',
         remoteDeletedAt: (remote?.deleted_at as string) ?? null,
+        ownerId: userId,
       });
     }
     await localStore.delete(id);
@@ -1000,6 +1116,7 @@ export async function pullStore(
   }
 
   await tx.done;
+  return true;
 }
 
 // ============================================================
@@ -1252,7 +1369,7 @@ async function reconcileManagedSnapshot(
       remoteGeneration: generation,
       snapshot: { accounts, categories, transactions, cashDenominations, payouts, budgetTargets },
       snapshotId: crypto.randomUUID(),
-      lastError: `Cloud data was replaced by another device (generation ${generation}). Local managed edits are waiting.`,
+      lastError: 'Another device replaced your cloud data with a newer import. Local managed edits are waiting.',
       updatedAt: Date.now(),
     };
     await markers.put(conflicted);
@@ -1320,7 +1437,7 @@ async function recordManagedConflict(
     snapshotId: crypto.randomUUID(),
     lastError: remoteGeneration === current.generation
       ? 'Cloud records conflict with local edits. Local managed edits are waiting for explicit resolution.'
-      : `Cloud data was replaced by another device (generation ${remoteGeneration}). Local managed edits are waiting.`,
+      : 'Another device replaced your cloud data with a newer import. Local managed edits are waiting.',
     updatedAt: Date.now(),
   };
   await markers.put(conflicted);
@@ -1468,7 +1585,7 @@ export async function applyDatasetReplacement(
       status: 'conflict',
       remoteGeneration: response.generation,
       attempts: marker.attempts + 1,
-      lastError: `Cloud data was replaced by another device (generation ${response.generation}).`,
+      lastError: 'Another device replaced your cloud data with a newer import.',
       updatedAt: Date.now(),
     };
     const commit = await commitReplacementMarker(marker, conflicted);
@@ -1588,13 +1705,28 @@ export async function backgroundSync(): Promise<void> {
     ];
 
     // Sequential to avoid concurrent IDB transactions
+    let allPulled = true;
     for (const store of allStores) {
       await requireAppliedGeneration(user.id, active.generation);
-      await pullStore(store, user.id, active.generation);
+      const pulled = await pullStore(store, user.id, active.generation);
+      if (!pulled) allPulled = false;
     }
 
-    // Record successful sync time for UI display
-    localStorage.setItem('last_sync_time', Date.now().toString());
+    // `last_sync_time` is advanced only by this single writer and only when
+    // every pull succeeded, the queue is completely empty, and the dataset
+    // marker for this user is applied at the cycle's generation.
+    if (allPulled && (await getSyncQueueCount()) === 0) {
+      const markerNow = await getDatasetReplacementMarker(user.id);
+      if (
+        markerNow &&
+        markerNow.status === 'applied' &&
+        markerNow.generation === active.generation
+      ) {
+        try {
+          localStorage.setItem('last_sync_time', Date.now().toString());
+        } catch { /* localStorage unavailable */ }
+      }
+    }
 
     // Notify pages that fresh remote data is available in IDB
     window.dispatchEvent(new CustomEvent('sync-complete', { detail: { userId: user.id } }));
@@ -1697,6 +1829,51 @@ export function preparePayloadForRemote(
   // Server-owned metadata must never be echoed back as business data.
   delete converted.revision;
 
+  // Non-managed revision-protocol rows are inserted through
+  // jsonb_populate_record, so omitted NOT NULL columns become NULL instead of
+  // taking table defaults. Fill the defaults every create/update carries.
+  const nowIso = new Date().toISOString();
+  const hasStockShape = 'ticker' in converted;
+  const hasStockTransactionShape =
+    'stock_id' in converted &&
+    ('shares' in converted || 'price_per_share' in converted || 'total_amount' in converted);
+  const hasBalanceSnapshotShape =
+    'account_id' in converted &&
+    !('stock_id' in converted) &&
+    !('billing_day' in converted) &&
+    !('product' in converted);
+
+  if (hasStockShape) {
+    if (converted.sort_order === undefined || converted.sort_order === null) {
+      converted.sort_order = 0;
+    }
+    if (converted.created_at == null) converted.created_at = nowIso;
+    if (converted.updated_at == null) converted.updated_at = nowIso;
+  }
+  if (hasStockTransactionShape) {
+    if (converted.fees === undefined || converted.fees === null) converted.fees = 0;
+    if (converted.created_at == null) converted.created_at = nowIso;
+    if (converted.updated_at == null) converted.updated_at = nowIso;
+  }
+  if (hasBalanceSnapshotShape) {
+    if (converted.value === undefined || converted.value === null) converted.value = 0;
+    if (converted.use_sub_split === undefined || converted.use_sub_split === null) {
+      converted.use_sub_split = false;
+    }
+    if (converted.sub_splits === undefined || converted.sub_splits === null) {
+      converted.sub_splits = [];
+    }
+    if (converted.created_at == null) converted.created_at = nowIso;
+    if (converted.updated_at == null) converted.updated_at = nowIso;
+  }
+  if (isDividend) {
+    if (converted.qty === undefined || converted.qty === null) converted.qty = 0;
+    if (converted.rate === undefined || converted.rate === null) converted.rate = 0;
+    if (converted.fee === undefined || converted.fee === null) converted.fee = 0;
+    if (converted.created_at == null) converted.created_at = nowIso;
+    if (converted.updated_at == null) converted.updated_at = nowIso;
+  }
+
   return converted;
 }
 
@@ -1709,27 +1886,187 @@ export function getFailedSyncCount(): number {
   }
 }
 
+function notifySyncChanged(userId: string): void {
+  if (typeof window === 'undefined') return;
+  window.dispatchEvent(new CustomEvent('sync-status-changed'));
+  window.dispatchEvent(new CustomEvent('sync-complete', { detail: { userId } }));
+}
+
+function asRecordPayload(value: unknown): Record<string, unknown> | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  return value as Record<string, unknown>;
+}
+
+async function tableForStore(storeName: string): Promise<string> {
+  return storeNameToTable(storeName);
+}
+
+/**
+ * Re-arm a single paused or upgrade-blocked entry for the next cycle.
+ * Payloads are untouched; upgrade retries also clear the capability probe.
+ */
+export async function retrySyncEntry(entryId: string, userId: string): Promise<boolean> {
+  const db = await getDB();
+  const tx = db.transaction(STORES.SYNC_QUEUE, 'readwrite');
+  const queue = tx.objectStore(STORES.SYNC_QUEUE);
+  const entry = await queue.get(entryId);
+  if (!entry || entry.ownerId !== userId) {
+    await tx.done;
+    return false;
+  }
+  const isPaused = entry.state === 'paused';
+  const isUpgrade = entry.state === 'blocked' && entry.blockReason === 'upgrade';
+  if (!isPaused && !isUpgrade) {
+    await tx.done;
+    return false;
+  }
+  await queue.put({
+    ...entry,
+    state: 'pending',
+    blockReason: undefined,
+    retryCount: 0,
+    lastError: null,
+  });
+  await tx.done;
+  if (isUpgrade) {
+    resetRevisionProtocolState();
+  } else {
+    clearFailedSyncCount();
+  }
+  notifySyncChanged(userId);
+  return true;
+}
+
+/** Re-arm every upgrade-blocked entry owned by the verified account. */
+export async function retryUpgradeBlockedEntries(userId: string): Promise<number> {
+  const db = await getDB();
+  const entries = await db.getAll(STORES.SYNC_QUEUE);
+  let retried = 0;
+  for (const entry of entries) {
+    if (
+      entry.ownerId !== userId ||
+      entry.state !== 'blocked' ||
+      entry.blockReason !== 'upgrade'
+    ) {
+      continue;
+    }
+    if (await retrySyncEntry(entry.id, userId)) retried += 1;
+  }
+  if (retried > 0) {
+    resetRevisionProtocolState();
+    clearFailedSyncCount();
+  }
+  return retried;
+}
+
 /**
  * Re-arm paused entries for the next cycle. Payloads are untouched, so this
  * cannot lose work; it only clears the failure counter.
  */
 export async function retryPausedEntries(userId: string): Promise<number> {
   const db = await getDB();
-  const tx = db.transaction(STORES.SYNC_QUEUE, 'readwrite');
-  const queue = tx.objectStore(STORES.SYNC_QUEUE);
-  const all = await queue.getAll();
+  const entries = await db.getAll(STORES.SYNC_QUEUE);
   let resumed = 0;
-  for (const entry of all) {
-    // Only this verified account's transient pauses are safe to retry.
-    // Ownership and revision conflicts need explicit resolution.
-    if (entry.state !== 'paused') continue;
-    if (entry.ownerId !== userId) continue;
-    await queue.put({ ...entry, state: 'pending', retryCount: 0 });
-    resumed += 1;
+  for (const entry of entries) {
+    if (entry.state !== 'paused' || entry.ownerId !== userId) continue;
+    if (await retrySyncEntry(entry.id, userId)) resumed += 1;
   }
-  await tx.done;
   if (resumed > 0) clearFailedSyncCount();
   return resumed;
+}
+
+/**
+ * "Keep this device's edit": resolve one revision-blocked entry on top of the
+ * row the server holds now. Creating over a tombstone or editing a deleted
+ * row becomes manual. A delete whose row is already tombstoned is satisfied.
+ */
+export async function keepLocalRevisionEntry(
+  entryId: string,
+  userId: string,
+): Promise<'requeued' | 'satisfied' | 'manual' | 'unavailable'> {
+  const db = await getDB();
+  const entry = await db.get(STORES.SYNC_QUEUE, entryId);
+  if (
+    !entry ||
+    entry.ownerId !== userId ||
+    entry.state !== 'blocked' ||
+    entry.blockReason !== 'revision'
+  ) {
+    return 'unavailable';
+  }
+  if (!navigator.onLine || !supabase) return 'unavailable';
+
+  let remote: Record<string, unknown> | undefined;
+  try {
+    remote = await fetchRemoteRow(
+      storeNameToTable(entry.storeName),
+      entry.recordId,
+      userId,
+    );
+  } catch {
+    return 'unavailable';
+  }
+  if (!remote) return 'unavailable';
+
+  if (remote.deleted_at) {
+    if (entry.operation === 'delete') {
+      const tx = db.transaction(
+        [STORES.SYNC_QUEUE, STORES.SYNC_DELETIONS],
+        'readwrite',
+      );
+      await tx.objectStore(STORES.SYNC_QUEUE).delete(entry.id);
+      await tx.objectStore(STORES.SYNC_DELETIONS).delete(`local-delete:${entry.id}`);
+      await tx.done;
+      notifySyncChanged(userId);
+      return 'satisfied';
+    }
+    await db.put(STORES.SYNC_QUEUE, {
+      ...entry,
+      expectedRevision: undefined,
+      requiresRevisionRpc: false,
+      state: 'blocked',
+      blockReason: 'manual',
+      lastError:
+        entry.operation === 'create'
+          ? 'Cloud row is deleted; reconcile or discard this local create manually.'
+          : 'Cloud row is deleted; reconcile or discard this update manually.',
+    });
+    notifySyncChanged(userId);
+    return 'manual';
+  }
+
+  await putSyncBaseline(
+    entry.storeName,
+    entry.recordId,
+    userId,
+    rowRevision(remote),
+    rowRevisionNumber(remote),
+  );
+
+  if (entry.operation === 'create') {
+    await db.put(STORES.SYNC_QUEUE, {
+      ...entry,
+      operation: 'update',
+      expectedRevision: undefined,
+      requiresRevisionRpc: true,
+      state: 'pending',
+      blockReason: undefined,
+      retryCount: 0,
+      lastError: null,
+    });
+  } else {
+    await db.put(STORES.SYNC_QUEUE, {
+      ...entry,
+      expectedRevision: undefined,
+      requiresRevisionRpc: true,
+      state: 'pending',
+      blockReason: undefined,
+      retryCount: 0,
+      lastError: null,
+    });
+  }
+  notifySyncChanged(userId);
+  return 'requeued';
 }
 
 /**
@@ -1740,141 +2077,574 @@ export async function retryPausedEntries(userId: string): Promise<number> {
  */
 export async function resolveRevisionBlockedUploads(userId: string): Promise<number> {
   const db = await getDB();
-  const all = await db.getAll(STORES.SYNC_QUEUE);
+  const entries = await db.getAll(STORES.SYNC_QUEUE);
   let resolved = 0;
-  let changed = false;
-  for (const entry of all) {
-    if (entry.state !== 'blocked' || entry.blockReason !== 'revision') continue;
-    if (entry.ownerId !== userId) continue;
-    const tableName = storeNameToTable(entry.storeName);
-    const remote = await fetchRemoteRow(tableName, entry.recordId, userId).catch(() => null);
-    if (!remote) continue;
-
-    if (entry.operation === 'create') {
-      if (remote.deleted_at) {
-        // Never resurrect a remote tombstone through the generic resolve
-        // action. Park it as manual so the operator can make a separate,
-        // explicit decision without losing the payload.
-        await db.put(STORES.SYNC_QUEUE, {
-          ...entry,
-          expectedRevision: undefined,
-          state: 'blocked',
-          blockReason: 'manual',
-          lastError: 'Cloud row is deleted; reconcile or discard this local create manually.',
-        });
-        changed = true;
-        continue;
-      }
-      // A restore/import create hit an existing cloud row. The explicit
-      // resolve action keeps the local payload and converts it to an update
-      // pinned to the fetched revision; it never loops on expected 0.
-      await putSyncBaseline(
-        entry.storeName,
-        entry.recordId,
-        userId,
-        rowRevision(remote),
-        rowRevisionNumber(remote),
-      );
-      await db.put(STORES.SYNC_QUEUE, {
-        ...entry,
-        operation: 'update',
-        expectedRevision: undefined,
-        requiresRevisionRpc: true,
-        state: 'pending',
-        retryCount: 0,
-        lastError: null,
-      });
-      resolved += 1;
-      changed = true;
+  for (const entry of entries) {
+    if (
+      entry.ownerId !== userId ||
+      entry.state !== 'blocked' ||
+      entry.blockReason !== 'revision'
+    ) {
       continue;
     }
-
-    if (remote.deleted_at) {
-      if (entry.operation === 'delete') {
-        // The row is already tombstoned; the delete is satisfied.
-        await db.delete(STORES.SYNC_QUEUE, entry.id);
-        resolved += 1;
-        changed = true;
-        continue;
-      }
-      // Never resurrect a tombstone through an update resolution. Keep the
-      // local payload for an explicit operator decision.
-      await db.put(STORES.SYNC_QUEUE, {
-        ...entry,
-        expectedRevision: undefined,
-        requiresRevisionRpc: false,
-        state: 'blocked',
-        blockReason: 'manual',
-        lastError: 'Cloud row is deleted; reconcile or discard this update manually.',
-      });
-      changed = true;
-      continue;
-    }
-    await putSyncBaseline(
-      entry.storeName,
-      entry.recordId,
-      userId,
-      rowRevision(remote),
-      rowRevisionNumber(remote),
-    );
-    await db.put(STORES.SYNC_QUEUE, {
-      ...entry,
-      expectedRevision: undefined,
-      requiresRevisionRpc: true,
-      state: 'pending',
-      retryCount: 0,
-      lastError: null,
-    });
-    resolved += 1;
-    changed = true;
-  }
-  if (changed) {
-    window.dispatchEvent(new CustomEvent('sync-status-changed'));
+    const outcome = await keepLocalRevisionEntry(entry.id, userId);
+    if (outcome === 'requeued' || outcome === 'satisfied') resolved += 1;
   }
   return resolved;
 }
 
 /**
+ * "Use cloud copy": drop the local queued change and apply the current server
+ * row (or its tombstone) locally in one transaction.
+ */
+export async function useCloudCopyForEntry(
+  entryId: string,
+  userId: string,
+): Promise<'applied' | 'deleted' | 'restored-local' | 'unavailable'> {
+  const db = await getDB();
+  const entry = await db.get(STORES.SYNC_QUEUE, entryId);
+  if (!entry || entry.ownerId !== userId) return 'unavailable';
+  if (!navigator.onLine || !supabase) return 'unavailable';
+
+  let remote: Record<string, unknown> | undefined;
+  try {
+    remote = await fetchRemoteRow(
+      storeNameToTable(entry.storeName),
+      entry.recordId,
+      userId,
+    );
+  } catch {
+    return 'unavailable';
+  }
+
+  if (!remote) {
+    if (entry.operation === 'delete') {
+      const tx = db.transaction(
+        [STORES.SYNC_QUEUE, STORES.SYNC_DELETIONS],
+        'readwrite',
+      );
+      await tx.objectStore(STORES.SYNC_QUEUE).delete(entry.id);
+      await tx.objectStore(STORES.SYNC_DELETIONS).delete(`local-delete:${entry.id}`);
+      await tx.done;
+      notifySyncChanged(userId);
+      return 'deleted';
+    }
+    return 'unavailable';
+  }
+
+  if (remote.deleted_at) {
+    const tx = db.transaction(
+      [entry.storeName, STORES.SYNC_QUEUE, STORES.SYNC_DELETIONS],
+      'readwrite',
+    );
+    const store = tx.objectStore(entry.storeName as never);
+    const existingLocal = asRecordPayload(
+      await store.get(entry.recordId as never),
+    );
+    if (existingLocal) {
+      await tx.objectStore(STORES.SYNC_DELETIONS).put({
+        id: `remote-delete:${entry.storeName}:${entry.recordId}:${Date.now()}`,
+        storeName: entry.storeName,
+        recordId: entry.recordId,
+        payload: existingLocal,
+        deletedAt: Date.now(),
+        reason: 'remote-tombstone',
+        remoteDeletedAt:
+          typeof remote.deleted_at === 'string'
+            ? remote.deleted_at
+            : (remote.deleted_at as unknown as string) ?? null,
+        ownerId: userId,
+      });
+    }
+    await store.delete(entry.recordId as never);
+    await tx.objectStore(STORES.SYNC_QUEUE).delete(entry.id);
+    await tx.objectStore(STORES.SYNC_DELETIONS).delete(`local-delete:${entry.id}`);
+    await tx.done;
+    notifySyncChanged(userId);
+    return 'deleted';
+  }
+
+  const localRecord = remoteToLocalRecord(entry.storeName, remote);
+  const tx = db.transaction(
+    [entry.storeName, STORES.SYNC_QUEUE, STORES.SYNC_DELETIONS, STORES.SYNC_META],
+    'readwrite',
+  );
+  await tx.objectStore(entry.storeName as never).put(localRecord as never);
+  await tx.objectStore(STORES.SYNC_META).put({
+    id: `${entry.storeName}:${entry.recordId}`,
+    storeName: entry.storeName,
+    recordId: entry.recordId,
+    ownerId: userId,
+    baselineRevision: rowRevision(remote),
+    revision: rowRevisionNumber(remote),
+    updatedAt: Date.now(),
+  } satisfies SyncMetaEntry);
+  await tx.objectStore(STORES.SYNC_QUEUE).delete(entry.id);
+  await tx.objectStore(STORES.SYNC_DELETIONS).delete(`local-delete:${entry.id}`);
+  await tx.done;
+  notifySyncChanged(userId);
+  return entry.operation === 'delete' ? 'restored-local' : 'applied';
+}
+
+/**
+ * Explicitly discard one manual-reconciliation block. Never writes to the
+ * server; removes only the local queued payload for the verified account.
+ */
+export async function discardManualEntry(entryId: string, userId: string): Promise<boolean> {
+  const db = await getDB();
+  const tx = db.transaction(
+    [STORES.SYNC_QUEUE, STORES.SYNC_DELETIONS],
+    'readwrite',
+  );
+  const queue = tx.objectStore(STORES.SYNC_QUEUE);
+  const entry = await queue.get(entryId);
+  if (
+    !entry ||
+    entry.ownerId !== userId ||
+    entry.state !== 'blocked' ||
+    entry.blockReason !== 'manual'
+  ) {
+    await tx.done;
+    return false;
+  }
+  await queue.delete(entryId);
+  await tx.objectStore(STORES.SYNC_DELETIONS).delete(`local-delete:${entryId}`);
+  await tx.done;
+  notifySyncChanged(userId);
+  return true;
+}
+
+/**
  * Explicitly discard manual-reconciliation blocks after the operator has
- * reviewed them. This never writes to the server; it removes only the local
- * queued payload for the verified account so the dead-end is resolvable.
+ * reviewed them. Never writes to the server.
  */
 export async function discardManualBlockedUploads(userId: string): Promise<number> {
   const db = await getDB();
-  const tx = db.transaction(STORES.SYNC_QUEUE, 'readwrite');
-  const queue = tx.objectStore(STORES.SYNC_QUEUE);
-  const all = await queue.getAll();
+  const entries = await db.getAll(STORES.SYNC_QUEUE);
   let discarded = 0;
-  for (const entry of all) {
-    if (entry.state !== 'blocked' || entry.blockReason !== 'manual') continue;
-    if (entry.ownerId !== userId) continue;
-    await queue.delete(entry.id);
-    discarded += 1;
-  }
-  await tx.done;
-  if (discarded > 0) {
-    window.dispatchEvent(new CustomEvent('sync-status-changed'));
+  for (const entry of entries) {
+    if (
+      entry.ownerId === userId &&
+      entry.state === 'blocked' &&
+      entry.blockReason === 'manual'
+    ) {
+      if (await discardManualEntry(entry.id, userId)) discarded += 1;
+    }
   }
   return discarded;
 }
 
+/**
+ * Restore a locally deleted record (safe, non-destructive):
+ *   - online with an active cloud row -> restore the cloud copy;
+ *   - offline / cloud unavailable -> restore the local pre-delete snapshot;
+ *   - cloud row already tombstoned -> restore as a NEW UUID copy (never
+ *     resurrect a remote tombstone under its deleted id).
+ */
+export async function restoreBlockedDelete(
+  entryId: string,
+  userId: string,
+): Promise<'restored-cloud' | 'restored-local' | 'restored-new-copy' | 'unavailable'> {
+  const db = await getDB();
+  const entry = await db.get(STORES.SYNC_QUEUE, entryId);
+  if (
+    !entry ||
+    entry.ownerId !== userId ||
+    entry.operation !== 'delete' ||
+    entry.state !== 'blocked'
+  ) {
+    return 'unavailable';
+  }
+  const snapshot = await getLocalDeleteSnapshotByQueueId(entryId);
+  const snapshotRecord = asRecordPayload(snapshot?.payload);
+  const storeName = entry.storeName;
+
+  // Parent/duplicate invariants shared by both restore paths.
+  const restoreGuardsPass = async (
+    record: Record<string, unknown> | null,
+    recordId: string,
+  ): Promise<boolean> => {
+    if (!record) return false;
+    if (
+      storeName === STORES.STOCK_TRANSACTIONS ||
+      storeName === STORES.DIVIDENDS
+    ) {
+      const stockId =
+        typeof record.stockId === 'string' ? record.stockId : '';
+      if (!stockId) return false;
+      const parentStock = await db.get(STORES.STOCKS, stockId);
+      if (!parentStock) return false;
+    }
+    if (storeName === STORES.BALANCE_SNAPSHOTS) {
+      const accountId =
+        typeof record.accountId === 'string' && record.accountId
+          ? record.accountId
+          : recordId;
+      const parentAccount = await db.get(STORES.ACCOUNTS, accountId);
+      if (!parentAccount) return false;
+      const existing = await db.getAll(STORES.BALANCE_SNAPSHOTS);
+      if (
+        existing.some(
+          (item) => item.id === accountId || item.accountId === accountId,
+        )
+      ) {
+        return false;
+      }
+    }
+    return true;
+  };
+
+  let remote: Record<string, unknown> | undefined;
+  let remoteUnavailable = true;
+  if (navigator.onLine && supabase) {
+    try {
+      remote = await fetchRemoteRow(
+        storeNameToTable(storeName),
+        entry.recordId,
+        userId,
+      );
+      remoteUnavailable = false;
+    } catch {
+      remoteUnavailable = true;
+    }
+  }
+
+  if (!remoteUnavailable) {
+    if (remote && !remote.deleted_at) {
+      const localRecord = remoteToLocalRecord(storeName, remote);
+      if (!(await restoreGuardsPass(localRecord, entry.recordId))) {
+        return 'unavailable';
+      }
+      const tx = db.transaction(
+        [storeName, STORES.SYNC_QUEUE, STORES.SYNC_DELETIONS, STORES.SYNC_META],
+        'readwrite',
+      );
+      await tx.objectStore(storeName as never).put(localRecord as never);
+      await tx.objectStore(STORES.SYNC_META).put({
+        id: `${storeName}:${entry.recordId}`,
+        storeName,
+        recordId: entry.recordId,
+        ownerId: userId,
+        baselineRevision: rowRevision(remote),
+        revision: rowRevisionNumber(remote),
+        updatedAt: Date.now(),
+      } satisfies SyncMetaEntry);
+      await tx.objectStore(STORES.SYNC_QUEUE).delete(entry.id);
+      await tx.objectStore(STORES.SYNC_DELETIONS).delete(`local-delete:${entry.id}`);
+      await tx.done;
+      notifySyncChanged(userId);
+      return 'restored-cloud';
+    }
+
+    if (remote?.deleted_at) {
+      // Never resurrect a tombstone under its deleted UUID: create a new copy.
+      if (!snapshotRecord) return 'unavailable';
+      const accountId =
+        storeName === STORES.BALANCE_SNAPSHOTS
+          ? typeof snapshotRecord.accountId === 'string' && snapshotRecord.accountId
+            ? snapshotRecord.accountId
+            : entry.recordId
+          : undefined;
+      const guardCandidate =
+        accountId !== undefined
+          ? { ...snapshotRecord, accountId }
+          : snapshotRecord;
+      if (!(await restoreGuardsPass(guardCandidate, entry.recordId))) {
+        return 'unavailable';
+      }
+      const newId = generateId();
+      const now = Date.now();
+      const restored = {
+        ...guardCandidate,
+        id: newId,
+        updatedAt: now,
+        createdAt: typeof snapshotRecord.createdAt === 'number'
+          ? snapshotRecord.createdAt
+          : now,
+      };
+      const queueBefore = await db.getAll(STORES.SYNC_QUEUE);
+      const nextTimestamp =
+        queueBefore.reduce(
+          (max, item) => Math.max(max, Number(item.timestamp) || 0),
+          Date.now(),
+        ) + 1;
+      const tx = db.transaction(
+        [storeName, STORES.SYNC_QUEUE, STORES.SYNC_DELETIONS],
+        'readwrite',
+      );
+      await tx.objectStore(storeName as never).put(restored as never);
+      const syncStore = tx.objectStore(STORES.SYNC_QUEUE);
+      syncStore.add({
+        id: generateId(),
+        storeName,
+        recordId: newId,
+        operation: 'create',
+        payload: restored,
+        timestamp: nextTimestamp,
+        retryCount: 0,
+        datasetGeneration: getActiveDatasetGeneration(),
+        ownerId: userId,
+        state: 'pending',
+      } satisfies SyncQueueEntry);
+      await syncStore.delete(entry.id);
+      await tx.objectStore(STORES.SYNC_DELETIONS).delete(`local-delete:${entry.id}`);
+      await tx.done;
+      notifySyncChanged(userId);
+      return 'restored-new-copy';
+    }
+  }
+
+  // Offline / fetch unavailable / cloud row missing: restore the local snapshot.
+  if (!snapshotRecord) return 'unavailable';
+  const accountId =
+    storeName === STORES.BALANCE_SNAPSHOTS
+      ? typeof snapshotRecord.accountId === 'string' && snapshotRecord.accountId
+        ? snapshotRecord.accountId
+        : entry.recordId
+      : undefined;
+  const guardCandidate =
+    accountId !== undefined
+      ? { ...snapshotRecord, accountId }
+      : snapshotRecord;
+  if (!(await restoreGuardsPass(guardCandidate, entry.recordId))) {
+    return 'unavailable';
+  }
+  const now = Date.now();
+  const restored = {
+    ...guardCandidate,
+    id: entry.recordId,
+    updatedAt: typeof snapshotRecord.updatedAt === 'number'
+      ? snapshotRecord.updatedAt
+      : now,
+  };
+  const tx = db.transaction(
+    [storeName, STORES.SYNC_QUEUE, STORES.SYNC_DELETIONS],
+    'readwrite',
+  );
+  await tx.objectStore(storeName as never).put(restored as never);
+  await tx.objectStore(STORES.SYNC_QUEUE).delete(entry.id);
+  await tx.objectStore(STORES.SYNC_DELETIONS).delete(`local-delete:${entry.id}`);
+  await tx.done;
+  notifySyncChanged(userId);
+  return 'restored-local';
+}
+
+/**
+ * "Delete from cloud" for a blocked local delete: confirm deletion on top of
+ * whatever the cloud currently holds by pinning the queue entry to its latest
+ * revision and re-queueing it.
+ */
+export async function confirmBlockedDelete(
+  entryId: string,
+  userId: string,
+): Promise<'requeued' | 'satisfied' | 'unavailable'> {
+  const db = await getDB();
+  const entry = await db.get(STORES.SYNC_QUEUE, entryId);
+  if (
+    !entry ||
+    entry.ownerId !== userId ||
+    entry.operation !== 'delete' ||
+    entry.state !== 'blocked'
+  ) {
+    return 'unavailable';
+  }
+  if (!navigator.onLine || !supabase) return 'unavailable';
+
+  let remote: Record<string, unknown> | undefined;
+  try {
+    remote = await fetchRemoteRow(
+      storeNameToTable(entry.storeName),
+      entry.recordId,
+      userId,
+    );
+  } catch {
+    return 'unavailable';
+  }
+  if (!remote || remote.deleted_at) {
+    const tx = db.transaction(
+      [STORES.SYNC_QUEUE, STORES.SYNC_DELETIONS],
+      'readwrite',
+    );
+    await tx.objectStore(STORES.SYNC_QUEUE).delete(entry.id);
+    await tx.objectStore(STORES.SYNC_DELETIONS).delete(`local-delete:${entry.id}`);
+    await tx.done;
+    notifySyncChanged(userId);
+    return 'satisfied';
+  }
+
+  await putSyncBaseline(
+    entry.storeName,
+    entry.recordId,
+    userId,
+    rowRevision(remote),
+    rowRevisionNumber(remote),
+  );
+  await db.put(STORES.SYNC_QUEUE, {
+    ...entry,
+    expectedRevision: undefined,
+    requiresRevisionRpc: true,
+    state: 'pending',
+    blockReason: undefined,
+    retryCount: 0,
+    lastError: null,
+  });
+  notifySyncChanged(userId);
+  return 'requeued';
+}
+
+/** Fetch the current cloud row for a local-vs-cloud comparison card. */
+export async function fetchCloudComparisonRow(
+  storeName: string,
+  recordId: string,
+  userId: string,
+): Promise<CloudComparisonResult> {
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    return { status: 'offline' };
+  }
+  if (!supabase) return { status: 'error' };
+  let data: Record<string, unknown>[] | null;
+  try {
+    const response = await supabase
+      .from(await tableForStore(storeName))
+      .select('*')
+      .eq('id', recordId)
+      .eq('user_id', userId);
+    if (response.error) return { status: 'error' };
+    data = (response.data as Record<string, unknown>[] | null) ?? null;
+  } catch {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      return { status: 'offline' };
+    }
+    return { status: 'error' };
+  }
+  const row = data?.[0];
+  if (!row) return { status: 'missing' };
+  if (row.deleted_at) {
+    const raw = row.deleted_at;
+    const deletedAt =
+      typeof raw === 'string' ? new Date(raw).getTime() : null;
+    return {
+      status: 'deleted',
+      deletedAt:
+        typeof deletedAt === 'number' && Number.isFinite(deletedAt)
+          ? deletedAt
+          : null,
+    };
+  }
+  const record = remoteToLocalRecord(storeName, row);
+  const rawUpdated = record.updatedAt;
+  const updatedAt =
+    typeof rawUpdated === 'number'
+      ? rawUpdated
+      : typeof row.updated_at === 'string'
+        ? new Date(row.updated_at).getTime()
+        : null;
+  return {
+    status: 'found',
+    record,
+    updatedAt:
+      typeof updatedAt === 'number' && Number.isFinite(updatedAt)
+        ? updatedAt
+        : null,
+  };
+}
+
 /** Outstanding failures for one verified authenticated account. */
-export async function getSyncFailureSummary(userId: string): Promise<{
-  paused: number; blocked: number; manual: number; ownership: number;
-}> {
+export async function getSyncFailureSummary(userId: string): Promise<SyncFailureSummary> {
   const db = await getDB();
   const entries = await db.getAll(STORES.SYNC_QUEUE);
-  const summary = { paused: 0, blocked: 0, manual: 0, ownership: 0 };
+  const summary: SyncFailureSummary = {
+    paused: 0,
+    blocked: 0,
+    manual: 0,
+    ownership: 0,
+    upgrade: 0,
+  };
   for (const entry of entries) {
+    if (entry.state === 'blocked' && entry.blockReason === 'ownership') {
+      summary.ownership += 1;
+      continue;
+    }
+    if (entry.ownerId !== userId && entry.state !== 'blocked') {
+      summary.ownership += 1;
+      continue;
+    }
     if (entry.ownerId !== userId) continue;
-    if (entry.state === 'paused') summary.paused += 1;
-    else if (entry.state === 'blocked') {
+    if (entry.state === 'paused') {
+      summary.paused += 1;
+    } else if (entry.state === 'blocked') {
       if (entry.blockReason === 'manual') summary.manual += 1;
+      else if (entry.blockReason === 'upgrade') summary.upgrade += 1;
       else if (entry.blockReason === 'ownership') summary.ownership += 1;
       else summary.blocked += 1;
     }
   }
   return summary;
+}
+
+export async function getSyncStatusOverview(userId: string): Promise<SyncStatusOverview> {
+  const db = await getDB();
+  const [summary, entries, recoverable, marker] = await Promise.all([
+    getSyncFailureSummary(userId),
+    db.getAll(STORES.SYNC_QUEUE),
+    getRecoverableSyncDeletions(userId),
+    getDatasetReplacementMarker(userId),
+  ]);
+  const pending = entries.filter(
+    (entry) =>
+      entry.ownerId === userId &&
+      (entry.state === undefined || entry.state === 'pending'),
+  ).length;
+  let lastSyncTime: number | null = null;
+  try {
+    const raw = localStorage.getItem('last_sync_time');
+    if (raw) {
+      const parsed = parseInt(raw, 10);
+      if (Number.isFinite(parsed)) lastSyncTime = parsed;
+    }
+  } catch { /* localStorage unavailable */ }
+  return {
+    ...summary,
+    pending,
+    recoverableDeletionsCount: recoverable.length,
+    datasetMarkerStatus: marker?.status ?? null,
+    datasetMarkerError: marker?.lastError ?? null,
+    lastSyncTime,
+  };
+}
+
+/** Owned paused/blocked entries for the itemized Needs your decision list. */
+export async function getSyncIssueItems(userId: string): Promise<SyncIssueItem[]> {
+  const db = await getDB();
+  const entries = await db.getAllFromIndex(STORES.SYNC_QUEUE, 'byTimestamp');
+  const items: SyncIssueItem[] = [];
+  for (const entry of entries) {
+    if (entry.ownerId !== userId) continue;
+    let bucket: SyncIssueItem['bucket'] | null = null;
+    if (entry.state === 'paused') bucket = 'paused';
+    else if (entry.state === 'blocked') {
+      if (entry.blockReason === 'manual') bucket = 'manual';
+      else if (entry.blockReason === 'upgrade') bucket = 'upgrade';
+      else if (entry.blockReason === 'ownership') continue;
+      else bucket = 'revision';
+    }
+    if (!bucket) continue;
+    const snapshot = await getLocalDeleteSnapshotByQueueId(entry.id);
+    let localRecord: Record<string, unknown> | null = null;
+    try {
+      const row = await db.get(entry.storeName as never, entry.recordId as never);
+      localRecord = asRecordPayload(row);
+    } catch {
+      localRecord = null;
+    }
+    items.push({
+      entry,
+      bucket,
+      localSnapshot: asRecordPayload(snapshot?.payload),
+      localRecord,
+    });
+  }
+  return items;
 }
 
 /** Clear the failed sync counter (call after retry). */

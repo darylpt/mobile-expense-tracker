@@ -1,6 +1,6 @@
 # Spec: User Data Isolation (per-user scoping)
 
-**Status:** 🟡 Identity-scope fencing, outbox/pull safety, and the non-managed revision protocol landed; remaining gaps in [§8](#8-known-gaps).
+**Status:** 🟡 Identity-scope fencing, outbox/pull safety, non-managed revision protocol, and v0.33.0 sync/conflict hardening landed; only live authenticated two-client verification remains open in [§8](#8-known-gaps).
 
 > **Current behavior:** `lastUserId` is an ownership check, not a cache-wipe
 > trigger. Sign-out, unauthenticated state, a different account, or local data
@@ -231,68 +231,72 @@ is bound to the rendered identity instead.
 
 Still open:
 
-- **Older or non-upgraded clients can still bypass the revision protocol on
-  non-managed tables.** Migrations `008`–`013` and `017` implement per-row
-  revisions, `apply_revision_write`, owner binding, content fingerprints and
-  transactional receipts for `stocks`, `stock_transactions`, `dividends`,
-  `balance_snapshots`, `payout_plans`, and `installment_bills`, and the client
-  adopts that protocol. Migration `009` deliberately left direct PostgREST write
-  policies in place for those non-managed tables (and `017` grants
-  `SELECT/INSERT/UPDATE/DELETE` to `authenticated`), so an older client can still
-  write them directly, bypassing expected-revision compare-and-set, receipts and
-  fingerprints, and the RPC's owner binding. RLS still scopes direct writes to
-  `auth.uid() = user_id`; the six managed tables have direct
-  `INSERT/UPDATE/DELETE` policies removed by `007`, so this bypass is limited to
-  non-managed tables.
-- **The local delete still lands before the server agrees.** Local `delete*`
-  removes the row from IndexedDB immediately and queues only a delete intent
-  (`payload: null`). If the server rejects or conflicts, the local row is already
-  gone and is not archived in `syncDeletions` — that archive only covers rows
-  removed by a pull because of a remote tombstone or superseded generation. The
-  list no longer shows the record while the server catches up, and a
-  blocked/conflicted delete cannot restore the local row.
-- **Updates/deletes for rows without a numeric revision still use the legacy
-  compare-and-set path.** The revision RPC is used when a numeric expected
-  revision is available (from `syncMeta` or a prior same-cycle result); updates
-  and deletes with no recorded numeric revision fall back to the legacy
-  baseline/read-back path until a pull records one. Resolved updates with no
-  numeric revision become `manual` rather than falling back.
-- **Verification boundary:** no authenticated two-client run has been performed.
-  Same-user sign-out → sign-in recovery is covered by unit/scope tests but has
-  not been exercised in a live browser against Supabase. Hosted migration state
-  is operator-managed and is not proven by local tests.
+- **Verification boundary:** no authenticated two-client run has been performed
+  against Supabase. Same-user sign-out → sign-in recovery is covered by
+  unit/scope tests and has not been exercised in a live browser against
+  Supabase. Hosted migration state is operator-managed and is not proven by
+  local tests. Migration `020_lockdown_non_managed_writes.sql` is local and
+  reviewable only; deploy the `v0.33.0` client first, then apply `020` through
+  the operator runbook (never against frozen staging or personal databases from
+  this repo's local test harness).
 
-Closed by the outbox and revision slices:
+Closed by the outbox, revision and v0.33.0 hardening slices:
 
+- **Direct PostgREST DML bypass is closed.** Migration `020` drops the direct
+  INSERT/UPDATE/DELETE policies on `stocks`, `stock_transactions`, `dividends`,
+  `balance_snapshots`, `payout_plans`, and `installment_bills`, revokes direct
+  DML/TRUNCATE/REFERENCES/TRIGGER grants from `authenticated` on those six
+  tables and `sync_operation_receipts`, keeps `SELECT` for `authenticated`
+  under existing RLS, and keeps `EXECUTE` on `apply_revision_write` for
+  `authenticated` only. `v0.33.0` removes all silent client direct-DML fallback
+  for those stores; `PGRST202`, `42501`/HTTP 403, unsupported-store errors, or
+  remote rows lacking numeric revisions block as `upgrade` with the payload
+  retained.
+- **Local deletes are archived atomically and recoverable.** Every `delete*`
+  API (all 11, including stock cascades and bulk by-date cash denominations)
+  writes a `local-delete` snapshot in the same IndexedDB transaction as the
+  removal and queue enqueue; acknowledged deletes clean the snapshot in the
+  cleanup transaction. Blocked deletes offer Restore item (cloud copy online /
+  local snapshot offline / new UUID copy if the remote row is tombstoned) and
+  confirmed Delete from cloud. Pull-removed rows remain recoverable through
+  Recently removed by sync (new UUID copy, parent guards, confirmed dismiss).
+- **Missing numeric revisions no longer use a legacy CAS fallback.** Updates
+  and deletes with no local numeric revision perform a read-only SELECT and
+  either acknowledge/backfill when safe, block as `manual`/`revision`, or block
+  as `upgrade` when the remote row lacks a numeric revision.
 - Server-managed revisions and transactional receipts are implemented for
   non-managed stores: `008` adds revision columns and bump triggers; `009` adds
   `apply_revision_write` and `sync_operation_receipts`; `011` revokes `PUBLIC`
   execution; `012` binds creates to `auth.uid()` and repairs replay receipt
   identity; `013` adds request fingerprints and returns `manual_reconciliation`
   for legacy or changed requests; `017` extends the whitelist to
-  `payout_plans`/`installment_bills`. The client feature-detects the RPC, freezes
-  `expectedRevision` on the queue entry, chains same-cycle revisions, persists
-  the new revision/baseline in the same cleanup transaction, blocks
-  revision/manual conflicts, and exposes explicit resolve/discard actions.
-  Managed stores keep `apply_managed_write`/`replace_user_dataset` and the
+  `payout_plans`/`installment_bills`; `020` locks down direct writes. The client
+  feature-detects the RPC, freezes `expectedRevision` on the queue entry,
+  chains same-cycle revisions, persists the new revision/baseline in the same
+  cleanup transaction, blocks revision/manual/upgrade conflicts, and exposes
+  explicit per-item/bulk resolution and archive recovery actions. Managed
+  stores keep `apply_managed_write`/`replace_user_dataset` and the
   dataset-generation fence.
 - Failed work is **paused, not deleted**, after repeated failures — the entry,
   its payload, and its last error stay in `syncQueue`, and Settings → Cloud Sync
-  re-arms them through `retryPausedEntries()`.
+  re-arms them through `retryPausedEntries()`/`retrySyncEntry()`.
 - A pull **cannot overwrite queued local work** in any store, managed or not.
-- A remote tombstone or a superseded generation **archives the local row** in the
-  `syncDeletions` store before removing it, so the record is recoverable.
-- A background cycle never retries paused entries, so a failing server cannot
-  loop forever.
-- Queued work carries its owner; another account can neither replay nor adopt it.
-- Non-managed writes are acknowledged only when the persisted row matches the
-  intended business values; server metadata is excluded from both the payload and
-  the comparison, and every record keeps the server revision it last saw.
-- `resyncAll()` no longer clears the queue; it enqueues only records with no
-  queued entry, so paused, blocked and delete payloads survive a rebuild.
-
-Sync completion is now reported honestly: `last_sync_time` advances only when the
-queue is empty and the dataset replacement marker is `applied`.
+- A remote tombstone or a superseded generation **archives the local row** in
+  the `syncDeletions` store before removing it, stamping its owner, so the
+  record is recoverable and scoped to the verified user.
+- A background cycle never retries paused/blocked work, so a failing server
+  cannot loop forever.
+- Queued work carries its owner; another account can neither replay nor adopt
+  it; summaries count foreign ownership without leaking foreign payloads.
+- Non-managed writes are acknowledged only after the RPC response or a verified
+  read-only backfill; server metadata is excluded from the payload and
+  comparison, and every record keeps the server revision it last saw.
+- `resyncAll()` no longer clears the queue; it iterates all 12 stores in
+  dependency order and enqueues only records with no queued entry, so paused,
+  blocked and delete payloads survive a rebuild.
+- Sync completion is reported honestly: `last_sync_time` is written by
+  `backgroundSync()` only when all 12 pulls succeed, the queue is empty, and
+  the dataset replacement marker is `applied` at the active generation.
 
 ## 9. Regression coverage
 
@@ -303,4 +307,5 @@ queue is empty and the dataset replacement marker is `applied`.
 - `src/app/available-balance/page.scope.test.tsx`, `page.provider-scope.test.tsx` — balance and denomination reads/writes under verified, revoked, and transitioning scopes
 - `src/app/stocks/page.scope.test.tsx` and `src/lib/stock-prices.test.ts` — the live scope predicate reaching every price write
 - `src/components/auth/AuthGuard.test.tsx` — public login paths, failure-closed rendering, PIN precedence
-- `src/lib/outbox-safety.test.ts`, `src/lib/sync.test.ts` — owner stamps, pause/blocked/manual states, pull preservation, deletion archive, revision RPC replay/conflict/fingerprint/manual reconciliation, frozen retry revisions and same-cycle chaining, explicit resolve/discard, and `resyncAll()` queue preservation
+- `src/lib/outbox-safety.test.ts`, `src/lib/sync.test.ts`, `src/lib/sync-hardening.test.ts`, `src/lib/idb.test.ts` — owner stamps, pause/blocked/manual/upgrade states, no direct DML fallback, missing-revision state machine, pull preservation, deletion archive/restore/dismiss, revision RPC replay/conflict/fingerprint/manual reconciliation, frozen retry revisions and same-cycle chaining, explicit per-item/bulk resolve/discard, honest `last_sync_time`, and `resyncAll()` 12-store queue preservation
+- `src/components/settings/CloudSyncSection.test.tsx`, `src/components/layout/__tests__/GlobalErrorBanner.test.tsx`, `e2e/sync-ux-hardening.spec.ts` — unified UI states, itemized decisions/masking/focus/ARIA, recovery disclosure, deterministic Design Checker fixtures for all 10 UX states

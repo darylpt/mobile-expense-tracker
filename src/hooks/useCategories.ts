@@ -172,6 +172,17 @@ export function useCategories() {
     }
   }, [scopeToken, canReadLocalData, authGeneration, updateBucket]);
 
+  // Sync pulls or restore actions may add/remove categories without a local
+  // mutation; refresh this mounted, verified scope on completion.
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handleSyncComplete = () => {
+      void refresh();
+    };
+    window.addEventListener('sync-complete', handleSyncComplete);
+    return () => window.removeEventListener('sync-complete', handleSyncComplete);
+  }, [refresh]);
+
   /** Get categories filtered by transaction type */
   const getCategoriesByType = useCallback(
     (type: TransactionType): Category[] => {

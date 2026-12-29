@@ -590,8 +590,13 @@ describe('backgroundSync replacement gate', () => {
     expect(state.selects).not.toContain(STORES.ACCOUNTS);
   });
 
-  it('keeps non-managed stores on direct upserts', async () => {
+  it('routes non-managed stores through apply_revision_write without direct upserts', async () => {
+    await putDatasetReplacementMarker(
+      marker({ status: 'applied', generation: 1, snapshot: null }),
+    );
     state.remoteGeneration = 1;
+    state.revisionRpcEnabled = true;
+    state.rpc = () => ({ data: { status: 'applied', revision: 1 }, error: null });
     const stockId = '11111111-1111-4111-8111-111111111111';
     const db = await getDB();
     await db.put(STORES.SYNC_QUEUE, {
@@ -599,15 +604,27 @@ describe('backgroundSync replacement gate', () => {
       storeName: STORES.STOCKS,
       recordId: stockId,
       operation: 'create',
-      payload: { id: stockId, ticker: 'BDO', createdAt: 1, updatedAt: 1 },
+      payload: { id: stockId, ticker: 'BDO', name: 'BDO', createdAt: 1, updatedAt: 1 },
       timestamp: 1,
       retryCount: 0,
+      ownerId: USER,
       datasetGeneration: 1,
     });
 
     await backgroundSync();
 
-    expect(state.upserts.find((entry) => entry.table === 'stocks')?.payload.id).toBe(stockId);
+    expect(state.upserts).toHaveLength(0);
+    const stockCall = state.rpcCalls.find(
+      (call) =>
+        call.name === 'apply_revision_write' &&
+        call.params.p_store === 'stocks',
+    );
+    expect(stockCall?.params).toMatchObject({
+      p_store: 'stocks',
+      p_operation: 'create',
+      p_record_id: stockId,
+      p_expected_revision: 0,
+    });
     expect(state.rpcCalls.some((call) => call.name === 'apply_managed_write')).toBe(false);
   });
 
@@ -1352,7 +1369,11 @@ describe('same-generation managed write conflicts', () => {
       const calls = state.rpcCalls.length;
       await backgroundSync();
       expect(state.rpcCalls).toHaveLength(calls);
+      state.revisionRpcEnabled = true;
       state.rpc = (params) => {
+        if (params.p_store === 'stocks') {
+          return { data: { status: 'applied', revision: 1 }, error: null };
+        }
         state.remoteGeneration = Number(params.p_generation);
         state.pulls[table] = params[`p_${table}`] as Record<string, unknown>[];
         return { data: { status: 'applied', generation: params.p_generation }, error: null };
@@ -1363,7 +1384,12 @@ describe('same-generation managed write conflicts', () => {
       expect(await db.get(store, local.id)).toEqual(local);
       await backgroundSync();
       expect(await getSyncQueueCount()).toBe(0);
-      expect(state.upserts.some((write) => write.table === 'stocks')).toBe(true);
+      expect(state.upserts).toHaveLength(0);
+      expect(
+        state.rpcCalls.some(
+          (call) => call.name === 'apply_revision_write' && call.params.p_store === 'stocks',
+        ),
+      ).toBe(true);
       expect(localStorage.getItem('last_sync_time')).not.toBeNull();
     } finally {
       window.removeEventListener('sync-complete', onComplete);

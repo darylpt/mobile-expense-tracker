@@ -43,8 +43,9 @@ test('delete referenced account shows warning and does not remove row', async ({
   await clickDelete(page, 'Bank A');
 
   await expect(page.getByRole('alertdialog')).toHaveCount(0);
-  await expect(page.locator('[role="status"]')).toBeVisible();
-  await expect(page.locator('[role="status"]')).toContainText('Cannot delete');
+  const status = page.locator('[role="status"]').filter({ hasText: 'Cannot delete' });
+  await expect(status).toBeVisible();
+  await expect(status).toContainText('Cannot delete');
 
   await expect(rowLocator(page, 'Bank A')).toHaveCount(1);
 });
@@ -55,8 +56,9 @@ test('delete referenced category shows warning and does not remove row', async (
   await clickDelete(page, 'Food');
 
   await expect(page.getByRole('alertdialog')).toHaveCount(0);
-  await expect(page.locator('[role="status"]')).toBeVisible();
-  await expect(page.locator('[role="status"]')).toContainText('Cannot delete');
+  const status = page.locator('[role="status"]').filter({ hasText: 'Cannot delete' });
+  await expect(status).toBeVisible();
+  await expect(status).toContainText('Cannot delete');
 
   await expect(rowLocator(page, 'Food')).toHaveCount(1);
 });

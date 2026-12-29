@@ -15,6 +15,22 @@ import {
   addTransaction,
   countTransactionsForCategory,
   deleteTransaction,
+  deleteAccount,
+  deleteCategory,
+  deleteCashDenomination,
+  deleteCashDenominationsByDate,
+  deletePayout,
+  deletePayoutPlan,
+  deleteInstallmentBill,
+  deleteStock,
+  deleteStockTransaction,
+  deleteDividend,
+  getLocalDeleteSnapshotByQueueId,
+  getRecoverableSyncDeletions,
+  dismissSyncDeletionSnapshot,
+  restoreDeletedSnapshotAsNewCopy,
+  resyncAll,
+  clearAllLocalData,
   getAllAccounts,
   getAllBudgetTargets,
   getAllCategories,
@@ -922,5 +938,227 @@ describe('idb — Phase 3 transaction semantics, category rename propagation & b
       category: 'Food',
       categoryId: null,
     });
+  });
+});
+
+
+describe('idb — local delete archive, recovery helpers, and resyncAll', () => {
+  const USER = 'user-hardening';
+  const before = navigator.onLine;
+  beforeAll(() => {
+    Object.defineProperty(navigator, 'onLine', { value: false, configurable: true });
+  });
+  afterAll(() => {
+    Object.defineProperty(navigator, 'onLine', { value: before, configurable: true });
+  });
+  beforeEach(async () => {
+    await clearAllLocalData();
+    localStorage.clear();
+    localStorage.setItem('lastUserId', USER);
+  });
+
+  it('archives a linked local-delete snapshot atomically for all 11 delete APIs', async () => {
+    const db = await getDB();
+    const rec = (id: string, extra: Record<string, unknown> = {}) => ({ id, ...extra });
+    const seeds: Array<[string, Record<string, unknown>]> = [];
+    const add = (store: string, value: Record<string, unknown>) => {
+      seeds.push([store, value]);
+    };
+    add(STORES.TRANSACTIONS, rec('tx-1', { amount: 10, date: '2026-01-01', type: 'expense', category: 'Food' }));
+    add(STORES.ACCOUNTS, rec('acct-1', { name: 'Cash', startingBalance: 0 }));
+    add(STORES.CATEGORIES, rec('cat-1', { name: 'Food', type: 'expense' }));
+    add(STORES.CASH_DENOMINATIONS, rec('cd-1', { date: '2026-01-01', denomination: 100, count: 2 }));
+    add(STORES.CASH_DENOMINATIONS, rec('cd-2', { date: '2026-01-01', denomination: 50, count: 1 }));
+    add(STORES.CASH_DENOMINATIONS, rec('cd-single', { date: '2026-01-02', denomination: 20, count: 1 }));
+    add(STORES.PAYOUTS, rec('po-1', { date: '2026-01-01', totalAmount: 100, splitMode: 'amount', splits: [] }));
+    add(STORES.PAYOUT_PLANS, rec('plan-1', { payoutDate: '2026-01-01', incomeSources: [], allocations: [], savingsSplits: [] }));
+    add(STORES.INSTALLMENT_BILLS, rec('bill-1', { accountId: 'acct-1', product: 'Phone', monthlyBill: 100 }));
+    add(STORES.STOCKS, rec('stock-1', { ticker: 'TST', name: 'Test Stock' }));
+    add(STORES.STOCK_TRANSACTIONS, rec('stx-1', { stockId: 'stock-1', date: '2026-01-01', type: 'buy', shares: 1, pricePerShare: 1, fees: 0, totalAmount: 1 }));
+    add(STORES.STOCK_TRANSACTIONS, rec('stx-single', { stockId: 'stock-other', date: '2026-01-02', type: 'buy', shares: 1, pricePerShare: 1, fees: 0, totalAmount: 1 }));
+    add(STORES.DIVIDENDS, rec('div-1', { stockId: 'stock-1', exDate: '2026-01-01', payDate: '2026-01-02', type: 'cash', qty: 1, rate: 1, amount: 1, fee: 0 }));
+    add(STORES.DIVIDENDS, rec('div-single', { stockId: 'stock-other', exDate: '2026-01-01', payDate: '2026-01-02', type: 'cash', qty: 1, rate: 1, amount: 1, fee: 0 }));
+    for (const [store, value] of seeds) {
+      await db.put(store as never, value as never);
+    }
+    // Clear setup creates so only delete entries remain.
+    await db.clear(STORES.SYNC_QUEUE);
+    await db.clear(STORES.SYNC_DELETIONS);
+
+    await deleteTransaction('tx-1');
+    await deleteAccount('acct-1');
+    await deleteCategory('cat-1');
+    await deleteCashDenomination('cd-single');
+    await deleteCashDenominationsByDate('2026-01-01');
+    await deletePayout('po-1');
+    await deletePayoutPlan('plan-1');
+    await deleteInstallmentBill('bill-1');
+    await deleteStock('stock-1');
+    await deleteStockTransaction('stx-single');
+    await deleteDividend('div-single');
+
+    const queue = await db.getAll(STORES.SYNC_QUEUE);
+    const snapshots = await db.getAll(STORES.SYNC_DELETIONS);
+    expect(queue.filter((entry) => entry.operation === 'delete')).toHaveLength(14);
+    expect(snapshots).toHaveLength(14);
+    for (const snapshot of snapshots) {
+      expect(snapshot.reason).toBe('local-delete');
+      expect(snapshot.ownerId).toBe(USER);
+      expect(snapshot.queueEntryId).toBeTruthy();
+      expect(snapshot.id).toBe(`local-delete:${snapshot.queueEntryId}`);
+      expect(snapshot.payload).not.toBeNull();
+      expect(await getLocalDeleteSnapshotByQueueId(snapshot.queueEntryId!))
+        .toEqual(snapshot);
+    }
+    const stockSnapshots = snapshots.filter((s) => s.storeName === STORES.STOCKS || (s.storeName === STORES.STOCK_TRANSACTIONS && s.recordId === 'stx-1') || (s.storeName === STORES.DIVIDENDS && s.recordId === 'div-1'));
+    expect(stockSnapshots).toHaveLength(3);
+    expect(new Set(stockSnapshots.map((s) => s.cascadeGroupId)).size).toBe(1);
+    expect(stockSnapshots[0].cascadeGroupId).toBeTruthy();
+    const bulkSnapshots = snapshots.filter((s) => s.storeName === STORES.CASH_DENOMINATIONS && s.cascadeGroupId);
+    // by-date snapshots share a cascade group (single delete has no group).
+    expect(bulkSnapshots).toHaveLength(2);
+    expect(new Set(bulkSnapshots.map((s) => s.cascadeGroupId)).size).toBe(1);
+  });
+
+  it('scopes recoverable archive entries, restores new copies with parent guards, and dismisses', async () => {
+    const db = await getDB();
+    await db.put(STORES.ACCOUNTS, { id: 'acct-1', name: 'Cash', startingBalance: 0, sortOrder: 0, createdAt: 1, updatedAt: 1 });
+    await db.put(STORES.STOCKS, { id: 'stock-parent', ticker: 'PAR', name: 'Parent', sortOrder: 0, createdAt: 1, updatedAt: 1 });
+    await db.put(STORES.SYNC_DELETIONS, {
+      id: 'remote-stock', storeName: STORES.STOCKS, recordId: 'stock-old',
+      payload: { id: 'stock-old', ticker: 'OLD', name: 'Old', sortOrder: 0, createdAt: 1, updatedAt: 1 },
+      deletedAt: 100, reason: 'remote-tombstone', remoteDeletedAt: '2026-01-01T00:00:00Z', ownerId: USER,
+    });
+    await db.put(STORES.SYNC_DELETIONS, {
+      id: 'stale-stx', storeName: STORES.STOCK_TRANSACTIONS, recordId: 'stx-old',
+      payload: { id: 'stx-old', stockId: 'stock-parent', date: '2026-01-01', type: 'buy', shares: 1, pricePerShare: 1, fees: 0, totalAmount: 1, createdAt: 1, updatedAt: 1 },
+      deletedAt: 200, reason: 'stale-dataset-generation', remoteDeletedAt: null, ownerId: USER,
+    });
+    await db.put(STORES.SYNC_DELETIONS, {
+      id: 'orphan-div', storeName: STORES.DIVIDENDS, recordId: 'div-orphan',
+      payload: { id: 'div-orphan', stockId: 'missing-stock', exDate: '2026-01-01', payDate: '2026-01-02', type: 'cash', qty: 1, rate: 1, amount: 1, fee: 0 },
+      deletedAt: 250, reason: 'remote-tombstone', remoteDeletedAt: null, ownerId: USER,
+    });
+    await db.put(STORES.SYNC_DELETIONS, {
+      id: 'balance-old', storeName: STORES.BALANCE_SNAPSHOTS, recordId: 'acct-1',
+      payload: { id: 'acct-1', accountId: 'acct-1', value: 500, updatedAt: 1, createdAt: 1 },
+      deletedAt: 300, reason: 'remote-tombstone', remoteDeletedAt: null, ownerId: USER,
+    });
+    await db.put(STORES.SYNC_DELETIONS, {
+      id: 'local-delete-snap', storeName: STORES.STOCKS, recordId: 'stock-local',
+      payload: { id: 'stock-local', ticker: 'LOC', name: 'Local' },
+      deletedAt: 350, reason: 'local-delete', remoteDeletedAt: null, ownerId: USER,
+    });
+    await db.put(STORES.SYNC_DELETIONS, {
+      id: 'foreign-snap', storeName: STORES.STOCKS, recordId: 'stock-foreign',
+      payload: { id: 'stock-foreign' }, deletedAt: 400, reason: 'remote-tombstone',
+      remoteDeletedAt: null, ownerId: 'other-user',
+    });
+    await db.put(STORES.SYNC_DELETIONS, {
+      id: 'legacy-snap', storeName: STORES.STOCKS, recordId: 'stock-legacy',
+      payload: { id: 'stock-legacy', ticker: 'LEG', name: 'Legacy' }, deletedAt: 50,
+      reason: 'remote-tombstone', remoteDeletedAt: null,
+    });
+
+    const recoverable = await getRecoverableSyncDeletions(USER);
+    expect(recoverable.map((s) => s.id)).toEqual([
+      'balance-old', 'orphan-div', 'stale-stx', 'remote-stock', 'legacy-snap',
+    ]);
+    localStorage.setItem('lastUserId', 'other-user');
+    // Unstamped snapshots follow the current owner marker; stamped ones stay put.
+    expect((await getRecoverableSyncDeletions('other-user')).map((s) => s.id))
+      .toEqual(['foreign-snap', 'legacy-snap']);
+    localStorage.setItem('lastUserId', USER);
+    expect(await dismissSyncDeletionSnapshot('foreign-snap', USER)).toBe(false);
+    expect(await dismissSyncDeletionSnapshot('missing', USER)).toBe(false);
+
+    // New UUID copy for a stock.
+    const stockRestored = await restoreDeletedSnapshotAsNewCopy('remote-stock', USER);
+    expect(stockRestored.storeName).toBe(STORES.STOCKS);
+    expect(stockRestored.newRecordId).not.toBe('stock-old');
+    expect(await db.get(STORES.SYNC_DELETIONS, 'remote-stock')).toBeUndefined();
+    const restoredStock = await db.get(STORES.STOCKS, stockRestored.newRecordId);
+    expect(restoredStock).toMatchObject({ ticker: 'OLD', name: 'Old' });
+    const queue = await db.getAll(STORES.SYNC_QUEUE);
+    expect(queue).toContainEqual(expect.objectContaining({
+      storeName: STORES.STOCKS,
+      recordId: stockRestored.newRecordId,
+      operation: 'create',
+      ownerId: USER,
+    }));
+
+    // Child requires its parent stock.
+    await expect(restoreDeletedSnapshotAsNewCopy('orphan-div', USER)).rejects.toThrow(/stock/i);
+    expect(await db.get(STORES.SYNC_DELETIONS, 'orphan-div')).toBeDefined();
+    const txnRestored = await restoreDeletedSnapshotAsNewCopy('stale-stx', USER);
+    expect(txnRestored.newRecordId).not.toBe('stx-old');
+    expect(await db.get(STORES.STOCK_TRANSACTIONS, txnRestored.newRecordId))
+      .toMatchObject({ stockId: 'stock-parent' });
+
+    // Balance snapshot requires parent account and no existing snapshot.
+    const balanceRestored = await restoreDeletedSnapshotAsNewCopy('balance-old', USER);
+    expect(balanceRestored.newRecordId).not.toBe('acct-1');
+    expect(await db.get(STORES.BALANCE_SNAPSHOTS, balanceRestored.newRecordId))
+      .toMatchObject({ id: balanceRestored.newRecordId, accountId: 'acct-1', value: 500 });
+    await db.put(STORES.SYNC_DELETIONS, {
+      id: 'balance-again', storeName: STORES.BALANCE_SNAPSHOTS, recordId: 'acct-1',
+      payload: { id: 'acct-1', accountId: 'acct-1', value: 600 }, deletedAt: 10,
+      reason: 'remote-tombstone', remoteDeletedAt: null, ownerId: USER,
+    });
+    await expect(restoreDeletedSnapshotAsNewCopy('balance-again', USER)).rejects.toThrow(/already exists/i);
+    await db.put(STORES.SYNC_DELETIONS, {
+      id: 'balance-orphan', storeName: STORES.BALANCE_SNAPSHOTS, recordId: 'missing-acct',
+      payload: { id: 'missing-acct', accountId: 'missing-acct', value: 1 }, deletedAt: 10,
+      reason: 'remote-tombstone', remoteDeletedAt: null, ownerId: USER,
+    });
+    await expect(restoreDeletedSnapshotAsNewCopy('balance-orphan', USER)).rejects.toThrow(/account/i);
+
+    // Dismiss an owned archive entry.
+    expect(await dismissSyncDeletionSnapshot('legacy-snap', USER)).toBe(true);
+    expect(await db.get(STORES.SYNC_DELETIONS, 'legacy-snap')).toBeUndefined();
+  });
+
+  it('resyncAll covers all 12 stores in dependency order while preserving existing queue entries', async () => {
+    const db = await getDB();
+    const records: Array<[string, Record<string, unknown>]> = [
+      [STORES.ACCOUNTS, { id: 'r-acct', name: 'Account' }],
+      [STORES.PAYOUT_PLANS, { id: 'r-plan', payoutDate: '2026-01-01' }],
+      [STORES.INSTALLMENT_BILLS, { id: 'r-bill', product: 'Bill' }],
+      [STORES.CATEGORIES, { id: 'r-cat', name: 'Food', type: 'expense' }],
+      [STORES.CASH_DENOMINATIONS, { id: 'r-cd', date: '2026-01-01', denomination: 100, count: 1 }],
+      [STORES.PAYOUTS, { id: 'r-po', date: '2026-01-01', totalAmount: 1, splitMode: 'amount', splits: [] }],
+      [STORES.BUDGET_TARGETS, { id: 'r-bt', category: 'Food', amount: 1 }],
+      [STORES.BALANCE_SNAPSHOTS, { id: 'r-bs', accountId: 'r-acct', value: 1 }],
+      [STORES.STOCKS, { id: 'r-stock', ticker: 'RS', name: 'Resync' }],
+      [STORES.STOCKS, { id: 'r-stock-2', ticker: 'RS2', name: 'Resync Two' }],
+      [STORES.STOCK_TRANSACTIONS, { id: 'r-stx', stockId: 'r-stock', date: '2026-01-01', type: 'buy', shares: 1, pricePerShare: 1, fees: 0, totalAmount: 1 }],
+      [STORES.DIVIDENDS, { id: 'r-div', stockId: 'r-stock', exDate: '2026-01-01', payDate: '2026-01-02', type: 'cash', qty: 1, rate: 1, amount: 1, fee: 0 }],
+      [STORES.TRANSACTIONS, { id: 'r-tx', amount: 1, date: '2026-01-01', type: 'expense', category: 'Food' }],
+    ];
+    for (const [store, value] of records) {
+      await db.put(store as never, value as never);
+    }
+    await db.put(STORES.SYNC_QUEUE, {
+      id: 'paused-existing', storeName: STORES.STOCKS, recordId: 'r-stock',
+      operation: 'update', payload: { id: 'r-stock', name: 'Keep me' },
+      timestamp: 1, retryCount: 5, ownerId: USER, state: 'paused',
+    });
+    const result = await resyncAll();
+    expect(result).toEqual({ enqueued: 12, skipped: 1 });
+    const queue = await db.getAllFromIndex(STORES.SYNC_QUEUE, 'byTimestamp');
+    expect(queue).toHaveLength(13);
+    const existing = queue.find((entry) => entry.id === 'paused-existing');
+    expect(existing).toMatchObject({
+      state: 'paused', retryCount: 5, payload: { id: 'r-stock', name: 'Keep me' },
+    });
+    const order = queue
+      .filter((entry) => entry.id !== 'paused-existing')
+      .map((entry) => entry.storeName);
+    expect(order).toEqual([
+      STORES.ACCOUNTS, STORES.PAYOUT_PLANS, STORES.INSTALLMENT_BILLS,
+      STORES.CATEGORIES, STORES.CASH_DENOMINATIONS, STORES.PAYOUTS,
+      STORES.BUDGET_TARGETS, STORES.BALANCE_SNAPSHOTS, STORES.STOCKS,
+      STORES.STOCK_TRANSACTIONS, STORES.DIVIDENDS, STORES.TRANSACTIONS,
+    ]);
   });
 });

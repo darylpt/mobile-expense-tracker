@@ -1676,4 +1676,23 @@ describe('useStocks auth-scope isolation', () => {
       expect(useStocksLogCalls()).toEqual([]);
     },
   );
+
+  it('refreshes the verified scope when sync-complete fires', async () => {
+    const stockA = makeOwnerAStock();
+    const refreshed = { ...stockA, name: 'Refreshed Stock' };
+    mockGetAllStocks.mockResolvedValueOnce([stockA]).mockResolvedValueOnce([refreshed]);
+    startVerifiedOwnerA();
+    const renders: ProbeRender[] = [];
+    render(<StocksProbe onRender={(probeRender) => renders.push(probeRender)} />);
+    await waitForStocks(renders, [stockA]);
+
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent('sync-complete'));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => expect(latestRender(renders).stocks).toEqual([refreshed]));
+    expect(mockGetAllStocks).toHaveBeenCalledTimes(2);
+  });
 });

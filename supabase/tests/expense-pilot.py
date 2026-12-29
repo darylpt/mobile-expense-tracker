@@ -1200,13 +1200,18 @@ def verify_payout_plans_and_installments(ledger):
             assert result.returncode == 0, (statement, result.stderr)
         return result
 
-    def as_user(user, statement):
-        result = run_psql(
+    def as_user_result(user, statement):
+        return run_psql(
             f"set request.jwt.claim.sub = {q(user)};\n"
             "set role authenticated;\n"
             f"{statement}\n"
-            "reset role;"
+            "reset role;",
+            expect_ok=False,
         )
+
+    def as_user(user, statement):
+        result = as_user_result(user, statement)
+        assert result.returncode == 0, (statement, result.stderr)
         return result.stdout.strip()
 
     def expect_sql_error(statement, expected_substr):
@@ -1248,8 +1253,9 @@ def verify_payout_plans_and_installments(ledger):
         ) not in ('0', '')
 
     # 2. Function and table privileges are strict: PUBLIC has zero EXECUTE on
-    #    apply_revision_write, authenticated has the function + new tables, and
-    #    API login roles (including expense_integration_login) reach neither.
+    #    apply_revision_write, authenticated has the function and SELECT only on
+    #    the six revision-protocol tables plus receipts, and API login roles
+    #    (including expense_integration_login) reach neither.
     #    Create the staging-style login role after the HTTP writer preflight has
     #    already run; it is only used for direct catalog/denial checks here.
     ledger.sql(
@@ -1268,21 +1274,63 @@ def verify_payout_plans_and_installments(ledger):
     for role in ('anon', 'service_role', 'expense_integration_login', 'expense_pilot_writer'):
         assert ledger.sql(f"select has_function_privilege('{role}', '{signature}', 'EXECUTE');") == 'f', role
 
-    for table in ('public.payout_plans', 'public.installment_bills'):
-        for privilege in ('SELECT', 'INSERT', 'UPDATE', 'DELETE'):
+    locked_tables = (
+        'public.stocks', 'public.stock_transactions', 'public.dividends',
+        'public.balance_snapshots', 'public.payout_plans',
+        'public.installment_bills', 'public.sync_operation_receipts',
+    )
+    for table in locked_tables:
+        assert ledger.sql(
+            f"select has_table_privilege('authenticated', '{table}', 'SELECT');"
+        ) == 't', table
+        for privilege in ('INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER'):
             assert ledger.sql(
                 f"select has_table_privilege('authenticated', '{table}', '{privilege}');"
-            ) == 't', (table, privilege)
-            for role in ('anon', 'expense_integration_login', 'expense_pilot_writer'):
+            ) == 'f', (table, privilege)
+            for role in ('anon', 'service_role', 'expense_integration_login', 'expense_pilot_writer'):
                 assert ledger.sql(
                     f"select has_table_privilege('{role}', '{table}', '{privilege}');"
                 ) == 'f', (role, table, privilege)
+        for role in ('anon', 'service_role', 'expense_integration_login', 'expense_pilot_writer'):
+            assert ledger.sql(
+                f"select has_table_privilege('{role}', '{table}', 'SELECT');"
+            ) == 'f', (role, table, 'SELECT')
         denied = run_psql(
             f"select count(*) from {table};",
             user='expense_integration_login',
             expect_ok=False,
         )
         assert denied.returncode != 0 and 'permission denied' in denied.stderr, denied.stderr
+
+    # Direct PostgREST DML is denied on all six tables and receipts, even for
+    # an authenticated owner of the row.
+    for table in locked_tables:
+        if table.endswith('sync_operation_receipts'):
+            statements = (
+                "delete from public.sync_operation_receipts where operation_id = 'missing';",
+                "update public.sync_operation_receipts set operation = operation where operation_id = 'missing';",
+            )
+        else:
+            statements = (
+                f"delete from {table} where id = '{uuid4()}';",
+                f"update {table} set user_id = user_id where id = '{uuid4()}';",
+            )
+        for statement in statements:
+            denied = as_user_result(u1, statement)
+            assert denied.returncode != 0 and 'permission denied' in denied.stderr, (table, denied.stderr)
+    for table in locked_tables[:6]:
+        denied = as_user_result(
+            u1,
+            f"insert into {table} default values;",
+        )
+        assert denied.returncode != 0 and 'permission denied' in denied.stderr, (table, denied.stderr)
+    denied_receipt_insert = as_user_result(
+        u1,
+        "insert into public.sync_operation_receipts "
+        f"(user_id, operation_id, store, record_id, operation, result) "
+        f"values ('{u1}', 'forged-op', 'stocks', '{uuid4()}', 'create', '{{}}'::jsonb);",
+    )
+    assert denied_receipt_insert.returncode != 0 and 'permission denied' in denied_receipt_insert.stderr, denied_receipt_insert.stderr
 
     # 3. User-owned RLS isolation and owner-binding checks.
     ledger.sql(f"insert into auth.users (id) values ('{u1}'), ('{u2}');")
@@ -1307,8 +1355,12 @@ def verify_payout_plans_and_installments(ledger):
     assert as_user(u1, f"select count(*) from public.payout_plans where user_id = '{u2}';") == '0'
     assert as_user(u1, f"select label from public.payout_plans where id = '{rls_plan_2}';") == ''
     assert as_user(u1, f"select product from public.installment_bills where id = '{rls_bill_2}';") == ''
-    assert as_user(u1, f"update public.payout_plans set label = 'hacked' where id = '{rls_plan_2}' returning id;") == ''
-    assert as_user(u1, f"delete from public.installment_bills where id = '{rls_bill_2}' returning id;") == ''
+    for statement in (
+        f"update public.payout_plans set label = 'hacked' where id = '{rls_plan_2}' returning id;",
+        f"delete from public.installment_bills where id = '{rls_bill_2}' returning id;",
+    ):
+        denied_dml = as_user_result(u1, statement)
+        assert denied_dml.returncode != 0 and 'permission denied' in denied_dml.stderr, denied_dml.stderr
     assert ledger.sql(f"select label from public.payout_plans where id = '{rls_plan_2}';") == 'User Two Plan'
     assert ledger.sql(f"select product from public.installment_bills where id = '{rls_bill_2}';") == 'User Two Laptop'
 
@@ -1320,15 +1372,10 @@ def verify_payout_plans_and_installments(ledger):
         "reset role;",
         expect_ok=False,
     )
-    assert denied_insert.returncode != 0 and 'row-level security policy' in denied_insert.stderr, denied_insert.stderr
+    assert denied_insert.returncode != 0 and 'permission denied' in denied_insert.stderr, denied_insert.stderr
 
-    own_plan = str(uuid4())
-    as_user(
-        u1,
-        "insert into public.payout_plans (id, user_id, payout_date, income_sources, allocations, savings_splits) "
-        f"values ('{own_plan}', '{u1}', '2026-12-20', '[]'::jsonb, '[]'::jsonb, '[]'::jsonb);",
-    )
-    assert ledger.sql(f"select user_id from public.payout_plans where id = '{own_plan}';") == u1
+    # Direct inserts are locked down; owner-role setup rows still exist for the
+    # RLS SELECT isolation checks above.
 
     # 4. CHECK constraints reject invalid dates/days/amounts/arrays.
     for column, bad_value, constraint in (
@@ -1727,7 +1774,78 @@ def verify_payout_plans_and_installments(ledger):
     )
     assert cross_user == {'status': 'conflict', 'revision': None}, cross_user
 
-    print('Migration 017 verification passed: tables, RLS, CHECKs, triggers, revision RPC JSONB arrays, replay/mismatch/conflict, and strict privileges.')
+    # Migration 020: apply_revision_write remains the supported write path for
+    # all six non-managed revision-protocol tables while direct DML is denied.
+    ledger.sql(
+        "insert into public.accounts (id, user_id, name, starting_balance) "
+        f"values ('{rls_account}', '{u1}', 'Snapshot Account', 0);"
+    )
+    stock_revision_id = str(uuid4())
+    for store, record_id, record in (
+        (
+            'stocks',
+            stock_revision_id,
+            {
+                'ticker': 'RPCX',
+                'type': 'stock',
+                'name': 'RPC Stock',
+                'sort_order': 0,
+                'created_at': '2026-01-01T00:00:00Z',
+                'updated_at': '2026-01-01T00:00:00Z',
+            },
+        ),
+        (
+            'stock_transactions',
+            str(uuid4()),
+            {
+                'stock_id': stock_revision_id,
+                'date': '2026-02-01',
+                'type': 'buy',
+                'shares': 2,
+                'price_per_share': 100,
+                'fees': 0,
+                'total_amount': 200,
+                'created_at': '2026-01-01T00:00:00Z',
+                'updated_at': '2026-01-01T00:00:00Z',
+            },
+        ),
+        (
+            'dividends',
+            str(uuid4()),
+            {
+                'stock_id': stock_revision_id,
+                'date': '2026-02-10',
+                'ex_date': '2026-02-10',
+                'pay_date': '2026-02-10',
+                'type': 'cash',
+                'amount': 12.5,
+                'qty': 2,
+                'rate': 6.25,
+                'fee': 0,
+                'created_at': '2026-01-01T00:00:00Z',
+                'updated_at': '2026-01-01T00:00:00Z',
+            },
+        ),
+        (
+            'balance_snapshots',
+            str(uuid4()),
+            {
+                'account_id': rls_account,
+                'value': 1234.5,
+                'use_sub_split': False,
+                'sub_splits': [],
+                'created_at': '2026-01-01T00:00:00Z',
+                'updated_at': '2026-01-01T00:00:00Z',
+            },
+        ),
+    ):
+        outcome = call_revision(u1, store, 'create', record_id, 0, record, str(uuid4()))
+        assert outcome == {'status': 'applied', 'revision': 1}, (store, outcome)
+        assert ledger.sql(
+            f"select revision from public.{store} where id = '{record_id}';"
+        ) == '1', store
+
+    print('Migration 017/020 verification passed: tables, RLS, CHECKs, triggers, revision RPC JSONB arrays, replay/mismatch/conflict, SELECT-only grants, and direct DML lockdown.')
 
 
 def verify_migration_018(ledger):

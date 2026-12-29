@@ -1921,4 +1921,37 @@ describe('AvailableBalancePage verification-only scope', () => {
     ).toBe(false);
   });
 
+
+  it('reloads balance snapshots on sync-complete within the verified scope', async () => {
+    render(<AvailableBalancePage />);
+    await waitFor(() => {
+      expect(mockGetBalanceSnapshots).toHaveBeenCalledTimes(1);
+    });
+    await waitFor(() => {
+      expect(screen.getAllByText(formatCurrency(OWNER_A_CURRENT_VALUE)).length).toBeGreaterThan(0);
+    });
+
+    const refreshedValue = 999.5;
+    mockGetBalanceSnapshots.mockResolvedValueOnce({
+      ...mockOwnerASnapshots,
+      [OWNER_A_ACCOUNT_ID]: {
+        value: refreshedValue,
+        updatedAt: OWNER_A_UPDATED_AT + 1000,
+        useSubSplit: true,
+        subSplits: [
+          { id: OWNER_A_SPLIT_ID, label: OWNER_A_SPLIT_LABEL, amount: refreshedValue },
+        ],
+      },
+    });
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent('sync-complete'));
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    await waitFor(() => expect(mockGetBalanceSnapshots).toHaveBeenCalledTimes(2));
+    await waitFor(() => {
+      expect(screen.getAllByText(formatCurrency(refreshedValue)).length).toBeGreaterThan(0);
+    });
+  });
 });
