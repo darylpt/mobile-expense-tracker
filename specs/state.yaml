@@ -1,5 +1,5 @@
 project: "mobile-expense-tracker"
-version: "0.37.0"
+version: "0.37.1"
 phase: "build"
 current_epic: "personal-expense-bot-cutover"
 current_story: "retention-ux-pass"
