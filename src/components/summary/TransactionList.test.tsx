@@ -1211,6 +1211,32 @@ describe('TransactionList accessible desktop table and mobile action menu', () =
     expect(screen.queryByRole('menu')).toBeNull();
   });
 
+  test('row-menu Edit and Delete restore focus to the Transaction actions trigger on Escape/Cancel', () => {
+    mockUseTransactionContext.mockReturnValue(contextValue(makeTransactions(1)));
+    render(<TransactionList />);
+
+    const trigger = screen.getByRole('button', { name: 'Transaction actions' });
+    fireEvent.click(trigger);
+    fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Edit' }));
+    expect(screen.getByRole('dialog', { name: 'Edit Transaction' })).toBeTruthy();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+
+    fireEvent.click(trigger);
+    fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Delete' }));
+    expect(screen.getByRole('alertdialog')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('confirm-dialog-cancel'));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+
+    fireEvent.click(trigger);
+    fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Delete' }));
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+  });
+
   test('Delete opens the themed ConfirmDialog with Cancel focused; cancel aborts and confirm deletes', async () => {
     const ctx = contextValue(makeTransactions(1));
     mockUseTransactionContext.mockReturnValue(ctx);

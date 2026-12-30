@@ -1198,7 +1198,12 @@ describe('QuickAddSheet templates and due confirmation', () => {
     );
     fireEvent.change(screen.getByLabelText('Note'), { target: { value: 'Morning Coffee' } });
 
-    fireEvent.click(screen.getByTestId('btn-open-save-template'));
+    const saveTemplateButton = screen.getByTestId('btn-open-save-template');
+    expect(saveTemplateButton.getAttribute('aria-controls')).toBeNull();
+    fireEvent.click(saveTemplateButton);
+    expect(saveTemplateButton.getAttribute('aria-controls')).toBe(
+      'quick-add-save-template-panel',
+    );
     const panel = screen.getByTestId('quick-add-save-template-panel');
     expect((within(panel).getByLabelText('Template Name') as HTMLInputElement).value).toBe(
       'Morning Coffee',
@@ -1579,6 +1584,42 @@ describe('QuickAddSheet templates and due confirmation', () => {
     await waitFor(() => expect(mockAddTransaction).toHaveBeenCalledTimes(1));
   });
 
+  test('masks transfer fee preview and inline keypad evaluation under hideAmounts while amount input stays editable', () => {
+    mockHideAmounts = true;
+    render(
+      <QuickAddProvider>
+        <TestHarness
+          prefill={{
+            type: 'transaction',
+            fromAccount: 'acc-bpi',
+            toAccount: 'acc-gcash',
+            amount: '100+50',
+            date: '2026-12-24',
+          }}
+        />
+      </QuickAddProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Open Prefilled' }));
+
+    const evaluated = screen.getByTestId('amount-evaluated-preview');
+    expect(evaluated.textContent).toBe('= ****');
+
+    const amountInput = screen.getByLabelText('Amount') as HTMLInputElement;
+    expect(amountInput.value).toBe('100+50');
+    fireEvent.change(amountInput, { target: { value: '500' } });
+    expect(amountInput.value).toBe('500');
+
+    fireEvent.click(screen.getByTestId('toggle-transfer-fee'));
+    const feeInput = screen.getByTestId('input-transfer-fee') as HTMLInputElement;
+    fireEvent.change(feeInput, { target: { value: '15' } });
+    expect(feeInput.value).toBe('15');
+    const preview = screen.getByTestId('transfer-fee-preview');
+    expect(preview.textContent).toBe(
+      'Total deducted from BPI: **** · GCash receives: **** · Fee expense: ****',
+    );
+    expect(preview.textContent).not.toContain('₱');
+  });
+
   test('G10: hideAmounts masks template chips, accessible labels, and picker rows; >8 templates shows All picker search', () => {
     mockHideAmounts = true;
     mockTemplates = Array.from({ length: 10 }, (_, index) =>
@@ -1605,8 +1646,11 @@ describe('QuickAddSheet templates and due confirmation', () => {
     const allChip = screen.getByTestId('template-chip-all');
     expect(allChip.textContent).toBe('All (10)');
     expect(allChip.getAttribute('aria-expanded')).toBe('false');
+    expect(allChip.getAttribute('aria-controls')).toBeNull();
     fireEvent.click(allChip);
     expect(allChip.getAttribute('aria-expanded')).toBe('true');
+    expect(allChip.getAttribute('aria-controls')).toBe('quick-add-template-picker');
+    expect(document.getElementById('quick-add-template-picker')).toBeTruthy();
     const picker = screen.getByLabelText('Filter templates');
     fireEvent.change(picker, { target: { value: 'Template 10' } });
     expect(screen.getByTestId('template-picker-item-tpl-10')).toBeTruthy();

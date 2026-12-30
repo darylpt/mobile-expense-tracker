@@ -261,6 +261,34 @@ describe('ReconcileDrawer liability presentation and persistence', () => {
     expect(screen.getByTestId('reconcile-difference-value').textContent).not.toBe('—');
   });
 
+  test('inline Post Adjustment confirm focuses Cancel first and restores focus on cancel', async () => {
+    mockGetBalanceSnapshots.mockResolvedValue({
+      'card-1': { value: -1500, updatedAt: 1_700_000_000_000 },
+    });
+    render(<ReconcileDrawer account={CARD} />);
+    const input = (await screen.findByLabelText(
+      'Current owed for BPI Card',
+    )) as HTMLInputElement;
+    await waitFor(() => expect(input.value).toBe('1500'));
+
+    const postButton = screen.getByTestId('btn-post-adjustment') as HTMLButtonElement;
+    postButton.focus();
+    fireEvent.click(postButton);
+
+    const cancelButton = screen.getByTestId('btn-cancel-adjustment') as HTMLButtonElement;
+    const confirmButton = screen.getByTestId('btn-confirm-adjustment') as HTMLButtonElement;
+    expect(document.activeElement).toBe(cancelButton);
+    expect(
+      cancelButton.compareDocumentPosition(confirmButton) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+
+    fireEvent.click(cancelButton);
+    await waitFor(() =>
+      expect(document.activeElement).toBe(screen.getByTestId('btn-post-adjustment'))
+    );
+  });
+
   test('preserves an early user edit when the saved snapshot resolves later', async () => {
     let resolveSnapshots: (
       value: Record<string, { value: number; updatedAt: number }>,

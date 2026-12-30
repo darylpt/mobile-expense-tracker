@@ -211,8 +211,9 @@ function AccountDetailContent() {
                   role="progressbar"
                   aria-label={`${account.name} credit utilization`}
                   aria-valuemin={0}
-                  aria-valuemax={100}
-                  aria-valuenow={Math.min(100, Math.max(0, Math.round(utilizationPct)))}
+                  aria-valuemax={Math.max(100, Math.ceil(utilizationPct))}
+                  aria-valuenow={Math.max(0, Math.round(utilizationPct))}
+                  aria-valuetext={`${Math.max(0, Math.round(utilizationPct))}% used`}
                   className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface-subtle)]"
                 >
                   <div

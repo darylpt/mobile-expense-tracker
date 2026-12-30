@@ -507,17 +507,53 @@ describe('AccountPassbookTable', () => {
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
     const detailsId = toggle.getAttribute('aria-controls');
     expect(detailsId).toBeTruthy();
-    expect(document.getElementById(detailsId!)).toBeNull();
+    const collapsedDetails = document.getElementById(detailsId!);
+    expect(collapsedDetails).toBeTruthy();
+    expect(collapsedDetails?.hidden).toBe(true);
+    expect(collapsedDetails?.textContent).not.toContain('View in Ledger');
 
     fireEvent.click(toggle);
     expect(toggle.getAttribute('aria-expanded')).toBe('true');
     const details = document.getElementById(detailsId!);
     expect(details).toBeTruthy();
+    expect(details?.hidden).toBe(false);
     expect(details?.textContent).toContain('View in Ledger');
 
     fireEvent.click(toggle);
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
-    expect(document.getElementById(detailsId!)).toBeNull();
+    expect(document.getElementById(detailsId!)?.hidden).toBe(true);
+  });
+
+  it('mobile cards use a real toggle button with aria-controls, no nested interactive role=button, and keep the Ledger link outside the button', () => {
+    render(<AccountPassbookTable account={BPI_ACCOUNT} />);
+
+    const mobileCards = document.querySelectorAll('.passbook-card');
+    expect(mobileCards.length).toBeGreaterThan(0);
+    expect(document.querySelectorAll('[role="button"][aria-expanded]')).toHaveLength(0);
+
+    const toggles = screen.getAllByRole('button', { name: /Toggle details for/ });
+    const toggle = toggles[toggles.length - 1] as HTMLButtonElement;
+    expect(toggle.tagName).toBe('BUTTON');
+    expect(toggle.getAttribute('type')).toBe('button');
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(toggle.className).toContain('h-11 w-11');
+    expect(toggle.querySelector('a')).toBeNull();
+    const controlsId = toggle.getAttribute('aria-controls');
+    expect(controlsId).toBeTruthy();
+    expect(document.getElementById(controlsId!)?.hidden).toBe(true);
+
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    const details = document.getElementById(controlsId!);
+    expect(details?.hidden).toBe(false);
+    const link = within(details as HTMLElement).getByRole('link', {
+      name: 'View in Ledger →',
+    });
+    expect(toggle.contains(link)).toBe(false);
+
+    // Second click collapses the details again.
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
   });
   it('keeps statement summary values nowrap with single-column 320px layout and 44px expand toggles below lg', () => {
     render(<AccountPassbookTable account={BPI_ACCOUNT} />);

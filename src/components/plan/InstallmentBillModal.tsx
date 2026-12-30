@@ -27,6 +27,7 @@ export interface InstallmentBillModalProps {
   /** Existing bill for edit mode, or null for create mode. */
   bill: InstallmentBill | null;
   accounts: Account[];
+  hideAmounts?: boolean;
   onClose: () => void;
   onSave: (
     bill: Omit<InstallmentBill, 'id' | 'createdAt' | 'updatedAt'>,
@@ -64,6 +65,7 @@ export function InstallmentBillModal({
   open,
   bill,
   accounts,
+  hideAmounts = false,
   onClose,
   onSave,
 }: InstallmentBillModalProps): React.JSX.Element | null {
@@ -426,11 +428,11 @@ export function InstallmentBillModal({
               <span>
                 Total preview:{' '}
                 <span className="tabular-money ink-primary">
-                  {formatSignedPhp(parsedTotalAmountPreview ?? 0)}
+                  {formatSignedPhp(parsedTotalAmountPreview ?? 0, { hideAmounts })}
                 </span>{' '}
                 ÷ {parsedTotalTermsPreview} terms ≈{' '}
                 <span className="tabular-money font-semibold text-[var(--ink-primary)]">
-                  {formatSignedPhp(previewMonthly)}
+                  {formatSignedPhp(previewMonthly, { hideAmounts })}
                 </span>
                 /month
               </span>

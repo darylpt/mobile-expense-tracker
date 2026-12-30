@@ -52,6 +52,8 @@ interface TransactionFormFieldsProps {
   accounts: Account[];
   /** Archived account ids preserved for the current record (edit mode only). */
   preserveAccountIds?: readonly string[];
+  /** Masks read-only computed previews while leaving inputs editable. */
+  hideAmounts?: boolean;
 }
 
 // ============================================================
@@ -166,6 +168,7 @@ export function TransactionFormFields({
   categories,
   accounts,
   preserveAccountIds = [],
+  hideAmounts = false,
 }: TransactionFormFieldsProps) {
   const entryKind = normalizeEntryKind(form.entryKind);
   const isReconciliation = entryKind === 'reconciliation_adjustment';
@@ -427,6 +430,7 @@ export function TransactionFormFields({
                       feeAmount: feeAmountNum,
                       fromAccountName,
                       toAccountName,
+                      hideAmounts,
                     })}
                   </p>
                 )}

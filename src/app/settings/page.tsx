@@ -741,6 +741,7 @@ function AccountFormFields({
   onPatch: (patch: Record<string, string>) => void;
 }) {
   const archivedHelpId = React.useId();
+  const fieldIdBase = React.useId();
   const accountType = (values.accountType as AccountType) || 'cash';
   const accountClass = getAccountClassForType(accountType);
   const liability = accountClass === 'liability';
@@ -749,6 +750,8 @@ function AccountFormFields({
   return (
     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
       <Input
+        id={`${fieldIdBase}-name`}
+        label="Account name"
         value={values.name ?? ''}
         onChange={(e) => onPatch({ name: e.target.value })}
         placeholder="Account name"
@@ -765,6 +768,8 @@ function AccountFormFields({
         }}
       />
       <Input
+        id={`${fieldIdBase}-starting`}
+        label={liability ? 'Starting Amount Owed (₱)' : 'Starting balance'}
         type="number"
         step="any"
         value={values.startingBalance ?? '0'}
@@ -774,14 +779,14 @@ function AccountFormFields({
         leading={<span>₱</span>}
       />
       {!liability && !custodial && (
-        <label className="flex items-center gap-2 self-end pb-2 text-sm text-[var(--ink-secondary)] transition-colors hover:text-[var(--ink-primary)]">
+        <label className="flex min-h-11 items-center gap-2 self-end text-sm text-[var(--ink-secondary)] transition-colors hover:text-[var(--ink-primary)] lg:min-h-9">
           <input
             type="checkbox"
             checked={(values.includeInSpendable ?? 'true') === 'true'}
             onChange={(e) =>
               onPatch({ includeInSpendable: e.target.checked ? 'true' : 'false' })
             }
-            className="rounded border-[var(--border-hairline)] text-[var(--accent-text)] focus:ring-[var(--accent-ring)]"
+            className="h-5 w-5 rounded border-[var(--border-hairline)] text-[var(--accent-text)] focus:ring-[var(--accent-ring)]"
           />
           Include in Spendable Cash
         </label>
@@ -799,6 +804,8 @@ function AccountFormFields({
       {liability && (
         <>
           <Input
+            id={`${fieldIdBase}-credit-limit`}
+            label="Credit Limit (₱)"
             type="number"
             step="any"
             min="0"
@@ -809,6 +816,8 @@ function AccountFormFields({
             leading={<span>₱</span>}
           />
           <Input
+            id={`${fieldIdBase}-statement-day`}
+            label="Statement Day (1–28)"
             type="number"
             min="1"
             max="28"
@@ -819,6 +828,8 @@ function AccountFormFields({
             aria-label="Statement Day (1–28)"
           />
           <Input
+            id={`${fieldIdBase}-payment-due-day`}
+            label="Payment Due Day (1–28)"
             type="number"
             min="1"
             max="28"
@@ -831,6 +842,8 @@ function AccountFormFields({
         </>
       )}
       <Input
+        id={`${fieldIdBase}-rollup-group`}
+        label="Rollup Group"
         type="text"
         value={values.rollupGroup ?? ''}
         onChange={(e) => onPatch({ rollupGroup: e.target.value })}
@@ -1489,6 +1502,8 @@ function CategoriesSection({
                         <td className="pr-1" />
                         <td className="py-2 pr-4">
                           <Input
+                            id={`category-edit-${cat.id}`}
+                            label="Category name"
                             value={editValues.name ?? cat.name}
                             onChange={(e) =>
                               setEditValues({ ...editValues, name: e.target.value })
@@ -1558,6 +1573,8 @@ function CategoriesSection({
                       <td className="pr-1" />
                       <td className="py-2 pr-4">
                         <Input
+                          id={`category-add-${type}`}
+                          label="Category name"
                           value={editValues.name ?? ''}
                           onChange={(e) =>
                             setEditValues({ ...editValues, name: e.target.value })
@@ -1594,6 +1611,8 @@ function CategoriesSection({
                 editingId === cat.id ? (
                   <div key={cat.id} className="rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-subtle)] p-3">
                     <Input
+                      id={`category-mobile-edit-${cat.id}`}
+                      label="Category name"
                       value={editValues.name ?? cat.name}
                       onChange={(e) => setEditValues({ ...editValues, name: e.target.value })}
                       placeholder="Category name"
@@ -1653,6 +1672,8 @@ function CategoriesSection({
               {isAdding && (
                 <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-subtle)] p-3">
                   <Input
+                    id={`category-mobile-add-${type}`}
+                    label="Category name"
                     value={editValues.name ?? ''}
                     onChange={(e) => setEditValues({ ...editValues, name: e.target.value })}
                     placeholder="Category name"

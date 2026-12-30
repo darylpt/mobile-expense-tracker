@@ -316,3 +316,4 @@ do not renumber or delete entries (mark them `Superseded`).
 | --- | --- | --- | --- | --- |
 | 2026-12-30 | Design Checker budget UX review | DD-001–DD-009, DD-101–DD-111 | Yes: implicit budget scope, summary Difference, Plan editor focus/duplication, inactive defaults, capped progressbar | DD-101→DD-103, DD-102, DD-104→DD-105, DD-106→DD-108, DD-109; old DD-011–DD-013 marked superseded |
 | 2026-12-30 | UX quality pass (Builder) | DD-001–DD-009, DD-101–DD-111 | None: clarified both-scope save/partial retry and unfocused BudgetEditor masking without reversing accepted decisions | DD-112, DD-113 (no supersession; DD-001–DD-111 remain Accepted) |
+| 2026-12-30 | UX quality pass 2 (Builder) | DD-001–DD-009, DD-101–DD-113 | None: residual `hideAmounts` displays, focus restoration, ARIA IDREF/semantics, touch targets, wrap/labels enforce existing Accepted decisions | No new DD or supersession (DD-001–DD-113 remain Accepted) |

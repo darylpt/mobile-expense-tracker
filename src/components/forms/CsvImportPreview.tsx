@@ -13,7 +13,33 @@ import { checkStorageQuota } from '@/lib/csv-import';
 
 export function maskCsvErrorMessage(message: string, hideAmounts: boolean): string {
   if (!hideAmounts) return message;
-  return message.replace(/₱?\s*(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?/g, '****');
+  // Invalid amount diagnostics contain a single quoted amount payload.
+  if (/^Invalid amount: "/.test(message)) {
+    return 'Invalid amount: "****"';
+  }
+  // Column-count diagnostics keep counts and raw row text, masking only the
+  // numeric/currency tokens inside the quoted source line.
+  const columnsMatch = /^(Expected \d+ columns, got \d+: ")([\s\S]*)(")$/.exec(message);
+  if (columnsMatch) {
+    // Preserve date-shaped tokens in the echoed malformed row while masking
+    // amount/numeric payloads.
+    const protectedDates: string[] = [];
+    const lineWithPlaceholders = columnsMatch[2].replace(
+      /\b(?:\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}\/\d{4})\b/g,
+      (match) => {
+        protectedDates.push(match);
+        return `\uE000${'A'.repeat(protectedDates.length)}\uE001`;
+      }
+    );
+    const maskedLine = lineWithPlaceholders
+      .replace(/₱?\s*(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?/g, '****')
+      .replace(/\uE000([A-Z]+)\uE001/g, (_, letters: string) =>
+        protectedDates[letters.length - 1]
+      );
+    return `${columnsMatch[1]}${maskedLine}${columnsMatch[3]}`;
+  }
+  // Invalid date and structural diagnostics remain intact (no amount payload).
+  return message;
 }
 
 interface CsvImportPreviewProps {
@@ -45,6 +71,9 @@ export function CsvImportPreview({
   const hasErrors = errors.length > 0;
   const openingBalanceAccounts = accounts.filter((a) => a.startingBalance !== 0);
   const openingBalanceCount = openingBalanceAccounts.length;
+  const accountNamesById = new Map(accounts.map((account) => [account.id, account.name]));
+  const resolveAccountName = (accountId: string): string =>
+    accountNamesById.get(accountId) ?? 'Unknown account';
 
   return (
     <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] p-4 shadow-sm sm:p-6">
@@ -201,9 +230,9 @@ export function CsvImportPreview({
                   </td>
                   <td className="py-1 pr-2">{tx.type}</td>
                   <td className="py-1">
-                    {tx.fromAccount || ''}
+                    {tx.fromAccount ? resolveAccountName(tx.fromAccount) : ''}
                     {tx.fromAccount && tx.toAccount && ' → '}
-                    {tx.toAccount || ''}
+                    {tx.toAccount ? resolveAccountName(tx.toAccount) : ''}
                   </td>
                 </tr>
               ))}

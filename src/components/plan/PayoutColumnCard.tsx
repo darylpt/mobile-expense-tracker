@@ -415,6 +415,7 @@ export function PayoutColumnCard({
                 </svg>
               </button>
 
+              {!(menuOpen && !readOnly) && <div id={menuId} hidden />}
               {menuOpen && !readOnly && (
                 <div
                   ref={menuRef}

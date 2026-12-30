@@ -754,7 +754,8 @@ test('H7 desktop: skip link targets main; passbook trigger is a button with aria
   await expect(trigger).toHaveAttribute('aria-expanded', 'false');
   const controlsId = await trigger.getAttribute('aria-controls');
   expect(controlsId).toBeTruthy();
-  await expect(page.locator(`[id="${controlsId}"]`)).toHaveCount(0);
+  await expect(page.locator(`[id="${controlsId}"]`)).toHaveCount(1);
+  await expect(page.locator(`[id="${controlsId}"]`)).toBeHidden();
 
   const row = trigger.locator('xpath=ancestor::tr[1]');
   expect(await row.getAttribute('aria-expanded')).toBeNull();

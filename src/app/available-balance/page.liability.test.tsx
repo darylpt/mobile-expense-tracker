@@ -205,6 +205,42 @@ describe('AvailableBalancePage liability and cash-wallet presentation', () => {
     expect(screen.queryByText('—')).toBeNull();
   });
 
+  test('Post Adjustment inline confirm focuses Cancel first and restores focus to Post Adjustment on cancel', async () => {
+    render(<AvailableBalancePage />);
+    const inputs = (await screen.findAllByLabelText(
+      'Current owed for BPI Card',
+    )) as HTMLInputElement[];
+    fireEvent.change(inputs[0], { target: { value: '0' } });
+    await waitFor(() =>
+      expect(mockUpsertBalanceSnapshot).toHaveBeenCalledWith(
+        'card-1',
+        expect.objectContaining({ value: 0 }),
+      ),
+    );
+
+    const postButtons = screen.getAllByTestId('btn-post-adjustment');
+    fireEvent.click(postButtons[0]);
+
+    const cancelButtons = screen.getAllByTestId('btn-cancel-adjustment');
+    const confirmButtons = screen.getAllByTestId('btn-confirm-adjustment');
+    expect(cancelButtons.length).toBeGreaterThan(0);
+    expect(document.activeElement?.getAttribute('data-testid')).toBe(
+      'btn-cancel-adjustment',
+    );
+    expect(
+      cancelButtons[0].compareDocumentPosition(confirmButtons[0]) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+
+    fireEvent.click(cancelButtons[0]);
+    await waitFor(() =>
+      expect(document.activeElement?.getAttribute('data-testid')).toBe(
+        'btn-post-adjustment',
+      ),
+    );
+    expect(screen.queryAllByTestId('btn-confirm-adjustment')).toHaveLength(0);
+  });
+
   test('allows intermediate drafts; only never-persisted drafts clear neutral, while a persisted row retains its saved value', async () => {
     render(<AvailableBalancePage />);
     const input = (await screen.findAllByLabelText(

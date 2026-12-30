@@ -50,6 +50,9 @@ describe('LoginPage', () => {
     expect(screen.getByRole('main').id).toBe('main-content');
     const link = screen.getByRole('link', { name: /Go to Dashboard/ });
     expect(link.getAttribute('href')).toBe('/');
+    expect(link.className).toContain('min-h-11');
+    expect(link.className).toContain('inline-flex');
+    expect(link.className).toContain('items-center');
   });
 
   test('renders brand header, active sync copy, Google primary CTA, and secondary magic-link CTA', () => {

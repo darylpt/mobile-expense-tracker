@@ -95,6 +95,30 @@ function Harness({ initialTx }: { initialTx: Transaction }) {
   );
 }
 
+describe('EditTransactionModal hideAmounts previews', () => {
+  test('masks the transfer fee preview while keeping amount/fee inputs editable', () => {
+    render(
+      <EditTransactionModal
+        transaction={{
+          ...TRANSFER_TX,
+          feeAmount: 15,
+          feeCategory: 'Bank Fees',
+        }}
+        onClose={jest.fn()}
+        hideAmounts
+      />,
+    );
+
+    const preview = screen.getByTestId('transfer-fee-preview');
+    expect(preview.textContent).toBe(
+      'Total deducted from BPI: **** · GCash receives: **** · Fee expense: ****',
+    );
+    expect(preview.textContent).not.toContain('₱');
+    expect((screen.getByLabelText('Amount') as HTMLInputElement).value).toBe('500');
+    expect((screen.getByTestId('input-transfer-fee') as HTMLInputElement).value).toBe('15');
+  });
+});
+
 describe('EditTransactionModal', () => {
   beforeEach(() => {
     mockUpdateTransaction.mockReset().mockResolvedValue(undefined);

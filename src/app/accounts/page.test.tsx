@@ -204,6 +204,39 @@ test('accounts KPI Credit Owed is green only when nothing is owed and a card is 
   expect(creditValue.className).toContain('text-[var(--semantic-positive)]');
 });
 
+test('over-limit credit utilization progressbar exposes real valuenow/valuemax/valuetext without amounts', () => {
+  setup({
+    accounts: [{ ...CARD, creditLimit: 10000 }],
+  });
+  render(<AccountsPage />);
+
+  const progress = screen.getByRole('progressbar', {
+    name: 'BPI Credit Card credit utilization',
+  });
+  // 14250 owed / 10000 limit = 142.5% -> max 143, rounded now 143.
+  expect(progress.getAttribute('aria-valuemax')).toBe('143');
+  expect(progress.getAttribute('aria-valuenow')).toBe('143');
+  expect(progress.getAttribute('aria-valuetext')).toBe('143% used');
+  expect(progress.getAttribute('aria-valuetext')).not.toContain('₱');
+  expect(progress.getAttribute('aria-valuetext')).not.toContain('14,250');
+  const fill = progress.firstElementChild as HTMLElement;
+  expect(fill.style.width).toBe('100%');
+});
+
+test('reconcile account rows expose selected state via aria-pressed', async () => {
+  mockSearchParams = new URLSearchParams('tab=reconcile');
+  render(<AccountsPage />);
+
+  const checkingRow = screen.getByTestId(`reconcile-row-${CHECKING.id}`);
+  const cardRow = screen.getByTestId(`reconcile-row-${CARD.id}`);
+  expect(checkingRow.getAttribute('aria-pressed')).toBe('true');
+  expect(cardRow.getAttribute('aria-pressed')).toBe('false');
+
+  fireEvent.click(cardRow);
+  expect(checkingRow.getAttribute('aria-pressed')).toBe('false');
+  expect(cardRow.getAttribute('aria-pressed')).toBe('true');
+});
+
 test('reconcile account list keeps pristine rows neutral and formats liability expected/current as positive owed', async () => {
   mockSearchParams = new URLSearchParams('tab=reconcile');
   render(<AccountsPage />);
@@ -286,6 +319,9 @@ test('Accounts workspace tabs support roving keyboard navigation with URL sync',
   expect(reconcileTab.getAttribute('aria-selected')).toBe('true');
   expect(reconcileTab.tabIndex).toBe(0);
   expect(accountsTab.tabIndex).toBe(-1);
+  expect(accountsTab.getAttribute('aria-controls')).toBeNull();
+  expect(reconcileTab.getAttribute('aria-controls')).toBe('accounts-panel-reconcile');
+  expect(document.getElementById('accounts-panel-reconcile')).toBeTruthy();
   expect(document.activeElement).toBe(reconcileTab);
 
   fireEvent.keyDown(reconcileTab, { key: 'ArrowRight' });

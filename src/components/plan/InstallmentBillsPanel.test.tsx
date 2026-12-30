@@ -416,6 +416,34 @@ describe('InstallmentBillsPanel', () => {
     );
   });
 
+  it('inline delete confirm focuses Cancel first and restores focus to Delete on cancel', async () => {
+    renderPanel({ accounts: [CARD_ACCOUNT], bills: [PHONE_BILL] });
+    const deleteButton = screen.getByTestId(
+      'btn-delete-bill-bill-phone',
+    ) as HTMLButtonElement;
+    deleteButton.focus();
+    fireEvent.click(deleteButton);
+
+    const cancelButton = screen.getByTestId(
+      'btn-cancel-delete-bill-bill-phone',
+    ) as HTMLButtonElement;
+    const confirmButton = screen.getByTestId(
+      'btn-confirm-delete-bill-bill-phone',
+    ) as HTMLButtonElement;
+    expect(document.activeElement).toBe(cancelButton);
+    expect(
+      cancelButton.compareDocumentPosition(confirmButton) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+
+    fireEvent.click(cancelButton);
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByTestId('btn-delete-bill-bill-phone'),
+      ),
+    );
+  });
+
   it('creates a new bill through InstallmentBillModal and auto-fills billingDay from statementDay', async () => {
     const { onAddBill } = renderPanel({
       accounts: [CARD_ACCOUNT, BNPL_ACCOUNT],

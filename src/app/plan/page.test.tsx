@@ -169,6 +169,9 @@ test('Plan tabs support roving ArrowLeft/Right/Home/End with URL sync and no ext
   expect(payoutTab.getAttribute('aria-selected')).toBe('true');
   expect(payoutTab.tabIndex).toBe(0);
   expect(budgetsTab.tabIndex).toBe(-1);
+  expect(budgetsTab.getAttribute('aria-controls')).toBeNull();
+  expect(payoutTab.getAttribute('aria-controls')).toBe('plan-panel-payout');
+  expect(document.getElementById('plan-panel-payout')).toBeTruthy();
   expect(document.activeElement).toBe(payoutTab);
 
   fireEvent.keyDown(payoutTab, { key: 'ArrowRight' });

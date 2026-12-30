@@ -9,7 +9,7 @@
 
 'use client';
 
-import React, { useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import { ACCOUNT_TYPE_LABELS } from '@/lib/account-types';
 import { formatSignedPhp } from '@/lib/money';
@@ -142,6 +142,10 @@ export function InstallmentBillsPanel({
   );
   const pendingBillRef = useRef<Set<string>>(new Set());
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const cancelDeleteRef = useRef<HTMLButtonElement>(null);
+  const deleteTriggersRef = useRef<Map<string, HTMLButtonElement | null>>(new Map());
+  const restoreDeleteFocusRef = useRef<string | null>(null);
+  const previousConfirmDeleteIdRef = useRef<string | null>(null);
   const isMobile = useSyncExternalStore(
     subscribeToMobile,
     getMobileSnapshot,
@@ -218,8 +222,22 @@ export function InstallmentBillsPanel({
     );
   };
 
+  useEffect(() => {
+    const previous = previousConfirmDeleteIdRef.current;
+    previousConfirmDeleteIdRef.current = confirmDeleteId;
+    if (confirmDeleteId) {
+      cancelDeleteRef.current?.focus();
+      return;
+    }
+    if (previous && restoreDeleteFocusRef.current === previous) {
+      restoreDeleteFocusRef.current = null;
+      deleteTriggersRef.current.get(previous)?.focus();
+    }
+  }, [confirmDeleteId]);
+
   const handleDelete = (billId: string) => {
     if (readOnly) return;
+    restoreDeleteFocusRef.current = null;
     setConfirmDeleteId(null);
     void runBillMutation(
       billId,
@@ -325,6 +343,19 @@ export function InstallmentBillsPanel({
         {confirmDeleteId === bill.id ? (
           <>
             <button
+              ref={cancelDeleteRef}
+              type="button"
+              data-testid={`btn-cancel-delete-bill-${bill.id}`}
+              disabled={controlsDisabled}
+              onClick={() => {
+                restoreDeleteFocusRef.current = bill.id;
+                setConfirmDeleteId(null);
+              }}
+              className="inline-flex min-h-11 items-center justify-center rounded-md border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2 py-1 text-xs font-medium ink-secondary transition-colors hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:bg-[var(--surface-disabled)] disabled:text-[var(--ink-disabled)] lg:min-h-9"
+            >
+              Cancel
+            </button>
+            <button
               type="button"
               data-testid={`btn-confirm-delete-bill-${bill.id}`}
               disabled={controlsDisabled}
@@ -333,18 +364,12 @@ export function InstallmentBillsPanel({
             >
               {isPending ? 'Deleting…' : 'Confirm'}
             </button>
-            <button
-              type="button"
-              data-testid={`btn-cancel-delete-bill-${bill.id}`}
-              disabled={controlsDisabled}
-              onClick={() => setConfirmDeleteId(null)}
-              className="inline-flex min-h-11 items-center justify-center rounded-md border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2 py-1 text-xs font-medium ink-secondary transition-colors hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:bg-[var(--surface-disabled)] disabled:text-[var(--ink-disabled)] lg:min-h-9"
-            >
-              Cancel
-            </button>
           </>
         ) : (
           <button
+            ref={(node) => {
+              deleteTriggersRef.current.set(bill.id, node);
+            }}
             type="button"
             data-testid={`btn-delete-bill-${bill.id}`}
             disabled={controlsDisabled}
@@ -784,6 +809,7 @@ export function InstallmentBillsPanel({
           open
           bill={modal.mode === 'edit' ? modal.bill : null}
           accounts={accounts}
+          hideAmounts={hideAmounts}
           onClose={() => setModal(null)}
           onSave={handleModalSave}
         />

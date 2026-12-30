@@ -610,7 +610,7 @@ function StocksContent() {
                 </Button>
               </div>
               {showTxForm && (
-                <StockTransactionForm stocks={stocks} onSubmit={handleAddTx} />
+                <StockTransactionForm stocks={stocks} hideAmounts={hideAmounts} onSubmit={handleAddTx} />
               )}
               <TransactionLog
                 transactions={transactions}

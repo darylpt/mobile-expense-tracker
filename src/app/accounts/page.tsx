@@ -227,8 +227,9 @@ function AccountCard({
               role="progressbar"
               aria-label={`${account.name} credit utilization`}
               aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={Math.min(100, Math.max(0, Math.round(utilizationPct)))}
+              aria-valuemax={Math.max(100, Math.ceil(utilizationPct))}
+              aria-valuenow={Math.max(0, Math.round(utilizationPct))}
+              aria-valuetext={`${Math.max(0, Math.round(utilizationPct))}% used`}
               className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface-subtle)]"
             >
               <div
@@ -689,7 +690,7 @@ function AccountsHubContent() {
                 role="tab"
                 id={`accounts-tab-${tab.id}`}
                 aria-selected={selected}
-                aria-controls={`accounts-panel-${tab.id}`}
+                aria-controls={selected ? `accounts-panel-${tab.id}` : undefined}
                 tabIndex={selected ? 0 : -1}
                 onClick={() => handleTabChange(tab.id)}
                 onKeyDown={(event) => handleTabKeyDown(event, tab.id)}
@@ -1043,6 +1044,7 @@ function AccountsHubContent() {
                         key={row.accountId}
                         type="button"
                         data-testid={`reconcile-row-${row.accountId}`}
+                        aria-pressed={isSelected}
                         onClick={() => setSelectedReconcileId(row.accountId)}
                         className={`flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent-ring)] ${
                           isSelected

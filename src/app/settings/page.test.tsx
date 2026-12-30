@@ -1388,6 +1388,71 @@ it('masks Missing Account Review totals and transaction amounts under hideAmount
   expect(root.textContent).toContain('Food');
 });
 
+it('renders persistent visible AccountFormFields labels tied by htmlFor/id and a 44px spendable checkbox row', () => {
+  render(<SettingsPage />);
+  fireEvent.click(screen.getByRole('button', { name: '+ Add Account' }));
+  const table = screen.getByRole('table');
+  const addRow = within(table).getByRole('button', { name: 'Save' }).closest('tr')!;
+
+  const nameInput = within(addRow).getByLabelText('Account name') as HTMLInputElement;
+  expect(
+    within(addRow).getByText('Account name', { selector: 'label' }).getAttribute('for'),
+  ).toBe(nameInput.id);
+
+  const startingInput = within(addRow).getByLabelText(
+    'Starting balance',
+  ) as HTMLInputElement;
+  expect(
+    within(addRow)
+      .getByText('Starting balance', { selector: 'label' })
+      .getAttribute('for'),
+  ).toBe(startingInput.id);
+
+  const rollupInput = within(addRow).getByLabelText('Rollup Group') as HTMLInputElement;
+  expect(
+    within(addRow).getByText('Rollup Group', { selector: 'label' }).getAttribute('for'),
+  ).toBe(rollupInput.id);
+
+  const spendableCheckbox = within(addRow).getByLabelText(
+    'Include in Spendable Cash',
+  );
+  const spendableLabel = spendableCheckbox.closest('label') as HTMLElement;
+  expect(spendableLabel.className).toContain('min-h-11');
+  expect(spendableLabel.className).toContain('lg:min-h-9');
+
+  fireEvent.change(within(addRow).getByLabelText('Account Type'), {
+    target: { value: 'credit_card' },
+  });
+  for (const label of [
+    'Starting Amount Owed (₱)',
+    'Credit Limit (₱)',
+    'Statement Day (1–28)',
+    'Payment Due Day (1–28)',
+  ]) {
+    const input = within(addRow).getByLabelText(label) as HTMLInputElement;
+    expect(
+      within(addRow).getByText(label, { selector: 'label' }).getAttribute('for'),
+    ).toBe(input.id);
+  }
+});
+
+it('renders persistent visible Category inline labels tied by htmlFor/id', () => {
+  mockSearchParams = new URLSearchParams('section=categories');
+  render(<SettingsPage />);
+  fireEvent.click(screen.getByRole('button', { name: '+ Add Expense Category' }));
+  const inputs = screen.getAllByLabelText('Category name') as HTMLInputElement[];
+  const visibleEditInput = inputs.find((input) => {
+    const id = input.id;
+    const label = document.querySelector(`label[for="${id}"]`);
+    return label?.textContent === 'Category name';
+  });
+  expect(visibleEditInput).toBeTruthy();
+  const label = document.querySelector(
+    `label[for="${visibleEditInput!.id}"]`,
+  ) as HTMLElement;
+  expect(label.textContent).toBe('Category name');
+});
+
 it('masks CsvImportPreview amounts when hideAmounts is on while keeping counts and names', () => {
   const parsed: ParsedCsv = {
     accounts: [

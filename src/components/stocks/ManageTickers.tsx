@@ -42,6 +42,9 @@ export function ManageTickers({ stocks, hideAmounts = false, onAdd, onUpdate, on
   const [showTickerDropdown, setShowTickerDropdown] = useState(false);
   const catalogAttemptedRef = useRef(false);
   const catalogAbortRef = useRef<AbortController | null>(null);
+  const addButtonRef = useRef<HTMLButtonElement>(null);
+  const addTickerInputRef = useRef<HTMLInputElement>(null);
+  const restoreAddFocusRef = useRef(false);
 
   // Lazy, online-only ticker catalog fetch: only when the user opens Add mode
   // and focuses/types in the Stock ticker field. Manual entry always works
@@ -91,6 +94,17 @@ export function ManageTickers({ stocks, hideAmounts = false, onAdd, onUpdate, on
   };
 
   useEffect(() => {
+    if (!addMode) return;
+    addTickerInputRef.current?.focus();
+  }, [addMode]);
+
+  useEffect(() => {
+    if (addMode || !restoreAddFocusRef.current) return;
+    restoreAddFocusRef.current = false;
+    addButtonRef.current?.focus();
+  }, [addMode]);
+
+  useEffect(() => {
     if (addMode) return;
     if (catalogAbortRef.current) {
       catalogAbortRef.current.abort();
@@ -130,6 +144,7 @@ export function ManageTickers({ stocks, hideAmounts = false, onAdd, onUpdate, on
   };
 
   const cancelAdd = () => {
+    restoreAddFocusRef.current = true;
     setAddMode(false);
     setEditValues({});
   };
@@ -174,6 +189,7 @@ export function ManageTickers({ stocks, hideAmounts = false, onAdd, onUpdate, on
     }
     try {
       await onAdd({ ticker, name, currentPrice: null, priceUpdatedAt: null, sortOrder: 0, type: stockType as 'stock' | 'fund' });
+      restoreAddFocusRef.current = true;
       setAddMode(false);
       setEditValues({});
       setDeleteWarning(null);
@@ -235,16 +251,23 @@ export function ManageTickers({ stocks, hideAmounts = false, onAdd, onUpdate, on
             Manage your stock tickers. Add tickers here, then record buys/sells on the Stocks page.
           </p>
         </div>
-        {!addMode && (
-          <Button
-            variant="primary"
-            size="sm"
-            onClick={startAdd}
-            className="shrink-0 whitespace-nowrap"
-          >
-            + Add Ticker
-          </Button>
-        )}
+        <Button
+          ref={addButtonRef}
+          variant="primary"
+          size="sm"
+          aria-expanded={addMode}
+          aria-controls={addMode ? 'manage-tickers-add-form' : undefined}
+          onClick={() => {
+            if (addMode) {
+              cancelAdd();
+            } else {
+              startAdd();
+            }
+          }}
+          className="shrink-0 whitespace-nowrap"
+        >
+          + Add Ticker
+        </Button>
       </div>
 
       {deleteWarning && (
@@ -255,38 +278,44 @@ export function ManageTickers({ stocks, hideAmounts = false, onAdd, onUpdate, on
 
       {/* Add form */}
       {addMode && (
-        <div className="rounded-lg border border-[var(--accent-ring)] bg-[var(--accent-soft)] p-3">
+        <div
+          id="manage-tickers-add-form"
+          className="rounded-lg border border-[var(--accent-ring)] bg-[var(--accent-soft)] p-3"
+        >
           <div className="mb-3">
-            <label className="text-sm font-medium text-[var(--ink-primary)]">Type</label>
-            <div className="mt-1 flex gap-4">
-              <label className="flex items-center gap-1.5 text-sm cursor-pointer">
+            <span className="text-sm font-medium text-[var(--ink-primary)]">Type</span>
+            <div className="mt-1 flex flex-wrap gap-4">
+              <label className="flex min-h-11 items-center gap-1.5 text-sm cursor-pointer lg:min-h-9">
                 <input
                   type="radio"
                   name="stock-type-add"
                   value="stock"
                   checked={editValues.stockType === 'stock' || !editValues.stockType}
                   onChange={() => setEditValues({ ...editValues, stockType: 'stock' })}
-                  className="text-[var(--accent-text)] focus:ring-[var(--accent-ring)]"
+                  className="h-5 w-5 text-[var(--accent-text)] focus:ring-[var(--accent-ring)]"
                 />
                 <span className="text-[var(--ink-primary)]">Stock</span>
               </label>
-              <label className="flex items-center gap-1.5 text-sm cursor-pointer">
+              <label className="flex min-h-11 items-center gap-1.5 text-sm cursor-pointer lg:min-h-9">
                 <input
                   type="radio"
                   name="stock-type-add"
                   value="fund"
                   checked={editValues.stockType === 'fund'}
                   onChange={() => setEditValues({ ...editValues, stockType: 'fund' })}
-                  className="text-[var(--accent-text)] focus:ring-[var(--accent-ring)]"
+                  className="h-5 w-5 text-[var(--accent-text)] focus:ring-[var(--accent-ring)]"
                 />
                 <span className="text-[var(--ink-primary)]">Fund</span>
               </label>
             </div>
           </div>
-          <div className="flex flex-wrap gap-3">
+          <div className="flex flex-wrap items-end gap-3">
             <div className="relative">
               {editValues.stockType === 'fund' ? (
                 <Input
+                  ref={addTickerInputRef}
+                  id="manage-tickers-add-ticker"
+                  label="Ticker"
                   value={editValues.ticker ?? ''}
                   onChange={(e) => setEditValues({ ...editValues, ticker: e.target.value.toUpperCase() })}
                   placeholder="Ticker (e.g. BPI-EQUITY)"
@@ -296,6 +325,9 @@ export function ManageTickers({ stocks, hideAmounts = false, onAdd, onUpdate, on
               ) : (
                 <>
                   <Input
+                    ref={addTickerInputRef}
+                    id="manage-tickers-add-ticker"
+                    label="Ticker"
                     value={editValues.ticker ?? ''}
                     onChange={(e) => {
                       setEditValues({ ...editValues, ticker: e.target.value.toUpperCase() });
@@ -339,6 +371,8 @@ export function ManageTickers({ stocks, hideAmounts = false, onAdd, onUpdate, on
               )}
             </div>
             <Input
+              id="manage-tickers-add-name"
+              label="Name"
               value={editValues.name ?? ''}
               onChange={(e) => setEditValues({ ...editValues, name: e.target.value })}
               placeholder="Company or fund name"
@@ -383,37 +417,41 @@ export function ManageTickers({ stocks, hideAmounts = false, onAdd, onUpdate, on
 
                 {editingId === stock.id ? (
                   <>
-                    <div className="flex items-center gap-2">
-                      <label className="flex items-center gap-1 text-xs cursor-pointer">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <label className="flex min-h-11 items-center gap-1.5 text-xs cursor-pointer lg:min-h-9">
                         <input
                           type="radio"
                           name="stock-type-edit"
                           value="stock"
                           checked={editValues.stockType === 'stock' || !editValues.stockType}
                           onChange={() => setEditValues({ ...editValues, stockType: 'stock' })}
-                          className="text-[var(--accent-text)] focus:ring-[var(--accent-ring)]"
+                          className="h-5 w-5 text-[var(--accent-text)] focus:ring-[var(--accent-ring)]"
                         />
                         <span className="text-[var(--ink-secondary)]">Stock</span>
                       </label>
-                      <label className="flex items-center gap-1 text-xs cursor-pointer">
+                      <label className="flex min-h-11 items-center gap-1.5 text-xs cursor-pointer lg:min-h-9">
                         <input
                           type="radio"
                           name="stock-type-edit"
                           value="fund"
                           checked={editValues.stockType === 'fund'}
                           onChange={() => setEditValues({ ...editValues, stockType: 'fund' })}
-                          className="text-[var(--accent-text)] focus:ring-[var(--accent-ring)]"
+                          className="h-5 w-5 text-[var(--accent-text)] focus:ring-[var(--accent-ring)]"
                         />
                         <span className="text-[var(--ink-secondary)]">Fund</span>
                       </label>
                     </div>
                     <Input
+                      id={`manage-tickers-edit-ticker-${stock.id}`}
+                      label="Ticker"
                       value={editValues.ticker ?? stock.ticker}
                       onChange={(e) => setEditValues({ ...editValues, ticker: e.target.value.toUpperCase() })}
                       className="w-24"
                       maxLength={editValues.stockType === 'fund' ? 20 : 8}
                     />
                     <Input
+                      id={`manage-tickers-edit-name-${stock.id}`}
+                      label="Name"
                       value={editValues.name ?? stock.name}
                       onChange={(e) => setEditValues({ ...editValues, name: e.target.value })}
                       className="flex-1"

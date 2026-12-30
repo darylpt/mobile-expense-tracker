@@ -1401,6 +1401,21 @@ function PostAdjustmentControl({
   onCancel: () => void;
 }) {
   const canPost = toCentavos(difference) !== 0;
+  const cancelButtonRef = useRef<HTMLButtonElement>(null);
+  const postButtonRef = useRef<HTMLButtonElement>(null);
+  const previousControlStateRef = useRef({ isConfirming, isPosting });
+
+  useEffect(() => {
+    const previous = previousControlStateRef.current;
+    previousControlStateRef.current = { isConfirming, isPosting };
+    if (isConfirming) {
+      cancelButtonRef.current?.focus();
+      return;
+    }
+    if ((previous.isConfirming || previous.isPosting) && !isPosting) {
+      postButtonRef.current?.focus();
+    }
+  }, [isConfirming, isPosting]);
 
   return (
     <div className="flex flex-col items-end gap-1">
@@ -1410,7 +1425,16 @@ function PostAdjustmentControl({
             Posting…
           </span>
         ) : isConfirming ? (
-          <div className="flex items-center justify-end gap-1.5">
+          <div className="flex items-center justify-end gap-2">
+            <button
+              ref={cancelButtonRef}
+              type="button"
+              data-testid="btn-cancel-adjustment"
+              onClick={onCancel}
+              className="inline-flex min-h-11 items-center justify-center rounded-md px-2.5 py-1 text-xs font-medium text-[var(--ink-secondary)] transition hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:min-h-9"
+            >
+              Cancel
+            </button>
             <button
               type="button"
               data-testid="btn-confirm-adjustment"
@@ -1419,16 +1443,10 @@ function PostAdjustmentControl({
             >
               Confirm
             </button>
-            <button
-              type="button"
-              onClick={onCancel}
-              className="inline-flex min-h-11 items-center justify-center rounded-md px-2.5 py-1 text-xs font-medium text-[var(--ink-secondary)] transition hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:min-h-9"
-            >
-              Cancel
-            </button>
           </div>
         ) : (
           <button
+            ref={postButtonRef}
             type="button"
             data-testid="btn-post-adjustment"
             onClick={onRequest}
@@ -1526,14 +1544,14 @@ function SubSplitEditor({
   return (
     <div className="mt-2 space-y-1.5">
       {subSplits.map((ss) => (
-        <div key={ss.id} className="flex items-center justify-end gap-1.5">
+        <div key={ss.id} className="flex items-center justify-end gap-2">
           <input
             type="text"
             placeholder="Label"
             aria-label="Sub-split label"
             value={ss.label}
             onChange={(e) => onSubSplitChange(ss.id, 'label', e.target.value)}
-            className="w-20 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2 py-1 text-xs text-[var(--ink-primary)] outline-none transition-colors focus:border-[var(--accent-primary)] focus:ring-2 focus:ring-[var(--accent-ring)]"
+            className="min-h-11 w-20 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2 py-1 text-xs text-[var(--ink-primary)] outline-none transition-colors focus:border-[var(--accent-primary)] focus:ring-2 focus:ring-[var(--accent-ring)] lg:min-h-9"
           />
           <div className="flex items-center rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] transition-colors focus-within:border-[var(--accent-primary)] focus-within:ring-2 focus-within:ring-[var(--accent-ring)]">
             <span className="pl-2 text-xs text-[var(--ink-muted)]">₱</span>
@@ -1545,7 +1563,7 @@ function SubSplitEditor({
               aria-label="Sub-split amount"
               value={ss.amount || ''}
               onChange={(e) => onSubSplitChange(ss.id, 'amount', e.target.value)}
-              className="w-16 bg-transparent px-1.5 py-1 text-right text-xs text-[var(--ink-primary)] outline-none"
+              className="min-h-11 w-16 bg-transparent px-1.5 py-1 text-right text-xs text-[var(--ink-primary)] outline-none lg:min-h-9"
             />
           </div>
           <button

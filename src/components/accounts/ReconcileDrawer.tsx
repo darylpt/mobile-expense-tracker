@@ -174,6 +174,20 @@ export function ReconcileDrawer({
     setAdjustState(adjust);
   }
   const adjustInFlightRef = useRef(false);
+  const postAdjustButtonRef = useRef<HTMLButtonElement>(null);
+  const cancelAdjustButtonRef = useRef<HTMLButtonElement>(null);
+  const previousAdjustRef = useRef({ key: scopeKey, step: adjust.step });
+
+  useEffect(() => {
+    const previous = previousAdjustRef.current;
+    previousAdjustRef.current = { key: scopeKey, step: adjust.step };
+    if (previous.key !== scopeKey) return;
+    if (adjust.step === 'confirm') {
+      cancelAdjustButtonRef.current?.focus();
+    } else if (previous.step === 'confirm' && adjust.step === 'idle') {
+      postAdjustButtonRef.current?.focus();
+    }
+  }, [adjust.step, scopeKey]);
 
   const cashAccount = isCashAccount(account);
   const isLiability = isLiabilityAccount(account);
@@ -533,8 +547,8 @@ export function ReconcileDrawer({
       </div>
 
       {/* Metrics Summary */}
-      <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <div className="rounded-lg bg-[var(--surface-subtle)]/70 p-3">
+      <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-[repeat(auto-fit,minmax(160px,1fr))]">
+        <div className="min-w-0 rounded-lg bg-[var(--surface-subtle)]/70 p-3">
           <p className="text-xs font-medium uppercase tracking-wider text-[var(--ink-muted)]">
             {isLiability ? 'Expected Owed' : 'Expected Balance'}
           </p>
@@ -558,7 +572,7 @@ export function ReconcileDrawer({
           )}
         </div>
 
-        <div className="rounded-lg bg-[var(--surface-subtle)]/70 p-3">
+        <div className="min-w-0 rounded-lg bg-[var(--surface-subtle)]/70 p-3">
           <p className="text-xs font-medium uppercase tracking-wider text-[var(--ink-muted)]">
             {isLiability ? 'Current Owed' : 'Actual / Current'}
           </p>
@@ -589,13 +603,13 @@ export function ReconcileDrawer({
           )}
         </div>
 
-        <div className="rounded-lg bg-[var(--surface-subtle)]/70 p-3">
+        <div className="min-w-0 rounded-lg bg-[var(--surface-subtle)]/70 p-3">
           <p className="text-xs font-medium uppercase tracking-wider text-[var(--ink-muted)]">
             Difference
           </p>
           <p
             data-testid="reconcile-difference-value"
-            className={`mt-1 text-base font-bold tabular-money ${diffColorClass}`}
+            className={`mt-1 whitespace-nowrap text-base font-bold tabular-money ${diffColorClass}`}
           >
             {hasEnteredCurrent
               ? formatSignedPhp(difference, { showPlus: true, hideAmounts })
@@ -622,15 +636,9 @@ export function ReconcileDrawer({
                 </p>
                 <div className="flex items-center gap-2">
                   <button
+                    ref={cancelAdjustButtonRef}
                     type="button"
-                    data-testid="btn-confirm-adjustment"
-                    onClick={handleConfirmAdjustment}
-                    className="inline-flex min-h-11 items-center justify-center rounded-lg bg-[var(--accent-primary)] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-primary-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:min-h-9"
-                  >
-                    Confirm
-                  </button>
-                  <button
-                    type="button"
+                    data-testid="btn-cancel-adjustment"
                     onClick={() =>
                       setAdjustState((prev) =>
                         prev.key === scopeKey
@@ -641,6 +649,14 @@ export function ReconcileDrawer({
                     className="inline-flex min-h-11 items-center justify-center rounded-lg px-3 py-1.5 text-xs font-medium text-[var(--ink-secondary)] transition hover:bg-[var(--surface-card)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:min-h-9"
                   >
                     Cancel
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="btn-confirm-adjustment"
+                    onClick={handleConfirmAdjustment}
+                    className="inline-flex min-h-11 items-center justify-center rounded-lg bg-[var(--accent-primary)] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-primary-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:min-h-9"
+                  >
+                    Confirm
                   </button>
                 </div>
               </div>
@@ -657,6 +673,7 @@ export function ReconcileDrawer({
                   </span>
                 </span>
                 <button
+                  ref={postAdjustButtonRef}
                   type="button"
                   data-testid="btn-post-adjustment"
                   onClick={() =>

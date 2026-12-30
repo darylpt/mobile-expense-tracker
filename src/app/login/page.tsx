@@ -143,7 +143,7 @@ export default function LoginPage() {
           </p>
           <Link
             href="/"
-            className="mt-4 inline-block rounded text-sm font-medium text-[var(--accent-text)] transition-colors hover:text-[var(--accent-primary-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
+            className="mt-4 inline-flex min-h-11 items-center justify-center rounded text-sm font-medium text-[var(--accent-text)] transition-colors hover:text-[var(--accent-primary-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:min-h-9"
           >
             Go to Dashboard &rarr;
           </Link>

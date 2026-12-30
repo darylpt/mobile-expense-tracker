@@ -64,7 +64,7 @@ export function AccountsSnapshot({
                     <p className="text-xs ink-muted">Ending</p>
                     <p
                       data-testid="account-snapshot-ending"
-                      className={`tabular-money break-words text-base font-semibold ${
+                      className={`tabular-money whitespace-nowrap text-base font-semibold ${
                         row.endingBalance >= 0 ? 'ink-primary' : 'text-semantic-danger'
                       }`}
                     >
@@ -132,9 +132,7 @@ export function AccountsSnapshot({
                   <p className="text-xs ink-muted">Ending</p>
                   <p
                     data-testid="account-snapshot-ending"
-                    className={`tabular-money text-base font-semibold ${
-                      liability ? 'min-w-0' : 'break-words'
-                    } ${
+                    className={`tabular-money whitespace-nowrap text-base font-semibold ${
                       liability || row.endingBalance >= 0 ? 'ink-primary' : 'text-semantic-danger'
                     }`}
                   >
@@ -177,7 +175,7 @@ export function AccountsSnapshot({
                 <p className="text-xs ink-muted">Ending</p>
                 <p
                   data-testid="account-snapshot-ending"
-                  className={`tabular-money break-words text-base font-semibold ${
+                  className={`tabular-money whitespace-nowrap text-base font-semibold ${
                     rollup.endingBalance < 0 ? 'text-semantic-danger' : 'ink-primary'
                   }`}
                 >
@@ -210,7 +208,7 @@ export function AccountsSnapshot({
                 <p className="text-xs font-medium ink-muted">Ending</p>
                 <p
                   data-testid="account-snapshot-ending"
-                  className={`tabular-money break-words text-base font-semibold ${
+                  className={`tabular-money whitespace-nowrap text-base font-semibold ${
                     totalRow.endingBalance < 0 ? 'text-semantic-danger' : 'ink-primary'
                   }`}
                 >

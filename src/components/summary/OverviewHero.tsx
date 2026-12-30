@@ -147,7 +147,7 @@ export function OverviewHero({
           </p>
           <p
             data-testid="overview-net-cash-flow"
-            className={`tabular-money mt-1 break-words text-2xl font-bold sm:text-3xl ${netColorClass}`}
+            className={`tabular-money mt-1 whitespace-nowrap text-2xl font-bold sm:text-3xl ${netColorClass}`}
           >
             {formatSignedPhp(summary.netBalance, {
               showPlus: summary.netBalance > 0,
@@ -157,15 +157,15 @@ export function OverviewHero({
         </div>
       </div>
 
-      <div className="mt-4 grid grid-cols-2 gap-px overflow-hidden bg-[var(--border-hairline)] sm:grid-cols-4">
+      <div className="mt-4 grid grid-cols-1 gap-px overflow-hidden bg-[var(--border-hairline)] min-[380px]:grid-cols-2 sm:grid-cols-4">
         {metrics.map((metric) => (
           <div
             key={metric.label}
             data-testid={metric.testId}
             className="min-w-0 bg-[var(--surface-card)] p-3 sm:p-4"
           >
-            <p className="text-xs font-medium ink-muted">{metric.label}</p>
-            <p className={`tabular-money mt-1 break-words text-base font-semibold ${metric.color}`}>
+            <p className="break-words text-xs font-medium ink-muted">{metric.label}</p>
+            <p className={`tabular-money mt-1 whitespace-nowrap text-sm font-semibold sm:text-base ${metric.color}`}>
               {metric.value}
             </p>
             <p className="mt-0.5 text-xs ink-secondary">{metric.sub}</p>

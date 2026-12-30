@@ -26,7 +26,7 @@ import {
   REFUND_HELPER_HINT,
   type FormState,
 } from './TransactionFormFields';
-import { formatCurrency, getToday } from '@/lib/utils';
+import { getToday } from '@/lib/utils';
 import { DEFAULT_TRANSFER_FEE_CATEGORY } from '@/lib/constants';
 import { formatSignedPhp, fromCentavos, toCentavos } from '@/lib/money';
 import {
@@ -1156,7 +1156,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
                     type="button"
                     data-testid="template-chip-all"
                     aria-expanded={showAllTemplates}
-                    aria-controls="quick-add-template-picker"
+                    aria-controls={showAllTemplates ? 'quick-add-template-picker' : undefined}
                     onClick={() => {
                       setShowAllTemplates((prev) => {
                         const next = !prev;
@@ -1293,7 +1293,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
                 data-testid="amount-evaluated-preview"
                 className="mt-1 font-mono text-sm font-medium tabular-nums text-[var(--ink-secondary)]"
               >
-                = {formatCurrency(evaluated.value)}
+                = {formatSignedPhp(evaluated.value, { hideAmounts })}
               </div>
             )}
           </div>
@@ -1503,6 +1503,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
                         feeAmount: feeAmountNum,
                         fromAccountName,
                         toAccountName,
+                        hideAmounts,
                       })}
                     </p>
                   )}
@@ -1588,7 +1589,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
               type="button"
               data-testid="btn-open-save-template"
               aria-expanded={saveTemplateOpen}
-              aria-controls="quick-add-save-template-panel"
+              aria-controls={saveTemplateOpen ? 'quick-add-save-template-panel' : undefined}
               disabled={isSubmitting}
               onClick={handleToggleSaveTemplate}
               className="inline-flex min-h-11 items-center justify-center rounded-lg px-2.5 py-1.5 text-xs font-semibold text-[var(--accent-text)] transition-colors hover:bg-[var(--surface-subtle)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:bg-[var(--surface-disabled)] disabled:text-[var(--ink-disabled)] lg:min-h-9"

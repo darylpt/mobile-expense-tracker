@@ -486,7 +486,7 @@ export function DueSuggestionsCard(): React.JSX.Element | null {
             type="button"
             data-testid="due-handled-toggle"
             aria-expanded={handledOpen}
-            aria-controls="due-handled-list"
+            aria-controls={handledOpen ? 'due-handled-list' : undefined}
             onClick={() => setHandledOpen((prev) => !prev)}
             className={ACTION_BUTTON}
           >

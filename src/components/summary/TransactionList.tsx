@@ -950,6 +950,7 @@ export function TransactionList() {
         transaction={editingTx}
         onClose={() => setEditingTx(null)}
         mode="edit"
+        hideAmounts={hideAmounts}
       />
 
       <ConfirmDialog
@@ -1203,6 +1204,7 @@ function MobileTransactionRow({
                 <path d="M10 6a2 2 0 110-4 2 2 0 010 4zM10 12a2 2 0 110-4 2 2 0 010 4zM10 18a2 2 0 110-4 2 2 0 010 4z" />
               </svg>
             </button>
+            {!isMenuOpen && <div id={menuId} hidden />}
             {isMenuOpen && (
               <div
                 ref={menuRef}
@@ -1215,7 +1217,13 @@ function MobileTransactionRow({
                   type="button"
                   role="menuitem"
                   tabIndex={-1}
-                  onClick={() => { onCloseMenu(); onEdit(); }}
+                  onClick={() => {
+                    // Restore focus to the row trigger before the menu item
+                    // unmounts so dialogs capture/return focus to the row.
+                    triggerRef.current?.focus();
+                    onCloseMenu();
+                    onEdit();
+                  }}
                   className="flex min-h-11 w-full items-center gap-2 px-3 py-2 text-left text-sm ink-primary hover:bg-[var(--surface-subtle)] focus-visible:bg-[var(--surface-subtle)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent-ring)]"
                 >
                   Edit
@@ -1224,7 +1232,11 @@ function MobileTransactionRow({
                   type="button"
                   role="menuitem"
                   tabIndex={-1}
-                  onClick={() => { onCloseMenu(); onDelete(); }}
+                  onClick={() => {
+                    triggerRef.current?.focus();
+                    onCloseMenu();
+                    onDelete();
+                  }}
                   className="flex min-h-11 w-full items-center gap-2 px-3 py-2 text-left text-sm text-semantic-danger hover:bg-[var(--surface-subtle)] focus-visible:bg-[var(--surface-subtle)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent-ring)]"
                 >
                   Delete

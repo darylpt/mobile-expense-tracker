@@ -19,7 +19,7 @@ Close the remaining reliability and trust gaps in non-managed sync writes and co
   - `SyncQueueEntry.blockReason?: 'ownership' | 'revision' | 'manual' | 'upgrade'`.
   - `SyncDeletionSnapshot` adds optional `ownerId`, `queueEntryId`, `cascadeGroupId` (backup v2 round-trips unchanged).
 - **Local delete archive:** every `delete*` API (`deleteTransaction`, `deleteAccount`, `deleteCategory`, `deleteCashDenomination`, `deleteCashDenominationsByDate`, `deletePayout`, `deletePayoutPlan`, `deleteInstallmentBill`, `deleteStock` cascade, `deleteStockTransaction`, `deleteDividend`) writes `syncDeletions` entry `id = local-delete:<queueEntryId>`, `reason: 'local-delete'`, pre-delete payload and owner metadata in the same IndexedDB transaction as the removal and queue enqueue. Cascade/bulk operations share one `cascadeGroupId`. Acknowledged deletes remove the linked snapshot in the same final cleanup transaction.
-- **Recovery helpers (`src/lib/idb.ts`):** `getLocalDeleteSnapshotByQueueId`, `getRecoverableSyncDeletions` (remote-tombstone / stale-dataset-generation only, owner-scoped, newest first), `dismissSyncDeletionSnapshot`, `restoreDeletedSnapshotAsNewCopy`, `resyncAll()` (iterates all 12 stores in `REENQUEUE_ORDER`, preserving existing queue entries).
+- **Recovery helpers (`src/lib/idb.ts`):** `getLocalDeleteSnapshotByQueueId`, `getRecoverableSyncDeletions` (remote-tombstone / stale-dataset-generation only, owner-scoped, newest first), `dismissSyncDeletionSnapshot`, `restoreDeletedSnapshotAsNewCopy`, `resyncAll()` (iterates all 14 stores in `REENQUEUE_ORDER`, preserving existing queue entries).
 - **Restore semantics:** never resurrect a remote tombstone under its deleted UUID. `restoreBlockedDelete` prefers the active cloud copy online, falls back to the local pre-delete snapshot offline/unavailable, and creates a new UUID copy (enqueued create) when the remote row is already tombstoned. `restoreDeletedSnapshotAsNewCopy` creates a fresh UUID identity for all stores including `balanceSnapshots` (which keeps its `accountId` relation; parent account required, no existing snapshot), and requires the parent stock for `stockTransactions`/`dividends`. `restoreBlockedDelete` enforces the same parent/no-duplicate guards in cloud, local and new-copy branches; `upsertBalanceSnapshot` locates an existing snapshot by `accountId` or `id` and preserves the restored UUID.
 - **Migration `020_lockdown_non_managed_writes.sql`** (forward-only, idempotent, local/reviewable):
   - fail-closed prerequisites: receipts `request_fingerprint`, `revision` on all six non-managed tables, `bump_record_revision()`, `prevent_older_update()`, `apply_revision_write` with `payout_plans`/`installment_bills` whitelist (017), and `accounts.archived` (019);
@@ -33,7 +33,7 @@ Close the remaining reliability and trust gaps in non-managed sync writes and co
   - missing local numeric revision does a read-only `SELECT` only: delete satisfied when remote missing/deleted; update satisfied + baseline backfill when remote already matches intent; matching baseline revision backfills `syncMeta.revision` and calls the RPC; missing/deleted remote on update -> `manual`; changed/no baseline -> `revision` (or `manual` when `requiresRevisionRpc`);
   - frozen `expectedRevision` before RPC, same-record FIFO (`blockedRecords`), atomic cleanup of queue entry, `syncMeta`, and linked `local-delete` snapshot;
   - `preparePayloadForRemote` fills non-managed NOT NULL defaults (stocks `sort_order`, stock transaction `fees`, balance snapshot `value`/`use_sub_split`/`sub_splits`/timestamps, dividend defaults);
-  - `pullStore` returns boolean and stamps `ownerId` on pull deletion snapshots; `backgroundSync()` is the single writer of `last_sync_time` and advances it only when all 12 pulls return true, the queue is empty, and `datasetMarkers[user.id]` is `applied` at the active generation.
+  - `pullStore` returns boolean and stamps `ownerId` on pull deletion snapshots; `backgroundSync()` is the single writer of `last_sync_time` and advances it only when all 14 pulls return true, the queue is empty, and `datasetMarkers[user.id]` is `applied` at the active generation.
 - **Summary/issues/helpers:** `getSyncFailureSummary` counts own paused/blocked/manual/upgrade while `ownership` counts ownership-blocked or foreign non-blocked entries (never leaking foreign payloads); new `getSyncStatusOverview`, `getSyncIssueItems`, `fetchCloudComparisonRow`, `retrySyncEntry`, `retryUpgradeBlockedEntries`, `keepLocalRevisionEntry`, `useCloudCopyForEntry`, `restoreBlockedDelete`, `confirmBlockedDelete`, `discardManualEntry`. Existing bulk helpers are backed by the per-item helpers and emit `sync-status-changed` / `sync-complete`.
 
 ## UI, accessibility & copy
@@ -63,14 +63,14 @@ Close the remaining reliability and trust gaps in non-managed sync writes and co
 | Local delete archive in existing `syncDeletions` store | Zero IDB migration risk; backup v2 compatible; atomic same-tx archive enables recovery |
 | Tombstones never resurrected; new UUID copies | Preserves server tombstone monotonicity across devices; balance snapshots use fresh UUID ids while retaining the parent `accountId` relation and one-per-account guard |
 | Single `last_sync_time` writer with all-pull + empty-queue + applied-marker gate | Aligns runtime with `user-data-isolation.md` §8 contract; prevents "Synced" after partial pull errors |
-| `resyncAll()` iterates all 12 stores in `REENQUEUE_ORDER` and keeps existing queue | Fixes 8-store omission and matches accurate dialog copy |
+| `resyncAll()` iterates all 14 stores in `REENQUEUE_ORDER` and keeps existing queue | Fixes earlier store omissions and matches accurate dialog copy |
 | Deterministic synthetic Playwright fixtures | Zero live Supabase dependency; repeatable Design Checker matrix across states/viewports/themes/motion |
 
 ## Acceptance criteria (implemented)
 
 - [x] Local-only blank-env Settings renders a read-only Cloud Sync card with no mutation controls.
 - [x] Header sign-out confirmation states pending changes remain saved on this device and won't appear on other devices yet.
-- [x] Re-sync All copy is accurate; `resyncAll` queues all 12 stores preserving paused/blocked/deletes.
+- [x] Re-sync All copy is accurate; `resyncAll` queues all 14 stores preserving paused/blocked/deletes.
 - [x] Dataset replacement conflict links to `/settings?section=data#cloud-replacement` with `scroll-mt-24`.
 - [x] Header issue pill is a Link to Cloud Sync with descriptive aria-label and one sr-only polite live region; decorative SVGs hidden; token disabled styles.
 - [x] Unified Cloud Sync status priority, online/offline updates, loading skeleton, `Try again` hidden at 0 paused, honest `last_sync_time`.

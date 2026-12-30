@@ -76,6 +76,67 @@ describe('ManageTickers', () => {
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
   });
 
+  test('+ Add Ticker opens focused form with valid aria-expanded/controls, returns focus on Cancel/Save, and exposes radio/label touch targets', async () => {
+    const onAdd = jest.fn().mockResolvedValue('new');
+    render(
+      <ManageTickers
+        stocks={STOCKS}
+        onAdd={onAdd}
+        onUpdate={jest.fn().mockResolvedValue(undefined)}
+        onDelete={jest.fn().mockResolvedValue(undefined)}
+        onMoveTo={jest.fn().mockResolvedValue(undefined)}
+      />,
+    );
+
+    const addButton = screen.getByRole('button', { name: '+ Add Ticker' }) as HTMLButtonElement;
+    expect(addButton.getAttribute('aria-expanded')).toBe('false');
+    expect(addButton.getAttribute('aria-controls')).toBeNull();
+
+    fireEvent.click(addButton);
+    expect(addButton.getAttribute('aria-expanded')).toBe('true');
+    const formId = addButton.getAttribute('aria-controls');
+    expect(formId).toBeTruthy();
+    expect(document.getElementById(formId!)).toBeTruthy();
+
+    const tickerInput = screen.getByPlaceholderText(
+      'Ticker (e.g. BDO)',
+    ) as HTMLInputElement;
+    expect(document.activeElement).toBe(tickerInput);
+    expect(screen.getByLabelText('Ticker')).toBe(tickerInput);
+    expect(screen.getByLabelText('Name')).toBeTruthy();
+
+    for (const label of ['Stock', 'Fund']) {
+      const radioLabel = screen
+        .getAllByText(label, { selector: 'span' })
+        .map((el) => el.closest('label'))
+        .find((el) => el?.className.includes('min-h-11'));
+      expect(radioLabel?.className).toContain('min-h-11');
+      expect(radioLabel?.className).toContain('lg:min-h-9');
+    }
+
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByPlaceholderText('Ticker (e.g. BDO)')).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(addButton));
+
+    // Expanded disclosure button toggles closed on activation.
+    fireEvent.click(addButton);
+    expect(screen.getByPlaceholderText('Ticker (e.g. BDO)')).toBeTruthy();
+    fireEvent.click(addButton);
+    expect(screen.queryByPlaceholderText('Ticker (e.g. BDO)')).toBeNull();
+    await waitFor(() => expect(addButton.getAttribute('aria-expanded')).toBe('false'));
+
+    // Save also returns focus to + Add Ticker.
+    fireEvent.click(addButton);
+    fireEvent.change(screen.getByPlaceholderText('Ticker (e.g. BDO)'), {
+      target: { value: 'JFC' },
+    });
+    const nameInput = screen.getByLabelText('Name') as HTMLInputElement;
+    fireEvent.change(nameInput, { target: { value: 'Jollibee' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(onAdd).toHaveBeenCalled());
+    await waitFor(() => expect(document.activeElement).toBe(addButton));
+  });
+
   test('reorders tickers with keyboard Move up/down buttons beside drag handles', () => {
     const onMoveTo = jest.fn().mockResolvedValue(undefined);
     render(
@@ -161,7 +222,7 @@ describe('ManageTickers lazy offline ticker catalog', () => {
     expect((tickerInput as HTMLInputElement).value).toBe('BDO');
   });
 
-  test('lazy-fetches once when Add mode is open and the Stock ticker input is focused online', async () => {
+  test('lazy-fetches once when Add mode opens and focuses the Stock ticker input online', async () => {
     window.localStorage.clear();
     Object.defineProperty(window.navigator, 'onLine', {
       configurable: true,
@@ -182,16 +243,15 @@ describe('ManageTickers lazy offline ticker catalog', () => {
     expect(fetchMock).not.toHaveBeenCalled();
 
     fireEvent.click(screen.getByRole('button', { name: '+ Add Ticker' }));
-    expect(fetchMock).not.toHaveBeenCalled();
-
     const tickerInput = screen.getByPlaceholderText('Ticker (e.g. BDO)');
-    fireEvent.focus(tickerInput);
+    expect(document.activeElement).toBe(tickerInput);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock).toHaveBeenCalledWith(
       'https://phisix-api3.appspot.com/stocks.json',
       expect.objectContaining({ signal: expect.anything() }),
     );
 
+    fireEvent.focus(tickerInput);
     fireEvent.change(tickerInput, { target: { value: 'b' } });
     expect(fetchMock).toHaveBeenCalledTimes(1);
 

@@ -111,7 +111,7 @@ function PlanContent() {
             role="tab"
             id="plan-tab-budgets"
             aria-selected={activeTab === 'budgets'}
-            aria-controls="plan-panel-budgets"
+            aria-controls={activeTab === 'budgets' ? 'plan-panel-budgets' : undefined}
             tabIndex={activeTab === 'budgets' ? 0 : -1}
             onClick={() => handleSelectTab('budgets')}
             onKeyDown={(event) => handleTabKeyDown(event, 'budgets')}
@@ -128,7 +128,7 @@ function PlanContent() {
             role="tab"
             id="plan-tab-payout"
             aria-selected={activeTab === 'payout'}
-            aria-controls="plan-panel-payout"
+            aria-controls={activeTab === 'payout' ? 'plan-panel-payout' : undefined}
             tabIndex={activeTab === 'payout' ? 0 : -1}
             onClick={() => handleSelectTab('payout')}
             onKeyDown={(event) => handleTabKeyDown(event, 'payout')}
@@ -145,7 +145,7 @@ function PlanContent() {
             role="tab"
             id="plan-tab-bills"
             aria-selected={activeTab === 'bills'}
-            aria-controls="plan-panel-bills"
+            aria-controls={activeTab === 'bills' ? 'plan-panel-bills' : undefined}
             tabIndex={activeTab === 'bills' ? 0 : -1}
             onClick={() => handleSelectTab('bills')}
             onKeyDown={(event) => handleTabKeyDown(event, 'bills')}
