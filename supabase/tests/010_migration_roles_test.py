@@ -1447,10 +1447,478 @@ def scenario_lockdown_020(cluster):
     ) == 't'
 
 
+TEMPLATE_LOCKDOWN_TABLES = (
+    'transaction_templates', 'occurrence_resolutions',
+)
+ALL_LOCKDOWN_021_TABLES = LOCKDOWN_TABLES + TEMPLATE_LOCKDOWN_TABLES
+
+
+def scenario_templates_021_no_020(cluster):
+    migration = str(ROOT / 'supabase/migrations/021_templates_and_occurrence_resolutions.sql')
+    # Missing 020 lockdown (after 019): fail closed before creating tables.
+    database = 'templates_021_no_020_db'
+    create_database(cluster, 'mig_owner', database, createrole=True)
+    prepare_database(cluster, 'mig_owner', database)
+    apply_migrations(cluster, 'mig_owner', database,
+                     upto='019_account_archive_hide.sql')
+    failed = cluster.psql('mig_owner', database, '-1', '-f', migration, check=False)
+    assert failed.returncode != 0, '021 did not fail without 020'
+    assert 'migration 021 requires migrations 008, 009, 013, 017, 019 and 020' in failed.stderr, failed.stderr
+    assert 'stocks' in failed.stderr, failed.stderr
+    for table in TEMPLATE_LOCKDOWN_TABLES:
+        assert cluster.scalar(
+            'bootstrap', database,
+            f"SELECT to_regclass('public.{table}') IS NULL") == 't', table
+
+
+def scenario_templates_021_no_019(cluster):
+    migration = str(ROOT / 'supabase/migrations/021_templates_and_occurrence_resolutions.sql')
+    # Missing 019 (accounts.archived) after 018.
+    database = 'templates_021_no_019_db'
+    create_database(cluster, 'mig_owner', database, createrole=True)
+    prepare_database(cluster, 'mig_owner', database)
+    apply_migrations(cluster, 'mig_owner', database,
+                     upto='018_phase3_ledger_semantics.sql')
+    failed = cluster.psql('mig_owner', database, '-1', '-f', migration, check=False)
+    assert failed.returncode != 0, '021 did not fail without 019'
+    assert 'migration 021 requires migrations 008, 009, 013, 017, 019 and 020' in failed.stderr, failed.stderr
+    assert 'public.accounts.archived' in failed.stderr, failed.stderr
+
+
+def scenario_templates_021_no_017(cluster):
+    migration = str(ROOT / 'supabase/migrations/021_templates_and_occurrence_resolutions.sql')
+    # Missing 017 (payout plans/installments) after 016.
+    database = 'templates_021_no_017_db'
+    create_database(cluster, 'mig_owner', database, createrole=True)
+    prepare_database(cluster, 'mig_owner', database)
+    apply_migrations(cluster, 'mig_owner', database,
+                     upto='016_typed_accounts_and_rollups.sql')
+    failed = cluster.psql('mig_owner', database, '-1', '-f', migration, check=False)
+    assert failed.returncode != 0, '021 did not fail without 017'
+    assert 'migration 021 requires migrations 008, 009, 013, 017, 019 and 020' in failed.stderr, failed.stderr
+    assert 'public.payout_plans' in failed.stderr, failed.stderr
+    assert 'public.installment_bills' in failed.stderr, failed.stderr
+
+
+def scenario_templates_021_no_008(cluster):
+    migration = str(ROOT / 'supabase/migrations/021_templates_and_occurrence_resolutions.sql')
+    database = 'templates_021_no_008_db'
+    create_database(cluster, 'mig_owner', database, createrole=True)
+    prepare_database(cluster, 'mig_owner', database)
+    apply_migrations(cluster, 'mig_owner', database,
+                     upto='007_dataset_generation.sql')
+    failed = cluster.psql('mig_owner', database, '-1', '-f', migration, check=False)
+    assert failed.returncode != 0, '021 did not fail without 008'
+    assert 'migration 021 requires migrations 008, 009, 013, 017, 019 and 020' in failed.stderr, failed.stderr
+    assert 'public.bump_record_revision()' in failed.stderr, failed.stderr
+    assert 'public.sync_operation_receipts' in failed.stderr, failed.stderr
+
+
+def scenario_templates_021_no_009(cluster):
+    migration = str(ROOT / 'supabase/migrations/021_templates_and_occurrence_resolutions.sql')
+    database = 'templates_021_no_009_db'
+    create_database(cluster, 'mig_owner', database, createrole=True)
+    prepare_database(cluster, 'mig_owner', database)
+    apply_migrations(cluster, 'mig_owner', database,
+                     upto='008_record_revisions.sql')
+    failed = cluster.psql('mig_owner', database, '-1', '-f', migration, check=False)
+    assert failed.returncode != 0, '021 did not fail without 009'
+    assert 'migration 021 requires migrations 008, 009, 013, 017, 019 and 020' in failed.stderr, failed.stderr
+    assert 'public.sync_operation_receipts' in failed.stderr, failed.stderr
+    assert 'public.apply_revision_write(text,text,text,bigint,jsonb,text)' in failed.stderr, failed.stderr
+
+
+def scenario_templates_021_no_013(cluster):
+    migration = str(ROOT / 'supabase/migrations/021_templates_and_occurrence_resolutions.sql')
+    database = 'templates_021_no_013_db'
+    create_database(cluster, 'mig_owner', database, createrole=True)
+    prepare_database(cluster, 'mig_owner', database)
+    apply_migrations(cluster, 'mig_owner', database,
+                     upto='009_revision_write_rpc.sql')
+    failed = cluster.psql('mig_owner', database, '-1', '-f', migration, check=False)
+    assert failed.returncode != 0, '021 did not fail without 013'
+    assert 'migration 021 requires migrations 008, 009, 013, 017, 019 and 020' in failed.stderr, failed.stderr
+    assert 'public.sync_operation_receipts.request_fingerprint' in failed.stderr, failed.stderr
+
+
+def scenario_templates_021(cluster):
+    database = 'templates_021_db'
+    user = 'ffffffff-6666-4666-8666-ffffffffffff'
+    other = 'ffffffff-7777-4777-8777-ffffffffffff'
+    create_database(cluster, 'mig_owner', database, createrole=True)
+    prepare_database(cluster, 'mig_owner', database)
+    apply_migrations(cluster, 'mig_owner', database)
+    cluster.sql('bootstrap', database,
+                f"INSERT INTO auth.users (id) VALUES ('{user}'), ('{other}');")
+
+    writer = 'exp021_writer'
+    cluster.sql('bootstrap', 'postgres', f'CREATE ROLE {writer} LOGIN')
+    cluster.sql('bootstrap', 'postgres', f'GRANT {ROLE} TO {writer}')
+
+    # Tables, RLS flags, triggers and indexes exist for both new tables.
+    for table, triggers in (
+        ('transaction_templates',
+         'transaction_templates_bump_revision,trg_transaction_templates_lww'),
+        ('occurrence_resolutions',
+         'occurrence_resolutions_bump_revision,trg_occurrence_resolutions_lww'),
+    ):
+        assert cluster.scalar(
+            'bootstrap', database,
+            "SELECT count(*) FROM information_schema.tables "
+            f"WHERE table_schema = 'public' AND table_name = '{table}'") == '1', table
+        assert cluster.scalar(
+            'bootstrap', database,
+            f"SELECT relrowsecurity FROM pg_class WHERE oid = 'public.{table}'::regclass"
+        ) == 't', table
+        assert cluster.scalar(
+            'bootstrap', database,
+            "SELECT string_agg(tgname, ',' ORDER BY tgname) FROM pg_trigger "
+            f"WHERE tgrelid = 'public.{table}'::regclass AND NOT tgisinternal"
+        ) == triggers, table
+        assert cluster.scalar(
+            'bootstrap', database,
+            "SELECT count(*) FROM pg_indexes "
+            f"WHERE schemaname = 'public' AND tablename = '{table}'") not in ('0', ''), table
+
+    # SELECT-only grants and direct DML denial across all eight lockdown tables.
+    for table in ALL_LOCKDOWN_021_TABLES:
+        policies = cluster.scalar(
+            'bootstrap', database,
+            "SELECT string_agg(policyname, ',' ORDER BY policyname) FROM pg_policies "
+            f"WHERE schemaname = 'public' AND tablename = '{table}'"
+        )
+        assert policies == f'{table}_select', (table, policies)
+        assert cluster.scalar(
+            'bootstrap', database,
+            f"SELECT has_table_privilege('authenticated', 'public.{table}', 'SELECT')"
+        ) == 't', table
+        for privilege in ('INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER'):
+            assert cluster.scalar(
+                'bootstrap', database,
+                f"SELECT has_table_privilege('authenticated', 'public.{table}', '{privilege}')"
+            ) == 'f', (table, privilege)
+    for table in TEMPLATE_LOCKDOWN_TABLES:
+        for role in ('public', 'anon', 'service_role', ROLE, writer):
+            for privilege in ('SELECT', 'INSERT', 'UPDATE', 'DELETE'):
+                assert cluster.scalar(
+                    'bootstrap', database,
+                    f"SELECT has_table_privilege('{role}', 'public.{table}', '{privilege}')"
+                ) == 'f', (role, table, privilege)
+        denied_writer = cluster.psql(
+            writer, database, input=f'SELECT count(*) FROM public.{table};', check=False)
+        assert denied_writer.returncode != 0, f'writer read {table}'
+        assert 'permission denied' in denied_writer.stderr, denied_writer.stderr
+        denied_authenticated = cluster.psql(
+            'bootstrap', database,
+            input=(f"SET request.jwt.claim.sub = '{user}';\n"
+                   "SET ROLE authenticated;\n"
+                   f"SELECT count(*) FROM public.{table};\n"
+                   "RESET ROLE;"),
+            check=False)
+        assert denied_authenticated.returncode == 0, denied_authenticated.stderr
+
+    signature = 'public.apply_revision_write(text,text,text,bigint,jsonb,text)'
+    assert cluster.scalar(
+        'bootstrap', database,
+        f"SELECT has_function_privilege('authenticated', '{signature}', 'EXECUTE')"
+    ) == 't'
+    for role in ('public', 'anon', 'service_role', ROLE, writer):
+        assert cluster.scalar(
+            'bootstrap', database,
+            f"SELECT has_function_privilege('{role}', '{signature}', 'EXECUTE')"
+        ) == 'f', role
+
+    account_id = '40000000-0000-4000-8000-000000000001'
+    cluster.sql('bootstrap', database, f'''
+        INSERT INTO public.accounts (id, user_id, name, starting_balance)
+            VALUES ('{account_id}', '{user}', 'Checking', 0);
+    ''')
+
+    template_id = '40000000-0000-4000-8000-000000000002'
+    template_op = 'tpl-create-op'
+    template_create = {
+        'name': 'Internet Bill',
+        'type': 'expense',
+        'category': 'Utilities',
+        'amount': 1699,
+        'from_account': account_id,
+        'user_id': other,        # must be overridden to auth.uid()
+        'revision': 99,          # server-owned create revision must be 1
+        'deleted_at': '2026-01-01T00:00:00Z',  # server-owned create must be NULL
+    }
+    template_create_sql = (
+        "SELECT public.apply_revision_write('transaction_templates', 'create', "
+        f"'{template_id}', 0, '{json.dumps(template_create)}'::jsonb, '{template_op}');"
+    )
+    created = json.loads(call_as_authenticated(
+        cluster, database, user, template_create_sql))
+    assert created == {'status': 'applied', 'revision': 1}, created
+    assert cluster.scalar(
+        'bootstrap', database,
+        "SELECT user_id || '|' || entry_kind || '|' || description || '|' || "
+        "fee_amount || '|' || sort_order || '|' || coalesce(schedule, 'null') || '|' || "
+        "coalesce(deleted_at::text, 'NULL') || '|' || name "
+        f"FROM public.transaction_templates WHERE id = '{template_id}'"
+    ) == f'{user}|standard||0|0|null|NULL|Internet Bill', cluster.scalar(
+        'bootstrap', database,
+        f"SELECT * FROM public.transaction_templates WHERE id = '{template_id}'")
+
+    replayed = json.loads(call_as_authenticated(
+        cluster, database, user, template_create_sql))
+    assert replayed['status'] == 'replayed' and replayed['revision'] == 1, replayed
+    assert cluster.scalar(
+        'bootstrap', database,
+        f"SELECT count(*) FROM public.transaction_templates WHERE id = '{template_id}'") == '1'
+
+    mismatched = json.loads(call_as_authenticated(
+        cluster, database, user,
+        "SELECT public.apply_revision_write('transaction_templates', 'create', "
+        f"'{template_id}', 0, '{json.dumps(dict(template_create, name='Tampered'))}'::jsonb, '{template_op}');"))
+    assert (mismatched['status'], mismatched['reason']) == (
+        'manual_reconciliation', 'request_mismatch'), mismatched
+    assert cluster.scalar(
+        'bootstrap', database,
+        f"SELECT name FROM public.transaction_templates WHERE id = '{template_id}'"
+    ) == 'Internet Bill'
+
+    duplicate = json.loads(call_as_authenticated(
+        cluster, database, user,
+        "SELECT public.apply_revision_write('transaction_templates', 'create', "
+        f"'{template_id}', 0, '{json.dumps(dict(template_create, name='Duplicate'))}'::jsonb, "
+        "'tpl-dup-op');"))
+    assert duplicate == {'status': 'conflict', 'revision': 1}, duplicate
+
+    template_update_record = {
+        'name': 'Internet Bill Updated',
+        'type': 'expense',
+        'entry_kind': 'standard',
+        'amount': 1799,
+        'category': 'Utilities',
+        'category_id': None,
+        'from_account': account_id,
+        'to_account': None,
+        'description': 'Monthly fiber',
+        'fee_amount': 0,
+        'fee_category': None,
+        'fee_category_id': None,
+        'schedule': {
+            'cadence': 'monthly', 'dayOfMonth': 15, 'isLastDay': False,
+            'semiMonthlyDays': None, 'anchorDate': '2026-01-01', 'active': True,
+        },
+        'sort_order': 1000,
+    }
+    updated = json.loads(call_as_authenticated(
+        cluster, database, user,
+        "SELECT public.apply_revision_write('transaction_templates', 'update', "
+        f"'{template_id}', 1, '{json.dumps(template_update_record)}'::jsonb, 'tpl-update-op');"))
+    assert updated == {'status': 'applied', 'revision': 2}, updated
+    assert cluster.scalar(
+        'bootstrap', database,
+        "SELECT name || '|' || amount || '|' || sort_order || '|' || "
+        "(schedule->>'cadence') || '|' || jsonb_typeof(schedule) || '|' || revision "
+        f"FROM public.transaction_templates WHERE id = '{template_id}'"
+    ) == 'Internet Bill Updated|1799|1000|monthly|object|2'
+
+    stale = json.loads(call_as_authenticated(
+        cluster, database, user,
+        "SELECT public.apply_revision_write('transaction_templates', 'update', "
+        f"'{template_id}', 1, '{json.dumps(dict(template_update_record, name='Stale'))}'::jsonb, "
+        "'tpl-stale-op');"))
+    assert stale == {'status': 'conflict', 'revision': 2}, stale
+
+    bad_schedule = cluster.psql(
+        'bootstrap', database,
+        input=(f"SET request.jwt.claim.sub = '{user}';\n"
+               "SET ROLE authenticated;\n"
+               "SELECT public.apply_revision_write('transaction_templates', 'update', "
+               f"'{template_id}', 2, '{json.dumps(dict(template_update_record, schedule='not-an-object'))}'::jsonb, "
+               "'tpl-bad-schedule');\n"
+               "RESET ROLE;"),
+        check=False)
+    assert bad_schedule.returncode != 0 and 'transaction_templates_schedule_check' in bad_schedule.stderr, bad_schedule.stderr
+    assert cluster.scalar(
+        'bootstrap', database,
+        f"SELECT schedule->>'cadence' || '|' || revision FROM public.transaction_templates WHERE id = '{template_id}'"
+    ) == 'monthly|2'
+
+    deleted = json.loads(call_as_authenticated(
+        cluster, database, user,
+        "SELECT public.apply_revision_write('transaction_templates', 'delete', "
+        f"'{template_id}', 2, NULL, 'tpl-delete-op');"))
+    assert deleted == {'status': 'applied', 'revision': 3}, deleted
+    assert cluster.scalar(
+        'bootstrap', database,
+        f"SELECT deleted_at IS NOT NULL FROM public.transaction_templates WHERE id = '{template_id}'"
+    ) == 't'
+    revive = json.loads(call_as_authenticated(
+        cluster, database, user,
+        "SELECT public.apply_revision_write('transaction_templates', 'update', "
+        f"'{template_id}', 3, '{json.dumps(dict(template_update_record, name='Resurrected'))}'::jsonb, "
+        "'tpl-revive-op');"))
+    assert revive == {'status': 'conflict', 'revision': 3}, revive
+
+    # Occurrence resolutions RPC create/update/delete/replay/conflict.
+    occurrence_id = '40000000-0000-4000-8000-000000000003'
+    occurrence_op = 'occ-create-op'
+    occurrence_create = {
+        'occurrence_key': f'template:{template_id}:2026-03-15',
+        'source_kind': 'template',
+        'source_id': template_id,
+        'due_date': '2026-03-15',
+        'status': 'skipped',
+        'user_id': other,
+        'revision': 99,
+        'deleted_at': '2026-01-01T00:00:00Z',
+    }
+    occurrence_create_sql = (
+        "SELECT public.apply_revision_write('occurrence_resolutions', 'create', "
+        f"'{occurrence_id}', 0, '{json.dumps(occurrence_create)}'::jsonb, '{occurrence_op}');"
+    )
+    occ_created = json.loads(call_as_authenticated(
+        cluster, database, user, occurrence_create_sql))
+    assert occ_created == {'status': 'applied', 'revision': 1}, occ_created
+    assert cluster.scalar(
+        'bootstrap', database,
+        "SELECT user_id || '|' || status || '|' || coalesce(transaction_id::text, 'NULL') || "
+        "'|' || (resolved_at IS NOT NULL) || '|' || (deleted_at IS NULL) || '|' || revision "
+        f"FROM public.occurrence_resolutions WHERE id = '{occurrence_id}'"
+    ) == f'{user}|skipped|NULL|true|true|1', cluster.scalar(
+        'bootstrap', database,
+        f"SELECT * FROM public.occurrence_resolutions WHERE id = '{occurrence_id}'")
+
+    occ_replay = json.loads(call_as_authenticated(
+        cluster, database, user, occurrence_create_sql))
+    assert occ_replay['status'] == 'replayed' and occ_replay['revision'] == 1, occ_replay
+
+    tx_link = '40000000-0000-4000-8000-000000000004'
+    occurrence_update = {
+        'occurrence_key': f'template:{template_id}:2026-03-15',
+        'source_kind': 'template',
+        'source_id': template_id,
+        'due_date': '2026-03-15',
+        'status': 'logged',
+        'transaction_id': tx_link,
+        'resolved_at': '2026-01-01T00:00:00Z',
+    }
+    occ_updated = json.loads(call_as_authenticated(
+        cluster, database, user,
+        "SELECT public.apply_revision_write('occurrence_resolutions', 'update', "
+        f"'{occurrence_id}', 1, '{json.dumps(occurrence_update)}'::jsonb, 'occ-update-op');"))
+    assert occ_updated == {'status': 'applied', 'revision': 2}, occ_updated
+    assert cluster.scalar(
+        'bootstrap', database,
+        "SELECT status || '|' || transaction_id::text || '|' || revision "
+        f"FROM public.occurrence_resolutions WHERE id = '{occurrence_id}'"
+    ) == f'logged|{tx_link}|2'
+
+    bad_transaction_check = cluster.psql(
+        'bootstrap', database,
+        input=(f"SET request.jwt.claim.sub = '{user}';\n"
+               "SET ROLE authenticated;\n"
+               "SELECT public.apply_revision_write('occurrence_resolutions', 'update', "
+               f"'{occurrence_id}', 2, '{json.dumps(dict(occurrence_update, transaction_id=None))}'::jsonb, "
+               "'occ-bad');\n"
+               "RESET ROLE;"),
+        check=False)
+    assert bad_transaction_check.returncode != 0 and \
+        'occurrence_resolutions_transaction_check' in bad_transaction_check.stderr, \
+        bad_transaction_check.stderr
+
+    occ_deleted = json.loads(call_as_authenticated(
+        cluster, database, user,
+        "SELECT public.apply_revision_write('occurrence_resolutions', 'delete', "
+        f"'{occurrence_id}', 2, NULL, 'occ-delete-op');"))
+    assert occ_deleted == {'status': 'applied', 'revision': 3}, occ_deleted
+    occ_revive = json.loads(call_as_authenticated(
+        cluster, database, user,
+        "SELECT public.apply_revision_write('occurrence_resolutions', 'update', "
+        f"'{occurrence_id}', 3, '{json.dumps(dict(occurrence_update, status='skipped', transaction_id=None))}'::jsonb, "
+        "'occ-revive-op');"))
+    assert occ_revive == {'status': 'conflict', 'revision': 3}, occ_revive
+
+    # Cross-user update cannot reach another principal's row.
+    cross_user = json.loads(call_as_authenticated(
+        cluster, database, other,
+        "SELECT public.apply_revision_write('transaction_templates', 'update', "
+        f"'{template_id}', 3, '{json.dumps(dict(template_update_record, name='Cross'))}'::jsonb, "
+        "'tpl-cross-op');"))
+    assert cross_user == {'status': 'conflict', 'revision': None}, cross_user
+
+    # Direct PostgREST-style DML is denied on both new tables while SELECT works.
+    for table, insert_sql in (
+        ('transaction_templates',
+         f"INSERT INTO public.transaction_templates (id, user_id, name, type, category) "
+         f"VALUES ('40000000-0000-4000-8000-000000000099', '{user}', 'Direct', 'expense', 'Utilities');"),
+        ('occurrence_resolutions',
+         f"INSERT INTO public.occurrence_resolutions (id, user_id, occurrence_key, source_kind, source_id, due_date, status) "
+         f"VALUES ('40000000-0000-4000-8000-000000000098', '{user}', 'direct:key', 'template', "
+         f"'{template_id}', '2026-03-15', 'skipped');"),
+    ):
+        for statement in (
+            insert_sql,
+            f"UPDATE public.{table} SET user_id = user_id WHERE id = '{template_id}';",
+            f"DELETE FROM public.{table} WHERE id = '{template_id}';",
+            f"SELECT count(*) FROM public.{table};",
+        ):
+            result = cluster.psql(
+                'bootstrap', database,
+                input=(f"SET request.jwt.claim.sub = '{user}';\n"
+                       "SET ROLE authenticated;\n"
+                       f"{statement}\n"
+                       "RESET ROLE;"),
+                check=(statement.startswith('SELECT')),)
+            if not statement.startswith('SELECT'):
+                assert result.returncode != 0, (table, statement)
+                assert 'permission denied' in result.stderr, (table, result.stderr)
+
+    assert cluster.scalar(
+        'bootstrap', database,
+        f"SELECT name FROM public.transaction_templates WHERE id = '{template_id}'"
+    ) == 'Internet Bill Updated'
+
+    # Idempotent re-application preserves policies, grants and existing data.
+    apply_migration(cluster, 'mig_owner', database,
+                    '021_templates_and_occurrence_resolutions.sql')
+    for table in TEMPLATE_LOCKDOWN_TABLES:
+        policies = cluster.scalar(
+            'bootstrap', database,
+            "SELECT string_agg(policyname, ',' ORDER BY policyname) FROM pg_policies "
+            f"WHERE schemaname = 'public' AND tablename = '{table}'"
+        )
+        assert policies == f'{table}_select', (table, policies)
+        assert cluster.scalar(
+            'bootstrap', database,
+            f"SELECT has_table_privilege('authenticated', 'public.{table}', 'INSERT')"
+        ) == 'f', table
+        assert cluster.scalar(
+            'bootstrap', database,
+            f"SELECT has_table_privilege('authenticated', 'public.{table}', 'SELECT')"
+        ) == 't', table
+    assert cluster.scalar(
+        'bootstrap', database,
+        f"SELECT has_function_privilege('authenticated', '{signature}', 'EXECUTE')"
+    ) == 't'
+    assert cluster.scalar(
+        'bootstrap', database,
+        f"SELECT name FROM public.transaction_templates WHERE id = '{template_id}'"
+    ) == 'Internet Bill Updated'
+    assert cluster.scalar(
+        'bootstrap', database,
+        f"SELECT deleted_at IS NOT NULL FROM public.occurrence_resolutions WHERE id = '{occurrence_id}'"
+    ) == 't'
+
+
 SCENARIOS = [
     ('lockdown_020_missing_deps', scenario_lockdown_020_missing_deps),
     ('lockdown_020_no_017', scenario_lockdown_020_no_017),
     ('lockdown_020', scenario_lockdown_020),
+    ('templates_021_no_020', scenario_templates_021_no_020),
+    ('templates_021_no_019', scenario_templates_021_no_019),
+    ('templates_021_no_017', scenario_templates_021_no_017),
+    ('templates_021_no_008', scenario_templates_021_no_008),
+    ('templates_021_no_009', scenario_templates_021_no_009),
+    ('templates_021_no_013', scenario_templates_021_no_013),
+    ('templates_021', scenario_templates_021),
     ('created', scenario_created),
     ('safe_preexisting', scenario_safe_preexisting),
     ('safe_precreated_by_runner', scenario_safe_precreated_by_runner),

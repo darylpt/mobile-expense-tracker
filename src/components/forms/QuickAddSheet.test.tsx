@@ -8,7 +8,8 @@ import React from 'react';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { QuickAddProvider, useQuickAdd, type QuickAddPrefill } from '@/context/QuickAddContext';
 import { QuickAddSheet } from './QuickAddSheet';
-import type { Account, Category, TransactionType } from '@/types';
+import type { Account, Category, TransactionTemplate, TransactionType } from '@/types';
+import { DuplicateOccurrenceError } from '@/lib/idb';
 
 const mockAddTransaction = jest.fn();
 let mockTransactionsLoading = false;
@@ -39,7 +40,7 @@ const BASE_MOCK_ACCOUNTS: Account[] = [
 ];
 let mockAccounts: Account[] = BASE_MOCK_ACCOUNTS;
 
-const mockCategories: Category[] = [
+const BASE_MOCK_CATEGORIES: Category[] = [
   { id: 'cat-food', name: 'Food', type: 'expense', createdAt: 1, updatedAt: 1 },
   { id: 'cat-transport', name: 'Transport', type: 'expense', createdAt: 1, updatedAt: 1 },
   {
@@ -53,6 +54,65 @@ const mockCategories: Category[] = [
   { id: 'cat-salary', name: 'Salary', type: 'income', createdAt: 1, updatedAt: 1 },
   { id: 'cat-transfer', name: 'Transfer', type: 'transaction', createdAt: 1, updatedAt: 1 },
 ];
+let mockCategories: Category[] = BASE_MOCK_CATEGORIES;
+
+const mockAddTemplate = jest.fn();
+const mockAddConfirmedDueTransaction = jest.fn();
+const mockGetAllOccurrenceResolutions = jest.fn(async () => []);
+let mockTemplates: TransactionTemplate[] = [];
+
+jest.mock('next/link', () => ({
+  __esModule: true,
+  default: ({
+    children,
+    href,
+    onClick,
+    ...rest
+  }: React.AnchorHTMLAttributes<HTMLAnchorElement> & { href: string }) => (
+    <a href={href} onClick={onClick} {...rest}>
+      {children}
+    </a>
+  ),
+}));
+
+jest.mock('@/hooks/useTemplates', () => ({
+  useTemplates: () => ({
+    templates: mockTemplates,
+    isLoading: false,
+    error: null,
+    refreshTemplates: jest.fn(),
+    addTemplate: mockAddTemplate,
+    updateTemplate: jest.fn(),
+    deleteTemplate: jest.fn(),
+    moveTemplateTo: jest.fn(),
+  }),
+}));
+
+jest.mock('@/hooks/useOccurrenceResolutions', () => ({
+  OCCURRENCE_RESOLUTIONS_CHANGED_EVENT: 'expense-tracker-occurrences-changed',
+  useOccurrenceResolutions: () => ({
+    resolutions: [],
+    isLoading: false,
+    error: null,
+    refreshOccurrenceResolutions: jest.fn(),
+    addConfirmedDueTransaction: (...args: unknown[]) =>
+      (mockAddConfirmedDueTransaction as (...a: unknown[]) => unknown)(...args),
+    skipOccurrence: jest.fn(),
+    markOccurrenceAlreadyLogged: jest.fn(),
+    restoreOccurrence: jest.fn(),
+  }),
+}));
+
+jest.mock('@/lib/idb', () => {
+  const actual = jest.requireActual('@/lib/idb');
+  return {
+    ...actual,
+    addConfirmedDueTransaction: (...args: unknown[]) =>
+      (mockAddConfirmedDueTransaction as (...a: unknown[]) => unknown)(...args),
+    getAllOccurrenceResolutions: (...args: unknown[]) =>
+      (mockGetAllOccurrenceResolutions as (...a: unknown[]) => unknown)(...args),
+  };
+});
 
 jest.mock('@/context/AuthContext', () => ({
   useAuth: () => ({
@@ -62,9 +122,14 @@ jest.mock('@/context/AuthContext', () => ({
   }),
 }));
 
+let mockHideAmounts = false;
+const mockRefreshTransactions = jest.fn(async () => {});
+
 jest.mock('@/context/TransactionContext', () => ({
   useTransactionContext: () => ({
     isScopeVerified: true,
+    refreshTransactions: mockRefreshTransactions,
+    hideAmounts: mockHideAmounts,
   }),
 }));
 
@@ -87,6 +152,7 @@ jest.mock('@/hooks/useCategories', () => ({
     categories: mockCategories,
     getCategoriesByType: (type: TransactionType) =>
       mockCategories.filter((c) => c.type === type),
+    refreshCategories: jest.fn(),
     isLoading: false,
   }),
 }));
@@ -115,8 +181,26 @@ describe('QuickAddSheet', () => {
     mockTransactionsLoading = false;
     mockAccountsLoading = false;
     mockAccounts = BASE_MOCK_ACCOUNTS;
+    mockTemplates = [];
+    mockHideAmounts = false;
     mockAddTransaction.mockReset();
     mockAddTransaction.mockResolvedValue('tx-new');
+    mockAddTemplate.mockReset();
+    mockAddTemplate.mockImplementation(async (input: Partial<TransactionTemplate>) => ({
+      ...input,
+      id: `tpl-${Math.random().toString(36).slice(2, 8)}`,
+      sortOrder: 0,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    }));
+    mockAddConfirmedDueTransaction.mockReset();
+    mockAddConfirmedDueTransaction.mockResolvedValue({
+      transactionId: 'tx-confirmed',
+      resolution: { id: 'occ-1', status: 'logged' },
+    });
+    mockGetAllOccurrenceResolutions.mockReset();
+    mockGetAllOccurrenceResolutions.mockResolvedValue([]);
+    mockRefreshTransactions.mockClear();
   });
 
   test('returns null when closed and is safe outside QuickAddProvider', () => {
@@ -744,8 +828,26 @@ describe('QuickAddSheet archived account pickers', () => {
     mockTransactionsLoading = false;
     mockAccountsLoading = false;
     mockAccounts = BASE_MOCK_ACCOUNTS;
+    mockTemplates = [];
+    mockHideAmounts = false;
     mockAddTransaction.mockReset();
     mockAddTransaction.mockResolvedValue('tx-new');
+    mockAddTemplate.mockReset();
+    mockAddTemplate.mockImplementation(async (input: Partial<TransactionTemplate>) => ({
+      ...input,
+      id: `tpl-${Math.random().toString(36).slice(2, 8)}`,
+      sortOrder: 0,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    }));
+    mockAddConfirmedDueTransaction.mockReset();
+    mockAddConfirmedDueTransaction.mockResolvedValue({
+      transactionId: 'tx-confirmed',
+      resolution: { id: 'occ-1', status: 'logged' },
+    });
+    mockGetAllOccurrenceResolutions.mockReset();
+    mockGetAllOccurrenceResolutions.mockResolvedValue([]);
+    mockRefreshTransactions.mockClear();
   });
 
   test('hides archived accounts from from/to chips while keeping active accounts', () => {
@@ -875,8 +977,26 @@ describe('QuickAddSheet sticky footer and chip rail affordances', () => {
     mockTransactionsLoading = false;
     mockAccountsLoading = false;
     mockAccounts = BASE_MOCK_ACCOUNTS;
+    mockTemplates = [];
+    mockHideAmounts = false;
     mockAddTransaction.mockReset();
     mockAddTransaction.mockResolvedValue('tx-new');
+    mockAddTemplate.mockReset();
+    mockAddTemplate.mockImplementation(async (input: Partial<TransactionTemplate>) => ({
+      ...input,
+      id: `tpl-${Math.random().toString(36).slice(2, 8)}`,
+      sortOrder: 0,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    }));
+    mockAddConfirmedDueTransaction.mockReset();
+    mockAddConfirmedDueTransaction.mockResolvedValue({
+      transactionId: 'tx-confirmed',
+      resolution: { id: 'occ-1', status: 'logged' },
+    });
+    mockGetAllOccurrenceResolutions.mockReset();
+    mockGetAllOccurrenceResolutions.mockResolvedValue([]);
+    mockRefreshTransactions.mockClear();
   });
 
   test('shows Save without it being inside the scrollable body and keeps >=44px chips/tabs below lg', () => {
@@ -983,5 +1103,513 @@ describe('QuickAddSheet sticky footer and chip rail affordances', () => {
       if (originalMatchMedia) window.matchMedia = originalMatchMedia;
       else delete (window as unknown as { matchMedia?: unknown }).matchMedia;
     }
+  });
+});
+
+describe('QuickAddSheet templates and due confirmation', () => {
+  const today = new Date();
+  const todayIso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+
+  function makeTemplate(overrides: Partial<TransactionTemplate> = {}): TransactionTemplate {
+    return {
+      id: 'tpl-1',
+      name: 'Morning Coffee',
+      type: 'expense',
+      entryKind: 'standard',
+      amount: null,
+      category: 'Food',
+      categoryId: 'cat-food',
+      fromAccount: 'acc-cash',
+      toAccount: null,
+      description: 'Daily coffee',
+      feeAmount: 0,
+      feeCategory: null,
+      feeCategoryId: null,
+      schedule: null,
+      sortOrder: 0,
+      createdAt: 1,
+      updatedAt: 1,
+      ...overrides,
+    };
+  }
+
+  beforeEach(() => {
+    mockTransactionsLoading = false;
+    mockAccountsLoading = false;
+    mockAccounts = BASE_MOCK_ACCOUNTS;
+    mockCategories = BASE_MOCK_CATEGORIES;
+    mockTemplates = [];
+    mockHideAmounts = false;
+    mockAddTransaction.mockReset();
+    mockAddTransaction.mockResolvedValue('tx-new');
+    mockAddTemplate.mockReset();
+    mockAddTemplate.mockImplementation(async (input: Partial<TransactionTemplate>) => ({
+      ...input,
+      id: `tpl-${Math.random().toString(36).slice(2, 8)}`,
+      sortOrder: 0,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    }));
+    mockAddConfirmedDueTransaction.mockReset();
+    mockAddConfirmedDueTransaction.mockResolvedValue({
+      transactionId: 'tx-confirmed',
+      resolution: { id: 'occ-1', status: 'logged' },
+    });
+    mockRefreshTransactions.mockClear();
+  });
+
+  test('G1: zero templates omits the template strip and keeps the sticky footer', () => {
+    render(
+      <QuickAddProvider>
+        <TestHarness />
+      </QuickAddProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Open Empty' }));
+    expect(screen.queryByTestId('quick-add-templates-strip')).toBeNull();
+    expect(screen.getByTestId('quick-add-sticky-footer')).toBeTruthy();
+  });
+
+  test('G2: Save as template writes one template, zero transactions, keeps sheet open, and shows a chip', async () => {
+    let stored: TransactionTemplate[] = [];
+    mockAddTemplate.mockImplementation(async (input: Partial<TransactionTemplate>) => {
+      const created = {
+        ...(input as Omit<TransactionTemplate, 'id' | 'createdAt' | 'updatedAt' | 'sortOrder'>),
+        id: 'tpl-saved',
+        sortOrder: 0,
+        createdAt: 1,
+        updatedAt: 1,
+      } as TransactionTemplate;
+      stored = [created];
+      mockTemplates = stored;
+      return created;
+    });
+    render(
+      <QuickAddProvider>
+        <TestHarness />
+      </QuickAddProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Open Empty' }));
+    fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '180' } });
+    fireEvent.click(
+      within(screen.getByRole('group', { name: 'From Account' })).getByRole('button', { name: 'Cash' }),
+    );
+    fireEvent.click(
+      within(screen.getByRole('group', { name: 'Category' })).getByRole('button', { name: 'Food' }),
+    );
+    fireEvent.change(screen.getByLabelText('Note'), { target: { value: 'Morning Coffee' } });
+
+    fireEvent.click(screen.getByTestId('btn-open-save-template'));
+    const panel = screen.getByTestId('quick-add-save-template-panel');
+    expect((within(panel).getByLabelText('Template Name') as HTMLInputElement).value).toBe(
+      'Morning Coffee',
+    );
+    fireEvent.click(screen.getByTestId('btn-confirm-save-template'));
+    await waitFor(() => expect(mockAddTemplate).toHaveBeenCalledTimes(1));
+    expect(mockAddTemplate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: 'Morning Coffee',
+        type: 'expense',
+        entryKind: 'standard',
+        amount: 180,
+        category: 'Food',
+        fromAccount: 'acc-cash',
+        description: 'Morning Coffee',
+        schedule: null,
+      }),
+    );
+    expect(mockAddTransaction).not.toHaveBeenCalled();
+    expect(mockAddConfirmedDueTransaction).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    expect(screen.getByRole('status').textContent).toBe('Saved template “Morning Coffee”.');
+    expect(await screen.findByTestId('template-chip-tpl-saved')).toBeTruthy();
+    expect(screen.getByTestId('template-chip-tpl-saved').getAttribute('aria-pressed')).toBe(
+      'true',
+    );
+    expect(screen.queryByTestId('quick-add-save-template-panel')).toBeNull();
+  });
+
+  test('resets stale save-template name and include-amount across cancel, close, and save', async () => {
+    render(
+      <QuickAddProvider>
+        <TestHarness />
+      </QuickAddProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Open Empty' }));
+    fireEvent.click(
+      within(screen.getByRole('group', { name: 'From Account' })).getByRole('button', {
+        name: 'Cash',
+      }),
+    );
+    fireEvent.click(
+      within(screen.getByRole('group', { name: 'Category' })).getByRole('button', {
+        name: 'Food',
+      }),
+    );
+    fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '50' } });
+    fireEvent.change(screen.getByLabelText('Note'), { target: { value: 'First note' } });
+    fireEvent.click(screen.getByTestId('btn-open-save-template'));
+
+    let panel = screen.getByTestId('quick-add-save-template-panel');
+    let nameInput = within(panel).getByLabelText('Template Name') as HTMLInputElement;
+    let includeAmount = within(panel).getByRole('checkbox') as HTMLInputElement;
+    expect(nameInput.value).toBe('First note');
+    expect(includeAmount.checked).toBe(true);
+    fireEvent.change(nameInput, { target: { value: 'Stale Draft' } });
+    fireEvent.click(includeAmount);
+    expect(includeAmount.checked).toBe(false);
+
+    fireEvent.click(within(panel).getByRole('button', { name: 'Cancel' }));
+    fireEvent.click(screen.getByTestId('btn-open-save-template'));
+    panel = screen.getByTestId('quick-add-save-template-panel');
+    nameInput = within(panel).getByLabelText('Template Name') as HTMLInputElement;
+    includeAmount = within(panel).getByRole('checkbox') as HTMLInputElement;
+    expect(nameInput.value).toBe('First note');
+    expect(includeAmount.checked).toBe(true);
+
+    fireEvent.change(nameInput, { target: { value: 'Stale Close' } });
+    fireEvent.click(includeAmount);
+    fireEvent.click(screen.getByRole('button', { name: 'Force Close' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open Empty' }));
+    fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '75' } });
+    fireEvent.change(screen.getByLabelText('Note'), { target: { value: 'Second note' } });
+    fireEvent.click(screen.getByTestId('btn-open-save-template'));
+    panel = screen.getByTestId('quick-add-save-template-panel');
+    nameInput = within(panel).getByLabelText('Template Name') as HTMLInputElement;
+    includeAmount = within(panel).getByRole('checkbox') as HTMLInputElement;
+    expect(nameInput.value).toBe('Second note');
+    expect(includeAmount.checked).toBe(true);
+
+    fireEvent.change(nameInput, { target: { value: 'Custom Saved Name' } });
+    fireEvent.click(screen.getByTestId('btn-confirm-save-template'));
+    await waitFor(() => expect(mockAddTemplate).toHaveBeenCalledTimes(1));
+    fireEvent.click(screen.getByTestId('btn-open-save-template'));
+    expect(
+      (screen.getByLabelText('Template Name') as HTMLInputElement).value,
+    ).toBe('Second note');
+  });
+
+  test('G3: template chip prefills fields, variable amount focuses input, editing clears selection, submit resets sticky fields', async () => {
+    mockTemplates = [
+      makeTemplate({
+        id: 'tpl-transfer',
+        name: 'GCash Top-Up',
+        type: 'transaction',
+        amount: null,
+        category: 'Transfer',
+        categoryId: 'cat-transfer',
+        fromAccount: 'acc-bpi',
+        toAccount: 'acc-gcash',
+        description: 'Top up wallet',
+        feeAmount: 15,
+        feeCategory: 'Bank Fees',
+        feeCategoryId: null,
+      }),
+    ];
+    render(
+      <QuickAddProvider>
+        <TestHarness />
+      </QuickAddProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Open Empty' }));
+    fireEvent.click(screen.getByTestId('template-chip-tpl-transfer'));
+
+    expect(screen.getByTestId('template-chip-tpl-transfer').getAttribute('aria-pressed')).toBe('true');
+    expect(
+      within(screen.getByRole('group', { name: 'Transaction type' }))
+        .getByRole('button', { name: 'Transfer' })
+        .getAttribute('aria-pressed'),
+    ).toBe('true');
+    expect(
+      within(screen.getByRole('group', { name: 'From Account' }))
+        .getByRole('button', { name: 'BPI' })
+        .getAttribute('aria-pressed'),
+    ).toBe('true');
+    expect(
+      within(screen.getByRole('group', { name: 'To Account' }))
+        .getByRole('button', { name: 'GCash' })
+        .getAttribute('aria-pressed'),
+    ).toBe('true');
+    expect((screen.getByLabelText('Note') as HTMLInputElement).value).toBe('Top up wallet');
+    expect((screen.getByTestId('input-transfer-fee') as HTMLInputElement).value).toBe('15');
+    expect(screen.getByTestId('template-chip-tpl-transfer').getAttribute('aria-label')).toContain(
+      'GCash Top-Up',
+    );
+
+    fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '500' } });
+    expect(screen.getByTestId('template-chip-tpl-transfer').getAttribute('aria-pressed')).toBe(
+      'false',
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Save Transfer' }));
+    await waitFor(() => expect(mockAddTransaction).toHaveBeenCalledTimes(1));
+    expect(mockAddTransaction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        amount: 500,
+        type: 'transaction',
+        fromAccount: 'acc-bpi',
+        toAccount: 'acc-gcash',
+        feeAmount: 15,
+        description: 'Top up wallet',
+      }),
+    );
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: 'Open Empty' }));
+    expect((screen.getByLabelText('Amount') as HTMLInputElement).value).toBe('');
+    expect((screen.getByLabelText('Note') as HTMLInputElement).value).toBe('');
+    expect(screen.getByTestId('toggle-transfer-fee').getAttribute('aria-pressed')).toBe('false');
+    expect(
+      within(screen.getByRole('group', { name: 'Transaction type' }))
+        .getByRole('button', { name: 'Transfer' })
+        .getAttribute('aria-pressed'),
+    ).toBe('true');
+  });
+
+  test('remaps a selected template category by stable ID when a category is renamed while open', async () => {
+    mockTemplates = [
+      makeTemplate({
+        id: 'tpl-rename',
+        name: 'Food Run',
+        type: 'expense',
+        amount: 50,
+        category: 'Food',
+        categoryId: 'cat-food',
+        fromAccount: 'acc-cash',
+      }),
+    ];
+    const renderTree = () => (
+      <QuickAddProvider>
+        <TestHarness />
+      </QuickAddProvider>
+    );
+    const { rerender } = render(renderTree());
+    fireEvent.click(screen.getByRole('button', { name: 'Open Empty' }));
+    fireEvent.click(screen.getByTestId('template-chip-tpl-rename'));
+    expect(
+      within(screen.getByRole('group', { name: 'Category' }))
+        .getByRole('button', { name: 'Food' })
+        .getAttribute('aria-pressed'),
+    ).toBe('true');
+
+    mockCategories = BASE_MOCK_CATEGORIES.map((category) =>
+      category.id === 'cat-food' ? { ...category, name: 'Dining' } : category,
+    );
+    mockTemplates = mockTemplates.map((template) =>
+      template.id === 'tpl-rename' ? { ...template, category: 'Dining' } : template,
+    );
+    rerender(renderTree());
+
+    const categoryGroup = screen.getByRole('group', { name: 'Category' });
+    expect(
+      within(categoryGroup)
+        .getByRole('button', { name: 'Dining' })
+        .getAttribute('aria-pressed'),
+    ).toBe('true');
+    expect(within(categoryGroup).queryByRole('button', { name: 'Food' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save Outflow' }));
+    await waitFor(() => expect(mockAddTransaction).toHaveBeenCalledTimes(1));
+    expect(mockAddTransaction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'expense',
+        category: 'Dining',
+        amount: 50,
+      }),
+    );
+  });
+
+  test('G4: applying a template with archived account and missing category clears slots and alerts', () => {
+    mockTemplates = [
+      makeTemplate({
+        id: 'tpl-broken',
+        name: 'Archived Wallet Test',
+        fromAccount: 'acc-archived',
+        category: 'Deleted Category',
+        categoryId: null,
+      }),
+    ];
+    render(
+      <QuickAddProvider>
+        <TestHarness />
+      </QuickAddProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Open Empty' }));
+    fireEvent.click(screen.getByTestId('template-chip-tpl-broken'));
+    const alert = screen.getByRole('alert');
+    expect(alert.textContent).toContain('archived');
+    expect(alert.textContent).toContain('category was removed');
+    const fromGroup = screen.getByRole('group', { name: 'From Account' });
+    expect(
+      within(fromGroup).getByRole('button', { name: 'Cash' }).getAttribute('aria-pressed'),
+    ).toBe('false');
+    expect(
+      within(fromGroup).queryByRole('button', { name: /Old GoTyme/ }),
+    ).toBeNull();
+  });
+
+  test('G7: Review & Log confirmation banner, Detach, and atomic confirmed submit', async () => {
+    const suggestion = {
+      occurrenceKey: 'template:tpl-1:2026-12-30',
+      sourceKind: 'template' as const,
+      sourceId: 'tpl-1',
+      title: 'Internet Bill',
+      dueDate: '2026-12-30',
+      expectedAmount: 1699,
+    };
+    render(
+      <QuickAddProvider>
+        <TestHarness
+          prefill={{
+            type: 'expense',
+            amount: '1699',
+            date: todayIso,
+            category: 'Food',
+            fromAccount: 'acc-cash',
+            description: 'Internet Bill',
+            entryKind: 'standard',
+            suggestionContext: suggestion,
+          }}
+        />
+      </QuickAddProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Open Prefilled' }));
+    const banner = screen.getByTestId('quick-add-due-banner');
+    expect(banner.textContent).toContain(
+      'Confirming due item: Internet Bill (Due Dec 30) — review and tap Save to record.',
+    );
+
+    fireEvent.click(screen.getByTestId('quick-add-due-detach'));
+    expect(screen.queryByTestId('quick-add-due-banner')).toBeNull();
+    expect(screen.getByRole('status').textContent).toBe('Detached from due item.');
+    expect((screen.getByLabelText('Amount') as HTMLInputElement).value).toBe('1699');
+
+    // Re-open with due suggestion attached and confirm.
+    fireEvent.click(screen.getByRole('button', { name: 'Force Close' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open Prefilled' }));
+    fireEvent.click(screen.getByTestId('quick-add-due-detach'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save Outflow' }));
+    await waitFor(() => expect(mockAddTransaction).toHaveBeenCalledTimes(1));
+    expect(mockAddConfirmedDueTransaction).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Open Prefilled' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save Outflow' }));
+    await waitFor(() => expect(mockAddConfirmedDueTransaction).toHaveBeenCalledTimes(1));
+    const [txInput, resolutionInput, announcement] =
+      mockAddConfirmedDueTransaction.mock.calls[0];
+    expect(txInput).toMatchObject({
+      amount: 1699,
+      type: 'expense',
+      category: 'Food',
+      fromAccount: 'acc-cash',
+    });
+    expect(resolutionInput).toEqual({
+      occurrenceKey: suggestion.occurrenceKey,
+      sourceKind: 'template',
+      sourceId: 'tpl-1',
+      dueDate: '2026-12-30',
+    });
+    expect(announcement).toBe('Logged “Internet Bill” and marked due item done.');
+    expect(mockRefreshTransactions).toHaveBeenCalled();
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  });
+
+  test('shows non-template decoupling helper copy in the due banner', () => {
+    render(
+      <QuickAddProvider>
+        <TestHarness
+          prefill={{
+            type: 'income',
+            date: todayIso,
+            toAccount: 'acc-bpi',
+            category: 'Salary',
+            suggestionContext: {
+              occurrenceKey: 'payout-payday:plan-1:2026-12-15',
+              sourceKind: 'payout_payday',
+              sourceId: 'plan-1',
+              title: 'Salary Payout',
+              dueDate: '2026-12-15',
+              expectedAmount: 35000,
+            },
+          }}
+        />
+      </QuickAddProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Open Prefilled' }));
+    expect(screen.getByTestId('quick-add-due-banner').textContent).toContain(
+      'This records the ledger entry only — update Plan checkmarks or installment terms separately if needed.',
+    );
+  });
+
+  test('G8: DuplicateOccurrenceError keeps the sheet open and surfaces inline alert', async () => {
+    mockAddConfirmedDueTransaction.mockRejectedValue(
+      new DuplicateOccurrenceError(
+        'This occurrence was already logged. Detach to save as a separate transaction.',
+      ),
+    );
+    render(
+      <QuickAddProvider>
+        <TestHarness
+          prefill={{
+            type: 'expense',
+            amount: '1699',
+            date: todayIso,
+            category: 'Food',
+            fromAccount: 'acc-cash',
+            suggestionContext: {
+              occurrenceKey: 'template:tpl-1:2026-12-30',
+              sourceKind: 'template',
+              sourceId: 'tpl-1',
+              title: 'Internet Bill',
+              dueDate: '2026-12-30',
+              expectedAmount: 1699,
+            },
+          }}
+        />
+      </QuickAddProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Open Prefilled' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save Outflow' }));
+    expect(await screen.findByRole('alert')).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toBe(
+      'This occurrence was already logged. Detach to save as a separate transaction.',
+    );
+    expect(screen.getByRole('dialog')).toBeTruthy();
+    expect(mockAddTransaction).not.toHaveBeenCalled();
+    // Detaching allows the same draft to be saved as a separate transaction.
+    fireEvent.click(screen.getByTestId('quick-add-due-detach'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save Outflow' }));
+    await waitFor(() => expect(mockAddTransaction).toHaveBeenCalledTimes(1));
+  });
+
+  test('G10: hideAmounts masks template chips, accessible labels, and picker rows; >8 templates shows All picker search', () => {
+    mockHideAmounts = true;
+    mockTemplates = Array.from({ length: 10 }, (_, index) =>
+      makeTemplate({
+        id: `tpl-${index + 1}`,
+        name: `Template ${index + 1}`,
+        amount: index === 0 ? 1699 : null,
+        sortOrder: index * 1000,
+      }),
+    );
+    render(
+      <QuickAddProvider>
+        <TestHarness />
+      </QuickAddProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Open Empty' }));
+    const strip = screen.getByTestId('quick-add-templates-strip');
+    expect(within(strip).getByTestId('template-chip-tpl-1').textContent).toContain('· ****');
+    expect(within(strip).getByTestId('template-chip-tpl-1').getAttribute('aria-label')).toContain(
+      '****',
+    );
+    expect(within(strip).getByTestId('template-chip-tpl-1').textContent).not.toMatch(/\u20b1\s?\d/);
+    expect(within(strip).queryByTestId('template-chip-tpl-9')).toBeNull();
+    const allChip = screen.getByTestId('template-chip-all');
+    expect(allChip.textContent).toBe('All (10)');
+    expect(allChip.getAttribute('aria-expanded')).toBe('false');
+    fireEvent.click(allChip);
+    expect(allChip.getAttribute('aria-expanded')).toBe('true');
+    const picker = screen.getByLabelText('Filter templates');
+    fireEvent.change(picker, { target: { value: 'Template 10' } });
+    expect(screen.getByTestId('template-picker-item-tpl-10')).toBeTruthy();
+    expect(screen.queryByTestId('template-picker-item-tpl-1')).toBeNull();
   });
 });

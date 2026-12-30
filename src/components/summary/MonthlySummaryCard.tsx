@@ -24,6 +24,7 @@ import { fromCentavos, toCentavos } from '@/lib/money';
 import { SAVINGS_MIGRATION_NOTICE_KEY } from '@/lib/constants';
 import {
   formatMonthYear,
+  getCurrentMonthYear,
   getPreviousMonthYear,
   getNextMonthYear,
 } from '@/lib/utils';
@@ -35,6 +36,7 @@ import { RecentTransactionsStrip } from './RecentTransactionsStrip';
 import { BalanceSheetSummary } from './BalanceSheetSummary';
 import { CashFlowTrendChart } from './CashFlowTrendChart';
 import { CategoryBreakdown } from './CategoryBreakdown';
+import { DueSuggestionsCard } from './DueSuggestionsCard';
 import { calculateOverviewTrends } from '@/lib/trends';
 import type { BudgetTarget, MonthYear } from '@/types';
 
@@ -78,6 +80,10 @@ export function MonthlySummaryCard() {
   }`;
 
   const { categories, getCategoriesByType } = useCategories();
+  const currentCalendarMonth = getCurrentMonthYear();
+  const isCurrentMonth =
+    monthYear.year === currentCalendarMonth.year &&
+    monthYear.month === currentCalendarMonth.month;
   const [editingBudgets, setEditingBudgets] = useState(false);
   const [budgetEdits, setBudgetEdits] = useState<Record<string, string>>({});
   const editBudgetsButtonRef = useRef<HTMLButtonElement>(null);
@@ -331,6 +337,7 @@ export function MonthlySummaryCard() {
     return (
       <div className="space-y-4">
         {migrationBanner}
+        {isCurrentMonth && <DueSuggestionsCard />}
         <div className="flex flex-col items-center justify-center px-4 py-16 text-center">
           <p className="text-base font-medium ink-primary">
             No data yet
@@ -422,10 +429,12 @@ export function MonthlySummaryCard() {
         onNextMonth={handleNextMonth}
       />
 
+      {isCurrentMonth && <DueSuggestionsCard />}
+
       {/*
         DOM/reading order (mobile and desktop):
-        Hero → Budget/editor → Cash Flow Trend → Recent →
-        Balance Sheet → Accounts → Breakdown.
+        Hero → Due & Payday (conditional) → Budget/editor →
+        Cash Flow Trend → Recent → Balance Sheet → Accounts → Breakdown.
         Desktop pairs the Budget/editor + Trend left column with the
         Recent + Balance Sheet right column; Accounts and Breakdown
         span full width below.

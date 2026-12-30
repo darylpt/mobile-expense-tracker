@@ -7,7 +7,16 @@
 'use client';
 
 import React, { createContext, useCallback, useContext, useMemo, useState } from 'react';
-import type { TransactionEntryKind, TransactionType } from '@/types';
+import type { DueSourceKind, TransactionEntryKind, TransactionType } from '@/types';
+
+export interface QuickAddSuggestionContext {
+  occurrenceKey: string;
+  sourceKind: DueSourceKind;
+  sourceId: string;
+  title: string;
+  dueDate: string; // YYYY-MM-DD
+  expectedAmount: number | null;
+}
 
 export interface QuickAddPrefill {
   type?: TransactionType;
@@ -20,6 +29,8 @@ export interface QuickAddPrefill {
   entryKind?: TransactionEntryKind;
   feeAmount?: string;
   feeCategory?: string;
+  templateId?: string;
+  suggestionContext?: QuickAddSuggestionContext;
 }
 
 export interface QuickAddContextValue {

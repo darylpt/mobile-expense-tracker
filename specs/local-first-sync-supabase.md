@@ -150,11 +150,15 @@ policy set:
   `replace_user_dataset`, which run as `SECURITY DEFINER` and enforce the
   dataset generation.
 - **Revision-protocol tables** (`stocks`, `stock_transactions`, `dividends`,
-  `balance_snapshots`, `payout_plans`, `installment_bills`): after migration
-  `020`, direct INSERT/UPDATE/DELETE policies are dropped and `authenticated`
-  has SELECT-only table grants; writes go through `apply_revision_write`
+  `balance_snapshots`, `payout_plans`, `installment_bills`,
+  `transaction_templates`, `occurrence_resolutions`): migrations `020`/`021`
+  drop direct INSERT/UPDATE/DELETE policies and give `authenticated` SELECT-only
+  table grants; writes go through `apply_revision_write`
   (`SECURITY DEFINER`, `auth.uid()` owner binding). `sync_operation_receipts`
   is SELECT-only to `authenticated`, and RLS gates it on `auth.uid() = user_id`.
+  Migration `021` adds `transaction_templates` and `occurrence_resolutions`
+  with RLS, CHECK, revision/LWW triggers, SELECT-only grants, and RPC-only
+  writes; apply it before deploying the `v0.34.0` client.
 - **`dataset_generations`**: `SELECT USING (auth.uid() = user_id)` only; the
   RPCs own inserts and updates.
 
@@ -193,7 +197,7 @@ skip it, and Settings → Cloud Sync → “Retry paused uploads” resets it to
 `pending` with `retryCount: 0`.
 
 `last_sync_time` is written by `backgroundSync()` only, and advances only when
-all 12 `pullStore()` calls returned `true`, the queue count is `0`, and the
+all 14 `pullStore()` calls returned `true`, the queue count is `0`, and the
 `datasetMarkers` entry for the user is `applied` at the cycle's generation. A
 pull error, pending item, paused/blocked work, or pending/failed/conflicting
 replacement keeps the previous time instead of claiming “Synced!”.
@@ -278,17 +282,20 @@ p_record, p_operation_id)`.
 - The capability is probed, not configured: `PGRST202`, `42501`, HTTP 403,
   an unsupported-store RPC error, or a remote row lacking a numeric revision
   blocks the entry with `blockReason: 'upgrade'` (`UpgradeRequiredSyncError`).
-  There is **no** silent direct PostgREST DML fallback for the six
-  revision-protocol stores. The payload stays on disk; the UI shows the plain
+  There is **no** silent direct PostgREST DML fallback for the eight
+  revision-protocol stores (six v0.33.0 stores + `transaction_templates`/`occurrence_resolutions` from v0.34.0). The payload stays on disk; the UI shows the plain
   “App update required” state and `Refresh app` / `Export backup`, and
   `retryUpgradeBlockedEntries`/`retrySyncEntry` re-arm it after the app update
   or server capability probe reset.
 - Managed stores keep `apply_managed_write` and its dataset-generation fence;
   adopting them is a later gate.
 
-Activation order: deploy this `v0.33.0` client first (all six non-managed
+Activation order: deploy this `v0.33.0` client first (all six v0.33.0 non-managed
 stores already write only through `apply_revision_write`) → apply `008` →
-`009` → `013` → `017` → `019` → `020`. Existing local rows without a numeric
+`009` → `013` → `017` → `019` → `020`. For v0.34.0 templates/due, apply
+`021_templates_and_occurrence_resolutions.sql` **before** deploying the `v0.34.0`
+client (`021` is backward-compatible with `v0.33.0`; a `v0.34.0` client on an
+unmigrated `020` server records `upgrade` blocks without dropping queued rows). Existing local rows without a numeric
 revision use the read-only SELECT state machine: delete satisfied when the
 remote row is missing/deleted; update satisfied + `syncMeta` backfill when the
 remote row already matches the intended business values; a matching
@@ -399,10 +406,12 @@ Called at the start of `backgroundSync()`. Scans every account and category for
 legacy slug IDs (non-UUID strings) and replaces them with
 `crypto.randomUUID()`. The old primary key is deleted before the new one is
 written, so the unique account-name index never holds both rows. One
-`readwrite` transaction covers accounts, categories, transactions,
-balanceSnapshots, syncQueue, and datasetMarkers: transaction refs, a balance
-snapshot's `id`/`accountId`, queue identity fields, and every persisted
-replacement-marker snapshot follow the new IDs. The completion flag is
+`readwrite` transaction covers 11 stores: accounts, categories, transactions,
+budgetTargets, balanceSnapshots, payoutPlans, installmentBills,
+transactionTemplates, occurrenceResolutions, syncQueue, and datasetMarkers:
+transaction refs, budget-target category refs, balance-snapshot/queue/marker
+refs, payout-plan/installment refs, template account/category refs, and
+occurrence source/occurrence-key refs follow the new IDs. The completion flag is
 versioned. `uuid_migration_v2_done` is set only after the transaction commits.
 The earlier `uuid_migration_done` key is ignored, so an installation that
 completed the first migration still runs this corrected one once; after that
@@ -410,10 +419,11 @@ commit the versioned flag suppresses the scan on later syncs.
 
 ### resyncAll() recovery
 
-`resyncAll()` iterates the 12-store `REENQUEUE_ORDER` dependency order
+`resyncAll()` iterates the 14-store `REENQUEUE_ORDER` dependency order
 (`accounts`, `payoutPlans`, `installmentBills`, `categories`,
-`cashDenominations`, `payouts`, `budgetTargets`, `balanceSnapshots`, `stocks`,
-`stockTransactions`, `dividends`, `transactions`) and enqueues creates only for
+`transactionTemplates`, `cashDenominations`, `payouts`, `budgetTargets`,
+`balanceSnapshots`, `stocks`, `stockTransactions`, `dividends`, `transactions`,
+`occurrenceResolutions`) and enqueues creates only for
 records with no existing queue entry for `storeName:recordId`. Existing paused,
 blocked, manual/upgrade, and delete queue entries are preserved untouched; the
 queue is never cleared. This satisfies FK dependencies while keeping local
@@ -453,9 +463,10 @@ As a result, managed stores (accounts, categories, transactions, cash
 denominations, payouts, budget targets) have not been able to reach this project
 since the dataset-generation routing landed, while non-managed stores (stocks,
 stock transactions, dividends, balance snapshots) still used plain REST at
-that historical probe; the v0.33.0 client writes all six revision-protocol
-stores only through `apply_revision_write` and migration `020` locks down
-direct DML.
+that historical probe; the v0.33.0/v0.34.0 client writes all eight revision-protocol
+stores only through `apply_revision_write`; migration `020` locks down direct DML
+on the six v0.33.0 tables and `021` adds `transaction_templates`/`occurrence_resolutions`
+with RPC-only writes.
 
 Ordering, when the gap is closed:
 
@@ -475,8 +486,8 @@ Ordering, when the gap is closed:
 6. Apply `013_revision_receipt_fingerprint.sql` after 012. It adds the
    fingerprint column and enforces full request matching; legacy receipts are
    flagged for manual reconciliation.
-7. Deploy the `v0.33.0` client (all six non-managed stores write through `apply_revision_write`; no direct DML fallback), then apply `020_lockdown_non_managed_writes.sql` as the migration owner. Verify `authenticated` has SELECT-only grants on the six tables + receipts and EXECUTE on `apply_revision_write`, while `anon`/writer roles have no access.
-8. Re-run `npm run check:schema` and confirm every line reads `ok` (including `payout_plans`, `installment_bills`, `apply_revision_write`).
+7. Deploy the `v0.33.0` client (all six v0.33.0 non-managed stores write through `apply_revision_write`; no direct DML fallback), then apply `020_lockdown_non_managed_writes.sql` as the migration owner. Verify `authenticated` has SELECT-only grants on the six tables + receipts and EXECUTE on `apply_revision_write`, while `anon`/writer roles have no access. For `v0.34.0`, apply `021_templates_and_occurrence_resolutions.sql` before deploying the `v0.34.0` client; it adds `transaction_templates` and `occurrence_resolutions` with RLS/revision triggers, extends the RPC whitelist/defaults, and keeps SELECT-only grants.
+8. Re-run `npm run check:schema` and confirm every line reads `ok` (including `payout_plans`, `installment_bills`, `transaction_templates`, `occurrence_resolutions`, `apply_revision_write`).
 9. Run the authenticated acceptance journeys before trusting sync again.
 
 ---
@@ -592,14 +603,15 @@ async function pullStore(storeName, userId):
 13. `013_revision_receipt_fingerprint.sql` — content fingerprint for revision receipts; exact replay only, legacy/changed requests become manual reconciliation
 14–18. `014`–`018` — read-only summary/ledger actions, typed account metadata, payout plans/installments, and Phase 3 ledger semantics (see [project-spec](project-spec.md#4-supabase-schema))
 19. `019_account_archive_hide.sql` — `accounts.archived` plus 018-cloned `apply_managed_write`/`replace_user_dataset` preserving omitted archive flags; reviewable local migration, **not** applied to frozen staging; no bot contract change
-20. `020_lockdown_non_managed_writes.sql` — fail-closed prerequisite guard (008/009/013/017/019), drops direct write policies on `stocks`, `stock_transactions`, `dividends`, `balance_snapshots`, `payout_plans`, `installment_bills`, revokes direct DML/TRUNCATE/REFERENCES/TRIGGER on those six tables and `sync_operation_receipts` while keeping `SELECT` for `authenticated` and `EXECUTE` on `apply_revision_write` for `authenticated` only, notifies PostgREST; deploy v0.33.0 client first, then apply; reviewable local migration, **not** applied to frozen staging or personal production
+20. `020_lockdown_non_managed_writes.sql` — fail-closed prerequisite guard (008/009/013/017/019), drops direct write policies on `stocks`, `stock_transactions`, `dividends`, `balance_snapshots`, `payout_plans`, `installment_bills`, revokes direct DML/TRUNCATE/REFERENCES/TRIGGER on those six tables and `sync_operation_receipts` while keeping `SELECT` for `authenticated` and `EXECUTE` on `apply_revision_write` for `authenticated` only, notifies PostgREST; deploy v0.33.0 client first, then apply; personal production operator-applied 2026-12-29 (SELECT-only verified); **not** applied to frozen staging
+21. `021_templates_and_occurrence_resolutions.sql` — fail-closed prerequisites (008/009/013/017/019/020), creates `transaction_templates` and `occurrence_resolutions` with RLS/CHECK/revision/LWW triggers, extends `apply_revision_write` whitelist and create defaults, grants SELECT-only to `authenticated` and EXECUTE on the RPC; backward-compatible with v0.33.0; apply before deploying v0.34.0 client; reviewable local migration, **not** applied to frozen staging or personal production at this checkpoint
 
 After running migrations, `NOTIFY pgrst, 'reload schema'` or refresh the
 Supabase API schema cache in Dashboard → API.
 
 **Production status:** migration 007 is already applied in production following the user-confirmed successful pre-migration backup. Production postflight confirmed the generation table, six generation columns, both RPCs, and zero direct managed-write policies. Do not rerun migration 007 in production. Apply `011_revoke_public_managed_writes.sql` forward to remove the `PUBLIC` execution default that the original 007/009 left on the managed-write RPCs; it retains the `authenticated` grants. If 009 is already applied, also apply `012_bind_revision_write_owner.sql` forward: it binds revision-protocol creates to `auth.uid()` and repairs replay receipt identity, and it fails closed if 008/009 are absent. Then apply `013_revision_receipt_fingerprint.sql`: new receipts bind to full request content, exact retries replay, and legacy or changed requests are flagged for manual reconciliation. Do not rerun 009. Run 011/012 as the documented `postgres`/migration owner: `CREATE OR REPLACE` preserves `proowner`, so a non-owner non-superuser fails loudly, while a superuser replacing a pre-existing attacker-owned function leaves that owner in place. Verify function ownership in preflight when pre-existing objects are possible.
 
-**Fresh deployments:** apply the migration sequence above, including 007 and 020, before enabling client sync. Without 007, `backgroundSync` stops before push/pull and leaves local data and the queue intact. For existing hosting, deploy the `v0.33.0` client before applying `020`; older clients receive Postgres `42501`/HTTP 403 on direct DML, retry 5× and pause safely without dropping payloads. Migration `020` remains local/unapplied in this repo's checkpoints and must be applied by the operator only after the client rollout.
+**Fresh deployments:** apply the migration sequence above, including 007, 020 and 021, before enabling client sync. Without 007, `backgroundSync` stops before push/pull and leaves local data and the queue intact. For existing hosting, deploy the `v0.33.0` client before applying `020`; older clients receive Postgres `42501`/HTTP 403 on direct DML, retry 5× and pause safely without dropping payloads. Personal production has `020` applied (operator-verified 2026-12-29) after v0.33.0 rollout; `021` is local/reviewable and must be applied before the `v0.34.0` client syncs new template/resolution stores, and must not be applied to frozen staging.
 
 ## 7. Key Decisions
 

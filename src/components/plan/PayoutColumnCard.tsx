@@ -22,6 +22,8 @@ import type {
 import { formatSignedPhp } from '@/lib/money';
 import { isArchivedAccount } from '@/lib/account-types';
 import { useQuickAdd } from '@/context/QuickAddContext';
+import type { DerivedDueSuggestion } from '@/lib/due-suggestions';
+import { getToday } from '@/lib/utils';
 
 export interface PayoutColumnCardProps {
   plan: PayoutPlan;
@@ -40,6 +42,7 @@ export interface PayoutColumnCardProps {
   onDelete?: (plan: PayoutPlan) => void;
   onToggleAllocationCheck?: (plan: PayoutPlan, allocationId: string) => void;
   onToggleSavingsCheck?: (plan: PayoutPlan, splitId: string) => void;
+  paydayDueItem?: DerivedDueSuggestion | null;
 }
 
 /** Deterministic "Dec 15, 2026" formatting from YYYY-MM-DD (UTC-safe). */
@@ -74,6 +77,14 @@ function ordinalDay(day: number): string {
   }
 }
 
+function formatDueShortDate(isoDate: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate);
+  if (!match) return isoDate;
+  const date = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
+  if (Number.isNaN(date.getTime())) return isoDate;
+  return date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+}
+
 interface AllocationGroup {
   key: string;
   name: string;
@@ -104,6 +115,7 @@ export function PayoutColumnCard({
   onDelete,
   onToggleAllocationCheck,
   onToggleSavingsCheck,
+  paydayDueItem = null,
 }: PayoutColumnCardProps): React.JSX.Element {
   const { openQuickAdd } = useQuickAdd();
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -275,6 +287,28 @@ export function PayoutColumnCard({
 
   const headerTitle = plan.label?.trim() || formatPayoutDateLabel(plan.payoutDate);
   const netSavingsNegative = summary.netSavings < 0;
+  const paydayStatusLabel = paydayDueItem
+    ? paydayDueItem.resolution !== null
+      ? paydayDueItem.resolution.status === 'logged'
+        ? 'Payday logged'
+        : 'Payday skipped'
+      : paydayDueItem.urgency === 'overdue'
+        ? 'Overdue'
+        : paydayDueItem.urgency === 'today'
+          ? 'Due today'
+          : `Due ${formatDueShortDate(paydayDueItem.dueDate)}`
+    : null;
+  const paydayStatusClass = paydayDueItem
+    ? paydayDueItem.resolution !== null
+      ? paydayDueItem.resolution.status === 'logged'
+        ? 'bg-semantic-positive-soft text-semantic-positive'
+        : 'bg-[var(--surface-subtle)] text-[var(--ink-secondary)]'
+      : paydayDueItem.urgency === 'overdue'
+        ? 'bg-semantic-danger-soft text-semantic-danger'
+        : paydayDueItem.urgency === 'today'
+          ? 'bg-semantic-warning-soft text-semantic-warning'
+          : 'bg-[var(--surface-subtle)] text-[var(--ink-secondary)]'
+    : '';
 
   const handlePrefillTransfer = () => {
     if (!canPrefillTransfer) return;
@@ -322,6 +356,30 @@ export function PayoutColumnCard({
                 </span>
               ) : null}
             </div>
+            {paydayDueItem && paydayStatusLabel && (
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <span
+                  data-testid={`payday-due-pill-${plan.id}`}
+                  className={`rounded-full px-2 py-0.5 text-xs font-semibold ${paydayStatusClass}`}
+                >
+                  {paydayStatusLabel}
+                </span>
+                {paydayDueItem.resolution === null && (
+                  <button
+                    type="button"
+                    data-testid={`btn-log-payday-${plan.id}`}
+                    disabled={readOnly}
+                    onClick={() => {
+                      if (readOnly) return;
+                      openQuickAdd({ ...paydayDueItem.prefill, date: getToday() });
+                    }}
+                    className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2.5 py-1.5 text-xs font-semibold text-[var(--accent-text)] transition-colors enabled:hover:bg-[var(--surface-subtle)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:bg-[var(--surface-disabled)] disabled:text-[var(--ink-disabled)] lg:min-h-9"
+                  >
+                    Log Payday
+                  </button>
+                )}
+              </div>
+            )}
           </div>
 
           {!readOnly && (onEdit || onClone || onDelete) && (

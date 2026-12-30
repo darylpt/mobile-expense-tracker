@@ -1,9 +1,9 @@
 project: "mobile-expense-tracker"
-version: "0.33.0"
+version: "0.34.0"
 phase: "build"
 current_epic: "personal-expense-bot-cutover"
-current_story: "sync-conflict-hardening"
-last_action: "2026-12-29 — v0.33.0 sync/conflict hardening: migration 020 non-managed write lockdown (local/reviewable, unapplied to hosting) with SQL suites; no direct PostgREST DML fallback + UpgradeRequiredSyncError/missing-revision read-only state machine; atomic local-delete archive/recovery for all 11 delete APIs + tombstone-safe restore; resyncAll 12 stores; honest last_sync_time gating; unified CloudSyncSection + sync-presentation (priority states, itemized decisions, Local-vs-Cloud comparison, masking, archive recovery, accurate dialogs, focus/ARIA/touch/contrast), Header/GlobalErrorBanner/ConfirmDialog/anchor fixes; scope-fenced hook refresh; deterministic seedSyncScenario fixtures + E2E matrix for all 10 UX states; docs/version 0.33.0; independent General Reviewer + Design Checker fix pass: cloud comparison fetch recovery, balance snapshot UUID restore/parent guards, plain dataset copy, reduced-motion Button, async ConfirmDialog lock, locked deep-link scroll, grammar/offline Try again/chaining/blockReason cleanup/discard semantics/archive-on-cloud-delete, user-scoped GlobalErrorBanner, Header title/version/pill responsive layout, GlobalErrorBanner 320px layout, Twilight badge contrast, deep-link in-viewport retry, duplicate stock labels/delete badges, offline strike icon."
+current_story: "templates-and-due-suggestions"
+last_action: "2026-12-30 — v0.34.0 QuickAdd templates + due/payday suggestions (IDB v21, local/reviewable migration 021, QuickAdd template strip/inline save, Settings Templates CRUD, conditional Overview Due & Payday card with explicit Review & Log/reversible Skip and zero silent writes, synced revision stores, seed/E2E matrix, docs). Previous: 2026-12-29 — v0.33.0 sync/conflict hardening: migration 020 non-managed write lockdown (local/reviewable, unapplied to hosting) with SQL suites; no direct PostgREST DML fallback + UpgradeRequiredSyncError/missing-revision read-only state machine; atomic local-delete archive/recovery for all 11 delete APIs + tombstone-safe restore; resyncAll 12 stores; honest last_sync_time gating; unified CloudSyncSection + sync-presentation (priority states, itemized decisions, Local-vs-Cloud comparison, masking, archive recovery, accurate dialogs, focus/ARIA/touch/contrast), Header/GlobalErrorBanner/ConfirmDialog/anchor fixes; scope-fenced hook refresh; deterministic seedSyncScenario fixtures + E2E matrix for all 10 UX states; docs/version 0.33.0; independent General Reviewer + Design Checker fix pass: cloud comparison fetch recovery, balance snapshot UUID restore/parent guards, plain dataset copy, reduced-motion Button, async ConfirmDialog lock, locked deep-link scroll, grammar/offline Try again/chaining/blockReason cleanup/discard semantics/archive-on-cloud-delete, user-scoped GlobalErrorBanner, Header title/version/pill responsive layout, GlobalErrorBanner 320px layout, Twilight badge contrast, deep-link in-viewport retry, duplicate stock labels/delete badges, offline strike icon."
 story_end: "2026-12-28T00:00:00Z"
 stories:
   - "stock-schema"
@@ -28,12 +28,13 @@ stories:
   - "account-archive-hide"
   - "overview-redesign"
   - "overview-trend-charts"
-  - "personal-writer-single-principal-verify"
   - "sync-conflict-hardening"
+  - "templates-and-due-suggestions"
+  - "personal-writer-single-principal-verify"
 metrics:
   total_skills_simulated: 97
   lifecycle_strictness: "maximum"
-  tests_passing: "1055/1055 Jest tests in 80 suites passed (v0.33.0, --runInBand); lint 0 errors/0 warnings and tsc clean; SQL suites expense-integration, migration roles (27 scenarios) and staging-db (4 suites/78 tests) passed on disposable local PostgreSQL; blank-env static build success (13 routes); manual-blocked Playwright (settings-manual-blocked + sync-ux-hardening) 34/34 passed; targeted blank-env Playwright (settings-delete-blocked, settings-orphan-review-deeplink, accessibility-revamp) 120/120 passed across chromium/firefox/webkit/mobile/tablet/desktop (2026-12-29)"
+  tests_passing: "1143/1143 Jest tests in 87 suites passed (v0.34.0, --runInBand, after review fixes); lint 0 errors/0 warnings and tsc clean; check:version and check:docs pass (migrations 001–021, DB v21, app 0.34.0); SQL suites expense-integration (incl. migration 021 tables/CHECKs/RPC/RLS/direct-DML lockdown), migration roles (incl. 021 missing-prereq 008/009/013, idempotency, role isolation) and staging-db (4 suites/78 tests) passed on disposable local PostgreSQL; blank-env static build success (13 routes); audit seed reset passed (6 templates, 2 occurrence resolutions, 0 blocked non-local requests); targeted blank-env Playwright templates-due-suggestions + overview-redesign 42/42 passed across chromium/mobile after final review fixes (earlier 63/63 incl. tablet); manual-blocked templates-due-manual-blocked 6/6 passed (desktop/mobile); production static-export E2E 24/24 passed (2026-12-30)"
   eslint_errors: 0
   eslint_warnings: 0
   ts_errors: 0

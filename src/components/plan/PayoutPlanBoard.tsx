@@ -14,6 +14,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import type { PayoutPlan } from '@/types';
 import type { Account } from '@/types';
 import type { InstallmentBillsSummary } from '@/lib/payout-plan';
+import type { DerivedDueSuggestion } from '@/lib/due-suggestions';
 import { calculatePayoutPlanSummary } from '@/lib/payout-plan';
 import { getToday } from '@/lib/utils';
 import { PayoutColumnCard, formatPayoutDateLabel } from './PayoutColumnCard';
@@ -36,6 +37,7 @@ export interface PayoutPlanBoardProps {
   ) => Promise<unknown>;
   onDeletePlan: (id: string) => Promise<unknown>;
   onClonePlan: (id: string, days: number) => Promise<unknown>;
+  paydayDueItems?: readonly DerivedDueSuggestion[];
 }
 
 interface EditorState {
@@ -54,6 +56,7 @@ export function PayoutPlanBoard({
   onUpdatePlan,
   onDeletePlan,
   onClonePlan,
+  paydayDueItems = [],
 }: PayoutPlanBoardProps): React.JSX.Element {
   const [mobileSelectedId, setMobileSelectedId] = useState<string | null>(null);
   const [editorState, setEditorState] = useState<EditorState | null>(null);
@@ -354,6 +357,11 @@ export function PayoutPlanBoard({
             {summaries.map(({ plan, summary }) => {
               const isMobileSelected =
                 plan.id === effectiveMobileSelectedId;
+              const paydayDueItem =
+                paydayDueItems.find(
+                  (item) =>
+                    item.sourceKind === 'payout_payday' && item.sourceId === plan.id,
+                ) ?? null;
               return (
                 <div
                   key={plan.id}
@@ -376,6 +384,7 @@ export function PayoutPlanBoard({
                     onDelete={handleDeletePlan}
                     onToggleAllocationCheck={handleToggleAllocationCheck}
                     onToggleSavingsCheck={handleToggleSavingsCheck}
+                    paydayDueItem={paydayDueItem}
                   />
                 </div>
               );

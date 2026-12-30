@@ -7,6 +7,7 @@ import { BalanceSheetSummary as BalanceSheetSummaryCard } from './BalanceSheetSu
 import type { BudgetProgressRow } from '@/lib/budgets';
 import type { BalanceSheetSummary } from '@/lib/aggregations';
 import { SAVINGS_MIGRATION_NOTICE_KEY } from '@/lib/constants';
+import { getCurrentMonthYear } from '@/lib/utils';
 import type {
   Account,
   AccountBalanceRow,
@@ -23,6 +24,7 @@ const mockUseTransactions = jest.fn();
 const mockUseTransactionContext = jest.fn();
 const mockUseCategories = jest.fn();
 const mockUseAccounts = jest.fn();
+const mockUseTemplates = jest.fn();
 const mockGetAllBudgetTargets = jest.fn<Promise<BudgetTarget[]>, []>();
 const mockSetBudgetTarget = jest.fn<Promise<void>, [string, number, string?]>();
 
@@ -55,10 +57,61 @@ jest.mock('@/hooks/useAccounts', () => ({
   useAccounts: () => mockUseAccounts(),
 }));
 
+jest.mock('@/hooks/useTemplates', () => ({
+  useTemplates: () => mockUseTemplates(),
+}));
+
+jest.mock('@/hooks/usePayoutPlans', () => ({
+  usePayoutPlans: () => ({
+    payoutPlans: [],
+    isLoading: false,
+    error: null,
+    refreshPayoutPlans: jest.fn(),
+    addPayoutPlan: jest.fn(),
+    updatePayoutPlan: jest.fn(),
+    deletePayoutPlan: jest.fn(),
+    clonePayoutPlan: jest.fn(),
+  }),
+}));
+
+jest.mock('@/hooks/useInstallmentBills', () => ({
+  useInstallmentBills: () => ({
+    installmentBills: [],
+    summary: { byAccount: [], combinedMonthlyTotal: 0, combinedHalfTotal: 0, combinedSharedTotal: 0, activeCount: 0 },
+    isLoading: false,
+    error: null,
+    refreshInstallmentBills: jest.fn(),
+    addInstallmentBill: jest.fn(),
+    updateInstallmentBill: jest.fn(),
+    deleteInstallmentBill: jest.fn(),
+    markTermPaid: jest.fn(),
+  }),
+}));
+
+jest.mock('@/hooks/useOccurrenceResolutions', () => ({
+  OCCURRENCE_RESOLUTIONS_CHANGED_EVENT: 'expense-tracker-occurrences-changed',
+  useOccurrenceResolutions: () => ({
+    resolutions: [],
+    isLoading: false,
+    error: null,
+    refreshOccurrenceResolutions: jest.fn(),
+    addConfirmedDueTransaction: jest.fn(),
+    skipOccurrence: jest.fn(),
+    markOccurrenceAlreadyLogged: jest.fn(),
+    restoreOccurrence: jest.fn(),
+  }),
+}));
+
 jest.mock('@/lib/idb', () => ({
+  DuplicateOccurrenceError: class DuplicateOccurrenceError extends Error {},
   getAllBudgetTargets: () => mockGetAllBudgetTargets(),
   setBudgetTarget: (cat: string, amount: number, month?: string) =>
     mockSetBudgetTarget(cat, amount, month),
+  getAllOccurrenceResolutions: async () => [],
+  skipOccurrence: jest.fn(),
+  restoreOccurrence: jest.fn(),
+  markOccurrenceAlreadyLogged: jest.fn(),
+  addConfirmedDueTransaction: jest.fn(),
 }));
 
 const SAMPLE_CATEGORIES: Category[] = [
@@ -264,6 +317,16 @@ function expectLabeledAmountIn(root: HTMLElement, label: string, amount: string)
 beforeEach(() => {
   jest.clearAllMocks();
   mockAuthState = { state: 'disabled', user: null, authGeneration: 0 };
+  mockUseTemplates.mockReturnValue({
+    templates: [],
+    isLoading: false,
+    error: null,
+    refreshTemplates: jest.fn(),
+    addTemplate: jest.fn(),
+    updateTemplate: jest.fn(),
+    deleteTemplate: jest.fn(),
+    moveTemplateTo: jest.fn(),
+  });
   window.localStorage.removeItem(SAVINGS_MIGRATION_NOTICE_KEY);
 });
 
@@ -1728,5 +1791,96 @@ describe('CategoryBreakdown', () => {
     setupMocks({ monthTransactions: [] });
     const { container } = render(<CategoryBreakdown />);
     expect(container.firstChild).toBeNull();
+  });
+});
+
+describe('MonthlySummaryCard Due & Payday placement', () => {
+  function dueTemplate() {
+    const now = new Date();
+    const todayIso = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    return {
+      id: 'tpl-due',
+      name: 'Due Placement Bill',
+      type: 'expense',
+      entryKind: 'standard',
+      amount: 1200,
+      category: 'Utilities',
+      categoryId: 'cat-exp-2',
+      fromAccount: 'bank-a',
+      toAccount: null,
+      description: '',
+      feeAmount: 0,
+      feeCategory: null,
+      feeCategoryId: null,
+      schedule: {
+        cadence: 'monthly',
+        dayOfMonth: now.getDate(),
+        isLastDay: false,
+        anchorDate: `${todayIso.slice(0, 8)}01`,
+        active: true,
+      },
+      sortOrder: 0,
+      createdAt: 1,
+      updatedAt: 1,
+    };
+  }
+
+  test('renders Due & Payday below OverviewHero and above the dashboard grid in the current month', async () => {
+    const current = getCurrentMonthYear();
+    setupMocks({ monthYear: current });
+    mockUseTemplates.mockReturnValue({
+      templates: [dueTemplate()],
+      isLoading: false,
+      error: null,
+      refreshTemplates: jest.fn(),
+      addTemplate: jest.fn(),
+      updateTemplate: jest.fn(),
+      deleteTemplate: jest.fn(),
+      moveTemplateTo: jest.fn(),
+    });
+    render(<MonthlySummaryCard />);
+    const dueCard = await screen.findByTestId('due-suggestions-card');
+    const hero = screen.getByRole('region', { name: 'Monthly overview' });
+    const budget = await screen.findByRole('region', { name: 'Budget Watchlist' });
+    expect(hero.compareDocumentPosition(dueCard) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(dueCard.compareDocumentPosition(budget) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  test('omits the Due & Payday card when viewing another month', async () => {
+    const current = getCurrentMonthYear();
+    const prev = { month: (current.month + 11) % 12, year: current.month === 0 ? current.year - 1 : current.year };
+    setupMocks({ monthYear: prev });
+    mockUseTemplates.mockReturnValue({
+      templates: [dueTemplate()],
+      isLoading: false,
+      error: null,
+      refreshTemplates: jest.fn(),
+      addTemplate: jest.fn(),
+      updateTemplate: jest.fn(),
+      deleteTemplate: jest.fn(),
+      moveTemplateTo: jest.fn(),
+    });
+    render(<MonthlySummaryCard />);
+    await screen.findByRole('region', { name: 'Budget Watchlist' });
+    expect(screen.queryByTestId('due-suggestions-card')).toBeNull();
+  });
+
+  test('renders the conditional card above the No data yet empty state when transactions are empty', async () => {
+    const current = getCurrentMonthYear();
+    setupMocks({ monthYear: current, monthTransactions: [], allTransactions: [] });
+    mockUseTemplates.mockReturnValue({
+      templates: [dueTemplate()],
+      isLoading: false,
+      error: null,
+      refreshTemplates: jest.fn(),
+      addTemplate: jest.fn(),
+      updateTemplate: jest.fn(),
+      deleteTemplate: jest.fn(),
+      moveTemplateTo: jest.fn(),
+    });
+    render(<MonthlySummaryCard />);
+    const dueCard = await screen.findByTestId('due-suggestions-card');
+    const emptyText = screen.getByText('No data yet');
+    expect(dueCard.compareDocumentPosition(emptyText) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });

@@ -19,9 +19,9 @@ One-click export of every store as a single portable JSON file.
 
 ### Stores included
 
-Every IndexedDB store the app owns (16 at DB v20): the twelve financial/planning stores —
+Every IndexedDB store the app owns (18 at DB v21): the fourteen financial/planning stores —
 `transactions`, `accounts`, `categories`, `cashDenominations`, `payouts`,
-`payoutPlans`, `installmentBills`, `budgetTargets`, `balanceSnapshots`, `stocks`,
+`payoutPlans`, `installmentBills`, `transactionTemplates`, `occurrenceResolutions`, `budgetTargets`, `balanceSnapshots`, `stocks`,
 `stockTransactions`, `dividends` — plus the safety stores `syncQueue`,
 `syncDeletions`, `syncMeta`, and `datasetMarkers`.
 
@@ -38,6 +38,8 @@ Every IndexedDB store the app owns (16 at DB v20): the twelve financial/planning
     "cashDenominations": [ ... ],
     "payouts": [ ... ],
     "budgetTargets": [ ... ],
+    "transactionTemplates": [ ... ],
+    "occurrenceResolutions": [ ... ],
     "balanceSnapshots": [ ... ],
     "stocks": [ ... ],
     "stockTransactions": [ ... ],

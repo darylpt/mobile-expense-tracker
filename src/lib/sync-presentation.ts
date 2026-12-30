@@ -188,6 +188,8 @@ const STORE_LABELS: Record<string, string> = {
   stockTransactions: 'Stock Trade',
   dividends: 'Dividend',
   balanceSnapshots: 'Balance Snapshot',
+  transactionTemplates: 'Quick Add Template',
+  occurrenceResolutions: 'Due Item Status',
 };
 
 export function storeLabel(storeName: string): string {
@@ -271,6 +273,21 @@ export function describeSyncRecord(
   } else if (storeName === 'balanceSnapshots') {
     if (date) parts.push(date);
     if (amount) parts.push(amount);
+  } else if (storeName === 'transactionTemplates') {
+    if (name) parts.push(name);
+    if (category) parts.push(category);
+    if (typeof record.amount === 'number') {
+      parts.push(maskMoney(record.amount, hideAmounts));
+    } else {
+      parts.push('Variable');
+    }
+  } else if (storeName === 'occurrenceResolutions') {
+    const status = asText(record.status);
+    if (status === 'logged') parts.push('Logged');
+    else if (status === 'skipped') parts.push('Skipped');
+    else if (status) parts.push(status);
+    const dueDate = asText(record.dueDate);
+    if (dueDate) parts.push(dueDate);
   } else {
     if (name) parts.push(name);
     else if (category) parts.push(category);
@@ -426,6 +443,31 @@ export function extractComparableFields(
       add('Purchase date', record.purchaseDate);
       add('Active', record.active);
       add('Notes', record.notes);
+      break;
+    case 'transactionTemplates':
+      add('Name', record.name);
+      add('Type', record.type);
+      add('Entry kind', record.entryKind);
+      add('Category', record.category);
+      if (typeof record.amount === 'number') {
+        addMoney('Amount', record.amount);
+      } else if (record.amount === null) {
+        fields.push({ label: 'Amount', value: 'Variable', money: true });
+      }
+      addMoney('Fee amount', record.feeAmount);
+      add('Fee category', record.feeCategory);
+      add('Description', record.description);
+      break;
+    case 'occurrenceResolutions':
+      add(
+        'Status',
+        record.status === 'logged'
+          ? 'Logged'
+          : record.status === 'skipped'
+            ? 'Skipped'
+            : record.status,
+      );
+      add('Due date', record.dueDate);
       break;
     default:
       break;

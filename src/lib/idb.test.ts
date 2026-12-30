@@ -13,6 +13,17 @@ import {
   addAccount,
   addCategory,
   addTransaction,
+  addTransactionTemplate,
+  addConfirmedDueTransaction,
+  DuplicateOccurrenceError,
+  getAllOccurrenceResolutions,
+  getAllTransactionTemplates,
+  markOccurrenceAlreadyLogged,
+  moveTransactionTemplateTo,
+  deleteTransactionTemplate,
+  restoreOccurrence,
+  skipOccurrence,
+  updateTransactionTemplate,
   countTransactionsForCategory,
   deleteTransaction,
   deleteAccount,
@@ -1118,13 +1129,14 @@ describe('idb — local delete archive, recovery helpers, and resyncAll', () => 
     expect(await db.get(STORES.SYNC_DELETIONS, 'legacy-snap')).toBeUndefined();
   });
 
-  it('resyncAll covers all 12 stores in dependency order while preserving existing queue entries', async () => {
+  it('resyncAll covers all 14 stores in dependency order while preserving existing queue entries', async () => {
     const db = await getDB();
     const records: Array<[string, Record<string, unknown>]> = [
       [STORES.ACCOUNTS, { id: 'r-acct', name: 'Account' }],
       [STORES.PAYOUT_PLANS, { id: 'r-plan', payoutDate: '2026-01-01' }],
       [STORES.INSTALLMENT_BILLS, { id: 'r-bill', product: 'Bill' }],
       [STORES.CATEGORIES, { id: 'r-cat', name: 'Food', type: 'expense' }],
+      [STORES.TRANSACTION_TEMPLATES, { id: 'r-tpl', name: 'Template' }],
       [STORES.CASH_DENOMINATIONS, { id: 'r-cd', date: '2026-01-01', denomination: 100, count: 1 }],
       [STORES.PAYOUTS, { id: 'r-po', date: '2026-01-01', totalAmount: 1, splitMode: 'amount', splits: [] }],
       [STORES.BUDGET_TARGETS, { id: 'r-bt', category: 'Food', amount: 1 }],
@@ -1134,6 +1146,7 @@ describe('idb — local delete archive, recovery helpers, and resyncAll', () => 
       [STORES.STOCK_TRANSACTIONS, { id: 'r-stx', stockId: 'r-stock', date: '2026-01-01', type: 'buy', shares: 1, pricePerShare: 1, fees: 0, totalAmount: 1 }],
       [STORES.DIVIDENDS, { id: 'r-div', stockId: 'r-stock', exDate: '2026-01-01', payDate: '2026-01-02', type: 'cash', qty: 1, rate: 1, amount: 1, fee: 0 }],
       [STORES.TRANSACTIONS, { id: 'r-tx', amount: 1, date: '2026-01-01', type: 'expense', category: 'Food' }],
+      [STORES.OCCURRENCE_RESOLUTIONS, { id: 'r-occ', occurrenceKey: 'template:r-tpl:2026-01-01' }],
     ];
     for (const [store, value] of records) {
       await db.put(store as never, value as never);
@@ -1144,9 +1157,9 @@ describe('idb — local delete archive, recovery helpers, and resyncAll', () => 
       timestamp: 1, retryCount: 5, ownerId: USER, state: 'paused',
     });
     const result = await resyncAll();
-    expect(result).toEqual({ enqueued: 12, skipped: 1 });
+    expect(result).toEqual({ enqueued: 14, skipped: 1 });
     const queue = await db.getAllFromIndex(STORES.SYNC_QUEUE, 'byTimestamp');
-    expect(queue).toHaveLength(13);
+    expect(queue).toHaveLength(15);
     const existing = queue.find((entry) => entry.id === 'paused-existing');
     expect(existing).toMatchObject({
       state: 'paused', retryCount: 5, payload: { id: 'r-stock', name: 'Keep me' },
@@ -1156,9 +1169,326 @@ describe('idb — local delete archive, recovery helpers, and resyncAll', () => 
       .map((entry) => entry.storeName);
     expect(order).toEqual([
       STORES.ACCOUNTS, STORES.PAYOUT_PLANS, STORES.INSTALLMENT_BILLS,
-      STORES.CATEGORIES, STORES.CASH_DENOMINATIONS, STORES.PAYOUTS,
+      STORES.CATEGORIES, STORES.TRANSACTION_TEMPLATES,
+      STORES.CASH_DENOMINATIONS, STORES.PAYOUTS,
       STORES.BUDGET_TARGETS, STORES.BALANCE_SNAPSHOTS, STORES.STOCKS,
       STORES.STOCK_TRANSACTIONS, STORES.DIVIDENDS, STORES.TRANSACTIONS,
+      STORES.OCCURRENCE_RESOLUTIONS,
     ]);
+  });
+});
+
+describe('idb — templates (v21) and occurrence resolutions', () => {
+  const USER = 'user-templates';
+  const onlineBefore = navigator.onLine;
+  beforeAll(() => {
+    Object.defineProperty(navigator, 'onLine', { value: false, configurable: true });
+  });
+  afterAll(() => {
+    Object.defineProperty(navigator, 'onLine', { value: onlineBefore, configurable: true });
+  });
+  beforeEach(async () => {
+    await clearAllLocalData();
+    localStorage.clear();
+    localStorage.setItem('lastUserId', USER);
+  });
+
+  async function seedBasics(): Promise<void> {
+    await addAccount({
+      name: 'BPI Checking',
+      startingBalance: 1000,
+      accountClass: 'asset',
+      accountType: 'bank',
+    });
+    await addAccount({
+      name: 'Old Wallet',
+      startingBalance: 0,
+      accountClass: 'asset',
+      accountType: 'bank',
+      archived: true,
+    });
+    await addCategory({ name: 'Utilities', type: 'expense' });
+    await addCategory({ name: 'Bank Fees', type: 'expense' });
+    await addCategory({ name: 'Food', type: 'expense' });
+    await addCategory({ name: 'Salary', type: 'income' });
+    const db = await getDB();
+    await db.clear(STORES.SYNC_QUEUE);
+    await db.clear(STORES.SYNC_DELETIONS);
+  }
+
+  function templateInput(overrides: Record<string, unknown> = {}) {
+    return {
+      name: 'Internet Bill',
+      type: 'expense' as const,
+      entryKind: 'standard' as const,
+      amount: 1699,
+      category: 'Utilities',
+      categoryId: null,
+      fromAccount: 'acct-checking',
+      toAccount: null,
+      description: '',
+      feeAmount: 0,
+      feeCategory: null,
+      feeCategoryId: null,
+      schedule: null,
+      ...overrides,
+    };
+  }
+
+  it('supports template create/update/reorder/delete, category resolution and rename propagation', async () => {
+    await seedBasics();
+    const db = await getDB();
+    const accounts = await getAllAccounts();
+    const checking = accounts.find((account) => account.name === 'BPI Checking')!;
+    const categories = await getAllCategories();
+    const utilities = categories.find((category) => category.name === 'Utilities')!;
+    const bankFees = categories.find((category) => category.name === 'Bank Fees')!;
+
+    const created = await addTransactionTemplate(
+      templateInput({ fromAccount: checking.id }),
+    );
+    expect(created.categoryId).toBe(utilities.id);
+    expect(created.sortOrder).toBe(1000);
+    expect((await getAllTransactionTemplates()).map((t) => t.id)).toEqual([created.id]);
+
+    const queueAfterCreate = await db.getAllFromIndex(STORES.SYNC_QUEUE, 'byTimestamp');
+    expect(queueAfterCreate).toHaveLength(1);
+    expect(queueAfterCreate[0]).toMatchObject({
+      storeName: STORES.TRANSACTION_TEMPLATES,
+      recordId: created.id,
+      operation: 'create',
+    });
+
+    await expect(
+      addTransactionTemplate(
+        templateInput({ name: '  internet   BILL ', fromAccount: checking.id }),
+      ),
+    ).rejects.toThrow(/already exists/i);
+    await expect(
+      addTransactionTemplate(
+        templateInput({
+          name: 'Bad Refund',
+          type: 'income',
+          entryKind: 'refund',
+          category: 'Food',
+          toAccount: checking.id,
+          fromAccount: null,
+        }),
+      ),
+    ).rejects.toThrow(/expense/i);
+
+    const topUp = await addTransactionTemplate(
+      templateInput({
+        name: 'Top Up',
+        type: 'transaction',
+        category: 'Bank Fees',
+        fromAccount: checking.id,
+        toAccount: checking.id,
+        feeAmount: 15,
+        feeCategory: 'Bank Fees',
+      }),
+    ).catch((error: Error) => {
+      // Self-transfer is rejected before persistence.
+      expect(error.message).toMatch(/differ/i);
+      return null;
+    });
+    expect(topUp).toBeNull();
+
+    const transfer = await addTransactionTemplate(
+      templateInput({
+        name: 'Top Up',
+        type: 'transaction',
+        category: 'Bank Fees',
+        fromAccount: checking.id,
+        toAccount: 'acct-other',
+        feeAmount: 15,
+        feeCategory: 'Bank Fees',
+      }),
+    );
+    expect(transfer.feeCategoryId).toBe(bankFees.id);
+    expect(transfer.sortOrder).toBe(2000);
+
+    const updated = await updateTransactionTemplate(transfer.id, {
+      schedule: {
+        cadence: 'monthly',
+        dayOfMonth: 15,
+        isAnchor: true,
+      } as never,
+    }).catch((error: Error) => {
+      expect(error.message).toMatch(/anchor/i);
+      return null;
+    });
+    expect(updated).toBeNull();
+
+    const scheduled = await updateTransactionTemplate(transfer.id, {
+      schedule: {
+        cadence: 'monthly',
+        dayOfMonth: 15,
+        anchorDate: '2026-01-01',
+        active: true,
+      },
+    });
+    expect(scheduled.schedule).toMatchObject({ cadence: 'monthly', dayOfMonth: 15 });
+
+    // Category rename propagates to category labels + stable UUID links.
+    await updateCategory({ id: utilities.id, name: 'Power & Water' });
+    const renamed = (await getAllTransactionTemplates()).find((t) => t.id === created.id)!;
+    expect(renamed.category).toBe('Power & Water');
+    expect(renamed.categoryId).toBe(utilities.id);
+
+    await updateCategory({ id: bankFees.id, name: 'Transfer Fees' });
+    const renamedFee = (await getAllTransactionTemplates()).find((t) => t.id === transfer.id)!;
+    expect(renamedFee.feeCategory).toBe('Transfer Fees');
+    expect(renamedFee.feeCategoryId).toBe(bankFees.id);
+
+    // Reorder moves the template and renormalizes sortOrder.
+    await moveTransactionTemplateTo(transfer.id, 0);
+    const ordered = await getAllTransactionTemplates();
+    expect(ordered.map((t) => [t.id, t.sortOrder])).toEqual([
+      [transfer.id, 0],
+      [created.id, 1000],
+    ]);
+
+    // Delete archives a recoverable snapshot and queues a delete entry.
+    await deleteTransactionTemplate(transfer.id);
+    expect((await getAllTransactionTemplates()).map((t) => t.id)).toEqual([created.id]);
+    const queue = await db.getAllFromIndex(STORES.SYNC_QUEUE, 'byTimestamp');
+    expect(queue).toContainEqual(
+      expect.objectContaining({
+        storeName: STORES.TRANSACTION_TEMPLATES,
+        recordId: transfer.id,
+        operation: 'delete',
+      }),
+    );
+    const deletionSnapshots = await db.getAll(STORES.SYNC_DELETIONS);
+    expect(
+      deletionSnapshots.some(
+        (snapshot) =>
+          snapshot.storeName === STORES.TRANSACTION_TEMPLATES &&
+          snapshot.recordId === transfer.id,
+      ),
+    ).toBe(true);
+  });
+
+  it('addConfirmedDueTransaction is atomic, advances skipped rows and blocks duplicate logged occurrences with zero writes', async () => {
+    await seedBasics();
+    const db = await getDB();
+    const accounts = await getAllAccounts();
+    const categories = await getAllCategories();
+    const checking = accounts.find((account) => account.name === 'BPI Checking')!;
+    const food = categories.find((category) => category.name === 'Food')!;
+
+    const txInput = {
+      amount: 250,
+      date: '2026-03-15',
+      type: 'expense' as const,
+      category: 'Food',
+      categoryId: null,
+      fromAccount: checking.id,
+      toAccount: null,
+      description: 'Lunch',
+      entryKind: 'standard' as const,
+      feeAmount: 0,
+      feeCategory: null,
+      feeCategoryId: null,
+    };
+    const resolutionInput = {
+      occurrenceKey: 'template:tpl-1:2026-03-15',
+      sourceKind: 'template' as const,
+      sourceId: 'tpl-1',
+      dueDate: '2026-03-15',
+    };
+
+    const first = await addConfirmedDueTransaction(txInput, resolutionInput);
+    expect(first.resolution).toMatchObject({
+      occurrenceKey: 'template:tpl-1:2026-03-15',
+      status: 'logged',
+      transactionId: first.transactionId,
+    });
+    const savedTx = await db.get(STORES.TRANSACTIONS, first.transactionId);
+    expect(savedTx).toMatchObject({ amount: 250, categoryId: food.id });
+    const queueAfterFirst = await db.getAllFromIndex(STORES.SYNC_QUEUE, 'byTimestamp');
+    expect(queueAfterFirst).toHaveLength(2);
+    expect(queueAfterFirst.map((entry) => entry.storeName).sort()).toEqual(
+      [STORES.OCCURRENCE_RESOLUTIONS, STORES.TRANSACTIONS].sort(),
+    );
+
+    // Duplicate logged occurrence: zero writes, DuplicateOccurrenceError.
+    await expect(
+      addConfirmedDueTransaction(txInput, resolutionInput),
+    ).rejects.toThrow(DuplicateOccurrenceError);
+    await expect(
+      addConfirmedDueTransaction(txInput, resolutionInput),
+    ).rejects.toThrow('This occurrence was already logged. Detach to save as a separate transaction.');
+    expect(await db.getAll(STORES.TRANSACTIONS)).toHaveLength(1);
+    expect(await db.getAll(STORES.OCCURRENCE_RESOLUTIONS)).toHaveLength(1);
+    expect(await db.getAll(STORES.SYNC_QUEUE)).toHaveLength(2);
+
+    // Skipping an occurrence only writes a skipped resolution.
+    const skipKey = {
+      occurrenceKey: 'template:tpl-1:2026-03-16',
+      sourceKind: 'template' as const,
+      sourceId: 'tpl-1',
+      dueDate: '2026-03-16',
+    };
+    const skipped = await skipOccurrence(skipKey);
+    expect(skipped).toMatchObject({ status: 'skipped', transactionId: null });
+    expect(await db.getAll(STORES.TRANSACTIONS)).toHaveLength(1);
+
+    // Skipping an already logged occurrence throws.
+    await expect(skipOccurrence(resolutionInput)).rejects.toThrow(DuplicateOccurrenceError);
+
+    // Logging a skipped occurrence promotes the same resolution row in place.
+    const promoted = await addConfirmedDueTransaction(
+      { ...txInput, date: '2026-03-16', description: 'Next day' },
+      skipKey,
+    );
+    expect(promoted.resolution.id).toBe(skipped.id);
+    expect(promoted.resolution.status).toBe('logged');
+    expect(promoted.resolution.transactionId).toBe(promoted.transactionId);
+    expect(promoted.resolution.updatedAt).toBeGreaterThan(skipped.updatedAt);
+    expect(await db.getAll(STORES.TRANSACTIONS)).toHaveLength(2);
+
+    // markOccurrenceAlreadyLogged links an existing transaction without creating one.
+    const matchKey = {
+      occurrenceKey: 'template:tpl-1:2026-03-17',
+      sourceKind: 'template' as const,
+      sourceId: 'tpl-1',
+      dueDate: '2026-03-17',
+    };
+    const marked = await markOccurrenceAlreadyLogged({
+      ...matchKey,
+      transactionId: first.transactionId,
+    });
+    expect(marked).toMatchObject({
+      status: 'logged',
+      transactionId: first.transactionId,
+      occurrenceKey: matchKey.occurrenceKey,
+    });
+    expect(await db.getAll(STORES.TRANSACTIONS)).toHaveLength(2);
+    await expect(
+      markOccurrenceAlreadyLogged({
+        ...matchKey,
+        transactionId: promoted.transactionId,
+      }),
+    ).rejects.toThrow(DuplicateOccurrenceError);
+    await expect(
+      markOccurrenceAlreadyLogged({
+        occurrenceKey: 'template:tpl-1:2026-03-18',
+        sourceKind: 'template',
+        sourceId: 'tpl-1',
+        dueDate: '2026-03-18',
+        transactionId: 'missing-tx',
+      }),
+    ).rejects.toThrow(/not found/i);
+
+    // Restore deletes all rows for the occurrenceKey and is idempotent.
+    expect(await restoreOccurrence(resolutionInput.occurrenceKey)).toBe(1);
+    expect(await restoreOccurrence(resolutionInput.occurrenceKey)).toBe(0);
+    expect(
+      (await getAllOccurrenceResolutions()).some(
+        (resolution) => resolution.occurrenceKey === resolutionInput.occurrenceKey,
+      ),
+    ).toBe(false);
   });
 });

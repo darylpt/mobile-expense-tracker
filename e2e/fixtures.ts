@@ -20,6 +20,7 @@ export interface SeedCategory {
 }
 
 export interface SeedTransaction {
+  id?: string;
   amount: number;
   date: string;
   type: string;
@@ -27,12 +28,54 @@ export interface SeedTransaction {
   fromAccount: string | null;
   toAccount: string | null;
   description?: string;
+  entryKind?: string;
+  feeAmount?: number;
+  feeCategory?: string | null;
+  feeCategoryId?: string | null;
+  categoryId?: string | null;
+  createdAt?: number;
+  updatedAt?: number;
+}
+
+export interface SeedTransactionTemplate {
+  id: string;
+  name: string;
+  type: string;
+  entryKind?: string;
+  amount: number | null;
+  category: string;
+  categoryId?: string | null;
+  fromAccount?: string | null;
+  toAccount?: string | null;
+  description?: string;
+  feeAmount?: number;
+  feeCategory?: string | null;
+  feeCategoryId?: string | null;
+  schedule?: Record<string, unknown> | null;
+  sortOrder?: number;
+  createdAt?: number;
+  updatedAt?: number;
+}
+
+export interface SeedOccurrenceResolution {
+  id: string;
+  occurrenceKey: string;
+  sourceKind: string;
+  sourceId: string;
+  dueDate: string;
+  status: 'logged' | 'skipped';
+  transactionId: string | null;
+  resolvedAt: number;
+  createdAt: number;
+  updatedAt: number;
 }
 
 export interface SeedData {
   accounts: SeedAccount[];
   categories: SeedCategory[];
   transactions: SeedTransaction[];
+  transactionTemplates?: SeedTransactionTemplate[];
+  occurrenceResolutions?: SeedOccurrenceResolution[];
 }
 
 // ── Default seed data ──────────────────────────────────────────
@@ -108,10 +151,17 @@ export async function seedIndexedDB(page: Page, data: SeedData): Promise<void> {
       tx.onerror = () => reject(tx.error);
     });
 
-    // Seed accounts, categories, transactions
+    // Seed accounts, categories, transactions, and optional template/resolution rows
     const now = Date.now();
+    const stores = ['accounts', 'categories', 'transactions'];
+    if (seedData.transactionTemplates && seedData.transactionTemplates.length > 0) {
+      stores.push('transactionTemplates');
+    }
+    if (seedData.occurrenceResolutions && seedData.occurrenceResolutions.length > 0) {
+      stores.push('occurrenceResolutions');
+    }
     await new Promise<void>((resolve, reject) => {
-      const tx = db.transaction(['accounts', 'categories', 'transactions'], 'readwrite');
+      const tx = db.transaction(stores, 'readwrite');
       for (const a of seedData.accounts) {
         tx.objectStore('accounts').add({
           ...a,
@@ -124,10 +174,35 @@ export async function seedIndexedDB(page: Page, data: SeedData): Promise<void> {
       for (const t of seedData.transactions) {
         tx.objectStore('transactions').add({
           ...t,
-          id: 'seed-' + Math.random().toString(36).slice(2, 10),
-          createdAt: now,
-          updatedAt: now,
+          id: t.id ?? 'seed-' + Math.random().toString(36).slice(2, 10),
+          createdAt: t.createdAt ?? now,
+          updatedAt: t.updatedAt ?? now,
         });
+      }
+      if (seedData.transactionTemplates && seedData.transactionTemplates.length > 0) {
+        const store = tx.objectStore('transactionTemplates');
+        for (const template of seedData.transactionTemplates) {
+          store.put({
+            entryKind: 'standard',
+            description: '',
+            feeAmount: 0,
+            feeCategory: null,
+            feeCategoryId: null,
+            categoryId: null,
+            fromAccount: null,
+            toAccount: null,
+            schedule: null,
+            createdAt: now,
+            updatedAt: now,
+            ...template,
+          });
+        }
+      }
+      if (seedData.occurrenceResolutions && seedData.occurrenceResolutions.length > 0) {
+        const store = tx.objectStore('occurrenceResolutions');
+        for (const resolution of seedData.occurrenceResolutions) {
+          store.put(resolution);
+        }
       }
       tx.oncomplete = () => {
         db.close();
@@ -164,7 +239,8 @@ export type SyncScenarioName =
   | 'remote-tombstone-archive'
   | 'dataset-conflict'
   | 'ownership-locked'
-  | 'upgrade-required';
+  | 'upgrade-required'
+  | 'duplicate-synced-occurrence';
 
 export interface SyncScenarioOptions {
   /** Absolute URL override (used by the blank-env local-only static export). */
@@ -174,6 +250,8 @@ export interface SyncScenarioOptions {
   reducedMotion?: boolean;
   /** Freeze RPC responses until the returned release() is called. */
   deferRpc?: boolean;
+  transactionTemplates?: Record<string, unknown>[];
+  occurrenceResolutions?: Record<string, unknown>[];
 }
 
 export interface SyncScenarioHandle {
@@ -186,16 +264,29 @@ interface ScenarioFixture {
   deletions?: Record<string, unknown>[];
   markers?: Record<string, unknown>[];
   remoteRows?: Record<string, Record<string, unknown>[]>;
+  transactionTemplates?: Record<string, unknown>[];
+  occurrenceResolutions?: Record<string, unknown>[];
   lastSyncOffsetMs?: number | null;
   offline?: boolean;
   rpcMode?: 'applied' | 'conflict' | 'upgrade' | 'manual' | 'defer';
 }
 
-const FIXTURE_ACCOUNT_ID = 'aaaaaaaa-0000-4000-8000-000000000001';
-const FIXTURE_CATEGORY_ID = 'bbbbbbbb-0000-4000-8000-000000000001';
+export const FIXTURE_ACCOUNT_ID = 'aaaaaaaa-0000-4000-8000-000000000001';
+export const FIXTURE_CATEGORY_ID = 'bbbbbbbb-0000-4000-8000-000000000001';
 const FIXTURE_BILL_A = 'cccccccc-0000-4000-8000-000000000001';
 const FIXTURE_BILL_B = 'cccccccc-0000-4000-8000-000000000002';
 const FIXTURE_STOCK_ID = 'dddddddd-0000-4000-8000-000000000001';
+export const FIXTURE_TEMPLATE_ID = 'eeeeeeee-0000-4000-8000-000000000001';
+export const FIXTURE_TRANSACTION_ID = 'ffffffff-0000-4000-8000-000000000001';
+
+function fixtureTodayIso(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+}
+
+export function fixtureOccurrenceKeyForTemplate(templateId = FIXTURE_TEMPLATE_ID): string {
+  return `template:${templateId}:${fixtureTodayIso()}`;
+}
 
 function scenarioFixture(scenario: SyncScenarioName): ScenarioFixture {
   const now = Date.now();
@@ -413,6 +504,97 @@ function scenarioFixture(scenario: SyncScenarioName): ScenarioFixture {
         ],
         rpcMode: 'upgrade',
       };
+    case 'duplicate-synced-occurrence': {
+      const today = fixtureTodayIso();
+      const dayOfMonth = Number(today.slice(8, 10));
+      const anchorDate = `${today.slice(0, 8)}01`;
+      return {
+        transactionTemplates: [
+          {
+            id: FIXTURE_TEMPLATE_ID,
+            name: 'Duplicate Guard Bill',
+            type: 'expense',
+            entryKind: 'standard',
+            amount: 120,
+            category: 'Food',
+            categoryId: FIXTURE_CATEGORY_ID,
+            fromAccount: FIXTURE_ACCOUNT_ID,
+            toAccount: null,
+            description: 'Duplicate guard fixture',
+            feeAmount: 0,
+            feeCategory: null,
+            feeCategoryId: null,
+            schedule: {
+              cadence: 'monthly',
+              dayOfMonth,
+              isLastDay: false,
+              anchorDate,
+              active: true,
+            },
+            sortOrder: 0,
+            createdAt: now - 86_400_000,
+            updatedAt: now - 3_600_000,
+          },
+        ],
+        occurrenceResolutions: [],
+        remoteRows: {
+          transaction_templates: [
+            {
+              id: FIXTURE_TEMPLATE_ID,
+              user_id: SYNC_USER_ID,
+              name: 'Duplicate Guard Bill',
+              type: 'expense',
+              entry_kind: 'standard',
+              amount: 120,
+              category: 'Food',
+              category_id: FIXTURE_CATEGORY_ID,
+              from_account: FIXTURE_ACCOUNT_ID,
+              to_account: null,
+              description: 'Duplicate guard fixture',
+              fee_amount: 0,
+              fee_category: null,
+              fee_category_id: null,
+              schedule: {
+                cadence: 'monthly',
+                dayOfMonth,
+                isLastDay: false,
+                anchorDate,
+                active: true,
+              },
+              sort_order: 0,
+              revision: 1,
+              created_at: new Date(now - 86_400_000).toISOString(),
+              updated_at: new Date(now - 3_600_000).toISOString(),
+              deleted_at: null,
+            },
+          ],
+          occurrence_resolutions: [],
+          transactions: [
+            {
+              id: FIXTURE_TRANSACTION_ID,
+              user_id: SYNC_USER_ID,
+              amount: 120,
+              date: today,
+              type: 'expense',
+              entry_kind: 'standard',
+              category: 'Food',
+              category_id: FIXTURE_CATEGORY_ID,
+              from_account: FIXTURE_ACCOUNT_ID,
+              to_account: null,
+              description: 'Synced duplicate guard entry',
+              fee_amount: 0,
+              fee_category: null,
+              fee_category_id: null,
+              revision: 1,
+              created_at: new Date(now - 3_600_000).toISOString(),
+              updated_at: new Date(now - 3_600_000).toISOString(),
+              deleted_at: null,
+            },
+          ],
+        },
+        rpcMode: 'applied',
+      };
+    }
     case 'local-only':
     default:
       return {};
@@ -580,13 +762,17 @@ async function seedSyncStores(
         tx.onerror = () => reject(tx.error);
       });
       await new Promise<void>((resolve, reject) => {
-        const tx = db.transaction(
-          [
-            'accounts', 'categories', 'installmentBills', 'balanceSnapshots',
-            'syncQueue', 'syncDeletions', 'datasetMarkers',
-          ],
-          'readwrite',
-        );
+        const storesToSeed = [
+          'accounts', 'categories', 'installmentBills', 'balanceSnapshots',
+          'syncQueue', 'syncDeletions', 'datasetMarkers',
+        ];
+        if (db.objectStoreNames.contains('transactionTemplates')) {
+          storesToSeed.push('transactionTemplates');
+        }
+        if (db.objectStoreNames.contains('occurrenceResolutions')) {
+          storesToSeed.push('occurrenceResolutions');
+        }
+        const tx = db.transaction(storesToSeed, 'readwrite');
         const now = Date.now();
         if (scenarioName !== 'local-only') {
           tx.objectStore('accounts').add({
@@ -622,6 +808,16 @@ async function seedSyncStores(
             updatedAt: now - 3_600_000,
           });
         }
+        for (const template of fixtureData.transactionTemplates ?? []) {
+          if (db.objectStoreNames.contains('transactionTemplates')) {
+            tx.objectStore('transactionTemplates').put(template);
+          }
+        }
+        for (const resolution of fixtureData.occurrenceResolutions ?? []) {
+          if (db.objectStoreNames.contains('occurrenceResolutions')) {
+            tx.objectStore('occurrenceResolutions').put(resolution);
+          }
+        }
         for (const entry of fixtureData.queue ?? []) {
           tx.objectStore('syncQueue').put(entry);
         }
@@ -647,6 +843,8 @@ async function seedSyncStores(
         queue: fixture.queue ?? [],
         deletions: fixture.deletions ?? [],
         markers: fixture.markers ?? [],
+        transactionTemplates: fixture.transactionTemplates ?? [],
+        occurrenceResolutions: fixture.occurrenceResolutions ?? [],
       },
       accountId: FIXTURE_ACCOUNT_ID,
       categoryId: FIXTURE_CATEGORY_ID,
@@ -659,8 +857,8 @@ async function seedSyncStores(
 /**
  * Deterministic Design Checker fixture. Works for the blank-env local-only
  * static export (`local-only`) and the synthetic authenticated shell (all
- * other scenarios). Seeds IndexedDB v20 directly and reloads once so the app
- * boots against the seeded state.
+ * other scenarios). Seeds IndexedDB v21 directly (18 stores) and reloads once
+ * so the app boots against the seeded state.
  */
 export async function seedSyncScenario(
   page: Page,
@@ -668,6 +866,18 @@ export async function seedSyncScenario(
   options: SyncScenarioOptions = {},
 ): Promise<SyncScenarioHandle> {
   const fixture = scenarioFixture(scenario);
+  if (options.transactionTemplates && options.transactionTemplates.length > 0) {
+    fixture.transactionTemplates = [
+      ...(fixture.transactionTemplates ?? []),
+      ...options.transactionTemplates,
+    ];
+  }
+  if (options.occurrenceResolutions && options.occurrenceResolutions.length > 0) {
+    fixture.occurrenceResolutions = [
+      ...(fixture.occurrenceResolutions ?? []),
+      ...options.occurrenceResolutions,
+    ];
+  }
   const requests: string[] = [];
   const deferController: { release?: () => void; wait?: Promise<void> } = {};
   if (options.deferRpc || fixture.rpcMode === 'defer') {
@@ -772,4 +982,35 @@ export async function seedSyncScenario(
     requests,
     releaseRpc: () => deferController.release?.(),
   };
+}
+
+/**
+ * Simulate a concurrent sync pull landing a resolution while QuickAddSheet is
+ * open. Writes the resolution directly to local IndexedDB (as remoteToLocalRecord
+ * would) and notifies mounted consumers.
+ */
+export async function seedOccurrenceResolutionRecord(
+  page: Page,
+  resolution: SeedOccurrenceResolution,
+): Promise<void> {
+  await page.evaluate(async (record) => {
+    const opened = Promise.withResolvers<IDBDatabase>();
+    const request = indexedDB.open('expense-tracker-db');
+    request.onsuccess = () => opened.resolve(request.result);
+    request.onerror = () => opened.reject(request.error);
+    const db = await opened.promise;
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction('occurrenceResolutions', 'readwrite');
+        tx.objectStore('occurrenceResolutions').put(record);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    } finally {
+      db.close();
+    }
+  }, resolution);
+  await page.evaluate(() => {
+    window.dispatchEvent(new CustomEvent('sync-complete'));
+  });
 }

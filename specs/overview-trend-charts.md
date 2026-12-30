@@ -107,7 +107,9 @@ File: `src/components/summary/BalanceSheetSummary.tsx`
 
 `MonthlySummaryCard` remains the single Overview orchestrator and now renders the locked order:
 
-**Hero → BudgetWatchlist/editor → CashFlowTrendChart → RecentTransactionsStrip → BalanceSheetSummary → AccountsSnapshot → CategoryBreakdown**
+**Hero → Due & Payday (conditional, v0.34.0) → BudgetWatchlist/editor → CashFlowTrendChart → RecentTransactionsStrip → BalanceSheetSummary → AccountsSnapshot → CategoryBreakdown**
+
+The conditional `DueSuggestionsCard` (v0.34.0) renders directly below Hero/above the 12-col grid only when the current month has active or handled suggestions; with zero suggestions the DOM/order matches the v0.32.0 sequence above. See [templates-and-due-suggestions.md](templates-and-due-suggestions.md).
 
 - Desktop `lg+`: Hero full width; a `grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start` grid with a left column `lg:col-span-7 flex flex-col gap-6` (Budget/editor + CashFlowTrendChart) and right column `lg:col-span-5 flex flex-col gap-6` (RecentTransactionsStrip + BalanceSheetSummary); AccountsSnapshot and CategoryBreakdown span `lg:col-span-12` below. Old explicit `row-start`/`col-start` placement is removed.
 - Mobile/tablet keeps the same DOM reading order in one column. Loading skeleton mirrors the new columns/rows.

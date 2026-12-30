@@ -102,7 +102,7 @@ test('v19 -> v20 backfills missing/malformed archived to false, preserves true, 
   const db = await getDB();
   try {
     expect(db.version).toBe(DB_VERSION);
-    expect(DB_VERSION).toBe(20);
+    expect(DB_VERSION).toBe(21);
 
     const missing = await db.get(STORES.ACCOUNTS, 'acct-missing');
     expect(missing).toEqual({ ...accounts[0], archived: false });

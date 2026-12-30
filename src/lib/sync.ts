@@ -41,6 +41,9 @@ import type { Account, Transaction } from '@/types';
 import { normalizeAccountMetadata } from './account-types';
 import { normalizeTransactionSemantics } from './transaction-semantics';
 import { normalizeDividendRecord } from './dividends';
+import { normalizeTransactionTemplate } from './templates';
+import { normalizeOccurrenceResolution } from './due-suggestions';
+import type { OccurrenceResolution, TransactionTemplate } from '@/types';
 import {
   LOCAL_DATASET_OWNER,
   isManagedStore,
@@ -107,6 +110,12 @@ const FIELD_MAP: Record<string, string> = {
   feeCategory: 'fee_category',
   categoryId: 'category_id',
   feeCategoryId: 'fee_category_id',
+  occurrenceKey: 'occurrence_key',
+  sourceKind: 'source_kind',
+  sourceId: 'source_id',
+  dueDate: 'due_date',
+  transactionId: 'transaction_id',
+  resolvedAt: 'resolved_at',
 };
 
 
@@ -132,7 +141,10 @@ function snakeToCamel(record: Record<string, unknown>): Record<string, unknown> 
     const camelKey = mapped ?? key;
     // Convert TIMESTAMPTZ strings to ms numbers for IDB compatibility
     if (
-      (camelKey === 'createdAt' || camelKey === 'updatedAt' || camelKey === 'deletedAt') &&
+      (camelKey === 'createdAt' ||
+        camelKey === 'updatedAt' ||
+        camelKey === 'deletedAt' ||
+        camelKey === 'resolvedAt') &&
       typeof value === 'string'
     ) {
       result[camelKey] = new Date(value).getTime();
@@ -355,6 +367,8 @@ const REVISION_PROTOCOL_STORES: Record<string, true> = {
   [STORES.BALANCE_SNAPSHOTS]: true,
   [STORES.PAYOUT_PLANS]: true,
   [STORES.INSTALLMENT_BILLS]: true,
+  [STORES.TRANSACTION_TEMPLATES]: true,
+  [STORES.OCCURRENCE_RESOLUTIONS]: true,
 };
 
 type RevisionProtocolState = 'unknown' | 'available' | 'absent';
@@ -1702,6 +1716,8 @@ export async function backgroundSync(): Promise<void> {
       STORES.STOCKS,
       STORES.STOCK_TRANSACTIONS,
       STORES.DIVIDENDS,
+      STORES.TRANSACTION_TEMPLATES,
+      STORES.OCCURRENCE_RESOLUTIONS,
     ];
 
     // Sequential to avoid concurrent IDB transactions
@@ -1761,6 +1777,8 @@ function storeNameToTable(storeName: string): string {
     stockTransactions: 'stock_transactions',
     dividends: 'dividends',
     balanceSnapshots: 'balance_snapshots',
+    transactionTemplates: 'transaction_templates',
+    occurrenceResolutions: 'occurrence_resolutions',
   };
   return map[storeName] ?? storeName;
 }
@@ -1787,6 +1805,18 @@ function remoteToLocalRecord(storeName: string, record: Record<string, unknown>)
           ? camel.categoryId
           : null,
     };
+  }
+  if (storeName === STORES.TRANSACTION_TEMPLATES) {
+    return normalizeTransactionTemplate(
+      camel as unknown as Partial<TransactionTemplate> &
+        Pick<TransactionTemplate, 'id'>,
+    ) as unknown as Record<string, unknown>;
+  }
+  if (storeName === STORES.OCCURRENCE_RESOLUTIONS) {
+    return normalizeOccurrenceResolution(
+      camel as unknown as Partial<OccurrenceResolution> &
+        Pick<OccurrenceResolution, 'id'>,
+    ) as unknown as Record<string, unknown>;
   }
   return camel;
 }
@@ -1818,7 +1848,7 @@ export function preparePayloadForRemote(
   }
 
   // Convert ms timestamps to ISO strings for Postgres
-  for (const key of ['created_at', 'updated_at']) {
+  for (const key of ['created_at', 'updated_at', 'resolved_at']) {
     if (typeof converted[key] === 'number') {
       converted[key] = new Date(converted[key] as number).toISOString();
     }
@@ -1842,6 +1872,10 @@ export function preparePayloadForRemote(
     !('stock_id' in converted) &&
     !('billing_day' in converted) &&
     !('product' in converted);
+  const hasTemplateShape =
+    'entry_kind' in converted && 'name' in converted && !('stock_id' in converted);
+  const hasOccurrenceResolutionShape =
+    'occurrence_key' in converted && 'source_kind' in converted;
 
   if (hasStockShape) {
     if (converted.sort_order === undefined || converted.sort_order === null) {
@@ -1870,6 +1904,27 @@ export function preparePayloadForRemote(
     if (converted.qty === undefined || converted.qty === null) converted.qty = 0;
     if (converted.rate === undefined || converted.rate === null) converted.rate = 0;
     if (converted.fee === undefined || converted.fee === null) converted.fee = 0;
+    if (converted.created_at == null) converted.created_at = nowIso;
+    if (converted.updated_at == null) converted.updated_at = nowIso;
+  }
+  if (hasTemplateShape) {
+    if (converted.entry_kind === undefined || converted.entry_kind === null) {
+      converted.entry_kind = 'standard';
+    }
+    if (converted.description === undefined || converted.description === null) {
+      converted.description = '';
+    }
+    if (converted.fee_amount === undefined || converted.fee_amount === null) {
+      converted.fee_amount = 0;
+    }
+    if (converted.sort_order === undefined || converted.sort_order === null) {
+      converted.sort_order = 0;
+    }
+    if (converted.created_at == null) converted.created_at = nowIso;
+    if (converted.updated_at == null) converted.updated_at = nowIso;
+  }
+  if (hasOccurrenceResolutionShape) {
+    if (converted.resolved_at == null) converted.resolved_at = nowIso;
     if (converted.created_at == null) converted.created_at = nowIso;
     if (converted.updated_at == null) converted.updated_at = nowIso;
   }

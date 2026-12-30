@@ -47,9 +47,10 @@ Flags:
   are fixed for the calendar month, and current-month dates clamp to the
   reference day so no row is in the future).
 
-The seed script waits for the app's `No data yet` empty state, writes IDB v20
-records relative to the current and previous month (plus a next-month payout
-cycle), reloads and verifies the Overview renders `Net Cash Flow`, verifies the
+The seed script waits for the app's `No data yet` empty state, writes IDB v21
+(18-store) records relative to the current and previous month (plus a next-month payout
+cycle), reloads and verifies the Overview renders `Net Cash Flow` plus the
+conditional Due & Payday card, verifies `/settings?section=templates`, the
 seeded `/plan?tab=payout` and `/plan?tab=bills` states (including the Show
 Completed / Inactive toggle), returns to Overview, then closes the context. The
 fixture covers:
@@ -77,6 +78,14 @@ fixture covers:
   Overpaid Rewards Card. This covers `/plan?tab=bills` active cards/rows,
   Show Completed / Inactive, `Inactive` and `Paid Off` badges, shared-split
   badges, and inactive styling without opacity dimming.
+- Six `transactionTemplates`: variable-amount outflow (`Morning Coffee`), fixed
+  monthly bill due today (`Internet Bill`), overdue semi-monthly payday
+  (`Salary Payday`), transfer with ₱15 InstaPay fee (`GCash Top-Up`), refund
+  template (`Work Meal Reimb.`), and an archived-account broken-reference
+  template (`Archived Wallet Test`). Two `occurrenceResolutions` (`logged` and
+  `skipped`) seed the collapsed `Completed & Skipped (2)` disclosure. This covers
+  `/settings?section=templates` table/cards/broken-ref badges, QuickAdd template
+  chips, and Overview `Due & Payday` active/handled states.
 
 ## 3. Launch for Design Checker
 
@@ -120,7 +129,8 @@ Theme preference is stored under `localStorage['expense_tracker_theme_v1']`
 
 Exercise each route that the seed populates (`/`, `/transactions`, `/accounts`,
 `/accounts/detail/?id=<account-id>`, `/plan?tab=budgets`, `/plan?tab=payout`,
-`/plan?tab=bills`, `/available-balance`, `/payout`, `/settings`, `/stocks`) at:
+`/plan?tab=bills`, `/available-balance`, `/payout`, `/settings`,
+`/settings?section=templates`, `/stocks`) at:
 
 | Axis | Values |
 | --- | --- |
@@ -169,7 +179,7 @@ shared Playwright helpers in `e2e/fixtures.ts`:
   route mock for auth `getUser`, PostgREST table GETs, and RPC outcomes; aborts
   every other non-loopback request and records requests for leak assertions.
 - `seedSyncScenario(page, scenario, options)` — installs the synthetic auth
-  shell (except `local-only`), seeds IDB v20 for the chosen scenario, reloads
+  shell (except `local-only`), seeds IDB v21 for the chosen scenario, reloads
   once, and returns `{ requests, releaseRpc }`. Scenarios: `local-only` (use
   the blank-env `out/` static export), `synced`, `offline-pending`, `paused`,
   `revision-conflict-edit`, `blocked-local-delete`, `manual-conflict`,

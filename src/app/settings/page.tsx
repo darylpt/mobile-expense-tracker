@@ -17,6 +17,8 @@ import { useTransactionContext } from '@/context/TransactionContext';
 import { useAccounts } from '@/hooks/useAccounts';
 import { useCategories } from '@/hooks/useCategories';
 import { useStocks } from '@/hooks/useStocks';
+import { useTemplates } from '@/hooks/useTemplates';
+import { TemplatesSection } from '@/components/settings/TemplatesSection';
 import { usePassbookMode } from '@/hooks/usePassbookMode';
 import { useThemePreference, type ThemePreference } from '@/lib/theme';
 import { useRouter, useSearchParams } from 'next/navigation';
@@ -93,6 +95,14 @@ function TagIcon({ className }: { className?: string }) {
   );
 }
 
+function TemplateIcon({ className }: { className?: string }) {
+  return (
+    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className={className} aria-hidden="true" focusable="false">
+      <path strokeLinecap="round" strokeLinejoin="round" d="M3.75 6.75h16.5M3.75 12h16.5m-16.5 5.25h9" />
+    </svg>
+  );
+}
+
 function TrendingUpIcon({ className }: { className?: string }) {
   return (
     <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" strokeWidth={1.5} stroke="currentColor" className={className} aria-hidden="true" focusable="false">
@@ -130,6 +140,7 @@ function LockClosedIcon({ className }: { className?: string }) {
 const SETTINGS_SECTIONS = [
   'accounts',
   'categories',
+  'templates',
   'stocks',
   'preferences',
   'data',
@@ -190,6 +201,16 @@ function SettingsContent() {
     moveStockTo,
   } = useStocks();
 
+  const {
+    templates,
+    isLoading: templatesLoading,
+    refreshTemplates,
+    addTemplate,
+    updateTemplate,
+    deleteTemplate,
+    moveTemplateTo,
+  } = useTemplates();
+
   const { refreshTransactions, transactions = [] } = useTransactionContext();
   const { state: authState } = useAuth();
   const router = useRouter();
@@ -197,12 +218,21 @@ function SettingsContent() {
   const urlSection = parseSettingsSection(searchParams.get('section'));
 
   const refreshAfterReplacement = useCallback(async () => {
-    await Promise.all([refreshAccounts(), refreshCategories(), refreshTransactions()]);
-  }, [refreshAccounts, refreshCategories, refreshTransactions]);
+    await Promise.all([
+      refreshAccounts(),
+      refreshCategories(),
+      refreshTemplates(),
+      refreshTransactions(),
+    ]);
+  }, [refreshAccounts, refreshCategories, refreshTemplates, refreshTransactions]);
 
   const refreshAfterCategoryRename = useCallback(async () => {
-    await Promise.all([refreshCategories(), refreshTransactions()]);
-  }, [refreshCategories, refreshTransactions]);
+    await Promise.all([
+      refreshCategories(),
+      refreshTemplates(),
+      refreshTransactions(),
+    ]);
+  }, [refreshCategories, refreshTemplates, refreshTransactions]);
 
   // Server and first client render must agree, so external URL state is
   // reconciled after hydration.
@@ -211,7 +241,7 @@ function SettingsContent() {
     'orphan-review' | 'cloud-sync' | 'cloud-replacement' | null
   >(null);
   const [pendingHashScroll, setPendingHashScroll] = useState(false);
-  const isLoading = accountsLoading || categoriesLoading || stocksLoading;
+  const isLoading = accountsLoading || categoriesLoading || stocksLoading || templatesLoading;
 
   /* eslint-disable react-hooks/set-state-in-effect -- the fragment and URL are external state read after hydration */
   useEffect(() => {
@@ -366,6 +396,19 @@ function SettingsContent() {
             onRefreshAfterRename={refreshAfterCategoryRename}
           />
         );
+      case 'templates':
+        return (
+          <TemplatesSection
+            accounts={accounts}
+            categories={categories}
+            templates={templates}
+            isLoading={templatesLoading}
+            onAdd={addTemplate}
+            onUpdate={updateTemplate}
+            onDelete={deleteTemplate}
+            onMoveTo={moveTemplateTo}
+          />
+        );
       case 'stocks':
         return (
           <ManageTickers
@@ -407,6 +450,9 @@ function SettingsContent() {
           </SidebarTab>
           <SidebarTab active={desktopActive === 'categories'} onClick={() => selectDesktopSection('categories')} icon={TagIcon}>
             Categories
+          </SidebarTab>
+          <SidebarTab active={desktopActive === 'templates'} onClick={() => selectDesktopSection('templates')} icon={TemplateIcon}>
+            Templates
           </SidebarTab>
           <SidebarTab active={desktopActive === 'stocks'} onClick={() => selectDesktopSection('stocks')} icon={TrendingUpIcon}>
             Stocks
@@ -454,6 +500,7 @@ function SettingsContent() {
                 <div className="overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)]">
                   <HubLink onClick={() => openMobileSection('accounts')} icon={CreditCardIcon}>Accounts &amp; Balances</HubLink>
                   <HubLink onClick={() => openMobileSection('categories')} icon={TagIcon}>Category Mapping</HubLink>
+                  <HubLink onClick={() => openMobileSection('templates')} icon={TemplateIcon}>Quick Add Templates</HubLink>
                   <HubLink onClick={() => openMobileSection('stocks')} icon={TrendingUpIcon}>Stock Tickers</HubLink>
                 </div>
               </div>
