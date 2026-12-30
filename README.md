@@ -23,7 +23,7 @@ When Supabase is configured, changes sync across devices automatically.
 
 Everything is `'use client'` — no server components, API routes, or server actions.
 
-The separate [Expense Integration pilot](specs/expense-integration.md) runs on loopback against disposable PostgreSQL. A hardened WSL local-only writer profile keeps that loopback listener and connects only outbound to the separate synthetic Supabase staging database with pinned verified TLS and a project-reference check; `P3` synthetic staging passed `HS-01`–`HS-07`. The hosted synthetic staging `HS-09` writer was deployed on Host 1 on 2026-12-23 using the `deploy/` package (non-root systemd unit, loopback upstream, restricted-path Nginx TLS proxy, protected environment and production runtime packaging), passed hosted HTTPS route, auth-isolation, replay/conflict, stale-generation, foreign-resource, concurrency and path-boundary checks, and has a repeatable `npm run verify:hosted-writer` check; a 2026-12-24 simulated-Telegram bot path over the hosted writer passed confirm/duplicate/restart recovery. Live 1-sender staging-bot HTTPS delivery and Chromium staging PWA cloud-to-device re-sync passed on 2026-12-24. A scoped data-only restore drill into a new socket-only disposable local PostgreSQL cluster is shipped, and the synthetic `P3` run verified encrypted R2 backup/restore plus operation-key replay (`HS-07`); production recovery remains a separate gate. Household Assistant docs record the Host 1 single-household personal cutover passed `G1`–`G12` on 2026-12-26, and the personal PWA is live at `v0.33.0` (PR #22/#23/#24 merged 2026-12-29; verified public origin + `/manifest.json`); operator applied `020_lockdown_non_managed_writes.sql` on 2026-12-29 with SELECT-only grants verified; `021_templates_and_occurrence_resolutions.sql` is local/reviewable pending rollout, and `022_cash_denomination_account_scope.sql` is a local/reviewable backend migration pending client adoption and operator application. Authenticated live sync and Host 1 bot smoke remain operator follow-ups (not verified here). It does not change the PWA's static deployment or use the portfolio server.
+The separate [Expense Integration pilot](specs/expense-integration.md) runs on loopback against disposable PostgreSQL. A hardened WSL local-only writer profile keeps that loopback listener and connects only outbound to the separate synthetic Supabase staging database with pinned verified TLS and a project-reference check; `P3` synthetic staging passed `HS-01`–`HS-07`. The hosted synthetic staging `HS-09` writer was deployed on Host 1 on 2026-12-23 using the `deploy/` package (non-root systemd unit, loopback upstream, restricted-path Nginx TLS proxy, protected environment and production runtime packaging), passed hosted HTTPS route, auth-isolation, replay/conflict, stale-generation, foreign-resource, concurrency and path-boundary checks, and has a repeatable `npm run verify:hosted-writer` check; a 2026-12-24 simulated-Telegram bot path over the hosted writer passed confirm/duplicate/restart recovery. Live 1-sender staging-bot HTTPS delivery and Chromium staging PWA cloud-to-device re-sync passed on 2026-12-24. A scoped data-only restore drill into a new socket-only disposable local PostgreSQL cluster is shipped, and the synthetic `P3` run verified encrypted R2 backup/restore plus operation-key replay (`HS-07`); production recovery remains a separate gate. Household Assistant docs record the Host 1 single-household personal cutover passed `G1`–`G12` on 2026-12-26, and the personal PWA is live at `v0.33.0` (PR #22/#23/#24 merged 2026-12-29; verified public origin + `/manifest.json`); operator applied `020_lockdown_non_managed_writes.sql` on 2026-12-29 with SELECT-only grants verified; `021_templates_and_occurrence_resolutions.sql` is local/reviewable pending rollout, and `022_cash_denomination_account_scope.sql` (per-account cash denomination scope) is unchanged and operator-reported applied to live Supabase on 2026-12-31 (column/index/FK/functions OK, anon EXECUTE revoked, 0 legacy rows in table; not independently re-verified from this environment); its client adoption landed in `v0.38.0` (IDB v22). Authenticated live sync and Host 1 bot smoke remain operator follow-ups (not verified here). It does not change the PWA's static deployment or use the portfolio server.
 
 ---
 
@@ -55,12 +55,12 @@ src/
 │   ├── auth/               # AuthGuard (route gate), PinScreen (PIN entry overlay)
 │   ├── common/             # Button, Input, Dropdown
 │   ├── forms/              # QuickAddSheet, EditTransactionModal, TransactionFormFields
-│   ├── layout/             # Header (tab nav, user email, sign-out, version badge, sync status, mobile bottom nav)
+│   ├── layout/             # Header (tab nav, user email, sign-out, version badge, sync status, mobile bottom nav), InstallHint, ServiceWorkerRegistration, ThemeSync, AutoBackup, GlobalErrorBanner
 │   ├── summary/            # MonthlySummaryCard orchestrator, OverviewHero, BudgetWatchlist, BudgetEditor, AccountsSnapshot, RecentTransactionsStrip, BalanceSheetSummary, PortfolioSummaryCard, CategoryBreakdown, TransactionList
 │   ├── plan/               # PayoutPlanBoard/ColumnCard/Editor, InstallmentBillsPanel/Modal
 │   ├── stocks/             # HoldingsTable, TransactionLog, DividendLog, ManageTickers
 │   ├── accounts/           # AccountPassbookTable, ReconcileDrawer
-│   └── available-balance/  # CashDenominationInput
+│   └── available-balance/  # CashDenominationInput (per-account scoped)
 ├── context/
 │   ├── AuthContext.tsx     # Auth provider, app lock state, OAuth + magic-link sign-in/sign-out
 │   └── TransactionContext.tsx  # Global state + auth-aware cache lifecycle
@@ -75,9 +75,12 @@ src/
 │   ├── utils.ts               # Formatting, date math, aggregations
 │   ├── aggregations.ts        # Account balance, income/expense breakdown
 │   ├── reconciliation.ts      # Expected balance computation
+│   ├── pay-prefill.ts         # Shared liability Pay QuickAdd prefill helper
+│   ├── install-prompt.ts      # Device-local A2HS prompt capture/standalone helper
 │   ├── csv-import.ts          # Google Sheets CSV import
 │   ├── constants.ts           # DB config, store names
 │   └── *.test.ts              # Co-located unit tests
+├── scripts/generate-sw.mjs    # postbuild: versioned out/sw.js precache app-shell generator
 └── types/
     └── index.d.ts             # All TypeScript interfaces
 ```
@@ -116,7 +119,7 @@ Decision-first Overview orchestrated by `MonthlySummaryCard`:
   compact divided metric strip (`Income`, `Expenses`, `Transfers`, `Saved`
   `this month`). When the previous month has transactions, a spending context
   line compares against it (masked when amounts are hidden).
-- **Retention & discoverability (v0.37.0):** empty Overview `GettingStartedChecklist` + QuickAdd setup guidance/Settings deep links, aggregate current-month pacing line, draft-only `Use last month's spending`, budgetless prompt + `This month` resets/safe rollover/mobile Ledger month row, scope-keyed non-monetary QuickAdd sticky defaults + Ledger `Repeat`, plain-cash default with opt-in full-width denominations/single-cash guard/mobile reconcile sheet, wrapping identities/compact mobile bills/template action layout. See [retention plan](specs/retention-ux-pass.md).
+- **Retention & discoverability (v0.37.0):** empty Overview `GettingStartedChecklist` + QuickAdd setup guidance/Settings deep links, aggregate current-month pacing line, draft-only `Use last month's spending`, budgetless prompt + `This month` resets/safe rollover/mobile Ledger month row, scope-keyed non-monetary QuickAdd sticky defaults + Ledger `Repeat`, plain-cash default with opt-in full-width denominations (single-cash guard retired by DD-124 in v0.38.0; other clauses active)/mobile reconcile sheet, wrapping identities/compact mobile bills/template action layout. See [retention plan](specs/retention-ux-pass.md).
 - **Due & Payday (conditional, v0.34.0):** derived suggestions from scheduled templates, payout paydays, and liability billing cycles in a 14-day lookback / 7-day lookahead window; explicit `Review & Log` opens prefilled QuickAdd, `Skip` is reversible, and no ledger writes happen silently.
 - **Monthly Budget:** Overview-only health summary pills (over, near limit,
   unbudgeted, on track) and alert-first ordering, plus `Planned` / `Spent` /
@@ -130,7 +133,21 @@ Decision-first Overview orchestrated by `MonthlySummaryCard`:
   table) showing each account's Ending Balance prominently plus Starting,
   Inflow, and Outflow, account link, liability type/owed/credit badge, rollups,
   `_orphaned` row with orphan review link, `TOTAL` footer, and internal-transfer
-  footnote. Archived accounts remain visible.
+  footnote. Archived accounts remain visible. Active owed liability rows include
+  the compact inline **Pay** action (`Pay Card`/`Pay BNPL`/`Pay Loan`; accessible
+  name `${visibleLabel} for <account name>`, e.g. `Pay Card for BPI Visa`), opening QuickAdd prefilled as a transfer into the
+  liability with no write until Save (DD-123).
+- **Install hint / offline shell:** a dismissible device-local `Install Expense
+  Tracker for faster access` hint renders as a non-flow floating toast (bottom-right
+  on desktop, above the mobile BottomNav on smaller viewports) only when
+  non-standalone, not dismissed, local transaction data exists, and a
+  `beforeinstallprompt` event was captured (`Install` + `Dismiss`) or iOS/Safari-like
+  browser-menu guidance applies (guidance + `Dismiss` only). Showing/dismissing never
+  shifts page content. Production builds emit a versioned offline app-shell service
+  worker (`out/sw.js`) that only activates after every precache URL is confirmed
+  cached (failed install deletes the partial cache and retries); open pages are never
+  auto-reloaded, stale caches are removed, and push notifications are declined
+  (DD-125).
 - **Cash Flow Trend:** paired trailing six-month Income/Expense bars with month selection and sr-only table.
 - **Recent Transactions:** latest five selected-month transactions with refund,
   reconciliation adjustment, and transfer-fee semantics, or an empty-month
@@ -185,8 +202,12 @@ for storage scope and account isolation.
 ### `/available-balance` — Cash Reconciliation
 
 Per-account expected balance computed from transaction history up to a user-
-selected date. Cash accounts have a denomination breakdown grid (₱1000, ₱500,
-… ₱1); difference shows `current - expected`. This is not read-only: valid
+selected date. Cash accounts have a per-account scoped denomination breakdown
+grid (₱1000, ₱500, … ₱1); difference shows `current - expected`. Multiple cash
+accounts (including archived cash) reconcile independently, plain-total saves
+clear only that account's breakdown for the date, and legacy unresolved
+`accountId: null` rows are preserved in storage/backups but ignored by the UI
+(DD-124). This is not read-only: valid
 balances persist snapshots, and an explicit **Post Adjustment** posts a signed
 reconciliation adjustment that converges expected balance while remaining
 excluded from monthly income, spending, budgets, and bot summary. Pristine
@@ -300,19 +321,46 @@ Data on mobile). Choose Import from Google Sheets for a CSV export.
 5. Invite users via Supabase Dashboard → Authentication → Users → Invite
 6. Restart the dev server — the login page appears on next load
 
+### Offline app shell & install hint (v0.38.0)
+
+`npm run build` runs `next build` and the `postbuild` script
+`scripts/generate-sw.mjs`, which writes `out/sw.js` with a versioned cache
+(`expense-tracker-shell-<app version>-<content hash>`) and a precache manifest
+for all exported route HTML files, `/manifest.json`, `/icons/*`, and
+`/_next/static/*` assets. The service worker:
+
+- fetches every precache URL with bounded concurrency and retries, verifies all
+  entries exist in the cache, and only then calls `skipWaiting()`; if any URL still
+  fails it deletes the partial cache and rejects install so the browser retries
+  instead of activating an incomplete shell; on activation it claims clients,
+  deletes old shell caches, and never auto-reloads open pages (new shell applies
+  on next navigation/reload);
+- ignores non-GET and cross-origin requests entirely (Supabase/auth/foreign
+  origins are never cached), never caches API/JSON user data, and keeps Next
+  `_rsc`/`.txt` RSC payload requests network-only without HTML fallback;
+- serves navigations network-first with cached route/`/` fallback and
+  same-origin precached static assets cache-first with network fallback.
+
+Registration is client-only and production-only at `/sw.js?v=<APP_VERSION>`
+(`ServiceWorkerRegistration`); `next dev`/Jest never register. The service worker
+requires a production/static build served over HTTPS or localhost, and IndexedDB
+remains the source of truth. The install hint is device-local and dismissible
+(`expense_tracker_install_hint_dismissed_v1`); push notifications are explicitly
+declined (DD-125). See [`specs/cash-scope-paycard-pwa.md`](specs/cash-scope-paycard-pwa.md).
+
 ### Scripts
 
 | Command | Purpose |
 |---|---|
 | `npm run dev` | Development server |
-| `npm run build` | Production build |
+| `npm run build` | Production build + `postbuild` `scripts/generate-sw.mjs` generating `out/sw.js` |
 | `npm run start` | Serve production build |
 | `npm run lint` | ESLint |
 | `npm run check:docs` | Docs/config consistency check (links, migrations, versions, Turbopack root) |
 | `npm run audit:seed` | Seed repeatable local design-audit profile (see [docs/design-audit.md](docs/design-audit.md)) |
 | `npm test` | Unit tests (Jest) |
 | `npm run test:e2e` | E2E tests (Playwright, `next dev`) |
-| `npm run test:e2e:prod` | Filter E2E suite against the built static export |
+| `npm run test:e2e:prod` | Static-export E2E suite (filters/archive/templates/offline app shell) |
 | `npm run server` | Portfolio API Server (port 4000, requires Supabase service_role key) |
 | `npm run server:expenses` | Loopback Expense Integration writer (`127.0.0.1:43188`) |
 | `npm run start:expenses` | Production dependency entrypoint for the loopback Expense Integration writer |
@@ -379,7 +427,10 @@ npm run build
 
 **Recommended:** Vercel (optimized for Next.js), Cloudflare Pages, or any
 static host. Zero backend configuration required — auth and sync connect to
-your Supabase project at runtime.
+your Supabase project at runtime. The generated `out/sw.js` must be deployed
+with the rest of `out/`; service worker registration only happens in production
+builds over HTTPS or localhost (not `next dev`), and offline navigation uses the
+versioned precache manifest. Push notifications are not implemented.
 
 ---
 

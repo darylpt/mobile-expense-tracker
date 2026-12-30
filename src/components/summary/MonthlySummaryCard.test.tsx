@@ -27,6 +27,11 @@ const mockUseAccounts = jest.fn();
 const mockUseTemplates = jest.fn();
 const mockGetAllBudgetTargets = jest.fn<Promise<BudgetTarget[]>, []>();
 const mockSetBudgetTarget = jest.fn<Promise<void>, [string, number, string?]>();
+const mockOpenQuickAdd = jest.fn();
+
+jest.mock('@/context/QuickAddContext', () => ({
+  useQuickAdd: () => ({ openQuickAdd: mockOpenQuickAdd }),
+}));
 
 jest.mock('@/hooks/useTransactions', () => ({
   useTransactions: () => mockUseTransactions(),
@@ -318,6 +323,7 @@ function expectLabeledAmountIn(root: HTMLElement, label: string, amount: string)
 
 beforeEach(() => {
   jest.clearAllMocks();
+  mockOpenQuickAdd.mockReset();
   mockAuthState = { state: 'disabled', user: null, authGeneration: 0 };
   mockUseTemplates.mockReturnValue({
     templates: [],
@@ -1075,6 +1081,105 @@ describe('MonthlySummaryCard', () => {
         .getByTestId('account-snapshot-starting')
         .closest('dl')?.className,
     ).toContain('min-[380px]:grid-cols-2');
+  });
+
+  test('Overview AccountsSnapshot shows a Pay action only for active owed liabilities and prefills QuickAdd transaction', async () => {
+    const activeCard: Account = {
+      id: 'card-active',
+      name: 'BPI Card',
+      startingBalance: -1500,
+      sortOrder: 2,
+      accountClass: 'liability',
+      accountType: 'credit_card',
+      includeInSpendableTotal: false,
+      createdAt: 1,
+      updatedAt: 1,
+    };
+    const archivedCard: Account = {
+      ...activeCard,
+      id: 'card-archived',
+      name: 'Old Card',
+      archived: true,
+    };
+    const overpaidCard: Account = {
+      ...activeCard,
+      id: 'card-overpaid',
+      name: 'Overpaid Card',
+      startingBalance: 500,
+    };
+    setupMocks({
+      accounts: [...SAMPLE_ACCOUNTS, activeCard, archivedCard, overpaidCard],
+      accountBalances: [
+        {
+          accountId: 'card-active',
+          accountName: 'BPI Card',
+          startingBalance: -1500,
+          inflow: 0,
+          outflow: 0,
+          endingBalance: -1500,
+        },
+        {
+          accountId: 'card-archived',
+          accountName: 'Old Card',
+          startingBalance: -400,
+          inflow: 0,
+          outflow: 0,
+          endingBalance: -400,
+        },
+        {
+          accountId: 'card-overpaid',
+          accountName: 'Overpaid Card',
+          startingBalance: 500,
+          inflow: 0,
+          outflow: 0,
+          endingBalance: 500,
+        },
+        {
+          accountId: 'cash',
+          accountName: 'Cash',
+          startingBalance: 500,
+          inflow: 0,
+          outflow: 0,
+          endingBalance: 500,
+        },
+      ],
+    });
+    render(<MonthlySummaryCard />);
+    await waitFor(() => expect(mockGetAllBudgetTargets).toHaveBeenCalled());
+
+    const activeRow = screen.getByTestId('account-snapshot-row-card-active');
+    const payButton = within(activeRow).getByRole('button', { name: 'Pay Card for BPI Card' });
+    expect(payButton.textContent).toBe('Pay Card');
+    expect(payButton.getAttribute('aria-label')).toBe('Pay Card for BPI Card');
+    expect(payButton.className).toContain('min-h-11');
+    expect(payButton.className).toContain('lg:min-h-9');
+    expect(within(activeRow).getAllByRole('button')).toHaveLength(1);
+
+    expect(
+      within(screen.getByTestId('account-snapshot-row-card-archived')).queryByRole(
+        'button',
+        { name: /^Pay / },
+      ),
+    ).toBeNull();
+    expect(
+      within(screen.getByTestId('account-snapshot-row-card-overpaid')).queryByRole(
+        'button',
+        { name: /^Pay / },
+      ),
+    ).toBeNull();
+    expect(
+      within(screen.getByTestId('account-snapshot-row-cash')).queryByRole('button', {
+        name: /^Pay /,
+      }),
+    ).toBeNull();
+
+    fireEvent.click(payButton);
+    expect(mockOpenQuickAdd).toHaveBeenCalledWith({
+      type: 'transaction',
+      toAccount: 'card-active',
+      category: 'Bank Transfer',
+      description: 'Pay BPI Card',
+    });
   });
 
   test('renders compact AccountsSnapshot with all four values, rollups, TOTAL, orphan link, archived accounts, and internal transfer note', async () => {

@@ -13,7 +13,7 @@
 import React, { useState, useMemo, useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 import {
   deleteCashDenominationsByDate,
-  getAllCashDenominations,
+  getCashDenominationsForAccountDate,
   getBalanceSnapshots,
   upsertBalanceSnapshot,
 } from '@/lib/idb';
@@ -30,7 +30,7 @@ import {
 import { buildReconciliationAdjustmentDraft } from '@/lib/transaction-semantics';
 import { formatSignedPhp, toCentavos } from '@/lib/money';
 import { getToday } from '@/lib/utils';
-import { isArchivedAccount, isLiabilityAccount } from '@/lib/account-types';
+import { isLiabilityAccount } from '@/lib/account-types';
 import { toDisplayLiabilityBalance } from '@/lib/passbook';
 import { Header } from '@/components/layout/Header';
 import { CashDenominationInput } from '@/components/available-balance/CashDenominationInput';
@@ -440,75 +440,87 @@ export default function AvailableBalancePage() {
     save.seq,
   ]);
 
-  // Cash defaults to plain-total entry. Denomination mode is opt-in or opens
-  // when a breakdown snapshot already exists for the selected date.
-  // Parked schema limitation: cashDenominations is not scoped per account, so
-  // denomination mode is only offered when exactly one active cash account exists.
-  const activeCashAccounts = useMemo(
+  // Cash defaults to plain-total entry. Each cash account has its own scoped
+  // denomination mode (opt-in or auto-opened when a breakdown snapshot already
+  // exists for that account+date); archived cash accounts stay scoped too.
+  const cashAccountIds = useMemo(
     () =>
-      accounts.filter(
-        (account) =>
-          !isArchivedAccount(account) &&
+      accounts
+        .filter((account) =>
           isCashAccount({
             id: account.id,
             name: account.name,
             accountType: account.accountType,
           }),
-      ),
+        )
+        .map((account) => account.id)
+        .sort(),
     [accounts],
   );
-  const archivedAccountIds = useMemo(
-    () =>
-      new Set(
-        accounts
-          .filter((account) => isArchivedAccount(account))
-          .map((account) => account.id),
-      ),
-    [accounts],
-  );
-  const canUseDenominations = activeCashAccounts.length === 1;
-  const activeCashAccountId = canUseDenominations
-    ? activeCashAccounts[0].id
-    : null;
+  const cashAccountIdSet = useMemo(() => new Set(cashAccountIds), [cashAccountIds]);
   const cashModeKey = `${scopeKey}\u0000${asOfDate}`;
-  const [cashSnapshotState, setCashSnapshotState] = useState<{
+  const [cashSnapshotsState, setCashSnapshotsState] = useState<{
     key: string;
-    has: boolean;
-    total: number | null;
-  }>(() => ({ key: cashModeKey, has: false, total: null }));
+    byAccount: Record<string, { has: boolean; total: number | null }>;
+  }>(() => ({ key: cashModeKey, byAccount: {} }));
   const [cashModeChoice, setCashModeChoice] = useState<{
     key: string;
-    value: boolean | null;
-  }>(() => ({ key: cashModeKey, value: null }));
+    byAccount: Record<string, boolean | null>;
+  }>(() => ({ key: cashModeKey, byAccount: {} }));
+  // Reset render-time state when account/date/scope changes, including
+  // verification flips that return to the same descriptor later.
+  let activeCashSnapshots = cashSnapshotsState;
+  if (activeCashSnapshots.key !== cashModeKey) {
+    activeCashSnapshots = { key: cashModeKey, byAccount: {} };
+    setCashSnapshotsState(activeCashSnapshots);
+  }
   let activeCashChoice = cashModeChoice;
-  if (cashModeChoice.key !== cashModeKey) {
-    activeCashChoice = { key: cashModeKey, value: null };
+  if (activeCashChoice.key !== cashModeKey) {
+    activeCashChoice = { key: cashModeKey, byAccount: {} };
     setCashModeChoice(activeCashChoice);
   }
-  const cashSnapshotMatchesDate = cashSnapshotState.key === cashModeKey;
-  const hasCashSnapshotForDate =
-    cashSnapshotMatchesDate && cashSnapshotState.has;
-  const savedCashValue =
-    activeCashAccountId !== null &&
-    currentBalances[activeCashAccountId] !== undefined
-      ? currentBalances[activeCashAccountId].value
-      : null;
-  const conflictingCashSnapshot =
-    hasCashSnapshotForDate &&
-    savedCashValue !== null &&
-    cashSnapshotState.total !== null &&
-    toCentavos(savedCashValue) !== toCentavos(cashSnapshotState.total);
-  const canAutoOpenCashDenominations =
-    hasCashSnapshotForDate &&
-    !conflictingCashSnapshot &&
-    phase === 'ready';
-  const showCashDenominations =
-    canUseDenominations &&
-    (activeCashChoice.value !== null
-      ? activeCashChoice.value
-      : canAutoOpenCashDenominations);
-  const toggleCashDenominations = () => {
-    setCashModeChoice({ key: cashModeKey, value: !showCashDenominations });
+  const cashSnapshots = activeCashSnapshots.byAccount;
+  const cashChoices = activeCashChoice.byAccount;
+
+  const cashSnapshotFor = useCallback(
+    (accountId: string) => cashSnapshots[accountId] ?? { has: false, total: null },
+    [cashSnapshots],
+  );
+  const conflictingCashSnapshotFor = useCallback(
+    (accountId: string) => {
+      const snapshot = cashSnapshotFor(accountId);
+      const saved = currentBalances[accountId];
+      return (
+        snapshot.has &&
+        saved !== undefined &&
+        snapshot.total !== null &&
+        toCentavos(saved.value) !== toCentavos(snapshot.total)
+      );
+    },
+    [cashSnapshotFor, currentBalances],
+  );
+  const showCashDenominationsFor = useCallback(
+    (accountId: string) => {
+      const choice = cashChoices[accountId];
+      if (choice !== undefined && choice !== null) return choice;
+      const snapshot = cashSnapshotFor(accountId);
+      return (
+        snapshot.has &&
+        !conflictingCashSnapshotFor(accountId) &&
+        phase === 'ready'
+      );
+    },
+    [cashChoices, cashSnapshotFor, conflictingCashSnapshotFor, phase],
+  );
+  const toggleCashDenominations = (accountId: string) => {
+    const next = !showCashDenominationsFor(accountId);
+    setCashModeChoice((previous) => ({
+      key: cashModeKey,
+      byAccount: {
+        ...(previous.key === cashModeKey ? previous.byAccount : {}),
+        [accountId]: next,
+      },
+    }));
   };
 
   useEffect(() => {
@@ -516,36 +528,54 @@ export default function AvailableBalancePage() {
     const key = cashModeKey;
     const generation = authGeneration;
     let cancelled = false;
-    if (typeof getAllCashDenominations !== 'function') return;
-    Promise.resolve(getAllCashDenominations())
-      .then((records) => {
-        if (cancelled || getAuthGeneration() !== generation) return;
-        const byDenomination = new Map<number, number>();
-        if (Array.isArray(records)) {
-          for (const record of records) {
-            if (record.date === asOfDate) {
-              byDenomination.set(record.denomination, record.count);
+    if (typeof getCashDenominationsForAccountDate !== 'function') return;
+    const ids = cashAccountIds;
+    Promise.all(
+      ids.map((accountId) =>
+        Promise.resolve(getCashDenominationsForAccountDate(accountId, asOfDate))
+          .then((records) => {
+            const byDenomination = new Map<number, number>();
+            if (Array.isArray(records)) {
+              for (const record of records) {
+                if (record.date === asOfDate && record.accountId === accountId) {
+                  byDenomination.set(record.denomination, record.count);
+                }
+              }
             }
-          }
+            let total = 0;
+            for (const [denomination, count] of byDenomination) {
+              total += denomination * count;
+            }
+            return [
+              accountId,
+              {
+                has: byDenomination.size > 0,
+                total: byDenomination.size > 0 ? total : null,
+              },
+            ] as const;
+          })
+          .catch(
+            () =>
+              [accountId, { has: false, total: null }] as const,
+          ),
+      ),
+    )
+      .then((entries) => {
+        if (cancelled || getAuthGeneration() !== generation) return;
+        const byAccount: Record<string, { has: boolean; total: number | null }> = {};
+        for (const [accountId, snapshot] of entries) {
+          byAccount[accountId] = snapshot;
         }
-        let total = 0;
-        for (const [denomination, count] of byDenomination) {
-          total += denomination * count;
-        }
-        setCashSnapshotState({
-          key,
-          has: byDenomination.size > 0,
-          total: byDenomination.size > 0 ? total : null,
-        });
+        setCashSnapshotsState({ key, byAccount });
       })
       .catch(() => {
         if (cancelled || getAuthGeneration() !== generation) return;
-        setCashSnapshotState({ key, has: false, total: null });
+        setCashSnapshotsState({ key, byAccount: {} });
       });
     return () => {
       cancelled = true;
     };
-  }, [canReadLocalData, authGeneration, cashModeKey, asOfDate]);
+  }, [canReadLocalData, authGeneration, cashModeKey, asOfDate, cashAccountIds]);
 
   // Expected balances are derived from context rows only while the local cache
   // is authorized; retained rows during a locked transition are not ownership
@@ -640,18 +670,20 @@ export default function AvailableBalancePage() {
       ...balances,
       [accountId]: { value: storedValue, updatedAt: Date.now() },
     }));
-    // A plain total supersedes any older cash breakdown for that date so a
-    // later reload/toggle cannot resurrect stale denomination counts.
-    if (activeCashAccountId === accountId) {
-      setCashSnapshotState((previous) =>
-        previous.key === cashModeKey
-          ? { key: previous.key, has: false, total: null }
-          : previous,
-      );
+    // A plain total supersedes only that account's older cash breakdown for
+    // the date so a later reload/toggle cannot resurrect stale counts.
+    if (cashAccountIdSet.has(accountId)) {
+      setCashSnapshotsState((previous) => ({
+        key: cashModeKey,
+        byAccount: {
+          ...(previous.key === cashModeKey ? previous.byAccount : {}),
+          [accountId]: { has: false, total: null },
+        },
+      }));
       if (typeof deleteCashDenominationsByDate === 'function') {
-        void Promise.resolve(deleteCashDenominationsByDate(asOfDate)).catch(
-          () => {},
-        );
+        void Promise.resolve(
+          deleteCashDenominationsByDate(asOfDate, accountId),
+        ).catch(() => {});
       }
     }
   }, [
@@ -663,7 +695,7 @@ export default function AvailableBalancePage() {
     updateBucketBalances,
     clearAdjustConfirmation,
     beginUserEdit,
-    activeCashAccountId,
+    cashAccountIdSet,
     cashModeKey,
     asOfDate,
   ]);
@@ -692,8 +724,18 @@ export default function AvailableBalancePage() {
         ...balances,
         [accountId]: { value: total === 0 ? 0 : total, updatedAt: Date.now() },
       }));
+      setCashSnapshotsState((previous) => ({
+        key: cashModeKey,
+        byAccount: {
+          ...(previous.key === cashModeKey ? previous.byAccount : {}),
+          [accountId]: {
+            has: total !== 0,
+            total: total !== 0 ? total : null,
+          },
+        },
+      }));
     },
-    [canReadLocalData, scopeToken, authGeneration, updateBucketBalances, clearAdjustConfirmation, clearDraftInput, beginUserEdit]
+    [canReadLocalData, scopeToken, authGeneration, updateBucketBalances, clearAdjustConfirmation, clearDraftInput, beginUserEdit, cashModeKey]
   );
 
   // ponytail: sub-split handlers — stable via useCallback, functional updater avoids closure deps
@@ -1045,8 +1087,8 @@ export default function AvailableBalancePage() {
                           ? 'text-semantic-danger'
                           : 'text-[var(--ink-muted)]';
 
-                    const isArchivedRow = archivedAccountIds.has(row.accountId);
-                    const showDenominations = isCash && !isArchivedRow && showCashDenominations;
+                    const showDenominations =
+                      isCash && showCashDenominationsFor(row.accountId);
                     const cashFallbackTotal =
                       entry !== undefined ? entry.value : undefined;
 
@@ -1100,7 +1142,7 @@ export default function AvailableBalancePage() {
                                 <button
                                   type="button"
                                   data-testid={`cash-mode-toggle-${row.accountId}`}
-                                  onClick={toggleCashDenominations}
+                                  onClick={() => toggleCashDenominations(row.accountId)}
                                   className="inline-flex min-h-11 items-center rounded-md px-1 text-xs font-medium text-[var(--accent-text)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
                                 >
                                   Enter total instead
@@ -1174,11 +1216,11 @@ export default function AvailableBalancePage() {
                                       }
                                     />
                                   )}
-                                  {isCash && !isArchivedRow && canUseDenominations && (
+                                  {isCash && (
                                     <button
                                       type="button"
                                       data-testid={`cash-mode-toggle-${row.accountId}`}
-                                      onClick={toggleCashDenominations}
+                                      onClick={() => toggleCashDenominations(row.accountId)}
                                       className="inline-flex min-h-11 items-center rounded-md px-1 text-xs font-medium text-[var(--accent-text)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
                                     >
                                       Use denominations
@@ -1295,8 +1337,8 @@ export default function AvailableBalancePage() {
                   ? 'text-semantic-danger'
                   : 'text-[var(--ink-muted)]';
 
-            const isArchivedRow = archivedAccountIds.has(row.accountId);
-            const showDenominations = isCash && !isArchivedRow && showCashDenominations;
+            const showDenominations =
+              isCash && showCashDenominationsFor(row.accountId);
             const cashFallbackTotal =
               entry !== undefined ? entry.value : undefined;
 
@@ -1350,7 +1392,7 @@ export default function AvailableBalancePage() {
                           <button
                             type="button"
                             data-testid={`cash-mode-toggle-${row.accountId}`}
-                            onClick={toggleCashDenominations}
+                            onClick={() => toggleCashDenominations(row.accountId)}
                             className="inline-flex min-h-11 items-center whitespace-nowrap rounded-md px-1 text-xs font-medium text-[var(--accent-text)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
                           >
                             Enter total instead
@@ -1413,11 +1455,11 @@ export default function AvailableBalancePage() {
                                 <path d="M10.38 1.103a.75.75 0 00-.76 0l-7.25 4.25a.75.75 0 000 1.294l7.25 4.25a.75.75 0 00.76 0l7.25-4.25a.75.75 0 000-1.294l-7.25-4.25z" />
                               </svg>
                             </button>
-                            {isCash && !isArchivedRow && canUseDenominations && (
+                            {isCash && (
                               <button
                                 type="button"
                                 data-testid={`cash-mode-toggle-${row.accountId}`}
-                                onClick={toggleCashDenominations}
+                                onClick={() => toggleCashDenominations(row.accountId)}
                                 className="inline-flex min-h-11 items-center whitespace-nowrap rounded-md px-1 text-xs font-medium text-[var(--accent-text)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
                               >
                                 Use denominations

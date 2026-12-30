@@ -117,8 +117,9 @@ jest.mock('@/lib/idb', () => ({
   updateTransaction: jest.fn(),
   deleteTransaction: jest.fn(),
   getAllCashDenominations: jest.fn(),
+  getCashDenominationsForAccountDate: jest.fn(async () => []),
   addCashDenomination: jest.fn(),
-  deleteCashDenominationsByDate: jest.fn(),
+  deleteCashDenominationsByDate: jest.fn(async () => {}),
 }));
 
 const mockGetBalanceSnapshots = jest.mocked(getBalanceSnapshots);

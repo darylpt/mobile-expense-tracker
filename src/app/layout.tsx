@@ -1,5 +1,5 @@
 import type { Metadata, Viewport } from "next";
-import { Plus_Jakarta_Sans, JetBrains_Mono } from "next/font/google";
+import localFont from "next/font/local";
 import "./globals.css";
 import { AuthProvider } from "@/context/AuthContext";
 import { AuthGuard } from "@/components/auth/AuthGuard";
@@ -9,20 +9,29 @@ import { QuickAddSheet } from "@/components/forms/QuickAddSheet";
 import { LayoutWithError } from "@/components/layout/LayoutWithError";
 import { AutoBackup } from "@/components/layout/AutoBackup";
 import { ThemeSync } from "@/components/layout/ThemeSync";
+import { ServiceWorkerRegistration } from "@/components/layout/ServiceWorkerRegistration";
 import { THEME_INIT_SCRIPT } from "@/lib/theme-script";
 
-const plusJakartaSans = Plus_Jakarta_Sans({
+// Self-hosted latin variable fonts (same families formerly fetched from
+// Google Fonts via next/font/google). Local files keep builds deterministic and
+// offline-safe, and avoid Next.js Google-font loader failures when Google
+// returns extensionless font URLs (vercel/next.js#99114).
+const plusJakartaSans = localFont({
+  src: "./fonts/plus-jakarta-sans-latin.woff2",
   variable: "--font-jakarta",
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
+  weight: "400 700",
+  style: "normal",
   display: "swap",
+  adjustFontFallback: "Arial",
 });
 
-const jetbrainsMono = JetBrains_Mono({
+const jetbrainsMono = localFont({
+  src: "./fonts/jetbrains-mono-latin.woff2",
   variable: "--font-jetbrains",
-  subsets: ["latin"],
-  weight: ["400", "500", "600", "700"],
+  weight: "400 700",
+  style: "normal",
   display: "swap",
+  adjustFontFallback: "Arial",
 });
 
 export const metadata: Metadata = {
@@ -67,6 +76,7 @@ export default function RootLayout({
         />
       </head>
       <body className="min-h-full flex flex-col" suppressHydrationWarning>
+        <ServiceWorkerRegistration />
         <ThemeSync />
         <AuthProvider>
           <AuthGuard>

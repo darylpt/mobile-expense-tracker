@@ -87,6 +87,14 @@ export interface SeedBudgetTarget {
   updatedAt?: number;
 }
 
+export interface SeedCashDenomination {
+  id?: string;
+  accountId: string | null;
+  date: string;
+  denomination: number;
+  count: number;
+}
+
 export interface SeedData {
   accounts: SeedAccount[];
   categories: SeedCategory[];
@@ -94,6 +102,7 @@ export interface SeedData {
   budgetTargets?: SeedBudgetTarget[];
   transactionTemplates?: SeedTransactionTemplate[];
   occurrenceResolutions?: SeedOccurrenceResolution[];
+  cashDenominations?: SeedCashDenomination[];
 }
 
 // ── Default seed data ──────────────────────────────────────────
@@ -181,6 +190,9 @@ export async function seedIndexedDB(page: Page, data: SeedData): Promise<void> {
     if (seedData.budgetTargets && seedData.budgetTargets.length > 0) {
       stores.push('budgetTargets');
     }
+    if (seedData.cashDenominations && seedData.cashDenominations.length > 0) {
+      stores.push('cashDenominations');
+    }
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(stores, 'readwrite');
       for (const a of seedData.accounts) {
@@ -233,6 +245,17 @@ export async function seedIndexedDB(page: Page, data: SeedData): Promise<void> {
             createdAt: now,
             updatedAt: now,
             ...target,
+          });
+        }
+      }
+      if (seedData.cashDenominations && seedData.cashDenominations.length > 0) {
+        const store = tx.objectStore('cashDenominations');
+        for (const record of seedData.cashDenominations) {
+          store.put({
+            id:
+              record.id ??
+              'seed-cd-' + Math.random().toString(36).slice(2, 10),
+            ...record,
           });
         }
       }

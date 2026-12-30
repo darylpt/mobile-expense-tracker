@@ -37,6 +37,35 @@ prompt + `Use last month's spending`, `This month`/mobile Ledger month controls,
 plain-cash default/opt-in denomination region + mobile reconcile sheet, and the
 v0.37.0 wrap/table/touch/bills polish at 320/390/768/1280 in Light/Twilight.
 
+### v0.38.0 cash scope / Pay action / PWA offline audit focus
+
+Consult DD-123–DD-125 and [`specs/cash-scope-paycard-pwa.md`](../specs/cash-scope-paycard-pwa.md)
+(plus amended DD-121 and DD-004/DD-110/DD-111, DD-014/015 masking, DD-003 touch).
+Verify with isolated synthetic data where needed:
+
+- **Overview Pay action (DD-123):** active owed credit-card/BNPL/loan rows show the
+  compact inline `Pay` action (visible `Pay Card`/`Pay BNPL`/`Pay Loan`, accessible
+  `${visibleLabel} for <account name>` e.g. `Pay Card for BPI Visa` containing the
+  visible label, ≥44px below `lg`, compact desktop, token/focus styling); no
+  action on assets, archived, paid-off/overpaid, orphan, rollup, or TOTAL rows.
+  Locked Overview section order/desktop pairing must remain unchanged.
+- **Per-account cash scope (DD-124):** two cash accounts on the same date keep
+  independent denomination pickers/breakdowns/save/plain-clear; archived cash keeps
+  its own scoped picker; legacy `accountId: null` rows never auto-open or attribute;
+  masking hides monetary totals while counts/labels stay visible; 320/390 no
+  overflow; plain-total fallback/coherence preserved.
+- **Install hint & offline shell (DD-125):** floating non-flow toast only when
+  non-standalone, not dismissed, local data present, and captured prompt
+  (`Install`/`Dismiss`) or iOS/Safari-like fallback guidance (`Dismiss` only);
+  bottom-right desktop/above BottomNav mobile, never covers BottomNav, zero
+  displacement of main/hero on show/dismiss at 1280/390/320 Light/Twilight,
+  ≥44px below `lg`/compact desktop, persistent device-local dismissal, no overflow
+  320–1536, no push permission request. Offline shell requires a
+  production build (`postbuild` generates `out/sw.js`); in devtools/Application or
+  Chromium offline mode verify precached route/asset cache, offline reload/navigation
+  with IndexedDB data, old cache cleanup, and no cross-origin/Supabase/API caching.
+  See `e2e/offline-app-shell.spec.ts` (`playwright.prod.config.ts`).
+
 ## 1. Prerequisites, build and serve a blank-env static export
 
 Install dependencies and the Playwright Chromium browser once:
@@ -55,7 +84,10 @@ PORT=4180 node e2e/serve-static.mjs
 
 Blank public Supabase values switch the app into offline local-only mode (no
 login gate, no background sync), and `out/` is served at
-`http://127.0.0.1:4180/`. Leave the server running in one terminal.
+`http://127.0.0.1:4180/`. The v0.38.0 `postbuild` step emits `out/sw.js`; the
+production-only service worker registers on load over localhost/HTTPS (dev server
+does not register) and precaches routes/assets under a versioned cache. Leave
+the server running in one terminal.
 
 ## 2. Seed the repeatable audit profile
 
@@ -79,9 +111,9 @@ Flags:
   are fixed for the calendar month, and current-month dates clamp to the
   reference day so no row is in the future).
 
-The seed script waits for the app's `No data yet` empty state, writes IDB v21
+The seed script waits for the app's `No data yet` empty state, writes IDB v22
 (18-store) records relative to the current and previous month (plus a next-month payout
-cycle), reloads and verifies the Overview renders `Net Cash Flow` plus the
+cycle; cashDenominations store is ready for per-account rows), reloads and verifies the Overview renders `Net Cash Flow` plus the
 conditional Due & Payday card, verifies `/settings?section=templates`, the
 seeded `/plan?tab=budgets` state (Monthly Budget, unbudgeted `Set budget`,
 collapsed inactive toggle, and editor `Override`/`Default`/`Not set` badges +
@@ -226,6 +258,19 @@ For every matrix cell and opened surface:
   finding).
 - **Reduced motion:** transitions/animations and smooth scrolling are disabled;
   no layout jump or hidden content results.
+- **PWA/offline (v0.38.0, DD-125):** verify `out/sw.js` exists and is served with
+  correct scope; every emitted `PRECACHE_URLS` entry is present in the installed
+  cache (install fails cleanly instead of activating incomplete), stale shell caches
+  were deleted, and a newly controlling worker does not auto-reload an open page;
+  the install hint is fixed/floating (hero/main box unchanged before/after show and
+  dismiss, no BottomNav overlap) and hidden on empty data/login/standalone and
+  dismissed via device-local storage, shows browser-menu guidance on iOS/Safari-like
+  UAs, has 44px below-`lg` Install/Dismiss and no overflow at 320–1536, and never
+  requests push permission. In Chromium offline mode (production build), reload `/`
+  and navigate `/transactions/`/`/plan/`: precached routes/assets render with local
+  IndexedDB data; cross-origin/Supabase/API/RSC requests are not cached or answered
+  with HTML; check old version caches are deleted on update and open pages are not
+  auto-reloaded.
 
 
 ## 6. Deterministic sync/conflict scenarios (v0.33.0)
@@ -237,7 +282,7 @@ shared Playwright helpers in `e2e/fixtures.ts`:
   route mock for auth `getUser`, PostgREST table GETs, and RPC outcomes; aborts
   every other non-loopback request and records requests for leak assertions.
 - `seedSyncScenario(page, scenario, options)` — installs the synthetic auth
-  shell (except `local-only`), seeds IDB v21 for the chosen scenario, reloads
+  shell (except `local-only`), seeds IDB v22 for the chosen scenario, reloads
   once, and returns `{ requests, releaseRpc }`. Scenarios: `local-only` (use
   the blank-env `out/` static export), `synced`, `offline-pending`, `paused`,
   `revision-conflict-edit`, `blocked-local-delete`, `manual-conflict`,

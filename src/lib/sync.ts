@@ -1057,6 +1057,25 @@ export async function pullStore(
     } else if (remote.deleted_at || isStale(remote)) {
       // Remote soft-deleted, or the row belongs to a superseded dataset generation.
       toDeleteIds.push(local.id as string);
+    } else if (storeName === STORES.CASH_DENOMINATIONS) {
+      // Cash denominations have no updated_at column, so LWW timestamps are
+      // NaN. Adopt a remote account scope onto an unresolved local row only
+      // when the local row has no pending queued entry (handled above);
+      // preserve local non-null scopes and all other local fields.
+      const localRow = local as unknown as Record<string, unknown>;
+      const localAccountId = localRow.accountId;
+      const remoteAccountId =
+        typeof remote.account_id === 'string' && remote.account_id.length > 0
+          ? remote.account_id
+          : null;
+      if (
+        (localAccountId === null || localAccountId === undefined || localAccountId === '') &&
+        remoteAccountId
+      ) {
+        toWrite.push({ ...localRow, accountId: remoteAccountId });
+      } else {
+        toWrite.push(localRow);
+      }
     } else {
       const localUpdated = (local as Record<string, unknown>).updatedAt as number;
       const remoteUpdated = new Date(remote.updated_at as string).getTime();
@@ -1818,6 +1837,15 @@ function remoteToLocalRecord(storeName: string, record: Record<string, unknown>)
         Pick<OccurrenceResolution, 'id'>,
     ) as unknown as Record<string, unknown>;
   }
+  if (storeName === STORES.CASH_DENOMINATIONS) {
+    return {
+      ...camel,
+      accountId:
+        typeof camel.accountId === 'string' && camel.accountId.length > 0
+          ? camel.accountId
+          : null,
+    };
+  }
   return camel;
 }
 
@@ -1847,6 +1875,14 @@ export function preparePayloadForRemote(
     converted.date = converted.ex_date;
   }
 
+  const isCashDenomination =
+    'denomination' in converted && 'count' in converted && 'date' in converted;
+  // Never send null/undefined account_id for a cash denomination: the managed
+  // write RPC preserves the existing remote scope only when the key is absent.
+  if (isCashDenomination && (converted.account_id === null || converted.account_id === undefined)) {
+    delete converted.account_id;
+  }
+
   // Convert ms timestamps to ISO strings for Postgres
   for (const key of ['created_at', 'updated_at', 'resolved_at']) {
     if (typeof converted[key] === 'number') {
@@ -1869,6 +1905,7 @@ export function preparePayloadForRemote(
     ('shares' in converted || 'price_per_share' in converted || 'total_amount' in converted);
   const hasBalanceSnapshotShape =
     'account_id' in converted &&
+    !isCashDenomination &&
     !('stock_id' in converted) &&
     !('billing_day' in converted) &&
     !('product' in converted);

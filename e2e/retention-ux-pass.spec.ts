@@ -496,7 +496,7 @@ test('R7: liability bill Review & Log shows neutral source guidance from Overvie
   await expect(dialog.getByText(/archived or unavailable/)).toHaveCount(0);
 });
 
-test('R8: cash defaults to plain total, denominations are opt-in full-width with coherent carry/save, and multi-cash guard hides mode', async ({
+test('R8: cash defaults to plain total, denominations are opt-in full-width with coherent carry/save, and multi-cash accounts get independent scoped toggles', async ({
   page,
 }) => {
   await page.setViewportSize(DESKTOP);
@@ -541,7 +541,9 @@ test('R8: cash defaults to plain total, denominations are opt-in full-width with
   await expect(reloadedRow.getByLabel('Current balance for Cash')).toHaveValue('1234');
   await expect.poll(async () => (await readStore<{ accountId: string; value: number }>(page, 'balanceSnapshots')).find((s) => s.accountId === 'acct-cash')?.value).toBe(1234);
 
-  // Multi-cash guard: second active cash account hides denomination mode.
+  // Multi-cash note (historical guard retired in v0.38.0): a second active
+  // cash account gets its own scoped denomination toggle; cash scope specs in
+  // e2e/cash-account-scope.spec.ts cover independent breakdowns in depth.
   await replaceAllSeed(page, {
     accounts: [
       ACCOUNTS[1],
@@ -551,7 +553,9 @@ test('R8: cash defaults to plain total, denominations are opt-in full-width with
     transactions: [],
   });
   await page.goto('/available-balance');
-  await expect(page.getByRole('button', { name: 'Use denominations' })).toHaveCount(0);
+  await expect(
+    page.getByRole('button', { name: 'Use denominations' }).filter({ visible: true }),
+  ).toHaveCount(2);
   await expect(page.getByLabel('Current balance for Cash').filter({ visible: true }).first()).toBeVisible();
 
   // Mobile layout keeps the picker full-width and overflow-free.

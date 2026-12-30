@@ -10,10 +10,11 @@
 
 'use client';
 
-import React, { useState, useEffect, useMemo, useRef, useLayoutEffect } from 'react';
+import React, { useCallback, useState, useEffect, useMemo, useRef, useLayoutEffect } from 'react';
 import Link from 'next/link';
 import { useAuth } from '@/context/AuthContext';
 import { useTransactionContext } from '@/context/TransactionContext';
+import { useQuickAdd } from '@/context/QuickAddContext';
 import { useTransactions } from '@/hooks/useTransactions';
 import { useCategories } from '@/hooks/useCategories';
 import { useAccounts } from '@/hooks/useAccounts';
@@ -47,7 +48,9 @@ import { CategoryBreakdown } from './CategoryBreakdown';
 import { DueSuggestionsCard } from './DueSuggestionsCard';
 import { GettingStartedChecklist } from './GettingStartedChecklist';
 import { calculateOverviewTrends } from '@/lib/trends';
-import type { BudgetTarget, MonthYear } from '@/types';
+import { buildLiabilityPayPrefill, getTransferCategoryName } from '@/lib/pay-prefill';
+import { isArchivedAccount } from '@/lib/account-types';
+import type { Account, BudgetTarget, MonthYear } from '@/types';
 
 const EMPTY_BALANCE_SHEET: BalanceSheetData = {
   spendableCash: 0,
@@ -90,6 +93,19 @@ export function MonthlySummaryCard() {
 
   const { categories } = useCategories();
   const { accounts } = useAccounts();
+  const { openQuickAdd } = useQuickAdd();
+  const transferCategory = useMemo(
+    () => getTransferCategoryName(categories),
+    [categories],
+  );
+  const handlePayLiability = useCallback(
+    (account: Account) => {
+      if (!canReadLocalData || getAuthGeneration() !== authGeneration) return;
+      if (isArchivedAccount(account)) return;
+      openQuickAdd(buildLiabilityPayPrefill(account, transferCategory));
+    },
+    [canReadLocalData, authGeneration, openQuickAdd, transferCategory],
+  );
   const currentCalendarMonth = getCurrentMonthYear();
   const isCurrentMonth =
     monthYear.year === currentCalendarMonth.year &&
@@ -575,6 +591,7 @@ export function MonthlySummaryCard() {
             accounts={ctx.accounts}
             balanceSheet={balanceSheetSummary}
             hideAmounts={hideAmounts}
+            onPayLiability={handlePayLiability}
           />
         </div>
 

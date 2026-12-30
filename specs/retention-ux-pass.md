@@ -12,10 +12,10 @@
 
 User explicitly asked for improvements/additions that make the app a better budget tracker and increase use by users who don't explore or open it often. Implement safely with existing local data/contracts only (no schema/migrations/sync/writer/API/paid services/external APIs). Keep all active decisions (tokens-only, no raw palette/opacity, `.tabular-money`/no-wrap figures, 44px below `lg`/compact desktop, AA, focus/ARIA, scope/generation fences, locked Overview order, explicit-save/no silent writes, masking DD-114/DD-115).
 
-**Parked / do NOT implement (requires schema/product/contract decision or supersession):**
-- Cash-denomination `accountId` schema/CSV/sync migration (D7) — only add a safe UI guard (single-cash-account check) until schema approved.
-- Pay Card CTA inside Overview liability rows (conflicts DD-110/DD-111 density lock).
-- Service worker/offline cache/push notifications/install prompt or A2HS hint; auto-seeding starter accounts/categories/budgets; auto-copy budgets at rollover without explicit Save; synced preferences; new nav tab/calendar/streak/receipts/multi-currency/external APIs.
+**Parked / do NOT implement in the v0.37.0 pass (requires schema/product/contract decision or supersession):**
+- Cash-denomination `accountId` schema/CSV/sync migration (D7) — only add a safe UI guard (single-cash-account check) until schema approved. **Follow-up v0.38.0:** DD-124 adopted `accountId` (IDB v22 + live migration 022) and retired the DD-121 single-cash guard; multiple/archived cash accounts now have independent scoped pickers; legacy `accountId: null` rows stay preserved but ignored.
+- Pay Card CTA inside Overview liability rows (conflicts DD-110/DD-111 density lock). **Follow-up v0.38.0:** DD-123 records a narrow exception — compact inline Pay action on active owed liability rows only, preserving locked section order/density; opens prefilled QuickAdd with explicit Save.
+- Service worker/offline cache/push notifications/install prompt or A2HS hint; auto-seeding starter accounts/categories/budgets; auto-copy budgets at rollover without explicit Save; synced preferences; new nav tab/calendar/streak/receipts/multi-currency/external APIs. **Follow-up v0.38.0:** DD-125 delivers a device-local dismissible A2HS install hint + build-generated versioned offline app-shell service worker (no backend); **push notifications remain explicitly declined**; auto-seeding/auto-copy/synced preferences/new nav remain out of scope.
 - Choosing an automatic source account for due liability-bill Review & Log (avoid guessing a financial source); fix only the false archived error and show neutral guidance.
 
 ---

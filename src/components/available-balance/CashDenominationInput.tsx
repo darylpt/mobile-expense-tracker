@@ -13,7 +13,11 @@
 import React, { useState, useEffect, useCallback, useRef, useId } from 'react';
 import { useAuth } from '@/context/AuthContext';
 import { useTransactionContext } from '@/context/TransactionContext';
-import { getAllCashDenominations, addCashDenomination, deleteCashDenominationsByDate } from '@/lib/idb';
+import {
+  getCashDenominationsForAccountDate,
+  addCashDenomination,
+  deleteCashDenominationsByDate,
+} from '@/lib/idb';
 import { getAuthGeneration } from '@/lib/auth-scope';
 import { formatSignedPhp, toCentavos } from '@/lib/money';
 import { Button } from '@/components/common/Button';
@@ -24,8 +28,8 @@ const DENOMINATIONS = [1000, 500, 200, 100, 50, 20, 10, 5, 1];
 export interface CashDenominationInputProps {
   /** ISO date for the snapshot (the Date Check value) */
   date: string;
-  /** Optional account ID (supports both legacy 'cash' and UUID-migrated Cash accounts) */
-  accountId?: string;
+  /** Required account scope for this breakdown (legacy null rows never match). */
+  accountId: string;
   /** Optional privacy flag to mask displayed total */
   hideAmounts?: boolean;
   /** Saved plain total carried into view until counts are entered/saved. */
@@ -36,6 +40,7 @@ export interface CashDenominationInputProps {
 
 export function CashDenominationInput({
   date,
+  accountId,
   hideAmounts = false,
   fallbackTotal,
   onTotalChange,
@@ -49,7 +54,7 @@ export function CashDenominationInput({
     (authState === 'disabled' ||
       (authState === 'authenticated' && userId !== ''));
 
-  const scopeKey = `${date}\u0000${authState}\u0000${userId}\u0000${authGeneration}\u0000${
+  const scopeKey = `${accountId}\u0000${date}\u0000${authState}\u0000${userId}\u0000${authGeneration}\u0000${
     isScopeVerified ? 'verified' : 'locked'
   }`;
 
@@ -95,16 +100,18 @@ export function CashDenominationInput({
     fallbackTotalRef.current = fallbackTotal;
   }, [fallbackTotal]);
 
-  // Load existing denominations for this date only when auth scope is verified
+  // Load existing denominations for this account+date only when auth scope is verified
   useEffect(() => {
     if (!canReadLocalData) return;
     const activeKey = scopeKey;
     const generation = authGeneration;
     let cancelled = false;
-    getAllCashDenominations()
+    getCashDenominationsForAccountDate(accountId, date)
       .then((records) => {
         if (cancelled || getAuthGeneration() !== generation) return;
-        const filtered = records.filter((r) => r.date === date);
+        const filtered = records.filter(
+          (r) => r.date === date && r.accountId === accountId,
+        );
         const loaded: Record<number, number> = {};
         // Later saves overwrite earlier ones (most recent snapshot wins)
         for (const r of filtered) {
@@ -147,7 +154,7 @@ export function CashDenominationInput({
     return () => {
       cancelled = true;
     };
-  }, [date, canReadLocalData, authGeneration, scopeKey]);
+  }, [accountId, date, canReadLocalData, authGeneration, scopeKey]);
 
   const hasFallback =
     typeof fallbackTotal === 'number' && Number.isFinite(fallbackTotal);
@@ -199,12 +206,14 @@ export function CashDenominationInput({
     const generation = authGeneration;
     setSaving(true);
     try {
-      // Clear existing records for this date before save to prevent duplicates
-      await deleteCashDenominationsByDate(date);
+      // Clear only this account+date's prior records before save to prevent
+      // duplicates without touching other accounts or legacy unresolved rows.
+      await deleteCashDenominationsByDate(date, accountId);
       for (const [denomination, count] of Object.entries(counts)) {
         if (getAuthGeneration() !== generation) return;
         if (count > 0) {
           await addCashDenomination({
+            accountId,
             date,
             denomination: Number(denomination),
             count,

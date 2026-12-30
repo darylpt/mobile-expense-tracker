@@ -5,14 +5,15 @@ import AvailableBalancePage from '@/app/available-balance/page';
 
 const mockGetBalanceSnapshots = jest.fn();
 const mockUpsertBalanceSnapshot = jest.fn();
-const mockGetAllCashDenominations = jest.fn();
+const mockGetCashDenominationsForAccountDate = jest.fn();
 const mockUseTransactionContext = jest.fn();
 const mockUseAuth = jest.fn();
 
 jest.mock('@/lib/idb', () => ({
   getBalanceSnapshots: (...args: unknown[]) => mockGetBalanceSnapshots(...args),
   upsertBalanceSnapshot: (...args: unknown[]) => mockUpsertBalanceSnapshot(...args),
-  getAllCashDenominations: (...args: unknown[]) => mockGetAllCashDenominations(...args),
+  getCashDenominationsForAccountDate: (...args: unknown[]) =>
+    mockGetCashDenominationsForAccountDate(...args),
   addCashDenomination: jest.fn(),
   deleteCashDenominationsByDate: jest.fn(),
 }));
@@ -97,7 +98,7 @@ beforeEach(() => {
   window.localStorage.clear();
   mockGetBalanceSnapshots.mockReset().mockResolvedValue({});
   mockUpsertBalanceSnapshot.mockReset().mockResolvedValue(undefined);
-  mockGetAllCashDenominations.mockReset().mockResolvedValue([]);
+  mockGetCashDenominationsForAccountDate.mockReset().mockResolvedValue([]);
   setupPage(CARD);
 });
 
@@ -402,7 +403,7 @@ describe('AvailableBalancePage liability and cash-wallet presentation', () => {
 
 });
 
-test('multi-cash accounts disable denomination mode safely and keep plain inputs', async () => {
+test('multi-cash accounts each get an independent denomination toggle and scope', async () => {
   const secondCash: Account = {
     ...CASH_WALLET,
     id: 'uuid-petty-cash',
@@ -425,22 +426,58 @@ test('multi-cash accounts disable denomination mode safely and keep plain inputs
   render(<AvailableBalancePage />);
   expect(await screen.findAllByLabelText('Current balance for Main Wallet')).not.toHaveLength(0);
   expect(await screen.findAllByLabelText('Current balance for Petty Cash')).not.toHaveLength(0);
-  expect(screen.queryAllByRole('button', { name: 'Use denominations' })).toHaveLength(0);
+  expect(screen.getAllByTestId('cash-mode-toggle-uuid-cash-wallet').length).toBeGreaterThan(0);
+  expect(screen.getAllByTestId('cash-mode-toggle-uuid-petty-cash').length).toBeGreaterThan(0);
   expect(screen.queryAllByTestId('cash-denomination-input')).toHaveLength(0);
+
+  fireEvent.click(screen.getAllByTestId('cash-mode-toggle-uuid-cash-wallet')[0]);
+  const mainInputs = await screen.findAllByTestId('cash-denomination-input');
+  expect(mainInputs.length).toBeGreaterThan(0);
+  expect(mainInputs.every((el) => el.textContent === 'uuid-cash-wallet')).toBe(true);
+  expect(screen.queryAllByTestId('cash-denomination-region-uuid-petty-cash')).toHaveLength(0);
+
+  fireEvent.click(screen.getAllByTestId('cash-mode-toggle-uuid-petty-cash')[0]);
+  const bothInputs = await screen.findAllByTestId('cash-denomination-input');
+  expect(bothInputs.some((el) => el.textContent === 'uuid-petty-cash')).toBe(true);
+  expect(bothInputs.some((el) => el.textContent === 'uuid-cash-wallet')).toBe(true);
 });
 
-test('existing today breakdown snapshot auto-opens denomination mode', async () => {
+test('existing today breakdown snapshot auto-opens denomination mode only for its scoped account', async () => {
   const now = new Date();
   const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
-  mockGetAllCashDenominations.mockResolvedValue([
-    { id: 'd1', date: today, denomination: 100, count: 4 },
-  ]);
+  mockGetCashDenominationsForAccountDate.mockImplementation(async (accountId: string) =>
+    accountId === CASH_WALLET.id
+      ? [{ id: 'd1', accountId: CASH_WALLET.id, date: today, denomination: 100, count: 4 }]
+      : [],
+  );
   setupPage(CASH_WALLET);
   render(<AvailableBalancePage />);
   expect((await screen.findAllByTestId('cash-denomination-input')).length).toBeGreaterThan(0);
+  expect(
+    screen
+      .getAllByTestId('cash-denomination-input')
+      .every((el) => el.textContent === CASH_WALLET.id),
+  ).toBe(true);
 });
 
-test('one archived cash account plus one active cash account only offers denominations on the active row', async () => {
+test('legacy null accountId rows never auto-open or attribute to a cash account', async () => {
+  const now = new Date();
+  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  // Defensive: even if a caller/mocked read returns unscoped legacy rows, the
+  // page ignores anything whose accountId does not match the scoped account.
+  mockGetCashDenominationsForAccountDate.mockResolvedValue([
+    { id: 'legacy', accountId: null, date: today, denomination: 100, count: 4 },
+  ]);
+  setupPage(CASH_WALLET);
+  render(<AvailableBalancePage />);
+  expect(await screen.findAllByLabelText('Current balance for Main Wallet')).not.toHaveLength(0);
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(screen.queryAllByTestId('cash-denomination-input')).toHaveLength(0);
+});
+
+test('archived cash account keeps its own scoped denomination picker alongside an active cash account', async () => {
   const activeCash: Account = {
     ...CASH_WALLET,
     id: 'uuid-active-cash',
@@ -469,10 +506,17 @@ test('one archived cash account plus one active cash account only offers denomin
   render(<AvailableBalancePage />);
   expect(await screen.findAllByLabelText('Current balance for Active Wallet')).not.toHaveLength(0);
   expect(await screen.findAllByLabelText('Current balance for Old Cash')).not.toHaveLength(0);
-  expect(screen.queryAllByTestId('cash-mode-toggle-uuid-archived-cash')).toHaveLength(0);
   expect(screen.getAllByTestId('cash-mode-toggle-uuid-active-cash').length).toBeGreaterThan(0);
+  expect(screen.getAllByTestId('cash-mode-toggle-uuid-archived-cash').length).toBeGreaterThan(0);
 
   fireEvent.click(screen.getAllByTestId('cash-mode-toggle-uuid-active-cash')[0]);
-  expect(await screen.findAllByTestId('cash-denomination-input')).not.toHaveLength(0);
+  const activeInputs = await screen.findAllByTestId('cash-denomination-input');
+  expect(activeInputs.length).toBeGreaterThan(0);
+  expect(activeInputs.every((el) => el.textContent === 'uuid-active-cash')).toBe(true);
   expect(screen.queryAllByTestId('cash-denomination-region-uuid-archived-cash')).toHaveLength(0);
+
+  fireEvent.click(screen.getAllByTestId('cash-mode-toggle-uuid-archived-cash')[0]);
+  const allInputs = await screen.findAllByTestId('cash-denomination-input');
+  expect(allInputs.some((el) => el.textContent === 'uuid-archived-cash')).toBe(true);
+  expect(screen.queryAllByTestId('cash-denomination-region-uuid-archived-cash').length).toBeGreaterThan(0);
 });

@@ -1,11 +1,11 @@
 import React from 'react';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { Account, CashDenomination } from '@/types';
 import AvailableBalancePage from '@/app/available-balance/page';
 
 const mockGetBalanceSnapshots = jest.fn();
 const mockUpsertBalanceSnapshot = jest.fn();
-const mockGetAllCashDenominations = jest.fn();
+const mockGetCashDenominationsForAccountDate = jest.fn();
 const mockAddCashDenomination = jest.fn();
 const mockDeleteCashDenominationsByDate = jest.fn();
 const mockUseTransactionContext = jest.fn();
@@ -14,7 +14,8 @@ const mockUseAuth = jest.fn();
 jest.mock('@/lib/idb', () => ({
   getBalanceSnapshots: (...args: unknown[]) => mockGetBalanceSnapshots(...args),
   upsertBalanceSnapshot: (...args: unknown[]) => mockUpsertBalanceSnapshot(...args),
-  getAllCashDenominations: (...args: unknown[]) => mockGetAllCashDenominations(...args),
+  getCashDenominationsForAccountDate: (...args: unknown[]) =>
+    mockGetCashDenominationsForAccountDate(...args),
   addCashDenomination: (...args: unknown[]) => mockAddCashDenomination(...args),
   deleteCashDenominationsByDate: (...args: unknown[]) =>
     mockDeleteCashDenominationsByDate(...args),
@@ -98,8 +99,11 @@ beforeEach(() => {
       };
     },
   );
-  mockGetAllCashDenominations.mockReset().mockImplementation(async () =>
-    denominationStore.map((record) => ({ ...record })),
+  mockGetCashDenominationsForAccountDate.mockReset().mockImplementation(
+    async (accountId: string, date: string) =>
+      denominationStore
+        .filter((record) => record.accountId === accountId && record.date === date)
+        .map((record) => ({ ...record })),
   );
   mockAddCashDenomination.mockReset().mockImplementation(
     async (record: Omit<CashDenomination, 'id'>) => {
@@ -108,9 +112,13 @@ beforeEach(() => {
       return id;
     },
   );
-  mockDeleteCashDenominationsByDate.mockReset().mockImplementation(async (date: string) => {
-    denominationStore = denominationStore.filter((record) => record.date !== date);
-  });
+  mockDeleteCashDenominationsByDate.mockReset().mockImplementation(
+    async (date: string, accountId: string) => {
+      denominationStore = denominationStore.filter(
+        (record) => !(record.date === date && record.accountId === accountId),
+      );
+    },
+  );
   setupPage();
 });
 
@@ -140,7 +148,12 @@ test('plain → breakdown → plain edit → toggle back/reload keeps one cohere
   fireEvent.click(saveButtons[0]);
   await waitFor(() => expect(balanceStore['acct-cash']?.value).toBe(500));
   expect(denominationStore).toHaveLength(1);
-  expect(denominationStore[0]).toMatchObject({ date: expect.any(String), denomination: 100, count: 5 });
+  expect(denominationStore[0]).toMatchObject({
+    accountId: 'acct-cash',
+    date: expect.any(String),
+    denomination: 100,
+    count: 5,
+  });
 
   // 3. Switch back to plain total and save ₱1,234.
   fireEvent.click(screen.getAllByRole('button', { name: 'Enter total instead' })[0]);
@@ -175,11 +188,111 @@ test('plain → breakdown → plain edit → toggle back/reload keeps one cohere
   expect(screen.getAllByText('₱1,234.00').length).toBeGreaterThan(0);
 });
 
+test('multiple cash accounts and archived cash keep independent scoped breakdowns; legacy null rows are ignored', async () => {
+  const today = new Date();
+  const todayIso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+  const pettyCash: Account = {
+    ...CASH_WALLET,
+    id: 'acct-petty',
+    name: 'Petty Cash',
+  };
+  const archivedCash: Account = {
+    ...CASH_WALLET,
+    id: 'acct-old-cash',
+    name: 'Old Cash',
+    archived: true,
+  };
+  mockUseTransactionContext.mockReturnValue({
+    transactions: [],
+    accounts: [CASH_WALLET, pettyCash, archivedCash],
+    isLoading: false,
+    isScopeVerified: true,
+    hideAmounts: false,
+    addTransaction: jest.fn().mockResolvedValue(undefined),
+    refreshTransactions: jest.fn().mockResolvedValue(undefined),
+  });
+  denominationStore = [
+    {
+      id: 'legacy-null',
+      accountId: null,
+      date: todayIso,
+      denomination: 100,
+      count: 99,
+    },
+  ];
+
+  render(<AvailableBalancePage />);
+  await waitFor(() =>
+    expect(screen.getAllByTestId('cash-mode-toggle-acct-cash').length).toBeGreaterThan(0),
+  );
+  expect(screen.getAllByTestId('cash-mode-toggle-acct-petty').length).toBeGreaterThan(0);
+  expect(screen.getAllByTestId('cash-mode-toggle-acct-old-cash').length).toBeGreaterThan(0);
+  // Legacy null rows are not attributed to any account, so nothing auto-opens.
+  expect(screen.queryAllByTestId('cash-denomination-input')).toHaveLength(0);
+
+  // Each cash account opens its own picker and saves only its own date rows.
+  fireEvent.click(screen.getAllByTestId('cash-mode-toggle-acct-cash')[0]);
+  const cashRegions = await screen.findAllByTestId('cash-denomination-region-acct-cash');
+  expect(cashRegions.length).toBeGreaterThan(0);
+  const cashHundred = screen
+    .getAllByLabelText('₱100')
+    .filter((el) => cashRegions[0].contains(el))[0] as HTMLInputElement;
+  fireEvent.change(cashHundred, { target: { value: '5' } });
+  fireEvent.click(
+    within(cashRegions[0]).getByRole('button', { name: 'Save Breakdown' }),
+  );
+  await waitFor(() => expect(balanceStore['acct-cash']?.value).toBe(500));
+  expect(balanceStore['acct-petty']).toBeUndefined();
+  expect(denominationStore.filter((r) => r.accountId === 'acct-cash')).toHaveLength(1);
+  expect(denominationStore.find((r) => r.id === 'legacy-null')?.count).toBe(99);
+  expect(screen.queryAllByTestId('cash-denomination-region-acct-petty')).toHaveLength(0);
+
+  // Plain total on Cash clears only Cash's breakdown, not other accounts/legacy.
+  fireEvent.click(screen.getAllByRole('button', { name: 'Enter total instead' })[0]);
+  const cashInput = screen.getAllByLabelText('Current balance for Cash Wallet')[0] as HTMLInputElement;
+  fireEvent.change(cashInput, { target: { value: '1234' } });
+  await waitFor(() => expect(balanceStore['acct-cash']?.value).toBe(1234));
+  await waitFor(() =>
+    expect(denominationStore.filter((r) => r.accountId === 'acct-cash')).toHaveLength(0),
+  );
+  expect(denominationStore.find((r) => r.id === 'legacy-null')?.count).toBe(99);
+
+  // Petty Cash has an independent picker and scope (not affected by Cash).
+  fireEvent.click(screen.getAllByTestId('cash-mode-toggle-acct-petty')[0]);
+  const pettyRegions = await screen.findAllByTestId('cash-denomination-region-acct-petty');
+  expect(pettyRegions.length).toBeGreaterThan(0);
+  const pettyHundred = screen
+    .getAllByLabelText('₱100')
+    .filter((el) => pettyRegions[0].contains(el))[0] as HTMLInputElement;
+  fireEvent.change(pettyHundred, { target: { value: '2' } });
+  fireEvent.click(
+    within(pettyRegions[0]).getByRole('button', { name: 'Save Breakdown' }),
+  );
+  await waitFor(() => expect(balanceStore['acct-petty']?.value).toBe(200));
+  expect(balanceStore['acct-cash']?.value).toBe(1234);
+  expect(denominationStore.filter((r) => r.accountId === 'acct-petty')).toHaveLength(1);
+  expect(denominationStore.find((r) => r.id === 'legacy-null')?.count).toBe(99);
+
+  // Archived cash accounts remain reconcilable with their own scope.
+  await waitFor(() =>
+    expect(
+      screen.getAllByTestId('cash-mode-toggle-acct-old-cash').some(
+        (el) => !el.hasAttribute('disabled'),
+      ),
+    ).toBe(true),
+  );
+  fireEvent.click(screen.getAllByTestId('cash-mode-toggle-acct-old-cash')[0]);
+  const archivedRegions = await screen.findAllByTestId(
+    'cash-denomination-region-acct-old-cash',
+  );
+  expect(archivedRegions.length).toBeGreaterThan(0);
+});
+
 test('conflicting stored snapshot and breakdown do not auto-open the stale breakdown', async () => {
   const today = new Date();
   const todayIso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
   balanceStore['acct-cash'] = { value: 1234, updatedAt: 1 };
-  denominationStore = [{ id: 'd1', date: todayIso, denomination: 100, count: 5 }];
+  denominationStore = [{ id: 'd1', accountId: 'acct-cash', date: todayIso, denomination: 100, count: 5 }];
 
   render(<AvailableBalancePage />);
   await waitFor(() => expect(findCashInput().value).toBe('1234'));

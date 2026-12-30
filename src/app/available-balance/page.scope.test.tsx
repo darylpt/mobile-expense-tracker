@@ -151,6 +151,8 @@ let mockCashTotalChange: ((total: number) => void) | null = null;
 jest.mock('@/lib/idb', () => ({
   getBalanceSnapshots: jest.fn(),
   upsertBalanceSnapshot: jest.fn(),
+  getCashDenominationsForAccountDate: jest.fn(async () => []),
+  deleteCashDenominationsByDate: jest.fn(async () => {}),
 }));
 
 jest.mock('@/components/layout/Header', () => ({

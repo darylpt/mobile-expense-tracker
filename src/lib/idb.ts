@@ -16,6 +16,7 @@ import {
   normalizeAccountMetadata,
   validateAccountMetadata,
 } from './account-types';
+import { isCashAccount } from './reconciliation';
 import { generateId } from './utils';
 import { parseCsv, type ParsedCsv } from './csv-import';
 import { selectBudgetTargetForScope } from './budgets';
@@ -166,6 +167,7 @@ export interface ExpenseTrackerDB {
     value: CashDenomination;
     indexes: {
       date: string;
+      'by-account-date': [string, string];
     };
   };
   [STORES.PAYOUTS]: {
@@ -322,6 +324,7 @@ async function openHydratedDB(): Promise<IDBPDatabase<ExpenseTrackerDB>> {
       if (!db.objectStoreNames.contains(STORES.CASH_DENOMINATIONS)) {
         const cdStore = db.createObjectStore(STORES.CASH_DENOMINATIONS, { keyPath: 'id' });
         cdStore.createIndex('date', 'date', { unique: false });
+        cdStore.createIndex('by-account-date', ['accountId', 'date'], { unique: false });
       }
 
       if (!db.objectStoreNames.contains(STORES.PAYOUTS)) {
@@ -816,6 +819,26 @@ async function openHydratedDB(): Promise<IDBPDatabase<ExpenseTrackerDB>> {
         }
       }
 
+      // ── Migration: v21 → v22 (per-account cash denomination scope) ──
+      if (oldVersion < 22 && db.objectStoreNames.contains(STORES.CASH_DENOMINATIONS)) {
+        const cdStore = transaction.objectStore(STORES.CASH_DENOMINATIONS);
+        if (!cdStore.indexNames.contains('by-account-date')) {
+          cdStore.createIndex('by-account-date', ['accountId', 'date'], { unique: false });
+        }
+        const accounts = db.objectStoreNames.contains(STORES.ACCOUNTS)
+          ? ((await transaction.objectStore(STORES.ACCOUNTS).getAll()) as Account[])
+          : [];
+        const fallbackAccountId = resolveCashDenominationFallbackAccountId(accounts);
+        let cursor = await cdStore.openCursor();
+        while (cursor) {
+          const existing = cursor.value as CashDenomination;
+          if (typeof existing.accountId !== 'string' || existing.accountId.trim() === '') {
+            await cursor.update({ ...existing, accountId: fallbackAccountId });
+          }
+          cursor = await cursor.continue();
+        }
+      }
+
     },
   });
 
@@ -832,6 +855,30 @@ async function openHydratedDB(): Promise<IDBPDatabase<ExpenseTrackerDB>> {
   }
 
   return db;
+}
+
+/**
+ * Deterministic legacy cash-denomination account fallback used by the v22 IDB
+ * upgrade and backup import: prefer the legacy `'cash'` account id, otherwise
+ * attribute only when exactly one local cash-type account exists (including
+ * archived accounts). Ambiguous or absent data resolves to null.
+ */
+function resolveCashDenominationFallbackAccountId(accounts: Account[]): string | null {
+  const safeAccounts = (Array.isArray(accounts) ? accounts : []).filter(
+    (account): account is Account =>
+      Boolean(account) && typeof account === 'object' && !Array.isArray(account)
+  );
+  if (safeAccounts.some((account) => account.id === 'cash')) return 'cash';
+  const cashAccounts = safeAccounts.filter((account) => {
+    const meta = normalizeAccountMetadata(account);
+    if (meta.accountType === 'cash') return true;
+    const id = typeof account.id === 'string' ? account.id : '';
+    const name = typeof account.name === 'string' ? account.name : '';
+    return isCashAccount({ id, name, accountType: meta.accountType });
+  });
+  if (cashAccounts.length !== 1) return null;
+  const onlyId = cashAccounts[0].id;
+  return typeof onlyId === 'string' && onlyId.length > 0 ? onlyId : null;
 }
 
 /**
@@ -1715,7 +1762,7 @@ export async function moveCategoryTo(id: string, targetIndex: number): Promise<v
 // ============================================================
 
 /**
- * Get all cash denomination records.
+ * Get all cash denomination records (backup/resync/migration use).
  */
 export async function getAllCashDenominations(): Promise<CashDenomination[]> {
   const db = await getDB();
@@ -1723,14 +1770,35 @@ export async function getAllCashDenominations(): Promise<CashDenomination[]> {
 }
 
 /**
- * Add a new cash denomination record.
+ * Get cash denomination records scoped to one account and date.
+ * Legacy rows with `accountId: null` are intentionally not attributed.
+ */
+export async function getCashDenominationsForAccountDate(
+  accountId: string,
+  date: string
+): Promise<CashDenomination[]> {
+  if (!accountId) return [];
+  const db = await getDB();
+  return db.getAllFromIndex(STORES.CASH_DENOMINATIONS, 'by-account-date', [accountId, date]);
+}
+
+/** New cash-denomination writes always carry a non-null account scope. */
+export type CashDenominationInput = Omit<CashDenomination, 'id' | 'accountId'> & {
+  accountId: string;
+};
+
+/**
+ * Add a new cash denomination record scoped to an account.
  */
 export async function addCashDenomination(
-  cd: Omit<CashDenomination, 'id'>
+  cd: CashDenominationInput
 ): Promise<string> {
+  if (typeof cd.accountId !== 'string' || cd.accountId.trim() === '') {
+    throw new Error('Cash denomination requires an accountId');
+  }
   const db = await getDB();
   const id = generateId();
-  const record = { ...cd, id };
+  const record: CashDenomination = { ...cd, accountId: cd.accountId, id };
   const idbTx = db.transaction([STORES.CASH_DENOMINATIONS, STORES.SYNC_QUEUE], 'readwrite');
   await idbTx.objectStore(STORES.CASH_DENOMINATIONS).add(record);
   enqueueSyncEntryInTx(idbTx.objectStore(STORES.SYNC_QUEUE), STORES.CASH_DENOMINATIONS, id, 'create', record);
@@ -1763,10 +1831,18 @@ export async function deleteCashDenomination(id: string): Promise<void> {
 }
 
 /**
- * Delete all cash denomination records for a given date.
- * Used to clear existing records before saving a fresh snapshot.
+ * Delete all cash denomination records for one account and date.
+ * Used to clear just that account's previous snapshot before saving a fresh
+ * breakdown; other accounts and legacy unresolved (`accountId: null`) rows are
+ * untouched.
  */
-export async function deleteCashDenominationsByDate(date: string): Promise<void> {
+export async function deleteCashDenominationsByDate(
+  date: string,
+  accountId: string
+): Promise<void> {
+  if (typeof accountId !== 'string' || accountId.trim() === '') {
+    throw new Error('deleteCashDenominationsByDate requires an accountId');
+  }
   const db = await getDB();
   const tx = db.transaction(
     [STORES.CASH_DENOMINATIONS, STORES.SYNC_QUEUE, STORES.SYNC_DELETIONS],
@@ -1776,8 +1852,8 @@ export async function deleteCashDenominationsByDate(date: string): Promise<void>
   const syncStore = tx.objectStore(STORES.SYNC_QUEUE);
   const deletionStore = tx.objectStore(STORES.SYNC_DELETIONS);
   const cascadeGroupId = generateId();
-  const index = store.index('date');
-  let cursor = await index.openCursor(date);
+  const index = store.index('by-account-date');
+  let cursor = await index.openCursor([accountId, date]);
   while (cursor) {
     const record = cursor.value;
     enqueueLocalDeleteInTx(
@@ -3215,14 +3291,41 @@ export function normalizeBackup(input: BackupData | LegacyBackupV1): Record<stri
     if (!Array.isArray(data[STORES.OCCURRENCE_RESOLUTIONS])) {
       data[STORES.OCCURRENCE_RESOLUTIONS] = [];
     }
+    if (Array.isArray(data[STORES.CASH_DENOMINATIONS])) {
+      data[STORES.CASH_DENOMINATIONS] = data[STORES.CASH_DENOMINATIONS].map(
+        normalizeBackupCashDenomination
+      );
+    }
     return data;
   }
   const data: Record<string, unknown[]> = {};
   for (const [field, store] of Object.entries(LEGACY_STORE_FIELDS)) {
     const records = (input.data as Record<string, unknown[] | undefined>)[field];
-    if (Array.isArray(records)) data[store] = records;
+    if (Array.isArray(records)) {
+      data[store] =
+        store === STORES.CASH_DENOMINATIONS
+          ? records.map(normalizeBackupCashDenomination)
+          : records;
+    }
   }
   return data;
+}
+
+/**
+ * Normalize a cash-denomination backup row without attributing legacy rows:
+ * a present non-empty accountId is preserved, an invalid present value becomes
+ * null, and a missing field stays missing so importAllData can apply the safe
+ * single-cash fallback.
+ */
+function normalizeBackupCashDenomination(record: unknown): unknown {
+  if (!record || typeof record !== 'object' || Array.isArray(record)) return record;
+  const raw = record as Record<string, unknown>;
+  if (!Object.hasOwn(raw, 'accountId')) return raw;
+  const accountId =
+    typeof raw.accountId === 'string' && raw.accountId.trim() !== ''
+      ? raw.accountId
+      : null;
+  return accountId === raw.accountId ? raw : { ...raw, accountId };
 }
 
 export async function exportAllData(): Promise<BackupData> {
@@ -3292,6 +3395,25 @@ export async function importAllData(backup: BackupData | LegacyBackupV1): Promis
           record as Partial<OccurrenceResolution> & Pick<OccurrenceResolution, 'id'>,
         ),
       );
+    } else if (store === STORES.CASH_DENOMINATIONS) {
+      const importedAccounts =
+        (preparedData[STORES.ACCOUNTS] as Account[] | undefined) ?? [];
+      const fallbackAccountId = resolveCashDenominationFallbackAccountId(importedAccounts);
+      preparedData[store] = data[store].map((record) => {
+        const raw =
+          record && typeof record === 'object' && !Array.isArray(record)
+            ? (record as Record<string, unknown>)
+            : {};
+        if (typeof raw.accountId === 'string' && raw.accountId.trim() !== '') {
+          return raw;
+        }
+        // Explicit legacy null stays unresolved; a missing field gets the same
+        // deterministic single-cash fallback as the IDB v22 upgrade when safe.
+        return {
+          ...raw,
+          accountId: Object.hasOwn(raw, 'accountId') ? null : fallbackAccountId,
+        };
+      });
     } else {
       preparedData[store] = data[store];
     }
@@ -3398,6 +3520,10 @@ function remapSnapshot(
       const id = catMap.get(category.id);
       return id ? { ...category, id } : category;
     }),
+    cashDenominations: snapshot.cashDenominations.map((record) => ({
+      ...record,
+      accountId: remapAccountRef(record.accountId ?? null, acctMap),
+    })),
     transactions: snapshot.transactions.map((transaction) => ({
       ...transaction,
       fromAccount: remapAccountRef(transaction.fromAccount, acctMap),
@@ -3479,6 +3605,7 @@ export async function ensureUuids(): Promise<void> {
       STORES.TRANSACTIONS,
       STORES.BUDGET_TARGETS,
       STORES.BALANCE_SNAPSHOTS,
+      STORES.CASH_DENOMINATIONS,
       STORES.PAYOUT_PLANS,
       STORES.INSTALLMENT_BILLS,
       STORES.TRANSACTION_TEMPLATES,
@@ -3580,6 +3707,17 @@ export async function ensureUuids(): Promise<void> {
     for (const bill of await billStore.getAll()) {
       const accountId = acctMap.get(bill.accountId);
       if (accountId) await billStore.put({ ...bill, accountId });
+    }
+
+    const cashDenominationStore = tx.objectStore(STORES.CASH_DENOMINATIONS);
+    for (const record of await cashDenominationStore.getAll()) {
+      const accountId =
+        typeof record.accountId === 'string'
+          ? (acctMap.get(record.accountId) ?? record.accountId)
+          : null;
+      if (accountId !== record.accountId) {
+        await cashDenominationStore.put({ ...record, accountId });
+      }
     }
 
     const planStore = tx.objectStore(STORES.PAYOUT_PLANS);

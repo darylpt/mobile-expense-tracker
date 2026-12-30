@@ -10,7 +10,7 @@
 //
 // The script never reads .env* files and aborts every non-loopback network
 // request. It opens the app once to reach the empty state, seeds IndexedDB
-// v21 records (18 stores; including accounts, categories, transactions,
+// v22 records (18 stores; including accounts, categories, transactions,
 // global-default + month-override budgetTargets, payoutPlans, installmentBills,
 // transactionTemplates, and occurrenceResolutions) relative to the current
 // month (plus 6 Quick Add templates and occurrence resolutions), verifies the
@@ -153,7 +153,7 @@ function seedUuid(number) {
   return `7e57da7a-0000-4000-8000-${String(number).padStart(12, '0')}`;
 }
 
-/** Deterministic synthetic data matching the current IDB v21 schema (18 stores) for a given month. */
+/** Deterministic synthetic data matching the current IDB v22 schema (18 stores) for a given month. */
 export function buildSeedData(reference = new Date()) {
   const baseTimestamp = new Date(reference.getFullYear(), reference.getMonth(), 1, 0, 0, 0, 0).getTime();
   const currentMonthKey = monthKeyForOffset(reference, 0);
@@ -735,7 +735,7 @@ export function buildSeedData(reference = new Date()) {
     },
   ];
 
-  // ── Quick Add templates + occurrence resolutions (IDB v21) ──
+  // ── Quick Add templates + occurrence resolutions (IDB v22 stores) ──
   const todayIso = isoDateForOffset(reference, 0);
   const upcomingIso = isoDateForOffset(reference, 3);
   const currentMonthFirst = `${currentMonthKey}-01`;

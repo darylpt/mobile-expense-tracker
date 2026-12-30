@@ -80,7 +80,7 @@ test('v20 -> v21 adds template and occurrence resolution stores and indexes with
   const db = await getDB();
   try {
     expect(db.version).toBe(DB_VERSION);
-    expect(DB_VERSION).toBe(21);
+    expect(DB_VERSION).toBe(22);
     expect(db.objectStoreNames.contains(STORES.TRANSACTION_TEMPLATES)).toBe(true);
     expect(db.objectStoreNames.contains(STORES.OCCURRENCE_RESOLUTIONS)).toBe(true);
 

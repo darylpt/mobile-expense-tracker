@@ -3,6 +3,7 @@
 import React from 'react';
 import { usePathname } from 'next/navigation';
 import { GlobalErrorBanner } from './GlobalErrorBanner';
+import { InstallHint } from './InstallHint';
 import { BottomNav } from './BottomNav';
 
 /**
@@ -23,6 +24,7 @@ export function LayoutWithError({ children }: { children: React.ReactNode }) {
         Skip to main content
       </a>
       <GlobalErrorBanner />
+      <InstallHint />
       <div
         className={
           isLoginRoute

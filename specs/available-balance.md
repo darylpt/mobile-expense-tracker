@@ -1,6 +1,6 @@
 # Available Balance / Cash Reconciliation
 
-**Status:** ✅ Implemented (updated `v0.37.0`: plain-total cash default, opt-in full-width denominations, single-cash guard, mobile reconcile sheet; v0.32.0 pristine state/current−expected/explicit Post Adjustment)
+**Status:** ✅ Implemented (updated `v0.38.0`: per-account cash denomination scope IDB v22, single-cash guard retired by DD-124, archived cash scoped; v0.37.0 plain-total default/opt-in full-width denominations/mobile reconcile sheet; v0.32.0 pristine state/current−expected/explicit Post Adjustment)
 
 A reconciliation screen that shows expected vs. actual current balance for each account, with an explicit optional Post Adjustment that creates a reconciliation adjustment transaction.
 
@@ -55,13 +55,14 @@ Positive (jade surplus) = have more than expected. Negative (crimson shortfall) 
 
 The Cash account (`id = 'cash'`) defaults to **plain-total** entry (auto-saving the existing balance-snapshot behavior). An opt-in **denomination grid** mode lets users enter physical bill/coin counts (₱1000, ₱500, ₱200, ₱100, ₱50, ₱20, ₱10, ₱5, ₱1) instead of typing a total — see the v0.37.0 section below.
 
-### Cash denomination UX (`v0.37.0`, DD-121)
+### Cash denomination UX (`v0.37.0` DD-121 as amended by `v0.38.0` DD-124)
 
-- **Default & entry:** Cash Wallet / Cash accounts open in plain-total mode. Denomination mode opens only when a denomination snapshot already exists for the selected date (auto-detected via `getAllCashDenominations`) or the user explicitly clicks `Use denominations`; `Enter total instead` returns to plain mode.
+- **Per-account scope (`v0.38.0`, DD-124):** `CashDenomination` records carry `accountId: string | null` (IDB v22, compound `by-account-date` index on `['accountId', 'date']`). New writes always store a non-null `accountId`; `CashDenominationInput` requires `accountId`, filters reads/writes/deletes by account+date, includes `accountId` in its scope key (resetting saved/count state on account/date/scope change), and saves `{ accountId, date, denomination, count }`. `getCashDenominationsForAccountDate(accountId, date)` scopes loads; `deleteCashDenominationsByDate(date, accountId)` clears only that account+date's rows. Legacy `accountId: null` rows are never attributed to an account, ignored in per-account pickers/save/delete, and preserved in storage/backup/resync.
+- **Multiple & archived cash accounts:** The DD-121 single-cash guard is retired (DD-124). Every cash account (including archived cash, which remains reconcilable per archived rules) gets its own independent scoped denomination mode/picker and plain-total editing; one account's breakdown/save/plain clear never affects another account or legacy rows.
+- **Default & entry:** Cash Wallet / Cash accounts open in plain-total mode. Denomination mode opens per account only when a scoped denomination snapshot already exists for that account+date (auto-detected via `getCashDenominationsForAccountDate`) or the user explicitly clicks `Use denominations`; `Enter total instead` returns to plain mode. Legacy null rows never auto-open any account.
 - **Full-width picker:** The picker renders in a full-width expandable region below the desktop table row (extra `colSpan` row) or below the mobile account card, preserving compact rows and zero horizontal overflow at 320–1280.
-- **Coherent save:** `Save Breakdown` is the single explicit save for denomination counts; it writes the `cashDenominations` snapshot (replace-by-date) and then updates the reconciled `balanceSnapshots` total together (`onTotalChange` fires on load and explicit save, not on each count edit). Entering denomination mode from plain total carries the saved plain total into the picker until counts are entered (`Showing your saved total until you enter a breakdown.`), so toggling never shows `₱0.00` against a nonzero saved Difference/Post Adjustment. Save is disabled until a count is edited or an existing snapshot was loaded.
-- **Single-cash-account guard (D7, schema parked):** `cashDenominations` has no per-account `accountId` in the current schema, so denomination mode is offered only when exactly one active cash-type account exists. Multiple active cash accounts hide the toggle and keep plain-total inputs; the per-account schema/CSV/sync migration remains parked for a separate approved change.
-- **Mobile reconcile sheet (DD-121):** At `<lg` on `/accounts?tab=reconcile`, selecting a row opens an accessible mobile sheet (`role="dialog"`, `useDialogBehavior` focus trap/Escape/restore, body scroll lock, heading focus/scroll) containing the same `ReconcileDrawer`; desktop keeps the side-by-side list + drawer. Selecting no row leaves the list unobstructed and does not auto-open a sheet.
+- **Coherent save:** `Save Breakdown` is the single explicit save for denomination counts; it writes the scoped `cashDenominations` snapshot (replace that account+date) and then updates the reconciled `balanceSnapshots` total together (`onTotalChange` fires on load and explicit save, not on each count edit). Entering denomination mode from plain total carries the saved plain total into the picker until counts are entered (`Showing your saved total until you enter a breakdown.`), so toggling never shows `₱0.00` against a nonzero saved Difference/Post Adjustment. Save is disabled until a count is edited or an existing scoped snapshot was loaded. Plain-total editing clears only that account+date's breakdown.
+- **Mobile reconcile sheet (DD-121):** At `<lg` on `/accounts?tab=reconcile`, selecting a row opens an accessible mobile sheet (`role="dialog"`, `useDialogBehavior` focus trap/Escape/restore, body scroll lock, heading focus/scroll) containing the same `ReconcileDrawer`; desktop keeps the side-by-side list + drawer. Selecting no row leaves the list unobstructed and does not auto-open a sheet. `ReconcileDrawer` uses the same per-account scoped reads/clears and allows archived cash accounts their own picker.
 
 ## Data Model
 
@@ -79,6 +80,20 @@ interface BalanceSnapshot {
   createdAt: number;
 }
 ```
+
+**Store:** `cashDenominations` — IndexedDB v22, synced via `apply_managed_write` (migration 022)
+
+```typescript
+interface CashDenomination {
+  id: string;
+  accountId: string | null; // null only for unresolved legacy rows; new writes require string
+  date: string;             // ISO date "YYYY-MM-DD"
+  denomination: number;     // bill/coin value
+  count: number;
+}
+```
+
+Indexes: `date` and compound `by-account-date` (`['accountId', 'date']`). The v21→v22 upgrade creates the compound index and backfills missing scopes deterministically: `'cash'` when that account id exists, else the single local cash-type account (including archived), else null; rows with null `accountId` remain in storage/backup but are not indexed under any account. Sync omits null/undefined `account_id` outbound and pulls remote `account_id` onto unresolved unqueued local rows. Schema probe: `scripts/check-supabase-schema.mjs` checks `cash_denominations.account_id` labeled migration `022_cash_denomination_account_scope.sql`.
 
 ## Local identity scope
 
@@ -98,6 +113,7 @@ before server agreement; see [user-data-isolation.md §8](user-data-isolation.md
 
 - **v8→v9:** Added `balanceSnapshots` store + `createdAt`/`updatedAt` on Account & Category
 - **v13:** Added `useSubSplit` and `subSplits` fields to `BalanceSnapshot`
+- **v21→v22 (`v0.38.0`):** Added `CashDenomination.accountId: string | null` and compound `by-account-date` index; deterministic legacy backfill (no queue writes). Supabase migration `022_cash_denomination_account_scope.sql` adds nullable `cash_denominations.account_id` FK/index + backfill and RPC account_id persistence (operator-reported live applied 2026-12-31: column/index/FK/functions present, anon revoked, 0 legacy rows backfilled).
 
 ## UI
 
@@ -125,17 +141,21 @@ Card layout — each account is a separate card with the same fields stacked ver
 |------|------|
 | `src/app/available-balance/page.tsx` | Route page, scope-fenced snapshot/draft state, pristine unentered presentation, sub-split UI, cash denomination toggle, explicit Post Adjustment |
 | `src/lib/reconciliation.ts` | Pure function: `calculateExpectedBalances()` |
-| `src/components/available-balance/CashDenominationInput.tsx` | Denomination grid for Cash account (fallback saved total, explicit Save Breakdown wiring) + `CashDenominationInput.test.tsx` |
-| `src/types/index.d.ts` | `BalanceSnapshot` interface |
-| `src/lib/idb.ts` | `getBalanceSnapshots()`, `upsertBalanceSnapshot()` |
+| `src/components/available-balance/CashDenominationInput.tsx` | Per-account scoped denomination grid (fallback saved total, explicit Save Breakdown wiring) + `CashDenominationInput.test.tsx` |
+| `src/types/index.d.ts` | `BalanceSnapshot`, `CashDenomination` interfaces |
+| `src/lib/idb.ts` | `getBalanceSnapshots()`, `upsertBalanceSnapshot()`, scoped `getCashDenominationsForAccountDate()` / `addCashDenomination()` / `deleteCashDenominationsByDate(date, accountId)`, v22 upgrade |
 | `src/lib/reconciliation.test.ts` | Unit tests for expected balance computation |
-| `src/app/available-balance/page.liability.test.tsx`, `page.scope.test.tsx` | Pristine neutral/no Post Adjustment, explicit 0, draft clearing, saved hydration, liability signs, scope-switch draft reset |
-| `src/app/accounts/page.test.tsx`, `src/components/accounts/__tests__/ReconcileDrawer.test.tsx` | Sibling reconciliation pristine/neutral rows, positive liability expected/current, saved hydration, draft/explicit-0/clear behavior, persisted-clear retention, async load-race preservation, zero pristine writes |
+| `src/app/available-balance/page.liability.test.tsx`, `page.scope.test.tsx`, `page.cash-coherence.test.tsx`, `page.provider-scope.test.tsx` | Pristine neutral/no Post Adjustment, explicit 0, draft clearing, saved hydration, liability signs, scope-switch draft reset, multi-cash independent/archived scope, plain/breakdown coherence |
+| `src/app/accounts/page.test.tsx`, `src/components/accounts/__tests__/ReconcileDrawer.test.tsx` | Sibling reconciliation pristine/neutral rows, positive liability expected/current, saved hydration, draft/explicit-0/clear behavior, persisted-clear retention, async load-race preservation, zero pristine writes, per-account scoped picker/archived |
+| `supabase/tests/022_cash_denomination_migration_test.py`, `supabase/tests/022_cash_denomination_account_scope_test.sql` | Migration 022 SQL verification (unchanged by v0.38.0) |
+| `scripts/check-supabase-schema.mjs` | Live schema probe includes `cash_denominations.account_id` (migration 022) |
 
 
-## v0.37.0 Verification
+## v0.37.0 / v0.38.0 Verification
 
-- `CashDenominationInput.test.tsx` — fallback plain total without writes, explicit Save Breakdown writes counts + updates total, existing-snapshot load hydration.
-- `page.liability.test.tsx` / `page.scope.test.tsx` — plain default, opt-in/auto-open mode, multi-cash guard, scope fences.
-- `ReconcileDrawer.test.tsx` — plain default, opt-in/existing-snapshot auto mode, multi-cash guard, hydration.
-- `e2e/retention-ux-pass.spec.ts` R8/R9 per updated `e2e/phase1-passbook-revamp.spec.ts` and `e2e/accessibility-revamp.spec.ts` cash expectations.
+- `CashDenominationInput.test.tsx` — fallback plain total without writes, explicit Save Breakdown writes counts + updates total with scoped accountId, existing-snapshot load hydration, other-account/legacy rows ignored, saved/count reset on date/account/scope change.
+- `page.liability.test.tsx` / `page.scope.test.tsx` / `page.cash-coherence.test.tsx` — plain default, opt-in/auto-open mode, multi-cash independent pickers/saves, archived cash scope, plain clear isolated per account, legacy null ignored, scope fences.
+- `ReconcileDrawer.test.tsx` — plain default, opt-in/existing-snapshot auto mode, multi-cash allowed per account, archived cash picker, legacy null ignored, hydration.
+- `idb-upgrade-v22.test.ts`, `idb-cash-scope.test.ts`, `backup-roundtrip.test.ts`, `idb-import-uuid-snapshot.test.ts`, `sync.test.ts` — v22 index/backfill, scoped CRUD/delete, legacy backup/fallback, UUID remap, sync null-omit/pull adoption.
+- `e2e/cash-account-scope.spec.ts` (chromium+mobile), updated `e2e/retention-ux-pass.spec.ts` R8, `e2e/phase1-passbook-revamp.spec.ts`, `e2e/accessibility-revamp.spec.ts` — two-cash independent breakdowns/plain clear/reload/legacy null/archived/320/390/1280/Light/Twilight/masking.
+- Migration 022 operator-reported applied live 2026-12-31 (column/index/FK/functions OK, anon revoked, 0 legacy rows); local tests do not independently verify live Supabase state.

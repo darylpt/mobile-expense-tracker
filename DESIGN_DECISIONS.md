@@ -445,7 +445,7 @@ do not renumber or delete entries (mark them `Superseded`).
 - **Source:** `specs/retention-ux-pass.md` §2 W2.2.
 
 ### DD-121 — Reconciliation usability: plain cash default, opt-in full-width denominations, single-cash guard, mobile reconcile visibility
-- **Status:** Accepted (2026-12-30, v0.37.0)
+- **Status:** Accepted (2026-12-30, v0.37.0); single-cash guard clause retired by DD-124 in v0.38.0 — all other clauses remain active.
 - **Scope:** Available Balance, ReconcileDrawer, `/accounts?tab=reconcile`
 - **Decision:** Cash Wallet/Cash accounts default to plain-total entry (auto-saving
   existing snapshot behavior). Denomination mode opens only when a denomination snapshot
@@ -462,10 +462,14 @@ do not renumber or delete entries (mark them `Superseded`).
   mobile sheet/dialog (`useDialogBehavior` focus trap/Escape/focus restore, visible form,
   heading scroll/focus) for the selected account; desktop keeps the side-by-side
   list/drawer layout.
+- **Updated (2026-12-31, v0.38.0):** The single-cash guard clause is retired by DD-124
+  now that `cashDenominations.accountId` is live and scoped per account; plain-total
+  default, opt-in/existing-snapshot auto-entry, full-width region, coherent Save
+  Breakdown/carry behavior, and mobile reconcile sheet remain active.
 - **Rationale:** Plain totals fit most cash checks, denomination counts are an explicit
   opt-in breakdown, and the single-cash guard prevents cross-account corruption until a
   schema change is approved.
-- **Parked:** per-account `cashDenominations.accountId` schema/CSV/sync migration.
+- **Parked (resolved by DD-124):** per-account `cashDenominations.accountId` schema/CSV/sync migration.
 - **Source:** `specs/retention-ux-pass.md` §2 W4; `specs/available-balance.md`.
 
 ### DD-122 — Mobile/tablet polish: wrap identities, scannable tables, touch targets, payout rail, broken templates, compact bills
@@ -486,6 +490,103 @@ do not renumber or delete entries (mark them `Superseded`).
 - **Rationale:** Lazy/mobile users lose context when identities truncate, controls hide,
   or tables/cards push content below the fold.
 - **Source:** `specs/retention-ux-pass.md` §2 W5.
+
+### DD-123 — Overview liability-row inline Pay action (narrow DD-110/DD-111 exception)
+- **Status:** Accepted (2026-12-31, v0.38.0)
+- **Scope:** Overview `AccountsSnapshot` liability rows only
+- **Decision:** Add a compact inline `Pay` action to an Overview `AccountsSnapshot`
+  row only when the referenced account exists, is not archived, is a liability
+  (`credit_card`/`bnpl`/`loan`), and its displayed liability has
+  `toDisplayLiabilityBalance(endingBalance).amountOwed > 0`. Hide it for assets,
+  archived accounts, paid-off/zero, overpaid (`Credit`), orphan/rollup/TOTAL rows,
+  and rows without an account record. The visible label uses the existing
+  `getPayLiabilityLabel` (`Pay Card` / `Pay BNPL` / `Pay Loan`) with a label-in-name-friendly accessible name
+  `${visibleLabel} for <account name>` (for example `Pay Card for BPI Visa`, containing
+  the visible `Pay Card` text). Clicking opens the shared `QuickAddSheet` prefilled through the
+  shared helper `{ type: 'transaction', toAccount: account.id, category: transferCategory,
+  description: 'Pay <name>' }` (same helper as Accounts hub/detail); no write occurs
+  until explicit Save, Cancel writes nothing, and existing QuickAdd sanitization clears
+  a sticky source equal to the destination. Keep the row's existing structure, locked
+  Overview section order and section density (DD-004/DD-110/DD-111) unchanged; the
+  action sits alongside the account link/secondary line, uses tokens/focus ring,
+  ≥44px height below `lg`, compact `lg:min-h-9` desktop, and no nested interactive
+  elements.
+- **Rationale:** Active owed liabilities are the actionable Overview accounts; a
+  narrow inline shortcut removes navigation friction without reopening the deferred
+  Overview density/reorder proposal.
+- **Clarifies/exception:** Narrow exception to DD-110/DD-111; no supersession of
+  DD-004/DD-110/DD-111 outside this inline row action.
+- **Source:** `specs/cash-scope-paycard-pwa-pass.md` Track B; `src/components/summary/AccountsSnapshot.tsx`.
+
+### DD-124 — Per-account cash denomination scope (IDB v22, migration 022 adoption)
+- **Status:** Accepted (2026-12-31, v0.38.0)
+- **Scope:** `cashDenominations` storage, backup/import, sync, `/available-balance`,
+  `CashDenominationInput`, `ReconcileDrawer`, `/accounts?tab=reconcile`
+- **Decision:** `CashDenomination` gains `accountId: string | null` (nullable only for
+  unresolved legacy rows; new writes always require non-null `accountId`). IndexedDB
+  updates to **v22** with a compound `by-account-date` index on `['accountId', 'date']`
+  (existing `date` index retained); the v21→v22 upgrade deterministically backfills
+  missing legacy scopes to `'cash'` when that account id exists, otherwise to the single
+  local cash-type account (including archived), otherwise leaves `accountId: null`
+  without touching other fields or the sync queue. Reads/writes/deletes are scoped by
+  account+date; plain-total saves clear only that row's account+date denomination rows.
+  Legacy `accountId: null` rows stay preserved in storage/backup/resync but are never
+  attributed to an account or shown in any per-account picker/save/delete. All cash
+  accounts (including archived cash, per archived reconciliation rules) get their own
+  scoped opt-in/auto-open picker; the DD-121 single-cash guard is retired (other DD-121
+  clauses stay active). `ensureUuids()` remaps legacy denom `accountId`, queue payloads
+  and marker snapshots; backup import preserves explicit null/missing legacy rows with
+  safe single-cash fallback; CSV replacement continues clearing denominations (`[]`).
+  Sync omits null/undefined `account_id` from cash-denomination payloads (never clearing
+  remote scope), excludes cash denominations from the balance-snapshot payload shape, and
+  pull merge adopts remote `account_id` onto unresolved unqueued local rows while
+  preserving local non-null/queued rows. Migration `022_cash_denomination_account_scope.sql`
+  (operator-reported applied to live Supabase 2026-12-31: column/index/FK/functions
+  present, anon revoked, 0 legacy rows backfilled) remains unchanged.
+- **Rationale:** The live migration unlocks independent, non-corrupting reconciliation
+  of multiple cash accounts and archived cash history; deterministic backfill keeps old
+  single-cash data useful without guessing ambiguous multi-cash attribution.
+- **Supersedes:** DD-121 single-cash-account guard clause only (plain-cash default,
+  opt-in full-width picker, coherent Save Breakdown/carry behavior and mobile reconcile
+  sheet remain Accepted).
+- **Source:** `specs/cash-scope-paycard-pwa-pass.md` Track A; `specs/available-balance.md`.
+
+### DD-125 — PWA install hint and versioned offline app-shell service worker (push declined)
+- **Status:** Accepted (2026-12-31, v0.38.0)
+- **Scope:** Shared app shell (`InstallHint`, `LayoutWithError`, `ServiceWorkerRegistration`,
+  `layout.tsx`), build (`scripts/generate-sw.mjs`, `postbuild`), offline app shell
+- **Decision:** Add a dismissible, device-local Add-to-Home-Screen hint shown only when
+  the app is not standalone (`display-mode: standalone` or `navigator.standalone`), the
+  hint was not dismissed in localStorage
+  (`expense_tracker_install_hint_dismissed_v1`, try/catch), the verified scope has local
+  transaction data, and either a captured `beforeinstallprompt` event is available or
+  iOS/iPadOS/Safari-like browser-menu guidance applies. Capture `beforeinstallprompt`
+  early at module load, call `prompt()`/handle `userChoice`/unavailable safely, show
+  `Install` + `Dismiss` when a captured prompt is available, or browser-menu guidance
+  (`Use your browser menu → Add to Home Screen`) with `Dismiss` only on
+  iOS/iPadOS/Safari-like fallback (no Install button without a captured prompt); never
+  request push permissions. Render the hint as a non-flow fixed/floating toast
+  (bottom-right on desktop `md+`, above the mobile `BottomNav`/safe-area on smaller
+  screens, constrained max-width, `z-[25]` below `BottomNav`/modals/QuickAdd, pointer
+  events on the card only) so showing/dismissing causes zero displacement of
+  main/hero content, never covers `BottomNav` or blocks controls, stays dismissible
+  with ≥44px targets below `lg`/compact desktop, tokens and focus rings. Add a
+  build-time generated versioned offline app-shell service worker at `out/sw.js`
+  (`postbuild`): precache all exported route HTML files, `/manifest.json`, `/icons/*`,
+  and `/_next/static/*` assets; cache name includes app version + content hash; must withdraw/delete a partial cache and fail install if any precache URL fails
+  (bounded-concurrency fetch/retry verifies every URL before `skipWaiting()`, so an
+  incomplete cache never activates); on success activates with `clients.claim()` and
+  deletes old shell caches; fetch ignores non-GET/cross-origin entirely, never caches
+  Supabase/auth/API/RSC/user JSON, keeps `?_rsc`/`.txt` RSC requests network-only (never
+  HTML fallback), serves navigations network-first with cached route/`/` fallback, and
+  serves same-origin precached static assets cache-first with network fallback/update.
+  Register `/sw.js?v=<APP_VERSION>` client-side in production/static builds only
+  (no dev/Jest registration), swallow registration errors, expose no UI, and never
+  auto-reload open pages mid-form; new shell applies on next navigation/reload.
+  Push notifications remain explicitly declined (not parked).
+- **Rationale:** Installable/offline access makes the local-first PWA reliable on
+  mobile without adding backend infrastructure or notification permissions.
+- **Source:** `specs/cash-scope-paycard-pwa-pass.md` Track C; `README.md`; `ARCHITECTURE_MAP.md`.
 
 ---
 
@@ -508,3 +609,4 @@ do not renumber or delete entries (mark them `Superseded`).
 | 2026-12-30 | UX quality pass 2 (Builder) | DD-001–DD-009, DD-101–DD-113 | None: residual `hideAmounts` displays, focus restoration, ARIA IDREF/semantics, touch targets, wrap/labels enforce existing Accepted decisions | No new DD or supersession (DD-001–DD-113 remain Accepted) |
 | 2026-12-30 | UX decisions pass (Builder) | DD-001–DD-009, DD-101–DD-113 | None: device-local `hideAmounts` persistence and app-wide mask-until-focus monetary inputs clarify/extend the masking contract without reversing accepted decisions | DD-114, DD-115 (DD-113 generalized; no supersession; DD-001–DD-113 remain Accepted) |
 | 2026-12-30 | Retention/discoverability UX pass (Builder) | DD-001–DD-009, DD-101–DD-122 | None: first-run checklist, aggregate pacing, scoped QuickAdd defaults + Repeat, month continuity, budget bootstrap, plain-cash/opt-in reconciliation + schema guard, and mobile polish add UX rules without reversing any accepted decision; DD-004/DD-110/DD-111 locked Overview order/density preserved | DD-116–DD-122 (no supersession; DD-001–DD-115 remain Accepted; cashDenominations per-account schema parked) |
+| 2026-12-31 | Cash scope, Pay Card & PWA pass (Builder) | DD-001–DD-009, DD-101–DD-122 | Yes, explicitly approved in plan: Overview liability Pay action touches DD-110/DD-111 deferred density scope; per-account cash scope retires DD-121 single-cash guard; service worker/install hint was previously parked and push was parked/declined | DD-123 (narrow inline Pay exception preserving DD-004/110/111 order/density), DD-124 (retires only DD-121 single-cash guard; other DD-121 clauses remain Accepted), DD-125 (install hint + offline app shell; push notifications remain declined/not implemented). No renumbering/deletion; read-first protocol preserved. |

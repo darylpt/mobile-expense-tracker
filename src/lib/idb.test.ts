@@ -1161,9 +1161,9 @@ describe('idb — local delete archive, recovery helpers, and resyncAll', () => 
     add(STORES.TRANSACTIONS, rec('tx-1', { amount: 10, date: '2026-01-01', type: 'expense', category: 'Food' }));
     add(STORES.ACCOUNTS, rec('acct-1', { name: 'Cash', startingBalance: 0 }));
     add(STORES.CATEGORIES, rec('cat-1', { name: 'Food', type: 'expense' }));
-    add(STORES.CASH_DENOMINATIONS, rec('cd-1', { date: '2026-01-01', denomination: 100, count: 2 }));
-    add(STORES.CASH_DENOMINATIONS, rec('cd-2', { date: '2026-01-01', denomination: 50, count: 1 }));
-    add(STORES.CASH_DENOMINATIONS, rec('cd-single', { date: '2026-01-02', denomination: 20, count: 1 }));
+    add(STORES.CASH_DENOMINATIONS, rec('cd-1', { accountId: 'cash', date: '2026-01-01', denomination: 100, count: 2 }));
+    add(STORES.CASH_DENOMINATIONS, rec('cd-2', { accountId: 'cash', date: '2026-01-01', denomination: 50, count: 1 }));
+    add(STORES.CASH_DENOMINATIONS, rec('cd-single', { accountId: 'cash', date: '2026-01-02', denomination: 20, count: 1 }));
     add(STORES.PAYOUTS, rec('po-1', { date: '2026-01-01', totalAmount: 100, splitMode: 'amount', splits: [] }));
     add(STORES.PAYOUT_PLANS, rec('plan-1', { payoutDate: '2026-01-01', incomeSources: [], allocations: [], savingsSplits: [] }));
     add(STORES.INSTALLMENT_BILLS, rec('bill-1', { accountId: 'acct-1', product: 'Phone', monthlyBill: 100 }));
@@ -1183,7 +1183,7 @@ describe('idb — local delete archive, recovery helpers, and resyncAll', () => 
     await deleteAccount('acct-1');
     await deleteCategory('cat-1');
     await deleteCashDenomination('cd-single');
-    await deleteCashDenominationsByDate('2026-01-01');
+    await deleteCashDenominationsByDate('2026-01-01', 'cash');
     await deletePayout('po-1');
     await deletePayoutPlan('plan-1');
     await deleteInstallmentBill('bill-1');
@@ -1320,7 +1320,7 @@ describe('idb — local delete archive, recovery helpers, and resyncAll', () => 
       [STORES.INSTALLMENT_BILLS, { id: 'r-bill', product: 'Bill' }],
       [STORES.CATEGORIES, { id: 'r-cat', name: 'Food', type: 'expense' }],
       [STORES.TRANSACTION_TEMPLATES, { id: 'r-tpl', name: 'Template' }],
-      [STORES.CASH_DENOMINATIONS, { id: 'r-cd', date: '2026-01-01', denomination: 100, count: 1 }],
+      [STORES.CASH_DENOMINATIONS, { id: 'r-cd', accountId: 'r-acct', date: '2026-01-01', denomination: 100, count: 1 }],
       [STORES.PAYOUTS, { id: 'r-po', date: '2026-01-01', totalAmount: 1, splitMode: 'amount', splits: [] }],
       [STORES.BUDGET_TARGETS, { id: 'r-bt', category: 'Food', amount: 1 }],
       [STORES.BALANCE_SNAPSHOTS, { id: 'r-bs', accountId: 'r-acct', value: 1 }],

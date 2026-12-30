@@ -21,6 +21,7 @@ import { buildAccountPassbook, toDisplayLiabilityBalance } from '@/lib/passbook'
 import { isCashAccount } from '@/lib/reconciliation';
 import { formatSignedPhp } from '@/lib/money';
 import { getPayLiabilityLabel } from '@/lib/account-labels';
+import { buildLiabilityPayPrefill, getTransferCategoryName } from '@/lib/pay-prefill';
 import {
   ACCOUNT_TYPE_LABELS,
   isArchivedAccount,
@@ -83,7 +84,7 @@ function AccountDetailContent() {
   }, [account, canReadLocalData, transactions, accounts]);
 
   const transferCategory = useMemo(
-    () => (categories ?? []).find((c) => c.type === 'transaction')?.name ?? 'Transfer',
+    () => getTransferCategoryName(categories),
     [categories]
   );
 
@@ -243,12 +244,7 @@ function AccountDetailContent() {
                 disabled={archived}
                 onClick={() => {
                   if (archived) return;
-                  openQuickAdd({
-                    type: 'transaction',
-                    toAccount: account.id,
-                    category: transferCategory,
-                    description: `Pay ${account.name}`,
-                  });
+                  openQuickAdd(buildLiabilityPayPrefill(account, transferCategory));
                 }}
                 className="inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-[var(--accent-primary)] px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[var(--accent-primary-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--surface-card)] disabled:cursor-not-allowed disabled:bg-[var(--surface-disabled)] disabled:text-[var(--ink-disabled)] disabled:opacity-100"
               >

@@ -146,6 +146,8 @@ export interface ExpenseBreakdownRow {
 /** A snapshot of cash denomination counts (for Cash account reconciliation) */
 export interface CashDenomination {
   id: string;
+  /** Scoped cash account id. Null only for unresolved legacy rows; new writes are always non-null. */
+  accountId: string | null;
   date: string;       // ISO date "YYYY-MM-DD"
   denomination: number; // bill/coin value, e.g. 1000, 500, 100
   count: number;        // how many of that denomination

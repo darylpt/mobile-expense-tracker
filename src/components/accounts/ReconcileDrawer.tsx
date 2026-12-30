@@ -21,7 +21,7 @@ import { useAuth } from '@/context/AuthContext';
 import { getAuthGeneration } from '@/lib/auth-scope';
 import {
   deleteCashDenominationsByDate,
-  getAllCashDenominations,
+  getCashDenominationsForAccountDate,
   getBalanceSnapshots,
   upsertBalanceSnapshot,
 } from '@/lib/idb';
@@ -34,7 +34,7 @@ import { buildReconciliationAdjustmentDraft } from '@/lib/transaction-semantics'
 import { formatSignedPhp, toCentavos } from '@/lib/money';
 import { getToday } from '@/lib/utils';
 import { toDisplayLiabilityBalance } from '@/lib/passbook';
-import { isArchivedAccount, isLiabilityAccount } from '@/lib/account-types';
+import { isLiabilityAccount } from '@/lib/account-types';
 import { CashDenominationInput } from '@/components/available-balance/CashDenominationInput';
 import { useMaskUntilFocus } from '@/hooks/useMaskUntilFocus';
 
@@ -204,13 +204,10 @@ export function ReconcileDrawer({
 
   const cashAccount = isCashAccount(account);
   const isLiability = isLiabilityAccount(account);
-  const activeCashAccounts = (accounts ?? []).filter(
-    (candidate) => !isArchivedAccount(candidate) && isCashAccount(candidate),
-  );
-  // Parked schema limitation: cashDenominations is not scoped per account, so
-  // denomination mode is only offered when exactly one active cash account exists.
-  const canUseDenominations =
-    cashAccount && !isArchivedAccount(account) && activeCashAccounts.length === 1;
+  // Per-account cashDenominations scope: every cash account (including
+  // archived cash accounts) keeps its own denomination picker and legacy
+  // `accountId: null` rows are never attributed here.
+  const canUseDenominations = cashAccount;
   const cashModeKey = `${scopeKey}\u0000${asOfDate}`;
   const [cashSnapshotState, setCashSnapshotState] = useState<{
     key: string;
@@ -251,14 +248,14 @@ export function ReconcileDrawer({
     const key = cashModeKey;
     const generation = authGeneration;
     let cancelled = false;
-    if (typeof getAllCashDenominations !== 'function') return;
-    Promise.resolve(getAllCashDenominations())
+    if (typeof getCashDenominationsForAccountDate !== 'function') return;
+    Promise.resolve(getCashDenominationsForAccountDate(account.id, asOfDate))
       .then((records) => {
         if (cancelled || getAuthGeneration() !== generation) return;
         const byDenomination = new Map<number, number>();
         if (Array.isArray(records)) {
           for (const record of records) {
-            if (record.date === asOfDate) {
+            if (record.date === asOfDate && record.accountId === account.id) {
               byDenomination.set(record.denomination, record.count);
             }
           }
@@ -280,7 +277,7 @@ export function ReconcileDrawer({
     return () => {
       cancelled = true;
     };
-  }, [canReadLocalData, authGeneration, cashModeKey, asOfDate]);
+  }, [canReadLocalData, authGeneration, cashModeKey, asOfDate, account.id]);
 
   // Load existing balance snapshot for this account within verified scope
   useEffect(() => {
@@ -451,9 +448,9 @@ export function ReconcileDrawer({
             : previous,
         );
         if (typeof deleteCashDenominationsByDate === 'function') {
-          void Promise.resolve(deleteCashDenominationsByDate(asOfDate)).catch(
-            () => {},
-          );
+          void Promise.resolve(
+            deleteCashDenominationsByDate(asOfDate, account.id),
+          ).catch(() => {});
         }
       }
     },
@@ -467,6 +464,7 @@ export function ReconcileDrawer({
       canUseDenominations,
       cashModeKey,
       asOfDate,
+      account.id,
       setAdjustState,
       setCashSnapshotState,
     ]
