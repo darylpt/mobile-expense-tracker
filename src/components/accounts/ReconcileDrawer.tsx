@@ -19,7 +19,12 @@ import type { Account } from '@/types';
 import { useTransactionContext } from '@/context/TransactionContext';
 import { useAuth } from '@/context/AuthContext';
 import { getAuthGeneration } from '@/lib/auth-scope';
-import { getBalanceSnapshots, upsertBalanceSnapshot } from '@/lib/idb';
+import {
+  deleteCashDenominationsByDate,
+  getAllCashDenominations,
+  getBalanceSnapshots,
+  upsertBalanceSnapshot,
+} from '@/lib/idb';
 import {
   calculateExpectedBalances,
   calculateReconciliationDiff,
@@ -29,7 +34,7 @@ import { buildReconciliationAdjustmentDraft } from '@/lib/transaction-semantics'
 import { formatSignedPhp, toCentavos } from '@/lib/money';
 import { getToday } from '@/lib/utils';
 import { toDisplayLiabilityBalance } from '@/lib/passbook';
-import { isLiabilityAccount } from '@/lib/account-types';
+import { isArchivedAccount, isLiabilityAccount } from '@/lib/account-types';
 import { CashDenominationInput } from '@/components/available-balance/CashDenominationInput';
 import { useMaskUntilFocus } from '@/hooks/useMaskUntilFocus';
 
@@ -42,6 +47,8 @@ export interface ReconcileDrawerProps {
   onClose?: () => void;
   /** Optional callback notified when a snapshot is persisted */
   onSaved?: (value: number) => void;
+  /** Optional ref for the dialog heading (mobile sheet initial focus). */
+  headingRef?: React.RefObject<HTMLHeadingElement | null>;
 }
 
 interface SnapshotScopeToken {
@@ -61,6 +68,8 @@ interface SnapshotBucket {
   readonly hasSnapshot: boolean;
   /** True when a persisted snapshot (or loaded cash denominations) existed at load. */
   readonly hydratedSnapshot: boolean;
+  /** Which authority last populated the bucket (saved snapshot beats breakdown load). */
+  readonly origin: 'none' | 'snapshot' | 'cash-load' | 'user';
 }
 
 function isScopeCurrent(
@@ -111,6 +120,7 @@ export function ReconcileDrawer({
   initialDate,
   onClose,
   onSaved,
+  headingRef,
 }: ReconcileDrawerProps) {
   const { transactions, accounts, isScopeVerified, hideAmounts, addTransaction, refreshTransactions } =
     useTransactionContext();
@@ -128,7 +138,6 @@ export function ReconcileDrawer({
   }`;
 
   const [asOfDate, setAsOfDate] = useState<string>(() => initialDate || getToday());
-  const [cashUseDenominations, setCashUseDenominations] = useState(true);
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
 
   const [bucketState, setBucketState] = useState<SnapshotBucket>(() => ({
@@ -140,6 +149,7 @@ export function ReconcileDrawer({
     loaded: false,
     hasSnapshot: false,
     hydratedSnapshot: false,
+    origin: 'none',
   }));
 
   let bucket = bucketState;
@@ -153,6 +163,7 @@ export function ReconcileDrawer({
       loaded: false,
       hasSnapshot: false,
       hydratedSnapshot: false,
+      origin: 'none',
     };
     setBucketState(bucket);
   }
@@ -193,6 +204,83 @@ export function ReconcileDrawer({
 
   const cashAccount = isCashAccount(account);
   const isLiability = isLiabilityAccount(account);
+  const activeCashAccounts = (accounts ?? []).filter(
+    (candidate) => !isArchivedAccount(candidate) && isCashAccount(candidate),
+  );
+  // Parked schema limitation: cashDenominations is not scoped per account, so
+  // denomination mode is only offered when exactly one active cash account exists.
+  const canUseDenominations =
+    cashAccount && !isArchivedAccount(account) && activeCashAccounts.length === 1;
+  const cashModeKey = `${scopeKey}\u0000${asOfDate}`;
+  const [cashSnapshotState, setCashSnapshotState] = useState<{
+    key: string;
+    has: boolean;
+    total: number | null;
+  }>(() => ({ key: cashModeKey, has: false, total: null }));
+  const [cashModeChoice, setCashModeChoice] = useState<{
+    key: string;
+    value: boolean | null;
+  }>(() => ({ key: cashModeKey, value: null }));
+  let activeCashChoice = cashModeChoice;
+  if (cashModeChoice.key !== cashModeKey) {
+    activeCashChoice = { key: cashModeKey, value: null };
+    setCashModeChoice(activeCashChoice);
+  }
+  const hasCashSnapshotForDate =
+    cashSnapshotState.key === cashModeKey && cashSnapshotState.has;
+  const savedPlainValue =
+    bucket.hasSnapshot &&
+    (bucket.origin === 'snapshot' || bucket.origin === 'user')
+      ? bucket.value
+      : null;
+  const conflictingCashSnapshot =
+    hasCashSnapshotForDate &&
+    savedPlainValue !== null &&
+    cashSnapshotState.total !== null &&
+    toCentavos(savedPlainValue) !== toCentavos(cashSnapshotState.total);
+  const canAutoOpenCashDenominations =
+    hasCashSnapshotForDate && !conflictingCashSnapshot && bucket.loaded;
+  const showDenominations =
+    canUseDenominations &&
+    (activeCashChoice.value !== null
+      ? activeCashChoice.value
+      : canAutoOpenCashDenominations);
+
+  useEffect(() => {
+    if (!canReadLocalData) return;
+    const key = cashModeKey;
+    const generation = authGeneration;
+    let cancelled = false;
+    if (typeof getAllCashDenominations !== 'function') return;
+    Promise.resolve(getAllCashDenominations())
+      .then((records) => {
+        if (cancelled || getAuthGeneration() !== generation) return;
+        const byDenomination = new Map<number, number>();
+        if (Array.isArray(records)) {
+          for (const record of records) {
+            if (record.date === asOfDate) {
+              byDenomination.set(record.denomination, record.count);
+            }
+          }
+        }
+        let total = 0;
+        for (const [denomination, count] of byDenomination) {
+          total += denomination * count;
+        }
+        setCashSnapshotState({
+          key,
+          has: byDenomination.size > 0,
+          total: byDenomination.size > 0 ? total : null,
+        });
+      })
+      .catch(() => {
+        if (cancelled || getAuthGeneration() !== generation) return;
+        setCashSnapshotState({ key, has: false, total: null });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [canReadLocalData, authGeneration, cashModeKey, asOfDate]);
 
   // Load existing balance snapshot for this account within verified scope
   useEffect(() => {
@@ -213,7 +301,12 @@ export function ReconcileDrawer({
         if (!snap) {
           setBucketState((prev) => {
             if (prev.token !== token) return prev;
-            if (prev.hasSnapshot || prev.inputText !== '') {
+            if (
+              prev.origin === 'user' ||
+              prev.origin === 'cash-load' ||
+              prev.hasSnapshot ||
+              prev.inputText !== ''
+            ) {
               // Cash-denomination hydration or an early user edit already
               // populated this scope; never clobber it with an empty snapshot.
               return { ...prev, loaded: true };
@@ -228,6 +321,7 @@ export function ReconcileDrawer({
               loaded: true,
               hasSnapshot: false,
               hydratedSnapshot: false,
+              origin: 'none',
             };
           });
           return;
@@ -236,8 +330,8 @@ export function ReconcileDrawer({
         const displayValue = toDisplaySnapshotValue(storedValue, isLiability);
         setBucketState((prev) => {
           if (prev.token !== token) return prev;
-          if (prev.hasSnapshot || prev.inputText !== '') {
-            // Preserve an already-started edit or cash-denomination load.
+          if (prev.origin === 'user' || prev.origin === 'snapshot') {
+            // Preserve an already-applied saved snapshot or early user edit.
             return { ...prev, loaded: true };
           }
           return {
@@ -250,6 +344,7 @@ export function ReconcileDrawer({
             loaded: true,
             hasSnapshot: true,
             hydratedSnapshot: true,
+            origin: 'snapshot',
           };
         });
       })
@@ -282,6 +377,7 @@ export function ReconcileDrawer({
               loaded: true,
               hasSnapshot: true,
               hydratedSnapshot: true,
+              origin: 'user',
             }
           : prev
       );
@@ -348,17 +444,43 @@ export function ReconcileDrawer({
       const displayValue = parsed === 0 ? 0 : parsed;
       const nextValue = toCanonicalSnapshotValue(displayValue, isLiability);
       persistValue(nextValue, raw);
+      if (canUseDenominations) {
+        setCashSnapshotState((previous) =>
+          previous.key === cashModeKey
+            ? { key: previous.key, has: false, total: null }
+            : previous,
+        );
+        if (typeof deleteCashDenominationsByDate === 'function') {
+          void Promise.resolve(deleteCashDenominationsByDate(asOfDate)).catch(
+            () => {},
+          );
+        }
+      }
     },
-    [canReadLocalData, authGeneration, persistValue, isLiability, scopeKey, scopeToken]
+    [
+      canReadLocalData,
+      authGeneration,
+      persistValue,
+      isLiability,
+      scopeKey,
+      scopeToken,
+      canUseDenominations,
+      cashModeKey,
+      asOfDate,
+      setAdjustState,
+      setCashSnapshotState,
+    ]
   );
 
   const handleCashTotalChange = useCallback(
     (total: number, meta?: { source: 'load' | 'edit' }) => {
       if (meta?.source === 'load') {
-        // Hydrate displayed value only when no snapshot/entry exists; never trigger an IDB write on mount.
+        // Hydrate displayed value only when no saved snapshot/entry exists;
+        // never trigger an IDB write or overwrite a saved plain total.
         const storedTotal = toCanonicalSnapshotValue(total, isLiability);
         setBucketState((prev) =>
-          prev.token === scopeToken && !prev.hasSnapshot
+          prev.token === scopeToken &&
+          (prev.origin === 'none' || prev.origin === 'cash-load')
             ? {
                 ...prev,
                 value: storedTotal,
@@ -366,6 +488,7 @@ export function ReconcileDrawer({
                 hasSnapshot: true,
                 hydratedSnapshot: true,
                 loaded: true,
+                origin: 'cash-load',
               }
             : prev
         );
@@ -500,7 +623,11 @@ export function ReconcileDrawer({
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--border-hairline)] pb-3">
         <div>
           <div className="flex items-center gap-2">
-            <h2 className="text-sm font-semibold text-[var(--ink-primary)]">
+            <h2
+              ref={headingRef}
+              tabIndex={headingRef ? -1 : undefined}
+              className="scroll-mt-4 rounded-sm text-sm font-semibold text-[var(--ink-primary)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
+            >
               Reconcile {account.name}
             </h2>
             <span
@@ -716,15 +843,18 @@ export function ReconcileDrawer({
 
       {/* Input Area */}
       <div className="mt-4 space-y-3">
-        {cashAccount && cashUseDenominations ? (
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
+        {canUseDenominations && showDenominations ? (
+          <div
+            data-testid="reconcile-cash-denomination-region"
+            className="w-full space-y-2"
+          >
+            <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-medium text-[var(--ink-secondary)]">
                 Cash Denomination Breakdown
               </span>
               <button
                 type="button"
-                onClick={() => setCashUseDenominations(false)}
+                onClick={() => setCashModeChoice({ key: cashModeKey, value: false })}
                 className="inline-flex min-h-11 items-center rounded-md px-1 text-xs font-medium text-[var(--accent-text)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
               >
                 Enter total instead
@@ -735,6 +865,7 @@ export function ReconcileDrawer({
               date={asOfDate}
               accountId={account.id}
               hideAmounts={hideAmounts}
+              fallbackTotal={bucket.hasSnapshot ? bucket.value : undefined}
               onTotalChange={handleCashTotalChange}
             />
           </div>
@@ -747,10 +878,10 @@ export function ReconcileDrawer({
               >
                 {isLiability ? 'Current Owed' : 'Current Balance'}
               </label>
-              {cashAccount && (
+              {canUseDenominations && (
                 <button
                   type="button"
-                  onClick={() => setCashUseDenominations(true)}
+                  onClick={() => setCashModeChoice({ key: cashModeKey, value: true })}
                   className="inline-flex min-h-11 items-center rounded-md px-1 text-xs font-medium text-[var(--accent-text)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
                 >
                   Use cash denominations

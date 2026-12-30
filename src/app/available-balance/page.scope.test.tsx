@@ -1304,6 +1304,9 @@ describe('AvailableBalancePage verification-only scope', () => {
         <AvailableBalancePage />
       </React.Profiler>,
     );
+    fireEvent.click(
+      screen.getAllByRole('button', { name: 'Use denominations' })[0],
+    );
     await waitFor(() => {
       expect(mockGetBalanceSnapshots.mock.calls.length).toBeGreaterThanOrEqual(2);
       expect(mockCashTotalChange).not.toBeNull();
@@ -1322,6 +1325,11 @@ describe('AvailableBalancePage verification-only scope', () => {
     });
     await waitFor(() => {
       expect(mockGetBalanceSnapshots.mock.calls.length).toBeGreaterThanOrEqual(3);
+    });
+    fireEvent.click(
+      screen.getAllByRole('button', { name: 'Use denominations' })[0],
+    );
+    await waitFor(() => {
       expect(mockCashTotalChange).not.toBeNull();
     });
 

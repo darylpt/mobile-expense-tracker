@@ -557,7 +557,7 @@ describe('InstallmentBillsPanel', () => {
     const settingsLink = within(
       screen.getByTestId('empty-no-liability-note'),
     ).getByRole('link');
-    expect(settingsLink.getAttribute('href')).toBe('/settings');
+    expect(settingsLink.getAttribute('href')).toBe('/settings?section=accounts');
 
     fireEvent.click(screen.getByTestId('btn-add-bill'));
     expect(screen.getByTestId('modal-no-liability-note').textContent).toMatch(

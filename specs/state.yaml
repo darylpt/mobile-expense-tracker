@@ -1,9 +1,9 @@
 project: "mobile-expense-tracker"
-version: "0.36.0"
+version: "0.37.0"
 phase: "build"
 current_epic: "personal-expense-bot-cutover"
-current_story: "ux-decisions-pass"
-last_action: "2026-12-30 — v0.36.0 UX decisions pass (IDB v21 unchanged; no schema/migration/sync/writer/API change): device-local hideAmounts persistence via localStorage expense_tracker_hide_amounts_v1 (default false, SSR/hydration-safe post-mount restore, corrupt/storage-unavailable fallback, toggle persistence, no IDB/Supabase/sync coupling; DD-114); app-wide mask-until-focus for editable monetary inputs via shared useMaskUntilFocus + Input masked mode + MaskedInput (empty/**** unfocused, hidden currency prefix, focus reveal raw draft, blur re-mask, toggle clears reveal, disabled/readonly mask, raw drafts saved, native required suppressed while masked with aria-required preserved; DD-115); audited QuickAdd, TransactionFormFields/EditTransactionModal, BudgetEditor, ReconcileDrawer, Available Balance current/sub-split, InstallmentBillModal, StockTransactionForm, DividendForm/DividendLog, TransactionLog, Settings AccountFormFields, legacy /payout, Templates editor, PayoutPlanEditorModal; non-monetary fields stay visible; ManageTickers display-only price; existing hidden-mode tests/E2E updated; new e2e/ux-decisions-pass.spec.ts; DD-114/DD-115 + DESIGN/docs/specs index/state/map/README aligned; version 0.36.0."
+current_story: "retention-ux-pass"
+last_action: "2026-12-30 — v0.37.0 retention/discoverability UX pass (IDB v21 unchanged; no schema/IDB version/migration/sync/writer/API change): GettingStartedChecklist on empty Overview preserving No data yet/Open Settings (DD-116); QuickAdd setup notice + Add one in Settings, neutral liability source guidance, Settings Categories label, plain Payout empty copy/legacy label, Installment accounts link, template schedule hint; aggregate current-month pacing line + budgetless prompt + draft-only Use last month's spending (DD-117/DD-120); scope-keyed localStorage QuickAdd non-monetary sticky defaults + Ledger Repeat (DD-118); This month resets, visibility/focus month rollover, mobile Ledger month row (DD-119); plain-cash default, opt-in/existing-snapshot full-width denominations with Save Breakdown/carried total, single-cash guard, mobile reconcile sheet (DD-121); wrap identities, single-line desktop template actions, >=44px installment actions, wrapped Payout cycle rail, broken-template chip indicator, compact bills summary (DD-122); new e2e/retention-ux-pass.spec.ts; DD-116–DD-122 + DESIGN/specs index/project-spec/feature specs/ARCHITECTURE_MAP/state aligned; version 0.37.0."
 story_end: "2026-12-28T00:00:00Z"
 stories:
   - "stock-schema"
@@ -34,11 +34,12 @@ stories:
   - "ux-quality-pass"
   - "ux-quality-pass-2"
   - "ux-decisions-pass"
+  - "retention-ux-pass"
   - "personal-writer-single-principal-verify"
 metrics:
   total_skills_simulated: 97
   lifecycle_strictness: "maximum"
-  tests_passing: "1232/1232 Jest tests in 94 suites passed (v0.36.0, --runInBand); lint 0 errors/0 warnings and tsc clean; check:version and check:docs pass (migrations 001–021, DB v21, app 0.36.0); blank-env static build success (13 routes); targeted blank-env Playwright budget-ux + ux-quality-pass + ux-quality-pass-2 + quick-add-summary + phase2b-payout-plan + phase3-ledger-semantics + accessibility-revamp + overview-redesign + phase2a-typed-accounts + payout-calculator + new ux-decisions-pass 153 passed / 1 pre-existing viewport-conditional skip across chromium/mobile (2026-12-30, 0 failures); no schema/migration/SQL/env changes in v0.36.0 so v0.34.0 SQL suites were not re-run"
+  tests_passing: "1276/1276 Jest tests in 98 suites passed (v0.37.0, --runInBand); lint 0 errors/0 warnings and tsc clean; check:version and check:docs pass (migrations 001–021, DB v21, app 0.37.0, 127 local link targets); blank-env static build success (13 routes); targeted blank-env Playwright plan §5 suite + new retention-ux-pass 205 passed / 1 pre-existing viewport-conditional skip across chromium/mobile (2026-12-30, 0 failures); no schema/migration/SQL/env changes in v0.37.0 so v0.34.0 SQL suites were not re-run"
   eslint_errors: 0
   eslint_warnings: 0
   ts_errors: 0

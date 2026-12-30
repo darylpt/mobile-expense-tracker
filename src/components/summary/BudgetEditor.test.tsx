@@ -346,6 +346,9 @@ describe('BudgetEditor', () => {
     );
     expect((screen.getByLabelText('Food budget target') as HTMLInputElement).value).toBe('1700');
     expect((screen.getByLabelText('Utilities budget target') as HTMLInputElement).value).toBe('1200');
+    // The dirty row remains dirty after the prop resync so it still saves.
+    expect(screen.getByTestId('budget-editor-change-summary').textContent).toContain('1 change');
+    expect(screen.getByTestId('budget-editor-delta').textContent).toBe('+₱200.00');
   });
 
   test('clearing an inherited default in This month saves an explicit zero override; zero override shows Override badge', async () => {
@@ -571,5 +574,89 @@ describe('BudgetEditor', () => {
     expect(foodInput.value).toBe('');
     expect(foodInput.placeholder).toBe('****');
     expect(container.innerHTML).not.toContain('1600');
+  });
+});
+
+describe('BudgetEditor Use last month spending bootstrap', () => {
+  test('fills month drafts from previous spending, tracks differing rows dirty, and writes only on Save', () => {
+    const previousSpending = new Map<string, number>([
+      ['Food', 1500],
+      ['Utilities', 650.5],
+    ]);
+    const { onSave } = renderEditor({ previousMonthSpending: previousSpending });
+    expect(onSave).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: "Use last month's spending" }));
+    expect((screen.getByLabelText('Food budget target') as HTMLInputElement).value).toBe('1500');
+    expect((screen.getByLabelText('Utilities budget target') as HTMLInputElement).value).toBe('650.5');
+    expect((screen.getByLabelText('Transport budget target') as HTMLInputElement).value).toBe('');
+    // Food matches current 1500; Utilities differs from 1000; Transport matches 0.
+    expect(screen.getByTestId('budget-editor-change-summary').textContent).toContain('1 change');
+    expect(onSave).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Save Budgets' }));
+    return waitFor(() =>
+      expect(onSave).toHaveBeenCalledWith([
+        { scope: 'month', changes: [{ category: 'Utilities', amount: 650.5 }] },
+      ])
+    );
+  });
+
+  test('Use last month spending handles year boundary, mask mode, and is hidden in Monthly default scope', () => {
+    const previousSpending = new Map<string, number>([['Food', 900]]);
+    renderEditor({
+      monthStr: '2026-01',
+      monthLabel: 'January 2026',
+      budgetTargets: [],
+      previousMonthSpending: previousSpending,
+      hideAmounts: true,
+    });
+    const button = screen.getByRole('button', { name: "Use last month's spending" });
+    expect(button).toBeTruthy();
+    fireEvent.click(button);
+    const foodInput = screen.getByLabelText('Food budget target') as HTMLInputElement;
+    expect(foodInput.value).toBe('');
+    expect(foodInput.placeholder).toBe('****');
+    expect(screen.getByTestId('budget-editor-change-summary').textContent).toContain('1 change');
+    fireEvent.click(screen.getByRole('button', { name: 'Monthly default' }));
+    expect(screen.queryByRole('button', { name: "Use last month's spending" })).toBeNull();
+  });
+
+  test('net-negative previous spending matches a current zero and stays pristine/resyncable', () => {
+    const rows: BudgetProgressRow[] = [
+      { category: 'Food', planned: 0, spent: 0, difference: 0, percentUsed: 0, status: 'unbudgeted', hasActivity: false },
+      { category: 'Utilities', planned: 0, spent: 0, difference: 0, percentUsed: 0, status: 'unbudgeted', hasActivity: false },
+      { category: 'Transport', planned: 0, spent: 0, difference: 0, percentUsed: 0, status: 'unbudgeted', hasActivity: false },
+    ];
+    const previousSpending = new Map<string, number>([
+      ['Food', -50],
+      ['Utilities', 0],
+      ['Transport', -0.01],
+    ]);
+    const { rerender, onSave } = renderEditor({
+      rows,
+      budgetTargets: [],
+      previousMonthSpending: previousSpending,
+    });
+    fireEvent.click(screen.getByRole('button', { name: "Use last month's spending" }));
+    expect((screen.getByLabelText('Food budget target') as HTMLInputElement).value).toBe('');
+    expect(screen.getByTestId('budget-editor-change-summary').textContent).toContain('0 changes');
+    expect(onSave).not.toHaveBeenCalled();
+
+    // Since the clamped blank drafts matched current 0, rows are pristine and
+    // resync when persisted targets arrive.
+    rerender(
+      <BudgetEditor
+        rows={rows}
+        categories={CATEGORIES}
+        budgetTargets={[
+          { id: 'bt-food', category: 'Food', month: '2026-12', amount: 200, createdAt: 1, updatedAt: 1 },
+        ]}
+        monthStr="2026-12"
+        monthLabel="December 2026"
+        previousMonthSpending={previousSpending}
+        onCancel={jest.fn()}
+        onSave={onSave}
+      />,
+    );
+    expect((screen.getByLabelText('Food budget target') as HTMLInputElement).value).toBe('200');
   });
 });

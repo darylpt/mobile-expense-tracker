@@ -352,6 +352,141 @@ do not renumber or delete entries (mark them `Superseded`).
 - **Source:** `specs/ux-decisions-pass.md` §3; `src/hooks/useMaskUntilFocus.ts`,
   `src/components/common/Input.tsx`, `src/components/common/MaskedInput.tsx`.
 
+### DD-116 — First-run getting-started checklist and actionable empty guidance
+- **Status:** Accepted (2026-12-30, v0.37.0)
+- **Scope:** Empty Overview state, QuickAdd setup guidance, Settings hub copy, Payout/Installment/QuickAdd discoverability
+- **Decision:** The empty Overview keeps the existing `No data yet` heading, explanatory
+  sentences, and exact `Open Settings` link (`/settings`), and adds a read-only
+  `GettingStartedChecklist` derived from existing accounts/categories: Add an account
+  (`/settings?section=accounts`), Add expense categories (`/settings?section=categories`,
+  plus import alternative `/settings?section=data`), and Record your first transaction
+  as the primary QuickAdd CTA only when account + expense-category prerequisites exist
+  (otherwise explains prerequisites); optional budget link `/plan?tab=budgets`. Status
+  uses text + icon (not color alone), accessible heading/list, token styles, and ≥44px
+  controls below `lg`. QuickAdd shows a setup notice with Settings deep links when
+  accounts/categories are missing and appends `Add one in Settings` to missing-selection
+  validation copy; missing due-suggestion slots show neutral guidance, never a false
+  archived error. Settings mobile hub label is `Categories` (same section URL/testids),
+  Payout empty copy is plain-language without raw route/personal account names and keeps
+  a clear legacy-calculator link, Installment no-liability link targets
+  `/settings?section=accounts`, and saved QuickAdd templates show a polite link to
+  `/settings?section=templates` for schedule reminders.
+- **Rationale:** Non-exploring/lazy users need a concrete next step and accurate setup
+  guidance instead of dead ends or jargon.
+- **Source:** `specs/retention-ux-pass.md` §2 W1; `specs/ui-accessibility-onboarding.md`.
+
+### DD-117 — Aggregate current-month pacing line
+- **Status:** Accepted (2026-12-30, v0.37.0)
+- **Scope:** Shared `BudgetWatchlist` summary (Overview and `/plan?tab=budgets`)
+- **Decision:** When the selected month is the current calendar month, at least one
+  budgeted row exists, the net remainder is positive, and there are no over-budget or
+  unbudgeted-spending exceptions (mirroring DD-102's green rule), show one secondary
+  line under the summary strip: `≈ ₱X/day left for N day(s)` using the existing
+  `getMonthPacing`/`getDailyAllowance` helpers and masked under `hideAmounts`. Omit for
+  past/future months, no budgets, exceptions, or non-positive remainder. Do not alter
+  Planned/Spent/Left labels, status colors, or DD-100 slot placement.
+- **Rationale:** Per-row pacing is easy to miss; one aggregate line answers "can I spend
+  today?" without adding a new card.
+- **Clarifies:** DD-002/DD-102/DD-108; additive only (no supersession).
+- **Source:** `specs/retention-ux-pass.md` §2 W2.1.
+
+### DD-118 — Scope-keyed persisted non-monetary QuickAdd defaults and Ledger Repeat
+- **Status:** Accepted (2026-12-30, v0.37.0)
+- **Scope:** `QuickAddSheet` sticky state, Ledger row actions
+- **Decision:** Persist only non-monetary sticky selections (`type`, category name,
+  `fromAccount`, `toAccount`) in device-local `localStorage`
+  (`expense_tracker_quick_add_defaults_v1`) under a record carrying the verified scope
+  key (auth state, user id, generation, verification marker). Never persist amount, fee,
+  description/note, date, or template selection; storage access is guarded. Restore only
+  values that still exist and are active for the current scope; archived/missing account
+  or category values clear without a false archived alert. Other scopes' records are
+  ignored. When no persisted defaults exist and exactly one active account/category is
+  unambiguous, preselect it. Ledger mobile menu and desktop row actions expose `Repeat`
+  for non-`reconciliation_adjustment` rows, prefilling QuickAdd from the row (type,
+  entryKind, category, accounts, fee, description, amount) with today's date and no write
+  until Save; closing QuickAdd restores focus to the row trigger where feasible.
+- **Rationale:** Repeated logging should survive reloads without storing private
+  amounts/notes or creating silent writes.
+- **Clarifies/extends:** `specs/quick-add-sticky-defaults.md`; no supersession.
+- **Source:** `specs/retention-ux-pass.md` §2 W3; `specs/quick-add-sticky-defaults.md`.
+
+### DD-119 — Month continuity (`This month`, safe rollover, mobile Ledger control)
+- **Status:** Accepted (2026-12-30, v0.37.0)
+- **Scope:** Overview hero, Plan budgets selector, Ledger month controls
+- **Decision:** Show a compact `This month` control whenever the displayed month is not
+  the current calendar month on Overview (`OverviewHero`), Plan Budgets, and Ledger
+  (desktop header and mobile month row); it resets via existing month/URL mechanisms. If
+  mounted across a month boundary while the selected month equals the month that *was*
+  current, advance to the new current month on visibility/focus change only; never
+  override deliberate past/future browsing or polling. On `<lg`, Ledger renders a compact
+  always-visible month control row (prev/next, month, All time, This month when needed,
+  shared-month sync state) with 44px targets rather than hiding month navigation in
+  Filters; desktop layout, All time, and Shared Month sync remain.
+- **Rationale:** Users returning after a month boundary should not silently log into the
+  wrong month or hunt for hidden controls.
+- **Source:** `specs/retention-ux-pass.md` §2 W2.3.
+
+### DD-120 — Budget bootstrap from last month's spending and actionable budgetless prompt
+- **Status:** Accepted (2026-12-30, v0.37.0)
+- **Scope:** Shared `BudgetEditor` / `BudgetWatchlist` (Overview and Plan)
+- **Decision:** Add pure `getPreviousMonthSpendingByCategory` using the same
+  refund/fee/transfer-fee/categoryId/reconciliation-exclusion semantics as
+  `buildBudgetProgress`. In `This month` scope, `Use last month's spending` fills month
+  drafts with the previous calendar month's per-category spending (across year
+  boundaries; zeros/empty blanks), marks only differing rows dirty per DD-112, respects
+  `hideAmounts`, disables while saving, and never writes until explicit Save. When the
+  Monthly Budget has categories but no targets or activity, render an inline prompt in
+  the budget card (preserving locked Overview slot) with `Set up budgets` opening the
+  editor and, when last month has targets or spending, a hint to `Copy last month` /
+  `Use last month's spending`; existing health empty hint/testids stay where applicable.
+- **Rationale:** Setting up budgets and starting a new month should be one deliberate
+  action, never silent writes or copy.
+- **Clarifies:** DD-101/DD-103/DD-112 (draft-only action); no supersession.
+- **Source:** `specs/retention-ux-pass.md` §2 W2.2.
+
+### DD-121 — Reconciliation usability: plain cash default, opt-in full-width denominations, single-cash guard, mobile reconcile visibility
+- **Status:** Accepted (2026-12-30, v0.37.0)
+- **Scope:** Available Balance, ReconcileDrawer, `/accounts?tab=reconcile`
+- **Decision:** Cash Wallet/Cash accounts default to plain-total entry (auto-saving
+  existing snapshot behavior). Denomination mode opens only when a denomination snapshot
+  already exists for the selected date or the user explicitly toggles it; the picker
+  mounts in a full-width expandable region below the row (desktop table) or card
+  (mobile), preserving compact rows. Plain→denominations carries the saved plain total
+  into view until counts are entered (no ₱0 versus nonzero-difference mismatch). One
+  explicit `Save Breakdown` writes the cash-denomination snapshot and updates the
+  reconciled balance snapshot together; editing counts alone does not write conflicting
+  balances. Because `cashDenominations` is not per-account scoped, denomination mode is
+  offered only when exactly one active cash account exists; multiple active cash accounts
+  safely hide/disable denomination mode and use plain totals (schema/accountId migration
+  remains parked). On `<lg`, selecting a reconcile row immediately opens an accessible
+  mobile sheet/dialog (`useDialogBehavior` focus trap/Escape/focus restore, visible form,
+  heading scroll/focus) for the selected account; desktop keeps the side-by-side
+  list/drawer layout.
+- **Rationale:** Plain totals fit most cash checks, denomination counts are an explicit
+  opt-in breakdown, and the single-cash guard prevents cross-account corruption until a
+  schema change is approved.
+- **Parked:** per-account `cashDenominations.accountId` schema/CSV/sync migration.
+- **Source:** `specs/retention-ux-pass.md` §2 W4; `specs/available-balance.md`.
+
+### DD-122 — Mobile/tablet polish: wrap identities, scannable tables, touch targets, payout rail, broken templates, compact bills
+- **Status:** Accepted (2026-12-30, v0.37.0)
+- **Scope:** Settings mobile cards, passbook/Ledger/Recent headlines, Templates desktop
+  table, Installment bills panel, Payout mobile cycle rail, QuickAdd template chips
+- **Decision:** Names/descriptions wrap (or line-clamp-2) instead of identity truncation
+  on mobile Settings account/category cards, AccountPassbookTable mobile headline,
+  Ledger mobile headline, and Overview `RecentTransactionsStrip` secondary line, keeping
+  figures nowrap. Templates desktop action buttons stay single-line/scannable at `lg+`
+  (no stacked wrapped buttons). All inline Installment bill action buttons are ≥44px
+  below `lg`. Payout mobile cycle tabs wrap so every cycle is discoverable at 320/390
+  while keeping keyboard roving/ARIA selected. QuickAdd template chips whose
+  account/category is archived/missing show a visible + accessible warning indicator
+  (not color alone) while selection guidance remains. Bills summary at 320/390 is a
+  compact 2/3-column grid so the bills list stays near the fold; figures nowrap, AA and
+  44px targets unchanged. No overflow/AA regressions.
+- **Rationale:** Lazy/mobile users lose context when identities truncate, controls hide,
+  or tables/cards push content below the fold.
+- **Source:** `specs/retention-ux-pass.md` §2 W5.
+
 ---
 
 ## Superseded decisions (history retained)
@@ -372,3 +507,4 @@ do not renumber or delete entries (mark them `Superseded`).
 | 2026-12-30 | UX quality pass (Builder) | DD-001–DD-009, DD-101–DD-111 | None: clarified both-scope save/partial retry and unfocused BudgetEditor masking without reversing accepted decisions | DD-112, DD-113 (no supersession; DD-001–DD-111 remain Accepted) |
 | 2026-12-30 | UX quality pass 2 (Builder) | DD-001–DD-009, DD-101–DD-113 | None: residual `hideAmounts` displays, focus restoration, ARIA IDREF/semantics, touch targets, wrap/labels enforce existing Accepted decisions | No new DD or supersession (DD-001–DD-113 remain Accepted) |
 | 2026-12-30 | UX decisions pass (Builder) | DD-001–DD-009, DD-101–DD-113 | None: device-local `hideAmounts` persistence and app-wide mask-until-focus monetary inputs clarify/extend the masking contract without reversing accepted decisions | DD-114, DD-115 (DD-113 generalized; no supersession; DD-001–DD-113 remain Accepted) |
+| 2026-12-30 | Retention/discoverability UX pass (Builder) | DD-001–DD-009, DD-101–DD-122 | None: first-run checklist, aggregate pacing, scoped QuickAdd defaults + Repeat, month continuity, budget bootstrap, plain-cash/opt-in reconciliation + schema guard, and mobile polish add UX rules without reversing any accepted decision; DD-004/DD-110/DD-111 locked Overview order/density preserved | DD-116–DD-122 (no supersession; DD-001–DD-115 remain Accepted; cashDenominations per-account schema parked) |

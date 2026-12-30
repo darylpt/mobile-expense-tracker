@@ -116,6 +116,7 @@ Decision-first Overview orchestrated by `MonthlySummaryCard`:
   compact divided metric strip (`Income`, `Expenses`, `Transfers`, `Saved`
   `this month`). When the previous month has transactions, a spending context
   line compares against it (masked when amounts are hidden).
+- **Retention & discoverability (v0.37.0):** empty Overview `GettingStartedChecklist` + QuickAdd setup guidance/Settings deep links, aggregate current-month pacing line, draft-only `Use last month's spending`, budgetless prompt + `This month` resets/safe rollover/mobile Ledger month row, scope-keyed non-monetary QuickAdd sticky defaults + Ledger `Repeat`, plain-cash default with opt-in full-width denominations/single-cash guard/mobile reconcile sheet, wrapping identities/compact mobile bills/template action layout. See [retention plan](specs/retention-ux-pass.md).
 - **Due & Payday (conditional, v0.34.0):** derived suggestions from scheduled templates, payout paydays, and liability billing cycles in a 14-day lookback / 7-day lookahead window; explicit `Review & Log` opens prefilled QuickAdd, `Skip` is reversible, and no ledger writes happen silently.
 - **Monthly Budget:** Overview-only health summary pills (over, near limit,
   unbudgeted, on track) and alert-first ordering, plus `Planned` / `Spent` /

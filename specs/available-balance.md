@@ -1,6 +1,6 @@
 # Available Balance / Cash Reconciliation
 
-**Status:** ✅ Implemented (updated `v0.32.0`: pristine unentered state, `current - expected` semantics, explicit Post Adjustment)
+**Status:** ✅ Implemented (updated `v0.37.0`: plain-total cash default, opt-in full-width denominations, single-cash guard, mobile reconcile sheet; v0.32.0 pristine state/current−expected/explicit Post Adjustment)
 
 A reconciliation screen that shows expected vs. actual current balance for each account, with an explicit optional Post Adjustment that creates a reconciliation adjustment transaction.
 
@@ -53,7 +53,15 @@ Positive (jade surplus) = have more than expected. Negative (crimson shortfall) 
 
 ### Cash Account Special Handling
 
-The Cash account (`id = 'cash'`) has an additional **denomination grid** mode that lets users enter physical bill/coin counts (₱1000, ₱500, ₱200, ₱100, ₱50, ₱20, ₱10, ₱5, ₱1) instead of typing a total. Toggle between denomination mode and plain-number mode with "Use denominations" / "Enter total instead".
+The Cash account (`id = 'cash'`) defaults to **plain-total** entry (auto-saving the existing balance-snapshot behavior). An opt-in **denomination grid** mode lets users enter physical bill/coin counts (₱1000, ₱500, ₱200, ₱100, ₱50, ₱20, ₱10, ₱5, ₱1) instead of typing a total — see the v0.37.0 section below.
+
+### Cash denomination UX (`v0.37.0`, DD-121)
+
+- **Default & entry:** Cash Wallet / Cash accounts open in plain-total mode. Denomination mode opens only when a denomination snapshot already exists for the selected date (auto-detected via `getAllCashDenominations`) or the user explicitly clicks `Use denominations`; `Enter total instead` returns to plain mode.
+- **Full-width picker:** The picker renders in a full-width expandable region below the desktop table row (extra `colSpan` row) or below the mobile account card, preserving compact rows and zero horizontal overflow at 320–1280.
+- **Coherent save:** `Save Breakdown` is the single explicit save for denomination counts; it writes the `cashDenominations` snapshot (replace-by-date) and then updates the reconciled `balanceSnapshots` total together (`onTotalChange` fires on load and explicit save, not on each count edit). Entering denomination mode from plain total carries the saved plain total into the picker until counts are entered (`Showing your saved total until you enter a breakdown.`), so toggling never shows `₱0.00` against a nonzero saved Difference/Post Adjustment. Save is disabled until a count is edited or an existing snapshot was loaded.
+- **Single-cash-account guard (D7, schema parked):** `cashDenominations` has no per-account `accountId` in the current schema, so denomination mode is offered only when exactly one active cash-type account exists. Multiple active cash accounts hide the toggle and keep plain-total inputs; the per-account schema/CSV/sync migration remains parked for a separate approved change.
+- **Mobile reconcile sheet (DD-121):** At `<lg` on `/accounts?tab=reconcile`, selecting a row opens an accessible mobile sheet (`role="dialog"`, `useDialogBehavior` focus trap/Escape/restore, body scroll lock, heading focus/scroll) containing the same `ReconcileDrawer`; desktop keeps the side-by-side list + drawer. Selecting no row leaves the list unobstructed and does not auto-open a sheet.
 
 ## Data Model
 
@@ -117,9 +125,17 @@ Card layout — each account is a separate card with the same fields stacked ver
 |------|------|
 | `src/app/available-balance/page.tsx` | Route page, scope-fenced snapshot/draft state, pristine unentered presentation, sub-split UI, cash denomination toggle, explicit Post Adjustment |
 | `src/lib/reconciliation.ts` | Pure function: `calculateExpectedBalances()` |
-| `src/components/available-balance/CashDenominationInput.tsx` | Denomination grid for Cash account |
+| `src/components/available-balance/CashDenominationInput.tsx` | Denomination grid for Cash account (fallback saved total, explicit Save Breakdown wiring) + `CashDenominationInput.test.tsx` |
 | `src/types/index.d.ts` | `BalanceSnapshot` interface |
 | `src/lib/idb.ts` | `getBalanceSnapshots()`, `upsertBalanceSnapshot()` |
 | `src/lib/reconciliation.test.ts` | Unit tests for expected balance computation |
 | `src/app/available-balance/page.liability.test.tsx`, `page.scope.test.tsx` | Pristine neutral/no Post Adjustment, explicit 0, draft clearing, saved hydration, liability signs, scope-switch draft reset |
 | `src/app/accounts/page.test.tsx`, `src/components/accounts/__tests__/ReconcileDrawer.test.tsx` | Sibling reconciliation pristine/neutral rows, positive liability expected/current, saved hydration, draft/explicit-0/clear behavior, persisted-clear retention, async load-race preservation, zero pristine writes |
+
+
+## v0.37.0 Verification
+
+- `CashDenominationInput.test.tsx` — fallback plain total without writes, explicit Save Breakdown writes counts + updates total, existing-snapshot load hydration.
+- `page.liability.test.tsx` / `page.scope.test.tsx` — plain default, opt-in/auto-open mode, multi-cash guard, scope fences.
+- `ReconcileDrawer.test.tsx` — plain default, opt-in/existing-snapshot auto mode, multi-cash guard, hydration.
+- `e2e/retention-ux-pass.spec.ts` R8/R9 per updated `e2e/phase1-passbook-revamp.spec.ts` and `e2e/accessibility-revamp.spec.ts` cash expectations.

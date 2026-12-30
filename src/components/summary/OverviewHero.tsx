@@ -12,6 +12,7 @@ import {
   calculateMonthlySummary,
   filterTransactionsByMonth,
   formatMonthYear,
+  getCurrentMonthYear,
   getPreviousMonthYear,
 } from '@/lib/utils';
 import { Button } from '@/components/common/Button';
@@ -26,6 +27,7 @@ export interface OverviewHeroProps {
   allTransactions: Transaction[];
   onPreviousMonth: () => void;
   onNextMonth: () => void;
+  onThisMonth?: () => void;
 }
 
 interface HeroMetric {
@@ -46,7 +48,12 @@ export function OverviewHero({
   allTransactions,
   onPreviousMonth,
   onNextMonth,
+  onThisMonth,
 }: OverviewHeroProps): React.JSX.Element {
+  const currentMonthYear = getCurrentMonthYear();
+  const isCurrentMonth =
+    monthYear.year === currentMonthYear.year &&
+    monthYear.month === currentMonthYear.month;
   const totalTxCount = summary.incomeCount + summary.expenseCount + summary.transferCount;
   const netColorClass = summary.netBalance >= 0 ? 'text-semantic-positive' : 'text-semantic-danger';
 
@@ -139,6 +146,16 @@ export function OverviewHero({
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
             </svg>
           </Button>
+          {!isCurrentMonth && onThisMonth && (
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={onThisMonth}
+              className="min-h-11 lg:min-h-9"
+            >
+              This month
+            </Button>
+          )}
         </div>
 
         <div className="w-full min-w-0 text-left sm:w-auto sm:text-right">

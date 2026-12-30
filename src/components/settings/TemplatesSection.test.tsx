@@ -135,6 +135,8 @@ describe('TemplatesSection', () => {
     const { rerender } = renderSection();
     const section = screen.getByTestId('templates-section');
     const table = within(section).getByRole('table');
+    expect(table.className).toContain('w-full');
+    expect(table.className).not.toContain('min-w-[900px]');
     expect(within(table).getByRole('caption').textContent).toBe(
       'Quick Add transaction templates',
     );

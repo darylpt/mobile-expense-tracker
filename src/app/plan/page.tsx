@@ -21,6 +21,12 @@ import { Button } from '@/components/common/Button';
 import { BudgetEditor } from '@/components/summary/BudgetEditor';
 import type { BudgetPersistedChange, BudgetSaveOutcome, BudgetScopeSave } from '@/components/summary/BudgetEditor';
 import { BudgetWatchlist } from '@/components/summary/BudgetWatchlist';
+import {
+  buildBudgetProgress,
+  formatBudgetSaveMessage,
+  getPreviousMonthSpendingByCategory,
+  hasPreviousMonthBudgetHistory,
+} from '@/lib/budgets';
 import { PayoutPlanBoard } from '@/components/plan/PayoutPlanBoard';
 import { InstallmentBillsPanel } from '@/components/plan/InstallmentBillsPanel';
 import { useAuth } from '@/context/AuthContext';
@@ -35,14 +41,15 @@ import { useOccurrenceResolutions } from '@/hooks/useOccurrenceResolutions';
 import { deriveDueSuggestions, type DerivedDueSuggestion } from '@/lib/due-suggestions';
 import { getAllBudgetTargets, setBudgetTarget } from '@/lib/idb';
 import { getAuthGeneration } from '@/lib/auth-scope';
-import { buildBudgetProgress, formatBudgetSaveMessage } from '@/lib/budgets';
 import {
   formatMonthYear,
+  getCurrentMonthYear,
   getNextMonthYear,
   getPreviousMonthYear,
   getToday,
 } from '@/lib/utils';
-import type { BudgetTarget } from '@/types';
+import { useMonthRollover } from '@/hooks/useMonthRollover';
+import type { BudgetTarget, MonthYear } from '@/types';
 import { getRovingTabTarget } from '@/lib/roving-tablist';
 
 type PlanTab = 'budgets' | 'payout' | 'bills';
@@ -200,7 +207,7 @@ function BudgetsTab() {
     monthTransactions,
     isLoading: txLoading,
   } = useTransactions();
-  const { isScopeVerified, hideAmounts } = useTransactionContext();
+  const { isScopeVerified, hideAmounts, transactions } = useTransactionContext();
   const { state: authState, user, authGeneration = 0 } = useAuth();
   const { categories, isLoading: categoriesLoading } = useCategories();
 
@@ -317,6 +324,28 @@ function BudgetsTab() {
     [monthTransactions, categories, budgetTargets, monthStr]
   );
 
+  const previousMonthSpending = useMemo(
+    () => getPreviousMonthSpendingByCategory(transactions, categories, monthStr),
+    [transactions, categories, monthStr],
+  );
+
+  const previousMonthHasHistory = useMemo(
+    () =>
+      hasPreviousMonthBudgetHistory(categories, budgetTargets, transactions, monthStr),
+    [categories, budgetTargets, transactions, monthStr],
+  );
+
+  const selectMonth = (nextMonthYear: MonthYear) => {
+    editorSessionRef.current += 1;
+    restoreEditBudgetsFocusRef.current = false;
+    setEditingMonthStr(null);
+    setEditorFocusCategory(null);
+    setStatusMsg(null);
+    setMonthYear(nextMonthYear);
+  };
+
+  useMonthRollover(monthYear, selectMonth);
+
   const closeEditor = (restoreFocus: boolean) => {
     restoreEditBudgetsFocusRef.current = restoreFocus;
     setEditingMonthStr(null);
@@ -422,21 +451,17 @@ function BudgetsTab() {
   };
 
   const handlePrevMonth = () => {
-    editorSessionRef.current += 1;
-    restoreEditBudgetsFocusRef.current = false;
-    setEditingMonthStr(null);
-    setEditorFocusCategory(null);
-    setStatusMsg(null);
-    setMonthYear(getPreviousMonthYear(monthYear));
+    selectMonth(getPreviousMonthYear(monthYear));
   };
   const handleNextMonth = () => {
-    editorSessionRef.current += 1;
-    restoreEditBudgetsFocusRef.current = false;
-    setEditingMonthStr(null);
-    setEditorFocusCategory(null);
-    setStatusMsg(null);
-    setMonthYear(getNextMonthYear(monthYear));
+    selectMonth(getNextMonthYear(monthYear));
   };
+  const handleThisMonth = () => {
+    selectMonth(getCurrentMonthYear());
+  };
+  const isCurrentCalendarMonth =
+    monthStr ===
+    `${getCurrentMonthYear().year}-${String(getCurrentMonthYear().month + 1).padStart(2, '0')}`;
 
   if (txLoading || categoriesLoading) {
     return <PlanLoadingSkeleton />;
@@ -494,6 +519,16 @@ function BudgetsTab() {
               />
             </svg>
           </Button>
+          {!isCurrentCalendarMonth && (
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={handleThisMonth}
+              className="min-h-11 lg:min-h-9"
+            >
+              This month
+            </Button>
+          )}
         </div>
 
         {!isScopeVerified && (
@@ -525,7 +560,7 @@ function BudgetsTab() {
             Add expense categories in Settings to start setting monthly budget targets and tracking category spending.
           </p>
           <Link
-            href="/settings"
+            href="/settings?section=categories"
             className="mt-4 inline-flex min-h-11 items-center rounded-lg bg-[var(--accent-primary)] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[var(--accent-primary-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
           >
             Open Settings
@@ -539,6 +574,7 @@ function BudgetsTab() {
           monthStr={monthStr}
           monthLabel={monthLabel}
           hideAmounts={hideAmounts}
+          previousMonthSpending={previousMonthSpending}
           initialFocusCategory={editorFocusCategory}
           wideLayout
           onCancel={handleCancelEditor}
@@ -556,6 +592,7 @@ function BudgetsTab() {
           onSetBudget={isScopeVerified ? handleSetBudget : undefined}
           editButtonRef={editBudgetsButtonRef}
           wideLayout
+          previousMonthHasHistory={previousMonthHasHistory}
         />
       )}
     </div>
@@ -630,15 +667,15 @@ function PayoutTab() {
             Legacy Payout Calculator
           </h3>
           <p className="mt-0.5 text-xs text-[var(--ink-secondary)]">
-            Need a quick one-off percentage or fixed-amount splitter? The original calculator is still available at{' '}
-            <span className="tabular-money">/payout</span> without creating ledger transactions.
+            Need a quick one-off percentage or fixed-amount splitter? Open the standalone
+            calculator without creating ledger transactions.
           </p>
         </div>
         <Link
           href="/payout"
           className="inline-flex min-h-11 shrink-0 items-center gap-1.5 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-2 text-xs font-semibold text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
         >
-          Open Legacy Calculator
+          Open legacy payout calculator
         </Link>
       </section>
     </div>

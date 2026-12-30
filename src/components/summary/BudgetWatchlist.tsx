@@ -11,7 +11,9 @@
 
 import React, { useMemo, useState } from 'react';
 import {
+  getAggregatePacingLine,
   getBudgetPacingNote,
+  getMonthPacing,
   type BudgetProgressRow,
 } from '@/lib/budgets';
 import { formatSignedPhp, fromCentavos, toCentavos } from '@/lib/money';
@@ -38,6 +40,8 @@ export interface BudgetWatchlistProps {
   prioritizeAlerts?: boolean;
   /** Opt-in wide /plan presentation: two category columns at lg+. */
   wideLayout?: boolean;
+  /** True when last month has targets or spending worth reusing. */
+  previousMonthHasHistory?: boolean;
 }
 
 function getSafeBarWidth(percentUsed: number): number {
@@ -93,6 +97,7 @@ export function BudgetWatchlist({
   showHealthSummary = false,
   prioritizeAlerts = false,
   wideLayout = false,
+  previousMonthHasHistory = false,
 }: BudgetWatchlistProps): React.JSX.Element {
   const [showInactive, setShowInactive] = useState(false);
   const effectiveToday = todayIso ?? getToday();
@@ -189,6 +194,25 @@ export function BudgetWatchlist({
     : totalDifference > 0 && !summaryExceptions.hasExceptions
       ? 'text-semantic-positive'
       : 'ink-primary';
+
+  const isBudgetless =
+    rows.length > 0 &&
+    totalPlanned <= 0 &&
+    rows.every((row) => row.planned <= 0 && row.spent === 0);
+
+  const aggregatePacingLine = useMemo(() => {
+    if (!monthStr || !getMonthPacing(monthStr, effectiveToday).isCurrentMonth) {
+      return null;
+    }
+    if (summaryExceptions.hasExceptions) return null;
+    if (!rows.some((row) => row.planned > 0)) return null;
+    return getAggregatePacingLine({
+      remaining: totalDifference,
+      monthStr,
+      todayIso: effectiveToday,
+      hideAmounts,
+    });
+  }, [monthStr, effectiveToday, summaryExceptions.hasExceptions, rows, totalDifference, hideAmounts]);
 
   const rowsContainerClass = wideLayout
     ? 'grid grid-cols-1 gap-x-8 gap-y-4 lg:grid-cols-2'
@@ -313,6 +337,14 @@ export function BudgetWatchlist({
           </dd>
         </div>
       </dl>
+      {aggregatePacingLine && (
+        <p
+          data-testid="budget-pacing-line"
+          className="mb-4 -mt-2 text-xs ink-secondary"
+        >
+          <span className="tabular-money">{aggregatePacingLine}</span>
+        </p>
+      )}
       {summaryExceptions.variant && (
         <p
           data-testid="budget-exception-line"
@@ -333,6 +365,32 @@ export function BudgetWatchlist({
           )}
           {summaryExceptions.variant === 'over' && summaryExceptions.overLabel}
         </p>
+      )}
+
+      {isBudgetless && (
+        <div
+          data-testid="budget-budgetless-prompt"
+          className="mb-4 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-subtle)] px-3 py-2.5"
+        >
+          <p className="text-sm font-medium ink-primary">
+            No budget targets set for this month yet.
+          </p>
+          <p className="mt-0.5 text-xs ink-secondary">
+            {previousMonthHasHistory
+              ? 'Last month has targets or spending you can reuse with Copy last month or Use last month\u2019s spending.'
+              : 'Set monthly targets to track spending and see how much is left.'}
+          </p>
+          {onEditBudgets && (
+            <button
+              type="button"
+              data-testid="budget-budgetless-setup"
+              onClick={onEditBudgets}
+              className="mt-2 inline-flex min-h-11 items-center justify-center rounded-lg bg-[var(--accent-primary)] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-primary-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:min-h-9"
+            >
+              Set up budgets
+            </button>
+          )}
+        </div>
       )}
 
       {/* Category rows */}

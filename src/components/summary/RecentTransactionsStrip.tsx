@@ -158,7 +158,7 @@ export function RecentTransactionsStrip(): React.JSX.Element | null {
                   />
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-1.5">
-                      <p className="truncate text-sm font-medium ink-primary">
+                      <p className="line-clamp-2 min-w-0 break-words text-sm font-medium ink-primary">
                         {headline}
                       </p>
                       {isRefund && (
@@ -181,7 +181,7 @@ export function RecentTransactionsStrip(): React.JSX.Element | null {
                       )}
                     </div>
                     <p className="flex min-w-0 items-center text-xs ink-muted">
-                      <span className="min-w-0 truncate">
+                      <span className="min-w-0 break-words line-clamp-2">
                         {hasDescription ? `${displayCategory} \u00b7 ` : ''}
                         {accountSummary}
                       </span>

@@ -2,18 +2,22 @@ import React from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { Account } from '@/types';
 import { ReconcileDrawer } from '@/components/accounts/ReconcileDrawer';
+import { getToday } from '@/lib/utils';
 
 const mockGetBalanceSnapshots = jest.fn();
 const mockUpsertBalanceSnapshot = jest.fn();
+const mockGetAllCashDenominations = jest.fn();
+const mockDeleteCashDenominationsByDate = jest.fn();
 const mockUseTransactionContext = jest.fn();
 const mockUseAuth = jest.fn();
 
 jest.mock('@/lib/idb', () => ({
   getBalanceSnapshots: (...args: unknown[]) => mockGetBalanceSnapshots(...args),
   upsertBalanceSnapshot: (...args: unknown[]) => mockUpsertBalanceSnapshot(...args),
-  getAllCashDenominations: jest.fn().mockResolvedValue([]),
+  getAllCashDenominations: (...args: unknown[]) => mockGetAllCashDenominations(...args),
   addCashDenomination: jest.fn(),
-  deleteCashDenominationsByDate: jest.fn(),
+  deleteCashDenominationsByDate: (...args: unknown[]) =>
+    mockDeleteCashDenominationsByDate(...args),
 }));
 
 jest.mock('@/context/TransactionContext', () => ({
@@ -27,14 +31,18 @@ jest.mock('@/context/AuthContext', () => ({
 let mockCashTotalChange:
   | ((total: number, meta?: { source: 'load' | 'edit' }) => void)
   | null = null;
+let mockCashFallbackTotal: number | undefined;
 
 jest.mock('@/components/available-balance/CashDenominationInput', () => ({
   CashDenominationInput: ({
     onTotalChange,
+    fallbackTotal,
   }: {
     onTotalChange: (total: number, meta?: { source: 'load' | 'edit' }) => void;
+    fallbackTotal?: number;
   }) => {
     mockCashTotalChange = onTotalChange;
+    mockCashFallbackTotal = fallbackTotal;
     return <div data-testid="cash-denomination-input" />;
   },
 }));
@@ -83,7 +91,10 @@ const CASH_WALLET: Account = {
 beforeEach(() => {
   mockGetBalanceSnapshots.mockReset().mockResolvedValue({});
   mockUpsertBalanceSnapshot.mockReset().mockResolvedValue(undefined);
+  mockGetAllCashDenominations.mockReset().mockResolvedValue([]);
+  mockDeleteCashDenominationsByDate.mockReset().mockResolvedValue(undefined);
   mockCashTotalChange = null;
+  mockCashFallbackTotal = undefined;
   mockUseAuth.mockReturnValue({ state: 'disabled', user: null, authGeneration: 0 });
   mockUseTransactionContext.mockReturnValue({
     transactions: [],
@@ -169,8 +180,10 @@ describe('ReconcileDrawer liability presentation and persistence', () => {
 
     render(<ReconcileDrawer account={CASH_WALLET} />);
 
+    expect(await screen.findByLabelText('Current balance for Main Wallet')).toBeTruthy();
+    expect(screen.queryByText('Cash Denomination Breakdown')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Use cash denominations' }));
     expect(await screen.findByText('Cash Denomination Breakdown')).toBeTruthy();
-    expect(screen.queryByLabelText('Current balance for Main Wallet')).toBeNull();
   });
   test('pristine load is neutral, hides Post Adjustment, and writes nothing', async () => {
     render(<ReconcileDrawer account={CARD} />);
@@ -246,6 +259,7 @@ describe('ReconcileDrawer liability presentation and persistence', () => {
     });
 
     render(<ReconcileDrawer account={CASH_WALLET} />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Use cash denominations' }));
     await waitFor(() => expect(mockCashTotalChange).not.toBeNull());
     await act(async () => {
       mockCashTotalChange?.(750, { source: 'load' });
@@ -382,4 +396,101 @@ describe('ReconcileDrawer liability presentation and persistence', () => {
     expect(screen.getByLabelText('Reconciliation date for BPI Card')).toBeTruthy();
   });
 
+});
+
+describe('ReconcileDrawer cash denomination guards and snapshot auto-entry', () => {
+  test('hides denomination mode when multiple active cash accounts exist', async () => {
+    const secondCash: Account = {
+      ...CASH_WALLET,
+      id: 'uuid-petty-cash',
+      name: 'Petty Cash',
+    };
+    mockUseTransactionContext.mockReturnValue({
+      transactions: [],
+      accounts: [CASH_WALLET, secondCash],
+      isScopeVerified: true,
+      hideAmounts: false,
+      addTransaction: jest.fn(),
+      refreshTransactions: jest.fn(),
+    });
+    render(<ReconcileDrawer account={CASH_WALLET} />);
+    expect(await screen.findByLabelText('Current balance for Main Wallet')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Use cash denominations' })).toBeNull();
+    expect(screen.queryByText('Cash Denomination Breakdown')).toBeNull();
+  });
+
+  test('auto-enters denomination mode when today already has a breakdown snapshot', async () => {
+    mockGetAllCashDenominations.mockResolvedValue([
+      { id: 'd1', date: getToday(), denomination: 100, count: 5 },
+    ]);
+    mockUseTransactionContext.mockReturnValue({
+      transactions: [],
+      accounts: [CASH_WALLET],
+      isScopeVerified: true,
+      hideAmounts: false,
+      addTransaction: jest.fn(),
+      refreshTransactions: jest.fn(),
+    });
+    render(<ReconcileDrawer account={CASH_WALLET} />);
+    expect(await screen.findByText('Cash Denomination Breakdown')).toBeTruthy();
+    expect(screen.getByTestId('cash-denomination-input')).toBeTruthy();
+  });
+});
+
+describe('ReconcileDrawer cash coherence with conflicting stored totals', () => {
+  test('prefers a saved plain snapshot over an older breakdown and never overwrites it from load', async () => {
+    mockGetBalanceSnapshots.mockResolvedValue({
+      'uuid-cash-wallet': { value: 1234, updatedAt: 1_700_000_000_000 },
+    });
+    mockGetAllCashDenominations.mockResolvedValue([
+      { id: 'd1', date: getToday(), denomination: 100, count: 5 },
+    ]);
+    mockUseTransactionContext.mockReturnValue({
+      transactions: [],
+      accounts: [CASH_WALLET],
+      isScopeVerified: true,
+      hideAmounts: false,
+      addTransaction: jest.fn(),
+      refreshTransactions: jest.fn(),
+    });
+
+    render(<ReconcileDrawer account={CASH_WALLET} />);
+    const input = (await screen.findByLabelText(
+      'Current balance for Main Wallet',
+    )) as HTMLInputElement;
+    await waitFor(() => expect(input.value).toBe('1234'));
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.queryByText('Cash Denomination Breakdown')).toBeNull();
+    expect(screen.getByTestId('reconcile-current-value').textContent).toContain('₱1,234.00');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Use cash denominations' }));
+    expect(await screen.findByText('Cash Denomination Breakdown')).toBeTruthy();
+    expect(mockCashFallbackTotal).toBe(1234);
+    await waitFor(() => expect(mockCashTotalChange).not.toBeNull());
+
+    // A stale load callback must not overwrite the saved plain total.
+    await act(async () => {
+      mockCashTotalChange?.(500, { source: 'load' });
+    });
+    expect(screen.getByTestId('reconcile-current-value').textContent).toContain('₱1,234.00');
+    expect(mockUpsertBalanceSnapshot).not.toHaveBeenCalled();
+
+    // Editing the plain total clears the stale breakdown for that date.
+    fireEvent.click(screen.getByRole('button', { name: 'Enter total instead' }));
+    fireEvent.change(
+      screen.getByLabelText('Current balance for Main Wallet'),
+      { target: { value: '1500' } },
+    );
+    await waitFor(() =>
+      expect(mockDeleteCashDenominationsByDate).toHaveBeenCalledWith(getToday()),
+    );
+    await waitFor(() =>
+      expect(mockUpsertBalanceSnapshot).toHaveBeenCalledWith(
+        'uuid-cash-wallet',
+        expect.objectContaining({ value: 1500 }),
+      ),
+    );
+  });
 });

@@ -106,7 +106,7 @@ function ReorderButtons({
   const baseClass =
     'inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg text-[var(--ink-secondary)] transition-colors enabled:hover:bg-[var(--surface-subtle)] enabled:hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:bg-[var(--surface-disabled)] disabled:text-[var(--ink-disabled)] lg:h-9 lg:w-9';
   return (
-    <span className="inline-flex items-center gap-2">
+    <span className="inline-flex items-center gap-1.5">
       <button
         type="button"
         data-testid="template-move-up"
@@ -1166,8 +1166,8 @@ export function TemplatesSection({
       ) : templates.length > 0 ? (
         <>
           {/* ── Desktop semantic table (lg+) ── */}
-          <div className="mt-4 hidden overflow-x-auto lg:block">
-            <table className="min-w-full text-left text-sm">
+          <div className="mt-4 hidden min-w-0 overflow-x-auto lg:block">
+            <table className="w-full text-left text-sm">
               <caption className="sr-only">Quick Add transaction templates</caption>
               <thead>
                 <tr className="border-b border-[var(--border-hairline)] text-xs uppercase text-[var(--ink-muted)]">
@@ -1179,7 +1179,7 @@ export function TemplatesSection({
                   <th scope="col" className="py-2 pr-3 font-medium">Accounts &amp; Category</th>
                   <th scope="col" className="py-2 pr-3 text-right font-medium">Amount</th>
                   <th scope="col" className="py-2 pr-3 font-medium">Schedule</th>
-                  <th scope="col" className="py-2 pl-2 text-right font-medium">Actions</th>
+                  <th scope="col" className="whitespace-nowrap py-2 pl-2 text-right font-medium">Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -1264,13 +1264,13 @@ export function TemplatesSection({
                       <td className="py-2 pr-3 text-xs text-[var(--ink-secondary)]">
                         {formatTemplateScheduleSummary(template.schedule)}
                       </td>
-                      <td className="py-2 pl-2">
-                        <div className="flex flex-wrap items-center justify-end gap-2">
+                      <td className="whitespace-nowrap py-2 pl-2">
+                        <div className="flex items-center justify-end gap-1 whitespace-nowrap">
                           <button
                             type="button"
                             disabled={readOnly}
                             onClick={() => handleUseTemplate(template)}
-                            className={SECONDARY_BUTTON}
+                            className={`${SECONDARY_BUTTON} whitespace-nowrap lg:px-2`}
                           >
                             Use in Quick Add
                           </button>
@@ -1282,7 +1282,7 @@ export function TemplatesSection({
                               setActionError(null);
                               setModalState({ mode: 'edit', template, marker: currentMarker });
                             }}
-                            className={SECONDARY_BUTTON}
+                            className={`${SECONDARY_BUTTON} whitespace-nowrap lg:px-2`}
                           >
                             Edit
                           </button>
@@ -1290,7 +1290,7 @@ export function TemplatesSection({
                             type="button"
                             disabled={readOnly}
                             onClick={() => requestDelete(template)}
-                            className={DANGER_BUTTON}
+                            className={`${DANGER_BUTTON} whitespace-nowrap lg:px-2`}
                           >
                             Delete
                           </button>

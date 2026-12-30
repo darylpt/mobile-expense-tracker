@@ -16,10 +16,17 @@ import { useAuth } from '@/context/AuthContext';
 import { useTransactionContext } from '@/context/TransactionContext';
 import { useTransactions } from '@/hooks/useTransactions';
 import { useCategories } from '@/hooks/useCategories';
+import { useAccounts } from '@/hooks/useAccounts';
 import { getAllBudgetTargets, setBudgetTarget } from '@/lib/idb';
 import { getAuthGeneration } from '@/lib/auth-scope';
 import type { BalanceSheetSummary as BalanceSheetData } from '@/lib/aggregations';
-import { buildBudgetProgress, formatBudgetSaveMessage } from '@/lib/budgets';
+import {
+  buildBudgetProgress,
+  formatBudgetSaveMessage,
+  getPreviousMonthSpendingByCategory,
+  hasPreviousMonthBudgetHistory,
+} from '@/lib/budgets';
+import { useMonthRollover } from '@/hooks/useMonthRollover';
 import { fromCentavos, toCentavos } from '@/lib/money';
 import { SAVINGS_MIGRATION_NOTICE_KEY } from '@/lib/constants';
 import {
@@ -38,6 +45,7 @@ import { BalanceSheetSummary } from './BalanceSheetSummary';
 import { CashFlowTrendChart } from './CashFlowTrendChart';
 import { CategoryBreakdown } from './CategoryBreakdown';
 import { DueSuggestionsCard } from './DueSuggestionsCard';
+import { GettingStartedChecklist } from './GettingStartedChecklist';
 import { calculateOverviewTrends } from '@/lib/trends';
 import type { BudgetTarget, MonthYear } from '@/types';
 
@@ -81,6 +89,7 @@ export function MonthlySummaryCard() {
   }`;
 
   const { categories } = useCategories();
+  const { accounts } = useAccounts();
   const currentCalendarMonth = getCurrentMonthYear();
   const isCurrentMonth =
     monthYear.year === currentCalendarMonth.year &&
@@ -266,6 +275,38 @@ export function MonthlySummaryCard() {
     [ctx.transactions, ctx.accounts, monthYear]
   );
 
+  const previousMonthSpending = useMemo(
+    () =>
+      getPreviousMonthSpendingByCategory(ctx.transactions, categories, monthStr),
+    [ctx.transactions, categories, monthStr]
+  );
+
+  const previousMonthHasHistory = useMemo(
+    () =>
+      hasPreviousMonthBudgetHistory(
+        categories,
+        rawBudgetTargets,
+        ctx.transactions,
+        monthStr,
+      ),
+    [categories, rawBudgetTargets, ctx.transactions, monthStr],
+  );
+
+  const resetEditorForMonthChange = () => {
+    editorSessionRef.current += 1;
+    restoreEditBudgetsFocusRef.current = false;
+    setEditingBudgets(false);
+    setEditorFocusCategory(null);
+    setBudgetStatusMsg(null);
+  };
+
+  const selectMonth = (nextMonthYear: MonthYear) => {
+    resetEditorForMonthChange();
+    setMonthYear(nextMonthYear);
+  };
+
+  useMonthRollover(monthYear, selectMonth);
+
   // Restore focus to the Edit Budgets button after Cancel/Save closes the
   // shared editor (the editor itself focuses the heading or target input).
   useEffect(() => {
@@ -389,30 +430,19 @@ export function MonthlySummaryCard() {
   };
 
   const handlePrevMonth = () => {
-    editorSessionRef.current += 1;
-    restoreEditBudgetsFocusRef.current = false;
-    setEditingBudgets(false);
-    setEditorFocusCategory(null);
-    setBudgetStatusMsg(null);
-    setMonthYear(getPreviousMonthYear(monthYear));
+    selectMonth(getPreviousMonthYear(monthYear));
   };
 
   const handleNextMonth = () => {
-    editorSessionRef.current += 1;
-    restoreEditBudgetsFocusRef.current = false;
-    setEditingBudgets(false);
-    setEditorFocusCategory(null);
-    setBudgetStatusMsg(null);
-    setMonthYear(getNextMonthYear(monthYear));
+    selectMonth(getNextMonthYear(monthYear));
   };
 
   const handleSelectTrendMonth = (nextMonthYear: MonthYear) => {
-    editorSessionRef.current += 1;
-    restoreEditBudgetsFocusRef.current = false;
-    setEditingBudgets(false);
-    setEditorFocusCategory(null);
-    setBudgetStatusMsg(null);
-    setMonthYear(nextMonthYear);
+    selectMonth(nextMonthYear);
+  };
+
+  const handleThisMonth = () => {
+    selectMonth(getCurrentMonthYear());
   };
 
   if (isLoading || !canReadLocalData) {
@@ -439,6 +469,7 @@ export function MonthlySummaryCard() {
           >
             Open Settings
           </Link>
+          <GettingStartedChecklist accounts={accounts} categories={categories} />
         </div>
       </div>
     );
@@ -465,6 +496,7 @@ export function MonthlySummaryCard() {
         allTransactions={ctx.transactions}
         onPreviousMonth={handlePrevMonth}
         onNextMonth={handleNextMonth}
+        onThisMonth={handleThisMonth}
       />
 
       {isCurrentMonth && <DueSuggestionsCard />}
@@ -497,6 +529,7 @@ export function MonthlySummaryCard() {
               monthStr={monthStr}
               monthLabel={monthLabel}
               hideAmounts={hideAmounts}
+              previousMonthSpending={previousMonthSpending}
               initialFocusCategory={editorFocusCategory}
               onCancel={handleCancelBudgets}
               onSave={handleSaveBudgets}
@@ -516,6 +549,7 @@ export function MonthlySummaryCard() {
               editButtonRef={editBudgetsButtonRef}
               showHealthSummary
               prioritizeAlerts
+              previousMonthHasHistory={previousMonthHasHistory}
             />
           )}
           <CashFlowTrendChart

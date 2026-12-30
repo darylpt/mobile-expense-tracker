@@ -15,7 +15,7 @@ import { useAuth } from '@/context/AuthContext';
 import { useTransactionContext } from '@/context/TransactionContext';
 import { getAllCashDenominations, addCashDenomination, deleteCashDenominationsByDate } from '@/lib/idb';
 import { getAuthGeneration } from '@/lib/auth-scope';
-import { formatSignedPhp } from '@/lib/money';
+import { formatSignedPhp, toCentavos } from '@/lib/money';
 import { Button } from '@/components/common/Button';
 
 /** Standard Philippine peso denominations */
@@ -28,13 +28,16 @@ export interface CashDenominationInputProps {
   accountId?: string;
   /** Optional privacy flag to mask displayed total */
   hideAmounts?: boolean;
-  /** Called whenever the computed total changes (source='load' on initial IDB hydration, 'edit' on user input) */
+  /** Saved plain total carried into view until counts are entered/saved. */
+  fallbackTotal?: number;
+  /** Called on initial IdB hydration ('load') and explicit breakdown save ('edit'). */
   onTotalChange?: (total: number, meta?: { source: 'load' | 'edit' }) => void;
 }
 
 export function CashDenominationInput({
   date,
   hideAmounts = false,
+  fallbackTotal,
   onTotalChange,
 }: CashDenominationInputProps) {
   const instanceId = useId();
@@ -55,20 +58,42 @@ export function CashDenominationInput({
     counts: Record<number, number>;
   }>(() => ({ key: scopeKey, counts: {} }));
   const [saving, setSaving] = useState(false);
-  const [saved, setSaved] = useState(false);
+  const [savedState, setSavedState] = useState<{ key: string; value: boolean }>(
+    () => ({ key: scopeKey, value: false }),
+  );
+  const [entryState, setEntryState] = useState<{
+    key: string;
+    edited: boolean;
+    loadedSnapshot: boolean;
+    loadedTotal: number | null;
+  }>(() => ({ key: scopeKey, edited: false, loadedSnapshot: false, loadedTotal: null }));
 
   let activeCounts = countsState.counts;
   if (countsState.key !== scopeKey) {
     activeCounts = {};
     setCountsState({ key: scopeKey, counts: {} });
   }
+  let activeSaved = savedState.value;
+  if (savedState.key !== scopeKey) {
+    activeSaved = false;
+    setSavedState({ key: scopeKey, value: false });
+  }
+  let activeEntry = entryState;
+  if (entryState.key !== scopeKey) {
+    activeEntry = { key: scopeKey, edited: false, loadedSnapshot: false, loadedTotal: null };
+    setEntryState(activeEntry);
+  }
   const counts = canReadLocalData ? activeCounts : {};
 
-  // Ref keeps the callback fresh without triggering effect re-runs
+  // Refs keep async continuations fresh without triggering effect re-runs.
   const onTotalChangeRef = useRef(onTotalChange);
   useEffect(() => {
     onTotalChangeRef.current = onTotalChange;
   }, [onTotalChange]);
+  const fallbackTotalRef = useRef(fallbackTotal);
+  useEffect(() => {
+    fallbackTotalRef.current = fallbackTotal;
+  }, [fallbackTotal]);
 
   // Load existing denominations for this date only when auth scope is verified
   useEffect(() => {
@@ -85,14 +110,34 @@ export function CashDenominationInput({
         for (const r of filtered) {
           loaded[r.denomination] = r.count;
         }
-        setCountsState((prev) =>
-          prev.key === activeKey ? { key: activeKey, counts: { ...loaded } } : prev
+        const loadedTotal = DENOMINATIONS.reduce(
+          (sum, d) => sum + d * (loaded[d] ?? 0),
+          0
         );
-        if (filtered.length > 0) {
-          const loadedTotal = DENOMINATIONS.reduce(
-            (sum, d) => sum + d * (loaded[d] ?? 0),
-            0
-          );
+        const fallback = fallbackTotalRef.current;
+        const hasFallback =
+          typeof fallback === 'number' && Number.isFinite(fallback);
+        // A saved plain total is authoritative over an older/stale breakdown.
+        // Never hydrate contradictory counts or report them as the live total.
+        const staleBreakdown =
+          filtered.length > 0 &&
+          hasFallback &&
+          toCentavos(loadedTotal) !== toCentavos(fallback as number);
+        setCountsState((prev) =>
+          prev.key === activeKey
+            ? { key: activeKey, counts: staleBreakdown ? {} : { ...loaded } }
+            : prev
+        );
+        setEntryState((prev) =>
+          prev.key === activeKey
+            ? {
+                ...prev,
+                loadedSnapshot: filtered.length > 0 && !staleBreakdown,
+                loadedTotal: filtered.length > 0 && !staleBreakdown ? loadedTotal : null,
+              }
+            : prev
+        );
+        if (filtered.length > 0 && !staleBreakdown) {
           onTotalChangeRef.current?.(loadedTotal, { source: 'load' });
         }
       })
@@ -104,28 +149,53 @@ export function CashDenominationInput({
     };
   }, [date, canReadLocalData, authGeneration, scopeKey]);
 
-  const total = DENOMINATIONS.reduce((sum, d) => sum + d * (counts[d] ?? 0), 0);
+  const hasFallback =
+    typeof fallbackTotal === 'number' && Number.isFinite(fallbackTotal);
+  // If a plain total arrives after an old breakdown loaded, still prefer the
+  // carried plain total until the user explicitly edits/saves counts.
+  const conflictingBreakdown =
+    !activeEntry.edited &&
+    activeEntry.loadedSnapshot &&
+    hasFallback &&
+    toCentavos(activeEntry.loadedTotal ?? 0) !== toCentavos(fallbackTotal as number);
+  const displayCounts = conflictingBreakdown ? {} : counts;
+  const computedTotal = DENOMINATIONS.reduce(
+    (sum, d) => sum + d * (displayCounts[d] ?? 0),
+    0
+  );
+  const usingFallback =
+    !activeEntry.edited &&
+    (!activeEntry.loadedSnapshot || conflictingBreakdown) &&
+    hasFallback;
+  const total = usingFallback ? (fallbackTotal as number) : computedTotal;
+  const canSave =
+    activeEntry.edited || (activeEntry.loadedSnapshot && !conflictingBreakdown);
 
   const handleCountChange = useCallback(
     (denomination: number, value: string) => {
       const count = Math.max(0, parseInt(value, 10) || 0);
       setCountsState((prev) => {
-        const base = prev.key === scopeKey ? prev.counts : {};
+        const base =
+          prev.key === scopeKey
+            ? conflictingBreakdown
+              ? {}
+              : prev.counts
+            : {};
         const next = { ...base, [denomination]: count };
-        const nextTotal = DENOMINATIONS.reduce(
-          (sum, d) => sum + d * (next[d] ?? 0),
-          0
-        );
-        onTotalChangeRef.current?.(nextTotal, { source: 'edit' });
         return { key: scopeKey, counts: next };
       });
-      setSaved(false);
+      setEntryState((prev) =>
+        prev.key === scopeKey ? { ...prev, edited: true } : prev
+      );
+      setSavedState((prev) =>
+        prev.key === scopeKey ? { ...prev, value: false } : prev,
+      );
     },
-    [scopeKey]
+    [scopeKey, conflictingBreakdown]
   );
 
   const handleSave = async () => {
-    if (!canReadLocalData || getAuthGeneration() !== authGeneration) return;
+    if (!canSave || !canReadLocalData || getAuthGeneration() !== authGeneration) return;
     const generation = authGeneration;
     setSaving(true);
     try {
@@ -142,7 +212,15 @@ export function CashDenominationInput({
         }
       }
       if (getAuthGeneration() === generation) {
-        setSaved(true);
+        setSavedState((prev) =>
+          prev.key === scopeKey ? { ...prev, value: true } : prev,
+        );
+        setEntryState((prev) =>
+          prev.key === scopeKey
+            ? { ...prev, loadedSnapshot: true, loadedTotal: computedTotal }
+            : prev
+        );
+        onTotalChangeRef.current?.(computedTotal, { source: 'edit' });
       }
     } finally {
       setSaving(false);
@@ -167,7 +245,7 @@ export function CashDenominationInput({
                 type="number"
                 min={0}
                 step={1}
-                value={counts[denom] ?? 0}
+                value={displayCounts[denom] ?? 0}
                 onChange={(e) => handleCountChange(denom, e.target.value)}
                 className="min-h-11 w-24 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-1.5 text-right text-sm tabular-money text-[var(--ink-primary)] transition-colors focus:border-[var(--accent-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)] lg:min-h-9"
               />
@@ -175,6 +253,15 @@ export function CashDenominationInput({
           );
         })}
       </div>
+
+      {usingFallback && (
+        <p
+          data-testid="cash-denomination-fallback-note"
+          className="text-xs text-[var(--ink-muted)]"
+        >
+          Showing your saved total until you enter a breakdown.
+        </p>
+      )}
 
       {/* Running total */}
       <div className="flex items-center justify-between rounded-lg bg-[var(--surface-subtle)] px-3 py-2">
@@ -184,15 +271,16 @@ export function CashDenominationInput({
         </span>
       </div>
 
-      {/* Save button */}
+      {/* Explicit breakdown save: persists counts and the reconciled total together */}
       <Button
         variant="secondary"
         size="sm"
         onClick={handleSave}
+        disabled={!canSave}
         isLoading={saving}
         className="min-h-11 w-full lg:min-h-9"
       >
-        {saved ? 'Saved!' : 'Save Snapshot'}
+        {activeSaved ? 'Saved!' : 'Save Breakdown'}
       </Button>
     </div>
   );

@@ -106,10 +106,26 @@ async function expectNoCurrency(locator: Locator): Promise<void> {
 async function enableHideAmounts(page: Page): Promise<void> {
   const toggle = page.getByRole('button', { name: 'Toggle hide amounts' });
   await expect(toggle).toBeVisible();
+  // Deterministic hydration gate: wait for React to attach props to the
+  // server-rendered button before the single click, then poll pressed state.
+  await expect
+    .poll(
+      () =>
+        toggle.evaluate((el) =>
+          Object.keys(el).some(
+            (key) =>
+              key.startsWith('__reactProps$') || key.startsWith('__reactFiber$'),
+          ),
+        ),
+      { timeout: 10000 },
+    )
+    .toBe(true);
   if ((await toggle.getAttribute('aria-pressed')) !== 'true') {
     await toggle.click();
   }
-  await expect(toggle).toHaveAttribute('aria-pressed', 'true');
+  await expect
+    .poll(() => toggle.getAttribute('aria-pressed'), { timeout: 5000 })
+    .toBe('true');
 }
 
 const BASE_ACCOUNTS: Array<SeedAccount & Record<string, unknown>> = [

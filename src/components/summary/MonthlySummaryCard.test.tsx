@@ -2540,3 +2540,215 @@ describe('MonthlySummaryCard Due & Payday placement', () => {
     expect(dueCard.compareDocumentPosition(emptyText) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 });
+
+describe('Retention UX budgeting and onboarding additions', () => {
+  const baseRows: BudgetProgressRow[] = [
+    { category: 'Food', planned: 1000, spent: 500, difference: 500, percentUsed: 50, status: 'ok', hasActivity: true },
+  ];
+
+  test('BudgetWatchlist shows aggregate current-month pacing only for clean positive current-month budgets and masks it', () => {
+    const { rerender } = render(
+      <BudgetWatchlist
+        rows={baseRows}
+        totalPlanned={1000}
+        totalSpent={500}
+        totalDifference={500}
+        monthStr="2026-12"
+        todayIso="2026-12-21"
+      />
+    );
+    expect(screen.getByTestId('budget-pacing-line').textContent).toBe(
+      '≈ ₱45.45/day left for 11 days'
+    );
+    // Labels/tone unchanged
+    expect(screen.getByTestId('budget-summary-net-label').textContent).toBe('Left');
+    expect(screen.getByTestId('budget-summary-net-value').className).toContain('text-semantic-positive');
+
+    rerender(
+      <BudgetWatchlist
+        rows={baseRows}
+        totalPlanned={1000}
+        totalSpent={500}
+        totalDifference={500}
+        monthStr="2026-12"
+        todayIso="2026-12-21"
+        hideAmounts
+      />
+    );
+    expect(screen.getByTestId('budget-pacing-line').textContent).toBe(
+      '≈ ****/day left for 11 days'
+    );
+
+    // Past month / future month omitted
+    rerender(
+      <BudgetWatchlist
+        rows={baseRows}
+        totalPlanned={1000}
+        totalSpent={500}
+        totalDifference={500}
+        monthStr="2026-11"
+        todayIso="2026-12-21"
+      />
+    );
+    expect(screen.queryByTestId('budget-pacing-line')).toBeNull();
+
+    // Exceptions omit the line
+    const exceptionRows: BudgetProgressRow[] = [
+      ...baseRows,
+      { category: 'Travel', planned: 0, spent: 100, difference: -100, percentUsed: 0, status: 'unbudgeted', hasActivity: true },
+    ];
+    rerender(
+      <BudgetWatchlist
+        rows={exceptionRows}
+        totalPlanned={1000}
+        totalSpent={600}
+        totalDifference={400}
+        monthStr="2026-12"
+        todayIso="2026-12-21"
+      />
+    );
+    expect(screen.queryByTestId('budget-pacing-line')).toBeNull();
+
+    // Non-positive remainder / no budgets omitted
+    rerender(
+      <BudgetWatchlist
+        rows={baseRows}
+        totalPlanned={500}
+        totalSpent={500}
+        totalDifference={0}
+        monthStr="2026-12"
+        todayIso="2026-12-21"
+      />
+    );
+    expect(screen.queryByTestId('budget-pacing-line')).toBeNull();
+    rerender(
+      <BudgetWatchlist
+        rows={[{ category: 'Food', planned: 0, spent: 0, difference: 0, percentUsed: 0, status: 'unbudgeted', hasActivity: false }]}
+        totalPlanned={0}
+        totalSpent={0}
+        totalDifference={0}
+        monthStr="2026-12"
+        todayIso="2026-12-21"
+      />
+    );
+    expect(screen.queryByTestId('budget-pacing-line')).toBeNull();
+  });
+
+  test('BudgetWatchlist renders an actionable budgetless prompt with plan history hint', () => {
+    const onEditBudgets = jest.fn();
+    const rows: BudgetProgressRow[] = [
+      { category: 'Food', planned: 0, spent: 0, difference: 0, percentUsed: 0, status: 'unbudgeted', hasActivity: false },
+    ];
+    render(
+      <BudgetWatchlist
+        rows={rows}
+        totalPlanned={0}
+        totalSpent={0}
+        totalDifference={0}
+        onEditBudgets={onEditBudgets}
+        showHealthSummary
+        previousMonthHasHistory
+      />
+    );
+    expect(screen.getByTestId('budget-health-empty').textContent).toContain('No budgets');
+    const prompt = screen.getByTestId('budget-budgetless-prompt');
+    expect(prompt.textContent).toContain('Copy last month');
+    expect(prompt.textContent).toContain('Use last month');
+    fireEvent.click(screen.getByTestId('budget-budgetless-setup'));
+    expect(onEditBudgets).toHaveBeenCalledTimes(1);
+  });
+
+  test('Overview hero shows This month only when viewing a non-current month and resets via setMonthYear', async () => {
+    const { setMonthYear } = setupMocks({
+      monthYear: { year: 2026, month: 10 },
+    });
+    render(<MonthlySummaryCard />);
+    await waitFor(() => expect(mockGetAllBudgetTargets).toHaveBeenCalled());
+    const hero = screen.getByRole('region', { name: 'Monthly overview' });
+    fireEvent.click(within(hero).getByRole('button', { name: 'This month' }));
+    expect(setMonthYear).toHaveBeenLastCalledWith(getCurrentMonthYear());
+  });
+
+  test('empty Overview shows getting-started checklist states and preserves Open Settings', async () => {
+    setupMocks({
+      monthTransactions: [],
+      allTransactions: [],
+      accountBalances: [],
+      accounts: [],
+      categories: [],
+      budgetTargets: [],
+      summary: {
+        totalIncome: 0,
+        totalExpenses: 0,
+        netBalance: 0,
+        incomeCount: 0,
+        expenseCount: 0,
+        transferCount: 0,
+      },
+    });
+    const { unmount } = render(<MonthlySummaryCard />);
+    await waitFor(() => expect(mockGetAllBudgetTargets).toHaveBeenCalled());
+    const checklist = screen.getByTestId('getting-started-checklist');
+    expect(screen.getByText('No data yet')).toBeTruthy();
+    expect(screen.getByRole('link', { name: 'Open Settings' }).getAttribute('href')).toBe('/settings');
+    expect(within(checklist).getByTestId('getting-started-status-account').textContent).toContain('To do');
+    expect(within(checklist).getByTestId('getting-started-status-categories').textContent).toContain('To do');
+    expect(within(checklist).queryByTestId('getting-started-primary-cta')).toBeNull();
+    expect(within(checklist).getByRole('link', { name: 'Add an account' }).getAttribute('href')).toBe('/settings?section=accounts');
+    expect(within(checklist).getByRole('link', { name: 'Add categories' }).getAttribute('href')).toBe('/settings?section=categories');
+    expect(within(checklist).getByRole('link', { name: 'Import a spreadsheet' }).getAttribute('href')).toBe('/settings?section=data');
+    unmount();
+
+    setupMocks({
+      monthTransactions: [],
+      allTransactions: [],
+      accountBalances: [],
+      accounts: [{ id: 'cash', name: 'Cash', startingBalance: 0, sortOrder: 0, createdAt: 1, updatedAt: 1 }],
+      categories: [{ id: 'c1', name: 'Food', type: 'expense', sortOrder: 0, createdAt: 1, updatedAt: 1 }],
+      budgetTargets: [],
+      summary: {
+        totalIncome: 0,
+        totalExpenses: 0,
+        netBalance: 0,
+        incomeCount: 0,
+        expenseCount: 0,
+        transferCount: 0,
+      },
+    });
+    render(<MonthlySummaryCard />);
+    await waitFor(() => expect(mockGetAllBudgetTargets).toHaveBeenCalled());
+    const checklist2 = screen.getByTestId('getting-started-checklist');
+    expect(within(checklist2).getByTestId('getting-started-status-account').textContent).toContain('Done');
+    expect(within(checklist2).getByTestId('getting-started-status-categories').textContent).toContain('Done');
+    expect(within(checklist2).getByTestId('getting-started-primary-cta')).toBeTruthy();
+  });
+});
+
+test('month rollover while BudgetEditor is open closes/resets the editor instead of saving stale drafts into the new month', async () => {
+  jest.useFakeTimers();
+  jest.setSystemTime(new Date(2026, 11, 31, 12, 0, 0));
+  try {
+    const { setMonthYear } = setupMocks({ monthYear: { year: 2026, month: 11 } });
+    render(<MonthlySummaryCard />);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Budgets' }));
+    expect(screen.getByRole('heading', { name: 'Budget Targets' })).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Food budget target'), { target: { value: '9999' } });
+
+    await act(async () => {
+      jest.setSystemTime(new Date(2027, 0, 1, 9, 0, 0));
+      window.dispatchEvent(new Event('focus'));
+    });
+    expect(setMonthYear).toHaveBeenCalledWith({ year: 2027, month: 0 });
+    expect(screen.queryByRole('heading', { name: 'Budget Targets' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Save Budgets' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Edit Budgets' })).toBeTruthy();
+    expect(mockSetBudgetTarget).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('budget-save-status')).toBeNull();
+  } finally {
+    jest.useRealTimers();
+  }
+});

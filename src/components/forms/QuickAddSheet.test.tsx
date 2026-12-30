@@ -7,13 +7,14 @@
 import React from 'react';
 import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { QuickAddProvider, useQuickAdd, type QuickAddPrefill } from '@/context/QuickAddContext';
-import { QuickAddSheet } from './QuickAddSheet';
+import { QuickAddSheet, QUICK_ADD_DEFAULTS_STORAGE_KEY } from './QuickAddSheet';
 import type { Account, Category, TransactionTemplate, TransactionType } from '@/types';
 import { DuplicateOccurrenceError } from '@/lib/idb';
 
 const mockAddTransaction = jest.fn();
 let mockTransactionsLoading = false;
 let mockAccountsLoading = false;
+let mockCategoriesLoading = false;
 
 const BASE_MOCK_ACCOUNTS: Account[] = [
   { id: 'acc-cash', name: 'Cash', startingBalance: 1000, createdAt: 1, updatedAt: 1 },
@@ -153,7 +154,7 @@ jest.mock('@/hooks/useCategories', () => ({
     getCategoriesByType: (type: TransactionType) =>
       mockCategories.filter((c) => c.type === type),
     refreshCategories: jest.fn(),
-    isLoading: false,
+    isLoading: mockCategoriesLoading,
   }),
 }));
 
@@ -176,11 +177,34 @@ function TestHarness({ prefill }: { prefill?: QuickAddPrefill }) {
   );
 }
 
+beforeEach(() => {
+  window.localStorage.clear();
+  mockTransactionsLoading = false;
+  mockAccountsLoading = false;
+  mockCategoriesLoading = false;
+  mockAccounts = BASE_MOCK_ACCOUNTS;
+  mockCategories = BASE_MOCK_CATEGORIES;
+  mockTemplates = [];
+  mockHideAmounts = false;
+  mockAddTransaction.mockReset();
+  mockAddTransaction.mockResolvedValue('tx-new');
+  mockAddTemplate.mockReset();
+  mockAddConfirmedDueTransaction.mockReset();
+  mockAddConfirmedDueTransaction.mockResolvedValue({
+    transactionId: 'tx-confirmed',
+    resolution: { id: 'occ-1', status: 'logged' },
+  });
+  mockGetAllOccurrenceResolutions.mockReset();
+  mockGetAllOccurrenceResolutions.mockResolvedValue([]);
+  mockRefreshTransactions.mockClear();
+});
+
 describe('QuickAddSheet', () => {
   beforeEach(() => {
     mockTransactionsLoading = false;
     mockAccountsLoading = false;
     mockAccounts = BASE_MOCK_ACCOUNTS;
+    mockCategories = BASE_MOCK_CATEGORIES;
     mockTemplates = [];
     mockHideAmounts = false;
     mockAddTransaction.mockReset();
@@ -201,6 +225,7 @@ describe('QuickAddSheet', () => {
     mockGetAllOccurrenceResolutions.mockReset();
     mockGetAllOccurrenceResolutions.mockResolvedValue([]);
     mockRefreshTransactions.mockClear();
+    window.localStorage.clear();
   });
 
   test('returns null when closed and is safe outside QuickAddProvider', () => {
@@ -828,6 +853,7 @@ describe('QuickAddSheet archived account pickers', () => {
     mockTransactionsLoading = false;
     mockAccountsLoading = false;
     mockAccounts = BASE_MOCK_ACCOUNTS;
+    mockCategories = BASE_MOCK_CATEGORIES;
     mockTemplates = [];
     mockHideAmounts = false;
     mockAddTransaction.mockReset();
@@ -977,6 +1003,7 @@ describe('QuickAddSheet sticky footer and chip rail affordances', () => {
     mockTransactionsLoading = false;
     mockAccountsLoading = false;
     mockAccounts = BASE_MOCK_ACCOUNTS;
+    mockCategories = BASE_MOCK_CATEGORIES;
     mockTemplates = [];
     mockHideAmounts = false;
     mockAddTransaction.mockReset();
@@ -1226,6 +1253,9 @@ describe('QuickAddSheet templates and due confirmation', () => {
     expect(mockAddConfirmedDueTransaction).not.toHaveBeenCalled();
     expect(screen.getByRole('dialog')).toBeTruthy();
     expect(screen.getByRole('status').textContent).toBe('Saved template “Morning Coffee”.');
+    const savedHint = screen.getByTestId('template-saved-hint');
+    expect(savedHint.textContent).toContain('Open Settings → Templates');
+    expect(within(savedHint).getByRole('link').getAttribute('href')).toBe('/settings?section=templates');
     expect(await screen.findByTestId('template-chip-tpl-saved')).toBeTruthy();
     expect(screen.getByTestId('template-chip-tpl-saved').getAttribute('aria-pressed')).toBe(
       'true',
@@ -1437,6 +1467,12 @@ describe('QuickAddSheet templates and due confirmation', () => {
       </QuickAddProvider>,
     );
     fireEvent.click(screen.getByRole('button', { name: 'Open Empty' }));
+    const warningIcon = screen.getByTestId('template-chip-warning-tpl-broken');
+    expect(warningIcon).toBeTruthy();
+    expect(warningIcon.getAttribute('class')).toContain('text-semantic-warning');
+    expect(screen.getByTestId('template-chip-tpl-broken').getAttribute('aria-label')).toContain(
+      'Needs template update',
+    );
     fireEvent.click(screen.getByTestId('template-chip-tpl-broken'));
     const alert = screen.getByRole('alert');
     expect(alert.textContent).toContain('archived');
@@ -1668,5 +1704,404 @@ describe('QuickAddSheet templates and due confirmation', () => {
     fireEvent.change(picker, { target: { value: 'Template 10' } });
     expect(screen.getByTestId('template-picker-item-tpl-10')).toBeTruthy();
     expect(screen.queryByTestId('template-picker-item-tpl-1')).toBeNull();
+  });
+});
+
+describe('QuickAdd retention setup, scoped sticky defaults, and liability due prefill', () => {
+  test('shows setup notice when accounts/categories are missing and appends Add one in Settings to validation', () => {
+    mockAccounts = [];
+    mockCategories = [];
+    render(
+      <QuickAddProvider>
+        <TestHarness />
+      </QuickAddProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Open Empty' }));
+    const notice = screen.getByTestId('quick-add-setup-notice');
+    expect(notice.textContent).toContain('No active accounts yet.');
+    expect(notice.textContent).toContain('No expense categories yet.');
+    const accountLink = within(notice).getByRole('link', { name: 'Add an account in Settings' });
+    const categoryLink = within(notice).getByRole('link', { name: 'Add categories in Settings' });
+    expect(accountLink.getAttribute('href')).toBe('/settings?section=accounts');
+    expect(categoryLink.getAttribute('href')).toBe('/settings?section=categories');
+    fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '10' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Outflow' }));
+    const alert = screen.getByRole('alert');
+    expect(alert.textContent).toContain('Add one in Settings');
+  });
+
+  test('does not append setup hint to selection validation when accounts and categories exist', () => {
+    render(
+      <QuickAddProvider>
+        <TestHarness />
+      </QuickAddProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Open Empty' }));
+    fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '10' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Outflow' }));
+    const alert = screen.getByRole('alert');
+    expect(alert.textContent).toContain('select a category');
+    expect(alert.textContent).not.toContain('Add one in Settings');
+    expect(screen.queryByTestId('quick-add-setup-notice')).toBeNull();
+  });
+
+  test('does not flash the missing-category setup notice while categories are loading', () => {
+    mockCategoriesLoading = true;
+    mockCategories = [];
+    render(
+      <QuickAddProvider>
+        <TestHarness />
+      </QuickAddProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Open Empty' }));
+    expect(screen.queryByTestId('quick-add-setup-notice')).toBeNull();
+    expect(screen.queryByText('No categories for this type')).toBeNull();
+  });
+
+  test('single active account and category preselect unambiguously when no defaults are stored', () => {
+    mockAccounts = [BASE_MOCK_ACCOUNTS[0]];
+    mockCategories = [BASE_MOCK_CATEGORIES[0]];
+    render(
+      <QuickAddProvider>
+        <TestHarness />
+      </QuickAddProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Open Empty' }));
+    expect(
+      within(screen.getByRole('group', { name: 'From Account' })).getByRole('button', { name: 'Cash' }).getAttribute('aria-pressed'),
+    ).toBe('true');
+    expect(
+      within(screen.getByRole('group', { name: 'Category' })).getByRole('button', { name: 'Food' }).getAttribute('aria-pressed'),
+    ).toBe('true');
+  });
+
+  test('persists only non-monetary sticky defaults per verified scope and restores across remount', async () => {
+    const first = render(
+      <QuickAddProvider>
+        <TestHarness />
+      </QuickAddProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Open Empty' }));
+    fireEvent.click(within(screen.getByRole('group', { name: 'From Account' })).getByRole('button', { name: 'Cash' }));
+    fireEvent.click(within(screen.getByRole('group', { name: 'Category' })).getByRole('button', { name: 'Food' }));
+    fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '125' } });
+    fireEvent.change(screen.getByLabelText('Note'), { target: { value: 'Private lunch note' } });
+    fireEvent.change(screen.getByLabelText('Date'), { target: { value: '2026-12-01' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Outflow' }));
+    await waitFor(() => expect(mockAddTransaction).toHaveBeenCalledTimes(1));
+
+    const raw = window.localStorage.getItem(QUICK_ADD_DEFAULTS_STORAGE_KEY);
+    expect(raw).toBeTruthy();
+    expect(raw).not.toContain('125');
+    expect(raw).not.toContain('Private lunch note');
+    expect(raw).not.toContain('2026-12-01');
+    const parsed = JSON.parse(raw as string) as { defaults: Record<string, unknown> };
+    expect(parsed.defaults).toEqual({
+      type: 'expense',
+      category: 'Food',
+      fromAccount: 'acc-cash',
+      toAccount: '',
+    });
+    first.unmount();
+
+    render(
+      <QuickAddProvider>
+        <TestHarness />
+      </QuickAddProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Open Empty' }));
+    expect(
+      within(screen.getByRole('group', { name: 'From Account' })).getByRole('button', { name: 'Cash' }).getAttribute('aria-pressed'),
+    ).toBe('true');
+    expect(
+      within(screen.getByRole('group', { name: 'Category' })).getByRole('button', { name: 'Food' }).getAttribute('aria-pressed'),
+    ).toBe('true');
+    expect((screen.getByLabelText('Amount') as HTMLInputElement).value).toBe('');
+    expect((screen.getByLabelText('Note') as HTMLInputElement).value).toBe('');
+  });
+
+  test('ignores persisted defaults recorded for another auth scope', () => {
+    window.localStorage.setItem(
+      QUICK_ADD_DEFAULTS_STORAGE_KEY,
+      JSON.stringify({
+        version: 1,
+        scopeKey: 'other-user-scope',
+        defaults: { type: 'expense', category: 'Food', fromAccount: 'acc-cash', toAccount: '' },
+      }),
+    );
+    render(
+      <QuickAddProvider>
+        <TestHarness />
+      </QuickAddProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Open Empty' }));
+    expect(
+      within(screen.getByRole('group', { name: 'From Account' })).getByRole('button', { name: 'Cash' }).getAttribute('aria-pressed'),
+    ).toBe('false');
+    expect(
+      within(screen.getByRole('group', { name: 'Category' })).getByRole('button', { name: 'Food' }).getAttribute('aria-pressed'),
+    ).toBe('false');
+  });
+
+  test('clears an archived persisted account without an archived error', async () => {
+    const first = render(
+      <QuickAddProvider>
+        <TestHarness />
+      </QuickAddProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Open Empty' }));
+    fireEvent.click(within(screen.getByRole('group', { name: 'From Account' })).getByRole('button', { name: 'Cash' }));
+    fireEvent.click(within(screen.getByRole('group', { name: 'Category' })).getByRole('button', { name: 'Food' }));
+    fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '10' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Outflow' }));
+    await waitFor(() => expect(mockAddTransaction).toHaveBeenCalledTimes(1));
+    first.unmount();
+
+    mockAccounts = BASE_MOCK_ACCOUNTS.map((account) =>
+      account.id === 'acc-cash' ? { ...account, archived: true } : account,
+    );
+    render(
+      <QuickAddProvider>
+        <TestHarness />
+      </QuickAddProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Open Empty' }));
+    expect(screen.queryByRole('button', { name: /^Cash$/ })).toBeNull();
+    expect(screen.queryByText(/archived or unavailable/)).toBeNull();
+  });
+
+  test('liability bill suggestion prefill keeps To Account and shows neutral source guidance', () => {
+    render(
+      <QuickAddProvider>
+        <TestHarness
+          prefill={{
+            type: 'transaction',
+            amount: '1500',
+            date: '2026-12-30',
+            toAccount: 'acc-card',
+            description: 'Credit Card Bill',
+            entryKind: 'standard',
+            suggestionContext: {
+              occurrenceKey: 'liability-cycle:acc-card:2026-12',
+              sourceKind: 'liability_bill',
+              sourceId: 'acc-card',
+              title: 'Credit Card Bill',
+              dueDate: '2026-12-30',
+              expectedAmount: 1500,
+            },
+          }}
+        />
+      </QuickAddProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Open Prefilled' }));
+    expect(
+      within(screen.getByRole('group', { name: 'To Account' })).getByRole('button', { name: 'BPI Card' }).getAttribute('aria-pressed'),
+    ).toBe('true');
+    expect(screen.getByTestId('quick-add-guidance').textContent).toBe('Choose a source account to continue.');
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.queryByText(/archived or unavailable/)).toBeNull();
+  });
+});
+
+
+describe('QuickAdd retention follow-up regressions', () => {
+  const SCOPE_KEY = 'disabled\u0000\u00000\u0000verified';
+
+  function seedDefaults(defaults: Record<string, string>) {
+    window.localStorage.setItem(
+      QUICK_ADD_DEFAULTS_STORAGE_KEY,
+      JSON.stringify({
+        version: 1,
+        scopeKey: SCOPE_KEY,
+        defaults: {
+          type: 'expense',
+          category: 'Food',
+          fromAccount: 'acc-cash',
+          toAccount: '',
+          ...defaults,
+        },
+      }),
+    );
+  }
+
+  test('liability bill suggestion clears persisted sticky source account and shows neutral guidance', () => {
+    seedDefaults({
+      type: 'transaction',
+      category: 'Transfer',
+      fromAccount: 'acc-cash',
+      toAccount: 'acc-cash',
+    });
+    render(
+      <QuickAddProvider>
+        <TestHarness
+          prefill={{
+            type: 'transaction',
+            amount: '1500',
+            date: '2026-12-30',
+            toAccount: 'acc-card',
+            description: 'Credit Card Bill',
+            entryKind: 'standard',
+            suggestionContext: {
+              occurrenceKey: 'liability-cycle:acc-card:2026-12',
+              sourceKind: 'liability_bill',
+              sourceId: 'acc-card',
+              title: 'Credit Card Bill',
+              dueDate: '2026-12-30',
+              expectedAmount: 1500,
+            },
+          }}
+        />
+      </QuickAddProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Open Prefilled' }));
+    const fromGroup = screen.getByRole('group', { name: 'From Account' });
+    const toGroup = screen.getByRole('group', { name: 'To Account' });
+    expect(
+      within(fromGroup).getByRole('button', { name: 'Cash' }).getAttribute('aria-pressed'),
+    ).toBe('false');
+    expect(
+      within(toGroup).getByRole('button', { name: 'BPI Card' }).getAttribute('aria-pressed'),
+    ).toBe('true');
+    expect(screen.getByTestId('quick-add-guidance').textContent).toBe(
+      'Choose a source account to continue.',
+    );
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  test('waits for accounts and categories before hydrating sticky defaults and never overwrites saved data while loading', async () => {
+    seedDefaults({
+      type: 'expense',
+      category: 'Food',
+      fromAccount: 'acc-bpi',
+      toAccount: '',
+    });
+    const savedRaw = window.localStorage.getItem(QUICK_ADD_DEFAULTS_STORAGE_KEY);
+    mockAccountsLoading = true;
+    mockCategoriesLoading = true;
+    mockAccounts = [];
+    mockCategories = [];
+    const renderTree = () => (
+      <QuickAddProvider>
+        <TestHarness />
+      </QuickAddProvider>
+    );
+    const { rerender } = render(renderTree());
+    fireEvent.click(screen.getByRole('button', { name: 'Open Empty' }));
+    await waitFor(() => expect(screen.getByRole('dialog')).toBeTruthy());
+    expect(window.localStorage.getItem(QUICK_ADD_DEFAULTS_STORAGE_KEY)).toBe(savedRaw);
+    expect(
+      within(screen.getByRole('group', { name: 'From Account' })).queryByRole('button', { name: 'BPI' }),
+    ).toBeNull();
+
+    // Accounts resolve first; categories still unresolved => still no hydration/write.
+    mockAccounts = BASE_MOCK_ACCOUNTS;
+    mockAccountsLoading = false;
+    rerender(renderTree());
+    expect(window.localStorage.getItem(QUICK_ADD_DEFAULTS_STORAGE_KEY)).toBe(savedRaw);
+    expect(
+      within(screen.getByRole('group', { name: 'From Account' }))
+        .getByRole('button', { name: 'BPI' })
+        .getAttribute('aria-pressed'),
+    ).toBe('false');
+
+    // Categories resolve => hydrate sanitized saved defaults against loaded data.
+    mockCategories = BASE_MOCK_CATEGORIES;
+    mockCategoriesLoading = false;
+    rerender(renderTree());
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole('group', { name: 'From Account' }))
+          .getByRole('button', { name: 'BPI' })
+          .getAttribute('aria-pressed'),
+      ).toBe('true'),
+    );
+    expect(
+      within(screen.getByRole('group', { name: 'Category' }))
+        .getByRole('button', { name: 'Food' })
+        .getAttribute('aria-pressed'),
+    ).toBe('true');
+    const after = JSON.parse(
+      window.localStorage.getItem(QUICK_ADD_DEFAULTS_STORAGE_KEY) as string,
+    ) as { defaults: Record<string, string> };
+    expect(after.defaults).toEqual({
+      type: 'expense',
+      category: 'Food',
+      fromAccount: 'acc-bpi',
+      toAccount: '',
+    });
+  });
+
+  test('clears an archived persisted account after loading resolves without an archived error', async () => {
+    seedDefaults({
+      type: 'expense',
+      category: 'Food',
+      fromAccount: 'acc-archived',
+      toAccount: '',
+    });
+    mockAccountsLoading = true;
+    mockAccounts = [];
+    const renderTree = () => (
+      <QuickAddProvider>
+        <TestHarness />
+      </QuickAddProvider>
+    );
+    const { rerender } = render(renderTree());
+    fireEvent.click(screen.getByRole('button', { name: 'Open Empty' }));
+    mockAccounts = BASE_MOCK_ACCOUNTS;
+    mockAccountsLoading = false;
+    rerender(renderTree());
+    await waitFor(() =>
+      expect(
+        within(screen.getByRole('group', { name: 'From Account' }))
+          .getByRole('button', { name: 'Cash' })
+          .getAttribute('aria-pressed'),
+      ).toBe('false'),
+    );
+    expect(screen.queryByText(/archived or unavailable/)).toBeNull();
+  });
+
+  test('preserves an entered transfer fee amount through late sticky hydration and submits it', async () => {
+    seedDefaults({
+      type: 'transaction',
+      category: 'Transfer',
+      fromAccount: 'acc-bpi',
+      toAccount: 'acc-gcash',
+    });
+    mockAccountsLoading = true;
+    mockAccounts = [];
+    const renderTree = () => (
+      <QuickAddProvider>
+        <TestHarness
+          prefill={{
+            type: 'transaction',
+            fromAccount: 'acc-bpi',
+            toAccount: 'acc-gcash',
+            amount: '500',
+            date: '2026-12-30',
+          }}
+        />
+      </QuickAddProvider>
+    );
+    const { rerender } = render(renderTree());
+    fireEvent.click(screen.getByRole('button', { name: 'Open Prefilled' }));
+    fireEvent.click(screen.getByTestId('toggle-transfer-fee'));
+    const feeInput = screen.getByTestId('input-transfer-fee') as HTMLInputElement;
+    fireEvent.change(feeInput, { target: { value: '25' } });
+
+    mockAccounts = BASE_MOCK_ACCOUNTS;
+    mockAccountsLoading = false;
+    rerender(renderTree());
+    expect((screen.getByTestId('input-transfer-fee') as HTMLInputElement).value).toBe('25');
+    expect(screen.getByTestId('toggle-transfer-fee').getAttribute('aria-pressed')).toBe('true');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save Transfer' }));
+    await waitFor(() => expect(mockAddTransaction).toHaveBeenCalledTimes(1));
+    expect(mockAddTransaction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'transaction',
+        amount: 500,
+        feeAmount: 25,
+      }),
+    );
   });
 });

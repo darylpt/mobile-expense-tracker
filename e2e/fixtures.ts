@@ -11,6 +11,13 @@ export interface SeedAccount {
   name: string;
   startingBalance: number;
   archived?: boolean;
+  accountClass?: string;
+  accountType?: string;
+  includeInSpendableTotal?: boolean;
+  creditLimit?: number | null;
+  statementDay?: number | null;
+  paymentDueDay?: number | null;
+  rollupGroup?: string | null;
 }
 
 export interface SeedCategory {

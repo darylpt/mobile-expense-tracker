@@ -10,6 +10,9 @@ import {
   getPreviousMonthEffectiveTargets,
   getPreviousMonthKey,
   formatBudgetSaveMessage,
+  getAggregatePacingLine,
+  getPreviousMonthSpendingByCategory,
+  hasPreviousMonthBudgetHistory,
   parseBudgetTargetInput,
   resolveBudgetTargetsForMonth,
   selectBudgetTargetForScope,
@@ -596,5 +599,87 @@ describe('budget save status and scoped target selection helpers', () => {
       'linked-global'
     );
     expect(selectBudgetTargetForScope(categories, targets, 'Food', '2026-11')).toBeNull();
+  });
+});
+
+describe('retention budget helpers', () => {
+  it('builds an aggregate current-month pacing line and masks amounts', () => {
+    expect(
+      getAggregatePacingLine({
+        remaining: 500,
+        monthStr: '2026-12',
+        todayIso: '2026-12-21',
+      })
+    ).toBe('≈ ₱45.45/day left for 11 days');
+    expect(
+      getAggregatePacingLine({
+        remaining: 500,
+        monthStr: '2026-12',
+        todayIso: '2026-12-31',
+      })
+    ).toBe('≈ ₱500.00/day left for 1 day');
+    expect(
+      getAggregatePacingLine({
+        remaining: 500,
+        monthStr: '2026-12',
+        todayIso: '2026-12-21',
+        hideAmounts: true,
+      })
+    ).toBe('≈ ****/day left for 11 days');
+    expect(
+      getAggregatePacingLine({
+        remaining: 500,
+        monthStr: '2026-11',
+        todayIso: '2026-12-21',
+      })
+    ).toBeNull();
+    expect(
+      getAggregatePacingLine({
+        remaining: 0,
+        monthStr: '2026-12',
+        todayIso: '2026-12-21',
+      })
+    ).toBeNull();
+  });
+
+  it('computes previous-month spending with refund/fee/categoryId semantics across year boundaries', () => {
+    const categories = [
+      cat('Food', { id: 'cat-food' }),
+      cat('Bank Fees', { id: 'cat-fees' }),
+      cat('Renamed Dining', { id: 'cat-dining' }),
+    ];
+    const txs: Transaction[] = [
+      tx({ date: '2025-12-02', type: 'expense', amount: 100, category: 'Old Food', categoryId: 'cat-food' }),
+      tx({ date: '2025-12-03', type: 'expense', amount: 25, category: 'Food', categoryId: 'cat-food', entryKind: 'refund' }),
+      tx({
+        date: '2025-12-04',
+        type: 'transaction',
+        amount: 500,
+        category: 'Transfer',
+        fromAccount: 'a',
+        toAccount: 'b',
+        feeAmount: 15,
+        feeCategory: 'Bank Fees',
+        feeCategoryId: 'cat-fees',
+      }),
+      tx({ date: '2025-12-05', type: 'expense', amount: 999, category: 'Food', entryKind: 'reconciliation_adjustment' }),
+      tx({ date: '2026-01-01', type: 'expense', amount: 200, category: 'Food', categoryId: 'cat-food' }),
+    ];
+    const spending = getPreviousMonthSpendingByCategory(txs, categories, '2026-01');
+    expect(spending.get('Food')).toBe(75);
+    expect(spending.get('Bank Fees')).toBe(15);
+    expect(spending.get('Renamed Dining')).toBeUndefined();
+    expect(
+      hasPreviousMonthBudgetHistory(categories, [], txs, '2026-01')
+    ).toBe(true);
+    expect(
+      hasPreviousMonthBudgetHistory(
+        categories,
+        [target('Food', '2025-12', 500)],
+        [],
+        '2026-01'
+      )
+    ).toBe(true);
+    expect(hasPreviousMonthBudgetHistory(categories, [], [], '2026-01')).toBe(false);
   });
 });

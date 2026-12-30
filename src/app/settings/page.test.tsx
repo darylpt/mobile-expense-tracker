@@ -832,7 +832,7 @@ it('forces custodial accounts out of Spendable Cash when editing', async () => {
 
 it('retires the legacy Requires To Account control when adding an expense category', async () => {
   render(<SettingsPage />);
-  fireEvent.click(screen.getByRole('button', { name: 'Categories' }));
+  fireEvent.click(screen.getAllByRole('button', { name: 'Categories' })[0]);
   fireEvent.click(screen.getByRole('button', { name: '+ Add Expense Category' }));
 
   expect(screen.queryByText('Requires To Account')).toBeNull();
@@ -871,7 +871,7 @@ it('blocks deleting a category referenced by categoryId even when the stored nam
   ];
 
   render(<SettingsPage />);
-  fireEvent.click(screen.getByRole('button', { name: 'Categories' }));
+  fireEvent.click(screen.getAllByRole('button', { name: 'Categories' })[0]);
   const expenseGroup = screen.getByRole('heading', { name: 'Expense' }).parentElement!;
   const table = within(expenseGroup).getByRole('table');
   fireEvent.click(within(table).getByRole('button', { name: 'Delete' }));
@@ -903,7 +903,7 @@ it('blocks deleting a category referenced by feeCategoryId on a transfer fee', a
   ];
 
   render(<SettingsPage />);
-  fireEvent.click(screen.getByRole('button', { name: 'Categories' }));
+  fireEvent.click(screen.getAllByRole('button', { name: 'Categories' })[0]);
   const expenseGroup = screen.getByRole('heading', { name: 'Expense' }).parentElement!;
   const table = within(expenseGroup).getByRole('table');
   fireEvent.click(within(table).getByRole('button', { name: 'Delete' }));
@@ -920,7 +920,7 @@ it('surfaces rename confirmation feedback and refreshes transactions/categories'
   mockRefresh.mockClear();
 
   render(<SettingsPage />);
-  fireEvent.click(screen.getByRole('button', { name: 'Categories' }));
+  fireEvent.click(screen.getAllByRole('button', { name: 'Categories' })[0]);
   const expenseGroup = screen.getByRole('heading', { name: 'Expense' }).parentElement!;
   fireEvent.click(within(expenseGroup).getByRole('button', { name: 'Edit' }));
 
@@ -992,7 +992,7 @@ it('refreshes templates after a same-SPA category rename so Templates editor sho
   );
 
   render(<SettingsPage />);
-  fireEvent.click(screen.getByRole('button', { name: 'Categories' }));
+  fireEvent.click(screen.getAllByRole('button', { name: 'Categories' })[0]);
   const expenseGroup = screen.getByRole('heading', { name: 'Expense' }).parentElement!;
   fireEvent.click(within(expenseGroup).getAllByRole('button', { name: 'Edit' })[0]);
   fireEvent.change(within(expenseGroup).getAllByLabelText('Category name')[0], {
@@ -1032,7 +1032,7 @@ it('syncs settings sections with the URL, desktop replace, mobile push, and Back
 it('pushes ?section= from the mobile hub and returns to the hub', () => {
   render(<SettingsPage />);
 
-  fireEvent.click(screen.getByRole('button', { name: 'Category Mapping' }));
+  fireEvent.click(screen.getAllByRole('button', { name: 'Categories' })[1]);
   expect(mockPush).toHaveBeenCalledWith('/settings?section=categories');
   expect(screen.getByRole('heading', { name: 'Categories' })).toBeTruthy();
 
@@ -1115,7 +1115,7 @@ it('confirms category deletion through ConfirmDialog and supports Cancel', async
     { id: 'cat-food', name: 'Food', type: 'expense', createdAt: 1, updatedAt: 1 },
   ];
   render(<SettingsPage />);
-  fireEvent.click(screen.getByRole('button', { name: 'Categories' }));
+  fireEvent.click(screen.getAllByRole('button', { name: 'Categories' })[0]);
 
   const expenseGroup = screen.getByRole('heading', { name: 'Expense' }).parentElement!;
   const table = within(expenseGroup).getByRole('table');

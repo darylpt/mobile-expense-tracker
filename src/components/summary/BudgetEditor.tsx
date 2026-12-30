@@ -58,6 +58,8 @@ export interface BudgetEditorProps {
   monthStr: string;
   monthLabel: string;
   hideAmounts?: boolean;
+  /** Previous calendar month's per-category spending (draft-only bootstrap). */
+  previousMonthSpending?: ReadonlyMap<string, number>;
   /** Category input to focus on open (Set budget); otherwise the heading focuses. */
   initialFocusCategory?: string | null;
   /** Opt-in wide /plan presentation: two columns for category rows at lg+. */
@@ -126,6 +128,7 @@ export function BudgetEditor({
   monthStr,
   monthLabel,
   hideAmounts = false,
+  previousMonthSpending,
   initialFocusCategory = null,
   wideLayout = false,
   onCancel,
@@ -340,9 +343,33 @@ export function BudgetEditor({
     const nextDirty = new Set<string>();
     for (const row of rows) {
       const copiedAmount = previousTargets.get(row.category) ?? 0;
-      nextDrafts[row.category] = draftValueForAmount(copiedAmount);
+      const draft = draftValueForAmount(copiedAmount);
+      nextDrafts[row.category] = draft;
+      const parsedDraft = parseBudgetTargetInput(draft);
+      const draftAmount = parsedDraft.valid ? parsedDraft.amount : 0;
       const current = effectiveAmount(row.category, 'month');
-      if (toCentavos(copiedAmount) !== toCentavos(current)) {
+      if (toCentavos(draftAmount) !== toCentavos(current)) {
+        nextDirty.add(row.category);
+      }
+    }
+    setMonthDrafts(nextDrafts);
+    dirtyRef.current.month = nextDirty;
+    setRowErrors({});
+    setSaveError(null);
+  };
+
+  const handleUseLastMonthSpending = () => {
+    if (isSaving || scope !== 'month') return;
+    const nextDrafts: Record<string, string> = {};
+    const nextDirty = new Set<string>();
+    for (const row of rows) {
+      const spentAmount = previousMonthSpending?.get(row.category) ?? 0;
+      const draft = draftValueForAmount(spentAmount);
+      nextDrafts[row.category] = draft;
+      const parsedDraft = parseBudgetTargetInput(draft);
+      const draftAmount = parsedDraft.valid ? parsedDraft.amount : 0;
+      const current = effectiveAmount(row.category, 'month');
+      if (toCentavos(draftAmount) !== toCentavos(current)) {
         nextDirty.add(row.category);
       }
     }
@@ -481,7 +508,7 @@ export function BudgetEditor({
       className="surface-card border-hairline scroll-mt-20 rounded-xl border p-4 shadow-xs sm:p-6"
     >
       <form onSubmit={handleSubmit} noValidate>
-        <div className="mb-4 flex flex-col gap-3">
+        <div className="mb-4 flex flex-col gap-2">
           <div>
             <h2
               ref={headingRef}
@@ -495,7 +522,7 @@ export function BudgetEditor({
             </p>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 lg:flex-nowrap">
             <div
               role="group"
               aria-label="Budget target scope"
@@ -521,27 +548,46 @@ export function BudgetEditor({
               </button>
             </div>
             {scope === 'month' && (
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={handleCopyLastMonth}
-                disabled={isSaving}
-                aria-describedby="copy-last-month-help"
+              <div
+                data-testid="budget-bootstrap-actions"
+                className="flex min-w-0 max-w-full items-center gap-1.5 overflow-x-auto overscroll-x-contain pb-0.5 lg:flex-wrap lg:overflow-visible lg:pb-0"
               >
-                Copy last month
-              </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={handleCopyLastMonth}
+                  disabled={isSaving}
+                  aria-describedby="copy-last-month-help"
+                  className="min-h-11 shrink-0 px-2 text-xs lg:min-h-8"
+                >
+                  Copy last month
+                </Button>
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={handleUseLastMonthSpending}
+                  disabled={isSaving}
+                  aria-describedby="copy-last-month-help"
+                  data-testid="budget-use-last-spending"
+                  className="min-h-11 shrink-0 px-2 text-xs lg:min-h-8"
+                >
+                  Use last month&apos;s spending
+                </Button>
+              </div>
             )}
           </div>
 
-          <p className="text-xs ink-muted">
-            {scope === 'month'
-              ? `Saves an override for ${monthLabel}. Monthly defaults apply to months without an override.`
-              : `Monthly defaults apply to months without an override. A month value saves an override for ${monthLabel}.`}
-          </p>
+          {scope === 'default' && (
+            <p className="text-xs ink-muted">
+              Monthly defaults apply to months without an override. A month value saves an
+              override for {monthLabel}.
+            </p>
+          )}
           {scope === 'month' && (
             <p id="copy-last-month-help" className="text-xs ink-muted">
-              Copy last month fills the form with {previousMonthLabel} targets only —
-              nothing is saved until you choose Save Budgets.
+              Copy last month fills the form with {previousMonthLabel} targets; Use
+              last month&apos;s spending uses {previousMonthLabel} spending. Save Budgets
+              to apply.
             </p>
           )}
         </div>
@@ -573,7 +619,7 @@ export function BudgetEditor({
                   className={wideLayout ? wideRowClass : singleRowClass}
                 >
                   <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2 lg:flex-nowrap">
                       <label
                         htmlFor={inputId}
                         className="min-w-0 break-words text-sm font-medium ink-primary"

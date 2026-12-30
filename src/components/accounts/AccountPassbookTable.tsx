@@ -732,7 +732,7 @@ export function AccountPassbookTable({
                     <div className="text-xs font-medium text-[var(--ink-muted)]">
                       {formatPassbookDate(row.date)}
                     </div>
-                    <div className="mt-0.5 truncate text-sm font-semibold text-[var(--ink-primary)]">
+                    <div className="mt-0.5 line-clamp-2 break-words text-sm font-semibold text-[var(--ink-primary)]">
                       {headline}
                     </div>
                     <div className="mt-1 flex flex-wrap items-center gap-1.5">

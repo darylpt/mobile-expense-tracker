@@ -451,3 +451,14 @@ final verification, Design Checker re-review, and local commit; Builder does not
 commit, push, or deploy. If an assumption breaks (e.g., sticky footer conflicts
 with BottomNav or sync payload rejects global rows), return to plan rather than
 weakening a rubric assertion.
+
+
+---
+
+## v0.37.0 Retention Budget Additions (DD-117, DD-119, DD-120)
+
+- **Aggregate pacing line (DD-117):** `BudgetWatchlist` renders one secondary line under the summary strip — `≈ ₱X/day left for N day(s)` — only when the selected `monthStr` is the current calendar month, at least one row has `planned > 0`, `totalDifference > 0`, and there are no over-budget or unbudgeted-spending exceptions (same clean rule as green `Left`). Uses `getMonthPacing`/`getDailyAllowance` via pure `getAggregatePacingLine`; masked as `****` under `hideAmounts`. Omitted for past/future months, no budgets, exceptions, or non-positive remainder; labels, colors, and DD-004/DD-110/DD-111 slot placement are unchanged.
+- **Previous-month spending bootstrap (DD-120):** Pure `getPreviousMonthSpendingByCategory(transactions, categories, monthStr)` uses the same refund / transfer-fee / categoryId resolution / reconciliation-exclusion semantics as `buildBudgetProgress` across year boundaries. `BudgetEditor` receives `previousMonthSpending` and shows draft-only `Use last month's spending` beside `Copy last month` in `This month` scope: fills month drafts with previous-month spent amounts (blank for zero), marks only differing rows dirty (DD-112), respects `hideAmounts` masking, disables while saving, and never writes until Save Budgets.
+- **Actionable budgetless prompt:** When the Monthly Budget has categories but no targets/activity (`totalPlanned <= 0` and every row has `planned <= 0 && spent === 0`), an inline callout inside the budget card offers `Set up budgets` (opens the shared editor) and, when last month has targets or spending (`hasPreviousMonthBudgetHistory`), hints `Copy last month` / `Use last month's spending`. Existing health empty hint/testids remain.
+- **Month continuity (DD-119):** Compact `This month` controls appear only when the displayed month is not the current calendar month on Overview hero, Plan Budgets selector, and Ledger desktop/mobile month controls, resetting through existing month/URL state. `useMonthRollover` advances the selected month on window focus/visibility only when the selected month equals the month that was current before the boundary and the current month changed (no polling; deliberate past/future browsing is never overridden). Mobile Ledger now renders an always-visible month row below the title (prev/next, month, All time, This month, shared-month sync) with 44px targets; desktop layout and All time/Shared Month sync remain.
+- **Tests:** `budgets.test.ts`, `BudgetEditor.test.tsx`, `MonthlySummaryCard.test.tsx`, `useMonthRollover.test.tsx`, `TransactionList.test.tsx`, and `e2e/retention-ux-pass.spec.ts` R2–R4.

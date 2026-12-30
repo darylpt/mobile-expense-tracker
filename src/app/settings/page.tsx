@@ -510,7 +510,7 @@ function SettingsContent() {
                 </h2>
                 <div className="overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)]">
                   <HubLink onClick={() => openMobileSection('accounts')} icon={CreditCardIcon}>Accounts &amp; Balances</HubLink>
-                  <HubLink onClick={() => openMobileSection('categories')} icon={TagIcon}>Category Mapping</HubLink>
+                  <HubLink onClick={() => openMobileSection('categories')} icon={TagIcon}>Categories</HubLink>
                   <HubLink onClick={() => openMobileSection('templates')} icon={TemplateIcon}>Quick Add Templates</HubLink>
                   <HubLink onClick={() => openMobileSection('stocks')} icon={TrendingUpIcon}>Stock Tickers</HubLink>
                 </div>
@@ -1199,7 +1199,7 @@ function AccountsSection({
                 />
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-1">
-                    <span className="truncate font-medium text-[var(--ink-primary)]">{account.name}</span>
+                    <span className="line-clamp-2 min-w-0 break-words font-medium text-[var(--ink-primary)]">{account.name}</span>
                     <span className="rounded-full bg-[var(--surface-subtle)] px-1.5 py-0.5 text-xs font-medium text-[var(--ink-secondary)]">
                       {typeLabel}
                     </span>
@@ -1640,7 +1640,7 @@ function CategoriesSection({
                         onMove={(targetIndex) => onMoveTo(cat.id, targetIndex)}
                       />
                       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
-                        <span className="truncate font-medium text-[var(--ink-primary)]">{cat.name}</span>
+                        <span className="line-clamp-2 min-w-0 break-words font-medium text-[var(--ink-primary)]">{cat.name}</span>
                         {cat.hasDestinationAccount && (
                           <span className="ml-1 shrink-0 rounded bg-[var(--accent-soft)] px-1.5 py-0.5 text-xs font-medium text-[var(--accent-text)]">
                             → To

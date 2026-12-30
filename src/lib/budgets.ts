@@ -319,7 +319,115 @@ export function getMonthPacing(monthStr: string, todayIso: string): MonthPacing 
   };
 }
 
-/** Per-day allowance for a positive remainder over the remaining days. */
+export interface AggregatePacingLineOptions {
+  remaining: number;
+  monthStr: string;
+  todayIso: string;
+  hideAmounts?: boolean;
+}
+
+/**
+ * One-line current-month aggregate pacing summary for the budget watchlist.
+ * Returns null for past/future months, non-positive remainders, or invalid
+ * inputs. Callers omit this line whenever over/unbudgeted exceptions exist.
+ */
+export function getAggregatePacingLine({
+  remaining,
+  monthStr,
+  todayIso,
+  hideAmounts = false,
+}: AggregatePacingLineOptions): string | null {
+  if (!Number.isFinite(remaining) || remaining <= 0) return null;
+  const pacing = getMonthPacing(monthStr, todayIso);
+  if (!pacing.isCurrentMonth || pacing.daysRemaining <= 0) return null;
+  const perDay = getDailyAllowance(remaining, pacing.daysRemaining);
+  if (!Number.isFinite(perDay)) return null;
+  const amountText = formatSignedPhp(fromCentavos(toCentavos(perDay)), { hideAmounts });
+  const dayLabel = pacing.daysRemaining === 1 ? 'day' : 'days';
+  return `≈ ${amountText}/day left for ${pacing.daysRemaining} ${dayLabel}`;
+}
+
+/**
+ * Per-category spending for the previous calendar month using the same
+ * semantics as `buildBudgetProgress`: refunds reduce spending, transfer fees
+ * are attributed to the fee category, reconciliation adjustments are excluded,
+ * and category display names resolve by stable categoryId first.
+ */
+export function getPreviousMonthSpendingByCategory(
+  transactions: readonly Transaction[],
+  categories: Category[],
+  monthStr: string
+): Map<string, number> {
+  const previousMonth = getPreviousMonthKey(monthStr);
+  const spentCentavos = new Map<string, number>();
+  const addSpent = (categoryName: string, deltaC: number) => {
+    spentCentavos.set(categoryName, (spentCentavos.get(categoryName) ?? 0) + deltaC);
+  };
+  for (const tx of transactions) {
+    if (!tx.date.startsWith(previousMonth)) continue;
+    if (isReconciliationAdjustment(tx)) continue;
+    if (isRefundTransaction(tx)) {
+      const categoryName = resolveCategoryDisplayName(
+        tx.category || 'Uncategorized',
+        tx.categoryId,
+        categories
+      );
+      addSpent(categoryName, -toCentavos(tx.amount));
+      continue;
+    }
+    if (tx.type === 'expense') {
+      const categoryName = resolveCategoryDisplayName(
+        tx.category || 'Uncategorized',
+        tx.categoryId,
+        categories
+      );
+      addSpent(categoryName, toCentavos(tx.amount));
+      continue;
+    }
+    if (tx.type === 'transaction') {
+      const feeC = toCentavos(getTransferFeeAmount(tx));
+      if (feeC > 0) {
+        const feeCategory = resolveCategoryDisplayName(
+          getTransferFeeCategory(tx),
+          tx.feeCategoryId,
+          categories
+        );
+        addSpent(feeCategory, feeC);
+      }
+    }
+  }
+  const result = new Map<string, number>();
+  for (const [category, centavos] of spentCentavos) {
+    result.set(category, fromCentavos(centavos));
+  }
+  return result;
+}
+
+/** True when the previous calendar month has any non-zero target or spending. */
+export function hasPreviousMonthBudgetHistory(
+  categories: Category[],
+  budgetTargets: BudgetTarget[],
+  transactions: readonly Transaction[],
+  monthStr: string
+): boolean {
+  const previousSpending = getPreviousMonthSpendingByCategory(
+    transactions,
+    categories,
+    monthStr
+  );
+  for (const spent of previousSpending.values()) {
+    if (spent !== 0) return true;
+  }
+  const previousTargets = getPreviousMonthEffectiveTargets(
+    categories,
+    budgetTargets,
+    monthStr
+  );
+  for (const target of previousTargets.values()) {
+    if (target > 0) return true;
+  }
+  return false;
+}
 export function getDailyAllowance(remaining: number, daysRemaining: number): number {
   if (
     !Number.isFinite(remaining) ||

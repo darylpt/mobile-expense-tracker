@@ -22,7 +22,9 @@ import React, {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react';
+import { useDialogBehavior } from '@/hooks/useDialogBehavior';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Header } from '@/components/layout/Header';
@@ -93,6 +95,95 @@ function isScopeCurrent(
   liveToken: HubScopeToken
 ): boolean {
   return getAuthGeneration() === generation && liveToken === token;
+}
+
+const RECONCILE_MOBILE_QUERY = '(max-width: 1023px)';
+
+function subscribeReconcileMobile(onChange: () => void): () => void {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return () => undefined;
+  }
+  const query = window.matchMedia(RECONCILE_MOBILE_QUERY);
+  if (typeof query.addEventListener === 'function') {
+    query.addEventListener('change', onChange);
+    return () => query.removeEventListener('change', onChange);
+  }
+  if (typeof query.addListener === 'function') {
+    query.addListener(onChange);
+    return () => query.removeListener(onChange);
+  }
+  return () => undefined;
+}
+
+function getReconcileMobileSnapshot(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return false;
+  }
+  return window.matchMedia(RECONCILE_MOBILE_QUERY).matches;
+}
+
+function getReconcileMobileServerSnapshot(): boolean {
+  return false;
+}
+
+function MobileReconcileSheet({
+  account,
+  date,
+  onClose,
+  onSaved,
+}: {
+  account: Account;
+  date: string;
+  onClose: () => void;
+  onSaved: (value: number) => void;
+}): React.JSX.Element {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  useDialogBehavior(containerRef, {
+    isOpen: true,
+    onClose,
+    initialFocusRef: headingRef,
+  });
+  useEffect(() => {
+    const heading = headingRef.current;
+    if (!heading) return;
+    if (typeof heading.scrollIntoView === 'function') {
+      const reducedMotion =
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      heading.scrollIntoView({
+        block: 'start',
+        inline: 'nearest',
+        behavior: reducedMotion ? 'auto' : 'smooth',
+      });
+    }
+  }, [account.id]);
+  return (
+    <div
+      data-testid="reconcile-mobile-backdrop"
+      className="fixed inset-0 z-50 cursor-default bg-black/50 backdrop-blur-[2px] lg:hidden"
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <div
+        ref={containerRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Reconcile ${account.name}`}
+        tabIndex={-1}
+        className="fixed inset-x-0 bottom-0 z-50 max-h-[90dvh] overflow-y-auto overscroll-contain rounded-t-2xl bg-[var(--surface-canvas)] p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-2xl focus:outline-none"
+      >
+        <ReconcileDrawer
+          account={account}
+          initialDate={date}
+          onClose={onClose}
+          onSaved={onSaved}
+          headingRef={headingRef}
+        />
+      </div>
+    </div>
+  );
 }
 
 function AccountsLoadingFallback() {
@@ -508,6 +599,11 @@ function AccountsHubContent() {
 
   const [reconcileDate, setReconcileDate] = useState<string>(() => getToday());
   const [selectedReconcileId, setSelectedReconcileId] = useState<string | null>(null);
+  const isMobileReconcile = useSyncExternalStore(
+    subscribeReconcileMobile,
+    getReconcileMobileSnapshot,
+    getReconcileMobileServerSnapshot,
+  );
 
   // Load saved balance snapshots when Reconcile tab is active (fenced by scope)
   const refreshSnapshots = useCallback(() => {
@@ -640,6 +736,11 @@ function AccountsHubContent() {
       if (found) return found;
     }
     return accounts[0];
+  }, [accounts, selectedReconcileId]);
+
+  const mobileSelectedReconcileAccount = useMemo(() => {
+    if (!selectedReconcileId || accounts.length === 0) return null;
+    return accounts.find((a) => a.id === selectedReconcileId) ?? null;
   }, [accounts, selectedReconcileId]);
 
   const creditOwedWithLimitProp = (
@@ -1138,18 +1239,29 @@ function AccountsHubContent() {
                 </div>
               </div>
 
-              {/* Right: Inline ReconcileDrawer for the Selected Account */}
-              <div className="lg:col-span-5">
-                {activeReconcileAccount && (
-                  <ReconcileDrawer
-                    key={`${activeReconcileAccount.id}-${reconcileDate}`}
-                    account={activeReconcileAccount}
-                    initialDate={reconcileDate}
-                    onSaved={refreshSnapshots}
-                  />
-                )}
-              </div>
+              {/* Right: Inline ReconcileDrawer for the Selected Account (desktop) */}
+              {!isMobileReconcile && (
+                <div className="hidden lg:col-span-5 lg:block">
+                  {activeReconcileAccount && (
+                    <ReconcileDrawer
+                      key={`${activeReconcileAccount.id}-${reconcileDate}`}
+                      account={activeReconcileAccount}
+                      initialDate={reconcileDate}
+                      onSaved={refreshSnapshots}
+                    />
+                  )}
+                </div>
+              )}
             </div>
+          )}
+          {isMobileReconcile && mobileSelectedReconcileAccount && (
+            <MobileReconcileSheet
+              key={`${mobileSelectedReconcileAccount.id}-${reconcileDate}`}
+              account={mobileSelectedReconcileAccount}
+              date={reconcileDate}
+              onClose={() => setSelectedReconcileId(null)}
+              onSaved={refreshSnapshots}
+            />
           )}
         </div>
       )}

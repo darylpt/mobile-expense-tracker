@@ -302,10 +302,9 @@ export function PayoutPlanBoard({
             No payout cycles yet
           </h3>
           <p className="mx-auto mt-1.5 max-w-lg text-sm text-[var(--ink-secondary)]">
-            Create your first rolling payout plan to map paycheck income sources against
-            account-grouped bills (Cash, GCash, GoTyme), link credit card or BNPL
-            installments to their weekly sinking share (monthly bill ÷ 4), and auto-split
-            remaining savings into your real accounts.
+            Create your first payout cycle to plan income against your bills. You can link
+            credit card or BNPL installments to their weekly share and split what&apos;s left
+            into savings.
           </p>
           <button
             type="button"
@@ -323,7 +322,8 @@ export function PayoutPlanBoard({
           <div
             role="tablist"
             aria-label="Select payout cycle"
-            className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1 md:hidden"
+            data-testid="payout-mobile-cycle-rail"
+            className="-mx-1 flex flex-wrap gap-2 px-1 pb-1 md:hidden"
           >
             {sortedPlans.map((plan) => {
               const selected = plan.id === effectiveMobileSelectedId;

@@ -26,6 +26,17 @@ Before launching the harness or proposing visual changes:
    include the full contents in its report), and the architect/builder commits
    it in the same checkpoint.
 
+### v0.37.0 retention/discoverability audit focus
+
+Also consult DD-116–DD-122 and [`specs/retention-ux-pass.md`](../specs/retention-ux-pass.md).
+The existing deterministic seed profile already covers Overview (including
+budgetless/empty variants, due suggestions, templates, payout cycles, installment
+bills); verify the new surfaces with isolated synthetic data where needed:
+GettingStartedChecklist on empty Overview, aggregate pacing line, budgetless
+prompt + `Use last month's spending`, `This month`/mobile Ledger month controls,
+plain-cash default/opt-in denomination region + mobile reconcile sheet, and the
+v0.37.0 wrap/table/touch/bills polish at 320/390/768/1280 in Light/Twilight.
+
 ## 1. Prerequisites, build and serve a blank-env static export
 
 Install dependencies and the Playwright Chromium browser once:

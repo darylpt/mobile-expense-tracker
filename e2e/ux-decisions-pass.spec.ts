@@ -473,6 +473,9 @@ test('W2/R3/R4: Reconcile, Available Balance, and Installment modal mask monetar
   // Reconcile drawer current balance.
   await page.goto('/accounts?tab=reconcile');
   await ensureHideAmounts(page);
+  if ((page.viewportSize()?.width ?? 1280) < 1024) {
+    await page.getByTestId('reconcile-row-acct-bank').click();
+  }
   const drawer = page.locator('section[aria-label="Reconcile BPI Checking"]');
   await expect(drawer).toBeVisible();
   const reconcileInput = drawer.getByLabel('Current balance for BPI Checking');

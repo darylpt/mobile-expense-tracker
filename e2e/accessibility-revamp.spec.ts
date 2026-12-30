@@ -508,7 +508,7 @@ test('B2/H1 mobile: Settings drill-in syncs ?section=, Back button works, and br
   await expect.poll(() => new URL(page.url()).search).toBe('');
   await expect(accountsHub).toBeVisible();
 
-  await page.getByRole('button', { name: 'Category Mapping', exact: true }).click();
+  await page.getByRole('button', { name: 'Categories', exact: true }).click();
   await expect.poll(() => new URL(page.url()).searchParams.get('section')).toBe('categories');
   await page.goBack();
   await expect.poll(() => new URL(page.url()).search).toBe('');
@@ -554,9 +554,12 @@ test('H2 mobile: Ledger actions menu uses menu semantics, arrow navigation, Esca
   await expect(trigger).toHaveAttribute('aria-expanded', 'true');
 
   const editItem = menu.getByRole('menuitem', { name: 'Edit', exact: true });
+  const repeatItem = menu.getByRole('menuitem', { name: 'Repeat', exact: true });
   const deleteItem = menu.getByRole('menuitem', { name: 'Delete', exact: true });
   await expect(editItem).toBeFocused();
 
+  await page.keyboard.press('ArrowDown');
+  await expect(repeatItem).toBeFocused();
   await page.keyboard.press('ArrowDown');
   await expect(deleteItem).toBeFocused();
   await page.keyboard.press('ArrowDown');
@@ -655,11 +658,20 @@ test('H5: typed Cash Wallet shows denomination input; liability displays neutral
   await page.goto('/available-balance');
 
   // Cash Wallet is classified by accountType:'cash', not by the legacy name "Cash".
+  // Plain total is the default; denominations are opt-in and render below the row.
   const cashRow = page.locator('table tbody tr').filter({ hasText: 'Cash Wallet' }).first();
   await expect(cashRow).toBeVisible();
-  await expect(cashRow.getByRole('button', { name: 'Save Snapshot' })).toBeVisible();
+  await expect(cashRow.getByLabel('Current balance for Cash Wallet')).toBeVisible();
+  await expect(cashRow.getByRole('button', { name: 'Use denominations' })).toBeVisible();
+  await cashRow.getByRole('button', { name: 'Use denominations' }).click();
+  const cashDenomRegion = page
+    .locator('[data-testid^="cash-denomination-region-"]')
+    .filter({ visible: true })
+    .first();
+  await expect(cashDenomRegion).toBeVisible();
+  await expect(cashDenomRegion.getByRole('button', { name: 'Save Breakdown' })).toBeVisible();
+  await expect(cashDenomRegion.getByLabel('₱1,000', { exact: true })).toBeVisible();
   await expect(cashRow.getByRole('button', { name: 'Enter total instead' })).toBeVisible();
-  await expect(cashRow.getByLabel('₱1,000', { exact: true })).toBeVisible();
 
   // Liability expected balance is neutral owed (positive), never crimson negative.
   const liabilityRow = page.locator('table tbody tr').filter({ hasText: 'BPI Visa' }).first();
@@ -689,11 +701,20 @@ test('H5: typed Cash Wallet shows denomination input; liability displays neutral
   const reloadedSnapshot = await readBalanceSnapshot(page, CARD_ID);
   expect(reloadedSnapshot?.value).toBe(-2500);
 
-  // Mobile layout exposes the same neutral owed labels and denomination controls.
+  // Mobile layout exposes the same neutral owed labels and opt-in denomination controls.
   await page.setViewportSize(MOBILE);
   await expect(page.getByText('Expected Owed').first()).toBeVisible();
   await expect(page.getByText('Current Owed').first()).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Save Snapshot' }).first()).toBeVisible();
+  const useDenoms = page
+    .getByRole('button', { name: 'Use denominations' })
+    .filter({ visible: true })
+    .first();
+  if (await useDenoms.count()) {
+    await useDenoms.click();
+  }
+  await expect(
+    page.getByRole('button', { name: 'Save Breakdown' }).filter({ visible: true }).first(),
+  ).toBeVisible();
 });
 
 // ============================================================

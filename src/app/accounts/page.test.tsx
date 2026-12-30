@@ -344,3 +344,41 @@ test('Accounts workspace tabs support roving keyboard navigation with URL sync',
   const tabs = tablist.querySelectorAll('[role="tab"]');
   expect(Array.from(tabs).filter((tab) => (tab as HTMLElement).tabIndex === 0)).toHaveLength(1);
 });
+
+test('mobile reconcile selection opens an accessible sheet immediately and restores focus on close', () => {
+  mockSearchParams = new URLSearchParams('tab=reconcile');
+  const originalMatchMedia = window.matchMedia;
+  Object.defineProperty(window, 'matchMedia', {
+    configurable: true,
+    writable: true,
+    value: jest.fn().mockImplementation(() => ({
+      matches: true,
+      media: '(max-width: 1023px)',
+      addEventListener: jest.fn(),
+      removeEventListener: jest.fn(),
+      addListener: jest.fn(),
+      removeListener: jest.fn(),
+      dispatchEvent: jest.fn(),
+    })),
+  });
+  try {
+    render(<AccountsPage />);
+    const cardRow = screen.getByTestId(`reconcile-row-${CARD.id}`);
+    cardRow.focus();
+    fireEvent.click(cardRow);
+    const dialog = screen.getByRole('dialog', { name: `Reconcile ${CARD.name}` });
+    expect(dialog).toBeTruthy();
+    expect(screen.getByTestId('reconcile-drawer-stub')).toBeTruthy();
+    expect(document.body.style.overflow).toBe('hidden');
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(cardRow);
+    expect(document.body.style.overflow).toBe('');
+  } finally {
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      writable: true,
+      value: originalMatchMedia,
+    });
+  }
+});

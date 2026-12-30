@@ -1,5 +1,5 @@
 import React from 'react';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import PlanPage from './page';
 import type { BudgetTarget, Category, Transaction } from '@/types';
 
@@ -56,14 +56,23 @@ jest.mock('@/context/AuthContext', () => ({
   useAuth: () => ({ state: 'disabled', user: null, authGeneration: 0 }),
 }));
 
-jest.mock('@/hooks/useTransactions', () => ({
-  useTransactions: () => ({
-    monthYear: { year: 2026, month: 11 },
-    setMonthYear: jest.fn(),
-    monthTransactions: MONTH_TRANSACTIONS,
-    isLoading: false,
-  }),
-}));
+jest.mock('@/hooks/useTransactions', () => {
+  const ReactModule = jest.requireActual<typeof import('react')>('react');
+  return {
+    useTransactions: () => {
+      const [monthYear, setMonthYear] = ReactModule.useState({
+        year: 2026,
+        month: 11,
+      });
+      return {
+        monthYear,
+        setMonthYear,
+        monthTransactions: MONTH_TRANSACTIONS,
+        isLoading: false,
+      };
+    },
+  };
+});
 
 jest.mock('@/hooks/useCategories', () => ({
   useCategories: () => ({ categories: CATEGORIES, isLoading: false }),
@@ -265,4 +274,32 @@ test('Plan partial save failure keeps drafts, refreshes targets, and retry does 
       'Saved 1 monthly default target.'
     )
   );
+});
+
+
+test('month rollover while BudgetEditor is open resets the editor and never saves stale drafts', async () => {
+  jest.useFakeTimers();
+  jest.setSystemTime(new Date(2026, 11, 31, 12, 0, 0));
+  try {
+    render(<PlanPage />);
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Budgets' }));
+    expect(screen.getByRole('heading', { name: 'Budget Targets' })).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Food budget target'), { target: { value: '9999' } });
+
+    await act(async () => {
+      jest.setSystemTime(new Date(2027, 0, 1, 8, 0, 0));
+      window.dispatchEvent(new Event('focus'));
+    });
+    expect(screen.queryByRole('heading', { name: 'Budget Targets' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Save Budgets' })).toBeNull();
+    expect(screen.getByText('January 2027')).toBeTruthy();
+    expect(mockSetBudgetTarget).not.toHaveBeenCalled();
+    expect(screen.queryByTestId('budget-save-status')).toBeNull();
+  } finally {
+    jest.useRealTimers();
+  }
 });
