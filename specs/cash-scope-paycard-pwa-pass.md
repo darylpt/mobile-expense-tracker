@@ -1,6 +1,6 @@
 # Cash Account Scope, Overview Pay Card & PWA Offline Pass
 
-**Status:** Implemented locally at `v0.38.0` (2026-12-31) — verification record in [`cash-scope-paycard-pwa.md`](./cash-scope-paycard-pwa.md); Lead review/commit pending
+**Status:** Implemented at `v0.38.0` with `v0.38.1` deployment/build wiring patch (2026-12-31) — verification record in [`cash-scope-paycard-pwa.md`](./cash-scope-paycard-pwa.md)
 **Target version:** `v0.38.0` (minor: client feature adoption + PWA capabilities; DB `v22`, migration `022` already authored/applied live)
 **Base:** `f031631` (`feat/migration-022-cash-account-scope`, v0.37.1, includes migration 022 + tests) → worktree branch `feat/cash-scope-paycard-pwa`
 **Decisions:** new DD-123 (Overview liability Pay action), DD-124 (per-account cash-denomination scope; retires DD-121 single-cash guard after rollout), DD-125 (PWA install hint + offline app shell; push declined). DD-004/110/111 preserved; DD-121 guard clause annotated superseded by DD-124, other clauses remain active.
@@ -90,7 +90,7 @@ Invariants: tokens-only colors/no raw palette, `hideAmounts` DD-002/008/114/115,
 - Tests: unit (standalone suppression, dismissed persistence, prompt available/absent, no window SSR crash) + E2E event simulation/dismissal/visibility conditions.
 
 ### C2 — Offline app-shell service worker
-- Build-time generated SW: add `scripts/generate-sw.mjs` (or equivalent) run via `postbuild` npm script (and ensure static export build/`playwright.prod.config` builds include `out/sw.js`). Generate versioned cache name from app version + content hash; emit `out/sw.js` with precache manifest:
+- Build-time generated SW: add `scripts/generate-sw.mjs` (or equivalent) run as the explicit final step of `npm run build` (`next build && node scripts/generate-sw.mjs`; `vercel.json` sets plain static mode `framework: null` + `buildCommand`/`outputDirectory`) so static export/Vercel/`playwright.prod.config` builds include `out/sw.js`. Generate versioned cache name from app version + content hash; emit `out/sw.js` with precache manifest:
   - Precache all exported route HTML files (`out/**/*.html` incl. `/`, `/transactions/`, `/accounts/`, `/accounts/detail/`, `/plan/`, `/settings/`, `/available-balance/`, `/stocks/`, `/payout/`, `/login/`, `404.html`/offline fallback as appropriate), `/manifest.json`, `/icons/*`, and same-origin `/_next/static/*` assets (all generated chunks/CSS/fonts) so cold offline loads work.
   - Install: `cache.addAll` with resilient handling; `self.skipWaiting()`.
   - Activate: delete old cache versions, `self.clients.claim()`.

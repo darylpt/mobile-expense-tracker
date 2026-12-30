@@ -61,7 +61,7 @@ Verify with isolated synthetic data where needed:
   displacement of main/hero on show/dismiss at 1280/390/320 Light/Twilight,
   ≥44px below `lg`/compact desktop, persistent device-local dismissal, no overflow
   320–1536, no push permission request. Offline shell requires a
-  production build (`postbuild` generates `out/sw.js`); in devtools/Application or
+  production build (explicit `npm run build` step generates `out/sw.js`); in devtools/Application or
   Chromium offline mode verify precached route/asset cache, offline reload/navigation
   with IndexedDB data, old cache cleanup, and no cross-origin/Supabase/API caching.
   See `e2e/offline-app-shell.spec.ts` (`playwright.prod.config.ts`).
@@ -84,7 +84,7 @@ PORT=4180 node e2e/serve-static.mjs
 
 Blank public Supabase values switch the app into offline local-only mode (no
 login gate, no background sync), and `out/` is served at
-`http://127.0.0.1:4180/`. The v0.38.0 `postbuild` step emits `out/sw.js`; the
+`http://127.0.0.1:4180/`. The v0.38.1 explicit `npm run build` chain emits `out/sw.js` (`vercel.json` selects plain static mode `framework: null` with `buildCommand: npm run build` and `outputDirectory: out` for production deployments); the
 production-only service worker registers on load over localhost/HTTPS (dev server
 does not register) and precaches routes/assets under a versioned cache. Leave
 the server running in one terminal.

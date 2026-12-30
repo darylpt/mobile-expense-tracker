@@ -23,7 +23,7 @@ When Supabase is configured, changes sync across devices automatically.
 
 Everything is `'use client'` — no server components, API routes, or server actions.
 
-The separate [Expense Integration pilot](specs/expense-integration.md) runs on loopback against disposable PostgreSQL. A hardened WSL local-only writer profile keeps that loopback listener and connects only outbound to the separate synthetic Supabase staging database with pinned verified TLS and a project-reference check; `P3` synthetic staging passed `HS-01`–`HS-07`. The hosted synthetic staging `HS-09` writer was deployed on Host 1 on 2026-12-23 using the `deploy/` package (non-root systemd unit, loopback upstream, restricted-path Nginx TLS proxy, protected environment and production runtime packaging), passed hosted HTTPS route, auth-isolation, replay/conflict, stale-generation, foreign-resource, concurrency and path-boundary checks, and has a repeatable `npm run verify:hosted-writer` check; a 2026-12-24 simulated-Telegram bot path over the hosted writer passed confirm/duplicate/restart recovery. Live 1-sender staging-bot HTTPS delivery and Chromium staging PWA cloud-to-device re-sync passed on 2026-12-24. A scoped data-only restore drill into a new socket-only disposable local PostgreSQL cluster is shipped, and the synthetic `P3` run verified encrypted R2 backup/restore plus operation-key replay (`HS-07`); production recovery remains a separate gate. Household Assistant docs record the Host 1 single-household personal cutover passed `G1`–`G12` on 2026-12-26, and the personal PWA is live at `v0.33.0` (PR #22/#23/#24 merged 2026-12-29; verified public origin + `/manifest.json`); operator applied `020_lockdown_non_managed_writes.sql` on 2026-12-29 with SELECT-only grants verified; `021_templates_and_occurrence_resolutions.sql` is local/reviewable pending rollout, and `022_cash_denomination_account_scope.sql` (per-account cash denomination scope) is unchanged and operator-reported applied to live Supabase on 2026-12-31 (column/index/FK/functions OK, anon EXECUTE revoked, 0 legacy rows in table; not independently re-verified from this environment); its client adoption landed in `v0.38.0` (IDB v22). Authenticated live sync and Host 1 bot smoke remain operator follow-ups (not verified here). It does not change the PWA's static deployment or use the portfolio server.
+The separate [Expense Integration pilot](specs/expense-integration.md) runs on loopback against disposable PostgreSQL. A hardened WSL local-only writer profile keeps that loopback listener and connects only outbound to the separate synthetic Supabase staging database with pinned verified TLS and a project-reference check; `P3` synthetic staging passed `HS-01`–`HS-07`. The hosted synthetic staging `HS-09` writer was deployed on Host 1 on 2026-12-23 using the `deploy/` package (non-root systemd unit, loopback upstream, restricted-path Nginx TLS proxy, protected environment and production runtime packaging), passed hosted HTTPS route, auth-isolation, replay/conflict, stale-generation, foreign-resource, concurrency and path-boundary checks, and has a repeatable `npm run verify:hosted-writer` check; a 2026-12-24 simulated-Telegram bot path over the hosted writer passed confirm/duplicate/restart recovery. Live 1-sender staging-bot HTTPS delivery and Chromium staging PWA cloud-to-device re-sync passed on 2026-12-24. A scoped data-only restore drill into a new socket-only disposable local PostgreSQL cluster is shipped, and the synthetic `P3` run verified encrypted R2 backup/restore plus operation-key replay (`HS-07`); production recovery remains a separate gate. Household Assistant docs record the Host 1 single-household personal cutover passed `G1`–`G12` on 2026-12-26, and the personal PWA production deployment serves `v0.38.0` (PR #26 merged 2026-12-31; `v0.38.1` deployment patch adds `out/sw.js` build/output wiring; earlier PR #22/#23/#24 merged 2026-12-29); operator applied `020_lockdown_non_managed_writes.sql` on 2026-12-29 with SELECT-only grants verified; `021_templates_and_occurrence_resolutions.sql` is local/reviewable pending rollout, and `022_cash_denomination_account_scope.sql` (per-account cash denomination scope) is unchanged and operator-reported applied to live Supabase on 2026-12-31 (column/index/FK/functions OK, anon EXECUTE revoked, 0 legacy rows in table; not independently re-verified from this environment); its client adoption landed in `v0.38.0` (IDB v22). Authenticated live sync and Host 1 bot smoke remain operator follow-ups (not verified here). It does not change the PWA's static deployment or use the portfolio server.
 
 ---
 
@@ -80,7 +80,7 @@ src/
 │   ├── csv-import.ts          # Google Sheets CSV import
 │   ├── constants.ts           # DB config, store names
 │   └── *.test.ts              # Co-located unit tests
-├── scripts/generate-sw.mjs    # postbuild: versioned out/sw.js precache app-shell generator
+├── scripts/generate-sw.mjs    # build step: versioned out/sw.js precache app-shell generator
 └── types/
     └── index.d.ts             # All TypeScript interfaces
 ```
@@ -323,8 +323,8 @@ Data on mobile). Choose Import from Google Sheets for a CSV export.
 
 ### Offline app shell & install hint (v0.38.0)
 
-`npm run build` runs `next build` and the `postbuild` script
-`scripts/generate-sw.mjs`, which writes `out/sw.js` with a versioned cache
+`npm run build` runs `next build && node scripts/generate-sw.mjs` (an explicit
+build chain rather than an npm lifecycle hook), which writes `out/sw.js` with a versioned cache
 (`expense-tracker-shell-<app version>-<content hash>`) and a precache manifest
 for all exported route HTML files, `/manifest.json`, `/icons/*`, and
 `/_next/static/*` assets. The service worker:
@@ -353,7 +353,7 @@ declined (DD-125). See [`specs/cash-scope-paycard-pwa.md`](specs/cash-scope-payc
 | Command | Purpose |
 |---|---|
 | `npm run dev` | Development server |
-| `npm run build` | Production build + `postbuild` `scripts/generate-sw.mjs` generating `out/sw.js` |
+| `npm run build` | Production build + explicit `node scripts/generate-sw.mjs` generating `out/sw.js` |
 | `npm run start` | Serve production build |
 | `npm run lint` | ESLint |
 | `npm run check:docs` | Docs/config consistency check (links, migrations, versions, Turbopack root) |
@@ -431,6 +431,10 @@ your Supabase project at runtime. The generated `out/sw.js` must be deployed
 with the rest of `out/`; service worker registration only happens in production
 builds over HTTPS or localhost (not `next dev`), and offline navigation uses the
 versioned precache manifest. Push notifications are not implemented.
+`vercel.json` selects plain static mode (`framework: null`), pins `buildCommand`
+to `npm run build`, and sets `outputDirectory` to `out` so Vercel serves the
+static export including `out/sw.js` instead of using the Next.js adapter. Vercel deploys production from pushes to `main`; the static `out/`
+directory can also be deployed manually to any static host.
 
 ---
 

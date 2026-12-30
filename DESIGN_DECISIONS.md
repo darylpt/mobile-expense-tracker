@@ -554,7 +554,7 @@ do not renumber or delete entries (mark them `Superseded`).
 ### DD-125 — PWA install hint and versioned offline app-shell service worker (push declined)
 - **Status:** Accepted (2026-12-31, v0.38.0)
 - **Scope:** Shared app shell (`InstallHint`, `LayoutWithError`, `ServiceWorkerRegistration`,
-  `layout.tsx`), build (`scripts/generate-sw.mjs`, `postbuild`), offline app shell
+  `layout.tsx`), build (`scripts/generate-sw.mjs`, explicit `npm run build` chain), offline app shell
 - **Decision:** Add a dismissible, device-local Add-to-Home-Screen hint shown only when
   the app is not standalone (`display-mode: standalone` or `navigator.standalone`), the
   hint was not dismissed in localStorage
@@ -572,7 +572,9 @@ do not renumber or delete entries (mark them `Superseded`).
   main/hero content, never covers `BottomNav` or blocks controls, stays dismissible
   with ≥44px targets below `lg`/compact desktop, tokens and focus rings. Add a
   build-time generated versioned offline app-shell service worker at `out/sw.js`
-  (`postbuild`): precache all exported route HTML files, `/manifest.json`, `/icons/*`,
+  (`npm run build` runs `next build && node scripts/generate-sw.mjs`; `vercel.json`
+  selects plain static mode `framework: null` with `buildCommand: npm run build` +
+  `outputDirectory: out` so Vercel deployments include `out/sw.js`): precache all exported route HTML files, `/manifest.json`, `/icons/*`,
   and `/_next/static/*` assets; cache name includes app version + content hash; must withdraw/delete a partial cache and fail install if any precache URL fails
   (bounded-concurrency fetch/retry verifies every URL before `skipWaiting()`, so an
   incomplete cache never activates); on success activates with `clients.claim()` and
