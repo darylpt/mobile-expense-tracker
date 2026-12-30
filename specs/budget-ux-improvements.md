@@ -1,6 +1,6 @@
 # Budget UX Improvements & Design Decision Register
 
-**Status:** Implemented locally at `v0.35.0` (2026-12-30) — Lead verified; see §7 verification record.
+**Status:** Implemented locally at `v0.35.0` (2026-12-30) — Lead verified; see §7 verification record. **v0.35.1 follow-up (DD-112/DD-113):** see [`ux-quality-pass.md`](./ux-quality-pass.md) for all-dirty-scope saves/combined status/partial-failure retry, differing-only `Copy last month` dirty tracking, heading focus ring, compact sticky footer geometry, and unfocused hidden-input masking.
 **Target version:** `v0.35.0` (minor feature bump; no IndexedDB/schema/sync/writer change)
 **Owner repo:** Expense Tracker (`budget-tracker/mobile-expense-tracker`)
 
@@ -158,6 +158,10 @@ Required behavior:
   - Inputs show blank for zero/unbudgeted targets (not `0`), raw numeric editing
     stays usable, `step="0.01"`, `min="0"`, `inputMode="decimal"`, id/label/aria
     label per row (`${category} budget target`; keep `htmlFor` association).
+    **v0.35.1 clarification (DD-113):** under `hideAmounts`, unfocused inputs
+    render an empty value with a `****` placeholder and no raw target in DOM
+    text/value; focus reveals the draft for editing, blur re-masks, and saving
+    uses the draft state.
   - Blank or `0` = no budget target in that scope. Invalid/negative/non-finite
     input produces an inline `role="alert"` message naming the category and
     keeps the editor open. Validation must run before any parent write.
@@ -184,6 +188,7 @@ Required behavior:
   - Scope/generation fencing stays in the parent (re-check before every write
     like current Plan; no write after scope change). Overview and Plan share the
     same behavior; remove the divergent inline editors.
+  - **v0.35.1 clarification (DD-112):** Save writes all dirty scopes in deterministic order (`This month`, then `Monthly default`) with a combined status (e.g. `Saved 1 budget target for December 2026 and 1 monthly default target.`), validates both scopes before any write, and closes only after all succeed. Partial failure keeps the editor open with `role="alert"`, preserves drafts, refreshes persisted targets, and retries only still-unsaved changes without double-writing persisted rows. `Copy last month` marks only rows whose copied value differs from the current scope value dirty.
 - Sticky footer on mobile: fixed/sticky action bar stays visible within the
   editor card, sits above the mobile BottomNav and safe-area inset, does not
   cover inputs, and remains usable at 320×640 and 390×844. Footer may use

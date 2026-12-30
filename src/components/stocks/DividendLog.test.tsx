@@ -226,3 +226,26 @@ describe('DividendLog', () => {
     expect(screen.queryByText('Cash')).toBeNull();
   });
 });
+
+describe('DividendLog hideAmounts', () => {
+  test('masks displayed amounts while keeping edit inputs usable', () => {
+    const { container } = render(
+      <DividendLog
+        dividends={[makeDiv()]}
+        stocks={[mockStock]}
+        hideAmounts
+        onDelete={jest.fn()}
+        onUpdate={jest.fn()}
+      />,
+    );
+    expect(container.textContent).not.toContain('₱');
+    expect(screen.getAllByText('****').length).toBeGreaterThan(0);
+
+    const editBtns = screen.getAllByRole('button', { name: 'Edit dividend record' });
+    fireEvent.click(editBtns[0]);
+    const rateInputs = screen.getAllByLabelText('Rate') as HTMLInputElement[];
+    expect(rateInputs.length).toBeGreaterThan(0);
+    expect(rateInputs[0].type).toBe('number');
+    expect(rateInputs[0].value).toBe('2.5');
+  });
+});

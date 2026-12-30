@@ -72,7 +72,7 @@ function parseMonthKey(monthStr: string): { year: number; month: number } | null
  * target beats a legacy name-only target; ties break on latest `updatedAt`.
  */
 function buildTargetMaps(
-  categories: Category[],
+  categories: Pick<Category, 'id' | 'name'>[],
   budgetTargets: BudgetTarget[],
   monthStr: string
 ): {
@@ -120,6 +120,51 @@ function buildTargetMaps(
   }
 
   return { monthTargets, globalTargets };
+}
+
+/**
+ * Select the winning target row for one category within a single scope
+ * (`month` for an override, `null` for the global default), using the same
+ * precedence as `buildBudgetProgress`/`resolveBudgetTargetsForMonth`:
+ * categoryId-linked row beats legacy name-only row; ties break on latest
+ * `updatedAt` (later array row wins equal timestamps).
+ */
+export function selectBudgetTargetForScope(
+  categories: Pick<Category, 'id' | 'name'>[],
+  budgetTargets: BudgetTarget[],
+  category: string,
+  month: string | null
+): BudgetTarget | null {
+  const { monthTargets, globalTargets } = buildTargetMaps(
+    categories,
+    budgetTargets,
+    month ?? ''
+  );
+  const entry =
+    month !== null ? monthTargets.get(category) : globalTargets.get(category);
+  return entry ? entry.target : null;
+}
+
+/** Format a combined save status for one or both budget scopes. */
+export function formatBudgetSaveMessage(
+  saves: Array<{ scope: 'month' | 'default'; count: number }>,
+  monthLabel: string
+): string {
+  const parts: string[] = [];
+  const monthSave = saves.find((save) => save.scope === 'month');
+  const defaultSave = saves.find((save) => save.scope === 'default');
+  if (monthSave && monthSave.count > 0) {
+    parts.push(
+      `${monthSave.count} budget target${monthSave.count === 1 ? '' : 's'} for ${monthLabel}`
+    );
+  }
+  if (defaultSave && defaultSave.count > 0) {
+    parts.push(
+      `${defaultSave.count} monthly default target${defaultSave.count === 1 ? '' : 's'}`
+    );
+  }
+  if (parts.length === 0) return 'No budget changes to save.';
+  return `Saved ${parts.join(' and ')}.`;
 }
 
 function getConfiguredExpenseCategoryNames(categories: Category[]): string[] {

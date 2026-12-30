@@ -9,8 +9,10 @@ import {
   getMonthPacing,
   getPreviousMonthEffectiveTargets,
   getPreviousMonthKey,
+  formatBudgetSaveMessage,
   parseBudgetTargetInput,
   resolveBudgetTargetsForMonth,
+  selectBudgetTargetForScope,
 } from './budgets';
 import { tx } from './test-utils';
 import type { BudgetTarget, Category, Transaction } from '@/types';
@@ -543,5 +545,56 @@ describe('budget target resolution, previous-month copy, and pacing helpers', ()
         todayIso: '2026-12-10',
       })
     ).toBeNull();
+  });
+});
+
+describe('budget save status and scoped target selection helpers', () => {
+  it('formats single-scope and combined save status messages accurately', () => {
+    expect(
+      formatBudgetSaveMessage([{ scope: 'month', count: 2 }], 'December 2026')
+    ).toBe('Saved 2 budget targets for December 2026.');
+    expect(
+      formatBudgetSaveMessage([{ scope: 'month', count: 1 }], 'December 2026')
+    ).toBe('Saved 1 budget target for December 2026.');
+    expect(
+      formatBudgetSaveMessage([{ scope: 'default', count: 1 }], 'December 2026')
+    ).toBe('Saved 1 monthly default target.');
+    expect(
+      formatBudgetSaveMessage([{ scope: 'default', count: 3 }], 'December 2026')
+    ).toBe('Saved 3 monthly default targets.');
+    expect(
+      formatBudgetSaveMessage(
+        [
+          { scope: 'month', count: 2 },
+          { scope: 'default', count: 1 },
+        ],
+        'December 2026'
+      )
+    ).toBe('Saved 2 budget targets for December 2026 and 1 monthly default target.');
+  });
+
+  it('selects the winning row per scope with categoryId precedence and latest updatedAt', () => {
+    const categories = [cat('Food', { id: 'cat-food' })];
+    const targets: BudgetTarget[] = [
+      target('Food', null, 100, { id: 'legacy-global', updatedAt: 99 }),
+      target('Food', null, 200, {
+        id: 'linked-global',
+        categoryId: 'cat-food',
+        updatedAt: 1,
+      }),
+      target('Food', '2026-12', 300, { id: 'legacy-month', updatedAt: 99 }),
+      target('Food', '2026-12', 400, {
+        id: 'linked-month',
+        categoryId: 'cat-food',
+        updatedAt: 1,
+      }),
+    ];
+    expect(selectBudgetTargetForScope(categories, targets, 'Food', '2026-12')?.id).toBe(
+      'linked-month'
+    );
+    expect(selectBudgetTargetForScope(categories, targets, 'Food', null)?.id).toBe(
+      'linked-global'
+    );
+    expect(selectBudgetTargetForScope(categories, targets, 'Food', '2026-11')).toBeNull();
   });
 });

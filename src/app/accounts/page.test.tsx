@@ -1,5 +1,5 @@
 import React from 'react';
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import AccountsPage from './page';
 import type { Account, AccountBalanceRow, Transaction } from '@/types';
 import type { BalanceSheetSummary } from '@/lib/aggregations';
@@ -268,4 +268,43 @@ test('reconcile account list hydrates saved snapshots with canonical liability s
   expect(within(cardRow).getByTestId(`reconcile-diff-${CARD.id}`).textContent).toBe('-₱750.00');
   expect(within(cardRow).getByTestId(`reconcile-status-${CARD.id}`).textContent).toBe('shortage');
   expect(cardRow.textContent).not.toContain('-₱15,000.00');
+});
+
+test('Accounts workspace tabs support roving keyboard navigation with URL sync', () => {
+  render(<AccountsPage />);
+  const tablist = screen.getByRole('tablist', { name: 'Accounts workspace sections' });
+  const accountsTab = tablist.querySelector('#accounts-tab-accounts') as HTMLButtonElement;
+  const reconcileTab = tablist.querySelector('#accounts-tab-reconcile') as HTMLButtonElement;
+  const stocksTab = tablist.querySelector('#accounts-tab-stocks') as HTMLButtonElement;
+  expect(accountsTab.tabIndex).toBe(0);
+  expect(reconcileTab.tabIndex).toBe(-1);
+  expect(stocksTab.tabIndex).toBe(-1);
+  expect(accountsTab.getAttribute('aria-controls')).toBe('accounts-panel-accounts');
+
+  fireEvent.keyDown(accountsTab, { key: 'ArrowRight' });
+  expect(mockReplace).toHaveBeenCalledWith('/accounts?tab=reconcile', { scroll: false });
+  expect(reconcileTab.getAttribute('aria-selected')).toBe('true');
+  expect(reconcileTab.tabIndex).toBe(0);
+  expect(accountsTab.tabIndex).toBe(-1);
+  expect(document.activeElement).toBe(reconcileTab);
+
+  fireEvent.keyDown(reconcileTab, { key: 'ArrowRight' });
+  expect(mockReplace).toHaveBeenCalledWith('/accounts?tab=stocks', { scroll: false });
+  expect(stocksTab.getAttribute('aria-selected')).toBe('true');
+  expect(document.activeElement).toBe(stocksTab);
+
+  fireEvent.keyDown(stocksTab, { key: 'ArrowLeft' });
+  expect(reconcileTab.getAttribute('aria-selected')).toBe('true');
+  expect(document.activeElement).toBe(reconcileTab);
+
+  fireEvent.keyDown(reconcileTab, { key: 'Home' });
+  expect(accountsTab.getAttribute('aria-selected')).toBe('true');
+  expect(document.activeElement).toBe(accountsTab);
+
+  fireEvent.keyDown(accountsTab, { key: 'End' });
+  expect(stocksTab.getAttribute('aria-selected')).toBe('true');
+  expect(document.activeElement).toBe(stocksTab);
+
+  const tabs = tablist.querySelectorAll('[role="tab"]');
+  expect(Array.from(tabs).filter((tab) => (tab as HTMLElement).tabIndex === 0)).toHaveLength(1);
 });

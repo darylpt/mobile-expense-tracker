@@ -10,6 +10,13 @@ import { THEME_STORAGE_KEY } from '@/lib/theme';
 let mockMarker: DatasetReplacementMarker | null;
 let mockAutoBackup: { backup: unknown; timestamp: number } | null = null;
 let mockIsScopeVerified = true;
+let mockHideAmounts = false;
+let mockOrphanGroups: Array<{
+  accountId: string;
+  transactions: Transaction[];
+  inflow: number;
+  outflow: number;
+}> = [];
 let mockAuthState: 'disabled' | 'loading' | 'authenticated' | 'unauthenticated' = 'authenticated';
 let mockUserId: string | null = 'user-1';
 let mockAuthGeneration = 0;
@@ -85,6 +92,7 @@ jest.mock('@/context/TransactionContext', () => ({
     transactions: mockTransactions,
     refreshTransactions: mockRefresh,
     isScopeVerified: mockIsScopeVerified,
+    hideAmounts: mockHideAmounts,
   }),
 }));
 jest.mock('@/hooks/useAccounts', () => ({
@@ -141,7 +149,7 @@ jest.mock('@/lib/idb', () => ({
   getRecoverableSyncDeletions: async () => [],
   restoreDeletedSnapshotAsNewCopy: jest.fn(async () => ({ storeName: 'stocks', newRecordId: 'new' })),
   dismissSyncDeletionSnapshot: jest.fn(async () => true),
-  getOrphanAccountGroups: async () => [],
+  getOrphanAccountGroups: async () => mockOrphanGroups,
   getAutoBackup: () => mockAutoBackup,
   importAllData: (backup: unknown) => {
     void backup;
@@ -212,6 +220,8 @@ beforeEach(() => {
   mockTemplates = [];
   mockAutoBackup = null;
   mockIsScopeVerified = true;
+  mockHideAmounts = false;
+  mockOrphanGroups = [];
   mockAuthState = 'authenticated';
   mockUserId = 'user-1';
   mockAuthGeneration = 0;
@@ -1265,4 +1275,169 @@ it('pushes ?section=templates from the mobile hub Quick Add Templates entry', ()
   fireEvent.click(screen.getByRole('button', { name: 'Quick Add Templates' }));
   expect(mockPush).toHaveBeenCalledWith('/settings?section=templates');
   expect(screen.getByRole('heading', { name: 'Templates' })).toBeTruthy();
+});
+
+it('masks account starting balances under hideAmounts while keeping account names and edit forms usable', () => {
+  mockHideAmounts = true;
+  mockAccounts = [
+    {
+      id: 'acct-asset',
+      name: 'BPI Checking',
+      startingBalance: 12345,
+      sortOrder: 0,
+      createdAt: 1,
+      updatedAt: 1,
+    },
+    {
+      id: 'acct-liability',
+      name: 'BPI Credit Card',
+      startingBalance: -14250,
+      sortOrder: 1,
+      accountClass: 'liability',
+      accountType: 'credit_card',
+      includeInSpendableTotal: false,
+      creditLimit: 50000,
+      statementDay: 5,
+      paymentDueDay: 25,
+      rollupGroup: null,
+      createdAt: 1,
+      updatedAt: 1,
+    },
+    {
+      id: 'acct-overpaid',
+      name: 'Rewards Card',
+      startingBalance: 500,
+      sortOrder: 2,
+      accountClass: 'liability',
+      accountType: 'credit_card',
+      includeInSpendableTotal: false,
+      creditLimit: 10000,
+      statementDay: 5,
+      paymentDueDay: 25,
+      rollupGroup: null,
+      createdAt: 1,
+      updatedAt: 1,
+    },
+  ];
+  const { container } = render(<SettingsPage />);
+  const table = screen.getByRole('table', { name: 'Accounts' });
+  const assetTableRow = within(table)
+    .getByText('BPI Checking')
+    .closest('tr') as HTMLElement;
+  expect(assetTableRow.textContent).toContain('****');
+  expect(container.textContent).toContain('Starting: ****');
+  expect(table.textContent).toContain('Owed: ****');
+  expect(table.textContent).toContain('Credit: ****');
+  expect(container.textContent).not.toContain('₱');
+  expect(container.textContent).not.toContain('12,345');
+  expect(container.textContent).not.toContain('14,250');
+
+  // Edit form inputs remain usable and show raw editable values.
+  const assetRow = within(table)
+    .getByText('BPI Checking')
+    .closest('tr') as HTMLElement;
+  fireEvent.click(within(assetRow).getByRole('button', { name: 'Edit' }));
+  const editRow = within(table).getByRole('button', { name: 'Save' }).closest('tr') as HTMLElement;
+  const startingInput = within(editRow).getByLabelText(/Starting/i) as HTMLInputElement;
+  expect(startingInput.value).toBe('12345');
+});
+
+it('masks Missing Account Review totals and transaction amounts under hideAmounts', async () => {
+  mockHideAmounts = true;
+  mockSearchParams = new URLSearchParams('section=data');
+  mockAccounts = [
+    {
+      id: 'acct-1',
+      name: 'BPI Checking',
+      startingBalance: 1000,
+      sortOrder: 0,
+      createdAt: 1,
+      updatedAt: 1,
+    },
+  ];
+  mockOrphanGroups = [
+    {
+      accountId: 'missing-account-id',
+      inflow: 2500,
+      outflow: 1200,
+      transactions: [
+        {
+          id: 'tx-orphan',
+          amount: 1200,
+          date: '2026-12-02',
+          type: 'expense',
+          category: 'Food',
+          fromAccount: 'missing-account-id',
+          toAccount: null,
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      ],
+    },
+  ];
+  render(<SettingsPage />);
+  const section = await screen.findByRole('heading', { name: 'Missing Account Review' });
+  const root = section.closest('section') as HTMLElement;
+  await waitFor(() => expect(root.textContent).toContain('missing-account-id'));
+  expect(root.textContent).toContain('In ****');
+  expect(root.textContent).toContain('Out ****');
+  expect(root.textContent).toContain('****');
+  expect(root.textContent).not.toContain('₱');
+  expect(root.textContent).not.toContain('2,500');
+  expect(root.textContent).not.toContain('1,200');
+  expect(root.textContent).toContain('Food');
+});
+
+it('masks CsvImportPreview amounts when hideAmounts is on while keeping counts and names', () => {
+  const parsed: ParsedCsv = {
+    accounts: [
+      { id: 'a1', name: 'GoTyme', startingBalance: 5000, createdAt: 1, updatedAt: 1 },
+      { id: 'a2', name: 'Maya', startingBalance: -1200, createdAt: 1, updatedAt: 1 },
+    ],
+    categories: [
+      { id: 'c1', name: 'Food', type: 'expense', createdAt: 1, updatedAt: 1 },
+    ],
+    transactions: [
+      {
+        id: 't1',
+        date: '2026-04-02',
+        amount: 250,
+        type: 'expense',
+        category: 'Food',
+        fromAccount: 'a2',
+        toAccount: null,
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ],
+    errors: [],
+    summary: {
+      totalRows: 10,
+      validRows: 9,
+      errorRows: 0,
+      accountCount: 2,
+      categoryCount: 1,
+      incomeCount: 0,
+      expenseCount: 9,
+      transferCount: 0,
+      carryOverCount: 2,
+      totalAmount: 1000,
+      truncated: false,
+    },
+  };
+  const { container } = render(
+    <CsvImportPreview
+      parsed={parsed}
+      onImport={jest.fn()}
+      onCancel={jest.fn()}
+      isImporting={false}
+      hideAmounts
+    />
+  );
+  expect(container.textContent).not.toContain('₱');
+  expect(container.textContent).toContain('****');
+  expect(container.textContent).toContain('GoTyme');
+  expect(container.textContent).toContain('Maya');
+  expect(container.textContent).toContain('Valid Rows');
+  expect(container.textContent).toContain('9');
 });

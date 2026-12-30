@@ -278,3 +278,22 @@ describe('ManageTickers lazy offline ticker catalog', () => {
     expect(currentSignal()?.aborted).toBe(true);
   });
 });
+
+describe('ManageTickers hideAmounts', () => {
+  test('masks displayed prices while keeping edit controls usable', () => {
+    const { container } = render(
+      <ManageTickers
+        stocks={STOCKS}
+        hideAmounts
+        onAdd={jest.fn().mockResolvedValue('new')}
+        onUpdate={jest.fn().mockResolvedValue(undefined)}
+        onDelete={jest.fn().mockResolvedValue(undefined)}
+        onMoveTo={jest.fn().mockResolvedValue(undefined)}
+      />,
+    );
+    expect(container.textContent).not.toContain('₱');
+    expect(screen.getAllByText('****').length).toBeGreaterThan(0);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Edit' })[0]);
+    expect((screen.getByDisplayValue('BDO') as HTMLInputElement).value).toBe('BDO');
+  });
+});

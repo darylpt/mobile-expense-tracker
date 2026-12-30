@@ -19,6 +19,7 @@ import { calculatePayoutPlanSummary } from '@/lib/payout-plan';
 import { getToday } from '@/lib/utils';
 import { PayoutColumnCard, formatPayoutDateLabel } from './PayoutColumnCard';
 import { PayoutPlanEditorModal } from './PayoutPlanEditorModal';
+import { getRovingTabTarget } from '@/lib/roving-tablist';
 
 export interface PayoutPlanBoardProps {
   plans: PayoutPlan[];
@@ -106,6 +107,21 @@ export function PayoutPlanBoard({
     mobileSelectedId && plans.some((plan) => plan.id === mobileSelectedId)
       ? mobileSelectedId
       : sortedPlans[0]?.id ?? null;
+
+  const handleCycleTabKeyDown = (
+    event: React.KeyboardEvent<HTMLButtonElement>,
+    currentId: string,
+  ) => {
+    const nextId = getRovingTabTarget(
+      event.key,
+      sortedPlans.map((plan) => plan.id),
+      currentId,
+    );
+    if (!nextId) return;
+    event.preventDefault();
+    setMobileSelectedId(nextId);
+    document.getElementById(`payout-cycle-tab-${nextId}`)?.focus();
+  };
 
   const openNewPlan = () => {
     if (readOnly) return;
@@ -316,9 +332,13 @@ export function PayoutPlanBoard({
                   key={plan.id}
                   type="button"
                   role="tab"
+                  id={`payout-cycle-tab-${plan.id}`}
                   aria-selected={selected}
+                  aria-controls={`payout-cycle-panel-${plan.id}`}
+                  tabIndex={selected ? 0 : -1}
                   data-testid={`payout-chip-${plan.id}`}
                   onClick={() => setMobileSelectedId(plan.id)}
+                  onKeyDown={(event) => handleCycleTabKeyDown(event, plan.id)}
                   className={`inline-flex min-h-11 shrink-0 items-center rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] ${
                     selected
                       ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
@@ -365,6 +385,9 @@ export function PayoutPlanBoard({
               return (
                 <div
                   key={plan.id}
+                  id={`payout-cycle-panel-${plan.id}`}
+                  role="tabpanel"
+                  aria-labelledby={`payout-cycle-tab-${plan.id}`}
                   className={`${
                     isMobileSelected ? 'flex' : 'hidden'
                   } min-w-0 w-full flex-col md:flex md:w-auto`}

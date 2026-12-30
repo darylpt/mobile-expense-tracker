@@ -208,18 +208,19 @@ test('shared BudgetEditor scopes, source badges, Copy last month, and Plan parit
 
   await page.getByRole('button', { name: 'Save Budgets' }).click();
   await expect(page.getByTestId('budget-save-status')).toHaveText(
-    `Saved 2 budget targets for ${monthLabel}.`
+    `Saved 2 budget targets for ${monthLabel} and 1 monthly default target.`
   );
   await expect(page.getByRole('region', { name: 'Monthly Budget' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Edit Budgets' })).toBeFocused();
 
-  // This month saved an override for changed rows only; global default preserved.
+  // Both dirty scopes saved: month overrides for changed rows only, plus the
+  // earlier Monthly default draft (Food 2500) that was still pending.
   const saved = await readBudgetTargets(page);
   expect(saved.find((t) => t.category === 'Food' && t.month === currentKey)?.amount).toBe(900);
   expect(saved.find((t) => t.category === 'Transport' && t.month === currentKey)?.amount).toBe(400);
   expect(saved.find((t) => t.category === 'Utilities' && t.month === null)?.amount).toBe(1000);
   expect(saved.find((t) => t.category === 'Utilities' && t.month === currentKey)).toBeUndefined();
-  expect(saved.find((t) => t.category === 'Food' && t.month === null)).toBeUndefined();
+  expect(saved.find((t) => t.category === 'Food' && t.month === null)?.amount).toBe(2500);
   expect(saved.find((t) => t.category === 'Food' && t.month === previousKey)?.amount).toBe(900);
 
   // Plan parity: same shared editor replaces the watchlist, same badges/drafts.
@@ -237,13 +238,14 @@ test('shared BudgetEditor scopes, source badges, Copy last month, and Plan parit
 
   // Monthly default writes month=null and a new month inherits the global default.
   await page.getByRole('button', { name: 'Monthly default' }).click();
-  await expect(page.getByLabel('Food budget target')).toHaveValue('');
+  await expect(page.getByLabel('Food budget target')).toHaveValue('2500');
   await page.getByLabel('Utilities budget target').fill('1200');
   await page.getByRole('button', { name: 'Save Budgets' }).click();
   await expect(page.getByTestId('budget-save-status')).toHaveText('Saved 1 monthly default target.');
   const afterDefault = await readBudgetTargets(page);
   expect(afterDefault.find((t) => t.category === 'Utilities' && t.month === null)?.amount).toBe(1200);
   expect(afterDefault.find((t) => t.category === 'Utilities' && t.month === currentKey)).toBeUndefined();
+  expect(afterDefault.find((t) => t.category === 'Food' && t.month === null)?.amount).toBe(2500);
 
   await page.getByRole('button', { name: 'Next month' }).click();
   await expect(page.getByRole('region', { name: 'Monthly Budget' })).toBeVisible();
@@ -503,7 +505,11 @@ test('focus/restore, sticky footer above BottomNav, wide Plan layout, and overfl
       }
 
       await page.getByRole('button', { name: 'Edit Budgets' }).click();
-      await expect(page.getByRole('heading', { name: 'Budget Targets' })).toBeFocused();
+      const editorHeading = page.getByRole('heading', { name: 'Budget Targets' });
+      await expect(editorHeading).toBeFocused();
+      // Programmatic heading focus shows a visible replacement ring.
+      const headingBoxShadow = await editorHeading.evaluate((el) => getComputedStyle(el).boxShadow);
+      expect(headingBoxShadow).not.toBe('none');
       await assertNoOverflow();
       const editor = page.getByTestId('budget-editor');
       await expect(editor).toBeVisible();
@@ -514,6 +520,7 @@ test('focus/restore, sticky footer above BottomNav, wide Plan layout, and overfl
 
       const footer = page.getByTestId('budget-editor-footer');
       await expect(footer).toBeVisible();
+      expect(await footer.evaluate((el) => getComputedStyle(el).position)).toBe('sticky');
       const footerBox = await footer.boundingBox();
       expect(footerBox).toBeTruthy();
       expect(footerBox?.y ?? -1).toBeGreaterThanOrEqual(0);
@@ -527,6 +534,32 @@ test('focus/restore, sticky footer above BottomNav, wide Plan layout, and overfl
         if (footerBox && navBox) {
           expect(footerBox.y + footerBox.height).toBeLessThanOrEqual(navBox.y + 1);
         }
+        // Compact mobile footer does not dominate the viewport.
+        expect(footerBox?.height ?? 999).toBeLessThanOrEqual(120);
+
+        // Helper copy and first input are readable on open (clear of the sticky footer).
+        const helper = editor.getByText(/Copy last month fills the form/);
+        const firstInput = editor.locator('input[type="number"]').first();
+        await expect(helper).toBeVisible();
+        await expect(firstInput).toBeVisible();
+        const [helperBox, firstInputBox, initialFooterBox] = await Promise.all([
+          helper.boundingBox(),
+          firstInput.boundingBox(),
+          footer.boundingBox(),
+        ]);
+        expect(helperBox && firstInputBox && initialFooterBox).toBeTruthy();
+        if (helperBox && firstInputBox && initialFooterBox) {
+          expect(helperBox.y).toBeGreaterThanOrEqual(0);
+          expect(helperBox.y + helperBox.height).toBeLessThanOrEqual(viewport.height + 1);
+          expect(helperBox.y + helperBox.height).toBeLessThanOrEqual(initialFooterBox.y + 1);
+          const overlapsFooter = (box: { y: number; height: number }) =>
+            box.y < initialFooterBox.y + initialFooterBox.height &&
+            initialFooterBox.y < box.y + box.height;
+          expect(overlapsFooter(firstInputBox)).toBe(false);
+          expect(firstInputBox.y).toBeGreaterThanOrEqual(0);
+          expect(firstInputBox.y + firstInputBox.height).toBeLessThanOrEqual(viewport.height + 1);
+        }
+
         // Scroll the last input into view and confirm the sticky footer does not cover it.
         const lastInput = page.locator('[data-testid="budget-editor"] input[type="number"]').last();
         await lastInput.scrollIntoViewIfNeeded();
@@ -541,6 +574,52 @@ test('focus/restore, sticky footer above BottomNav, wide Plan layout, and overfl
             footerBoxAfter.y < inputBox.y + inputBox.height;
           expect(overlaps).toBe(false);
         }
+
+        // Scroll the last input to the bottom-most position above the footer.
+        await lastInput.evaluate((el) => {
+          const root = document.documentElement;
+          const previous = root.style.scrollBehavior;
+          root.style.scrollBehavior = 'auto';
+          el.scrollIntoView({ block: 'end', inline: 'nearest' });
+          root.style.scrollBehavior = previous;
+        });
+        const [bottomInputBox, bottomFooterBox, bottomNavBox] = await Promise.all([
+          lastInput.boundingBox(),
+          footer.boundingBox(),
+          nav.boundingBox(),
+        ]);
+        expect(bottomInputBox && bottomFooterBox && bottomNavBox).toBeTruthy();
+        if (bottomInputBox && bottomFooterBox && bottomNavBox) {
+          const overlapsAtBottom =
+            bottomInputBox.y < bottomFooterBox.y + bottomFooterBox.height &&
+            bottomFooterBox.y < bottomInputBox.y + bottomInputBox.height;
+          expect(overlapsAtBottom).toBe(false);
+          expect(bottomInputBox.y + bottomInputBox.height).toBeLessThanOrEqual(bottomFooterBox.y + 1);
+          expect(bottomInputBox.y).toBeGreaterThanOrEqual(0);
+          expect(bottomInputBox.y + bottomInputBox.height).toBeLessThanOrEqual(viewport.height + 1);
+          expect(bottomFooterBox.y + bottomFooterBox.height).toBeLessThanOrEqual(bottomNavBox.y + 1);
+        }
+
+        // At page max scroll the sticky footer still never overlaps the last input.
+        await page.evaluate(() => {
+          window.scrollTo(0, document.documentElement.scrollHeight);
+        });
+        await page.waitForFunction(() => {
+          const doc = document.documentElement;
+          return window.scrollY + window.innerHeight >= doc.scrollHeight - 2;
+        });
+        const [maxInputBox, maxFooterBox] = await Promise.all([
+          lastInput.boundingBox(),
+          footer.boundingBox(),
+        ]);
+        expect(maxInputBox && maxFooterBox).toBeTruthy();
+        if (maxInputBox && maxFooterBox) {
+          const overlapsAtMax =
+            maxInputBox.y < maxFooterBox.y + maxFooterBox.height &&
+            maxFooterBox.y < maxInputBox.y + maxInputBox.height;
+          expect(overlapsAtMax).toBe(false);
+        }
+        await assertNoOverflow();
       }
 
       await page.getByRole('button', { name: 'Cancel' }).click();

@@ -47,4 +47,19 @@ describe('PortfolioSummaryCard', () => {
 
     expect(container.firstChild).toBeNull();
   });
+
+  test('formats negative gains with leading sign and masks all monetary values under hideAmounts', () => {
+    const negative = makeHoldings(12.34);
+    negative.totalUnrealizedGainLoss = -50;
+    negative.totalUnrealizedGainLossPct = -5;
+    const { rerender, container } = render(<PortfolioSummaryCard holdings={negative} />);
+    expect(screen.getByText('-₱50.00 (-5.00%)')).toBeTruthy();
+    expect(container.textContent).not.toContain('₱-50');
+
+    rerender(<PortfolioSummaryCard holdings={makeHoldings(12.34)} hideAmounts />);
+    expect(container.textContent).not.toContain('₱');
+    expect(screen.getAllByText(/\*\*\*\*/).length).toBeGreaterThanOrEqual(4);
+    expect(container.textContent).toContain('+10.00%');
+    expect(container.textContent).toContain('**** (+10.00%)');
+  });
 });

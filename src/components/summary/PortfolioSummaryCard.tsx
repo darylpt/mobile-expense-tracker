@@ -2,11 +2,17 @@
 
 import React from 'react';
 import type { HoldingsResult } from '@/lib/holdings';
+import { formatSignedPhp } from '@/lib/money';
 
-export function PortfolioSummaryCard({ holdings }: { holdings: HoldingsResult | null }) {
+interface PortfolioSummaryCardProps {
+  holdings: HoldingsResult | null;
+  hideAmounts?: boolean;
+}
+
+export function PortfolioSummaryCard({ holdings, hideAmounts = false }: PortfolioSummaryCardProps) {
   if (!holdings || holdings.holdings.length === 0) return null;
 
-  const fmt = (n: number) => `₱${n.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const fmt = (n: number) => formatSignedPhp(n, { hideAmounts });
   const pct = (n: number | null) => n !== null ? `${n >= 0 ? '+' : ''}${n.toFixed(2)}%` : '—';
   const gainClass = (n: number | null) =>
     n === null ? '' : n >= 0 ? 'text-semantic-positive' : 'text-semantic-danger';

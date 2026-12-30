@@ -5,7 +5,9 @@
 // vs `Monthly default` (global) scopes, separate drafts per scope,
 // source badges, draft-only Copy last month, validation, draft
 // totals/changes, focus management and a mobile sticky footer.
-// Parent owns persistence and scope/generation fencing.
+// Saves all dirty scopes in deterministic order (month, then
+// default) through one parent call; parent owns persistence and
+// scope/generation fencing.
 // ============================================================
 
 'use client';
@@ -31,9 +33,22 @@ export interface BudgetSaveChange {
   amount: number;
 }
 
+export interface BudgetScopeSave {
+  scope: BudgetEditorScope;
+  changes: BudgetSaveChange[];
+}
+
+export interface BudgetPersistedChange {
+  scope: BudgetEditorScope;
+  category: string;
+  amount: number;
+}
+
 export interface BudgetSaveOutcome {
   ok: boolean;
   message?: string;
+  /** Changes persisted before a partial failure/scope change, for retry safety. */
+  persistedChanges?: BudgetPersistedChange[];
 }
 
 export interface BudgetEditorProps {
@@ -48,10 +63,7 @@ export interface BudgetEditorProps {
   /** Opt-in wide /plan presentation: two columns for category rows at lg+. */
   wideLayout?: boolean;
   onCancel: () => void;
-  onSave: (
-    scope: BudgetEditorScope,
-    changes: BudgetSaveChange[]
-  ) => Promise<BudgetSaveOutcome>;
+  onSave: (saves: BudgetScopeSave[]) => Promise<BudgetSaveOutcome>;
 }
 
 const SOURCE_LABELS: Record<BudgetTargetSource, string> = {
@@ -80,6 +92,31 @@ function buildDrafts(
     drafts[row.category] = draftValueForAmount(amount);
   }
   return drafts;
+}
+
+function baselineKey(scope: BudgetEditorScope, category: string): string {
+  return `${scope}\u0000${category}`;
+}
+
+function errorKey(scope: BudgetEditorScope, category: string): string {
+  return `${scope}\u0000${category}`;
+}
+
+function focusAndReveal(
+  element: HTMLElement | null,
+  block: ScrollLogicalPosition = 'nearest'
+): void {
+  if (!element) return;
+  element.focus({ preventScroll: true });
+  if (typeof element.scrollIntoView === 'function') {
+    // Instant scroll (bypasses CSS smooth scrolling); scroll-margin keeps the
+    // element clear of the sticky header and footer. Reduced-motion safe.
+    const root = document.documentElement;
+    const previousBehavior = root.style.scrollBehavior;
+    root.style.scrollBehavior = 'auto';
+    element.scrollIntoView({ block, inline: 'nearest' });
+    root.style.scrollBehavior = previousBehavior;
+  }
 }
 
 export function BudgetEditor({
@@ -124,10 +161,26 @@ export function BudgetEditor({
   const [rowErrors, setRowErrors] = useState<Record<string, string>>({});
   const [saveError, setSaveError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
+  const [focusedCategory, setFocusedCategory] = useState<string | null>(null);
+  const [baselineOverrides, setBaselineOverrides] = useState<Record<string, number>>({});
+  const pendingFocusRef = useRef<string | null>(null);
   const dirtyRef = useRef<Record<BudgetEditorScope, Set<string>>>({
     month: new Set(),
     default: new Set(),
   });
+
+  const effectiveAmount = (
+    category: string,
+    targetScope: BudgetEditorScope,
+    overrides: Record<string, number> = baselineOverrides
+  ): number => {
+    const key = baselineKey(targetScope, category);
+    if (key in overrides) return overrides[key];
+    const resolution = resolutions.get(category);
+    return targetScope === 'month'
+      ? resolution?.effectiveAmount ?? 0
+      : resolution?.defaultAmount ?? 0;
+  };
 
   // Keep pristine drafts in sync when targets load late or a sync-complete
   // refresh changes persisted values while the editor is open. User-edited
@@ -145,6 +198,7 @@ export function BudgetEditor({
       for (const row of rows) {
         present.add(row.category);
         if (dirty.has(row.category)) continue;
+        if (baselineKey(targetScope, row.category) in baselineOverrides) continue;
         const resolution = resolutions.get(row.category);
         const amount =
           targetScope === 'month'
@@ -167,19 +221,67 @@ export function BudgetEditor({
     // Synchronize pristine drafts with loaded/synced props (dirty rows stay edited).
     setMonthDrafts((prev) => syncScope('month', prev));
     setDefaultDrafts((prev) => syncScope('default', prev));
+  }, [rows, resolutions, baselineOverrides]);
+
+  // Drop persisted-retry baselines once props reflect the saved amounts (or the
+  // row disappears); until then they prevent double-writing a partially saved row.
+  /* eslint-disable react-hooks/set-state-in-effect -- reconcile retry baselines when synced props catch up */
+  useEffect(() => {
+    setBaselineOverrides((prev) => {
+      const keys = Object.keys(prev);
+      if (keys.length === 0) return prev;
+      const next = { ...prev };
+      let changed = false;
+      const present = new Set(rows.map((row) => row.category));
+      for (const key of keys) {
+        const separator = key.indexOf('\u0000');
+        const targetScope = key.slice(0, separator) as BudgetEditorScope;
+        const category = key.slice(separator + 1);
+        if (!present.has(category)) {
+          delete next[key];
+          changed = true;
+          continue;
+        }
+        const resolution = resolutions.get(category);
+        const propAmount =
+          targetScope === 'month'
+            ? resolution?.effectiveAmount ?? 0
+            : resolution?.defaultAmount ?? 0;
+        if (toCentavos(propAmount) === toCentavos(prev[key])) {
+          delete next[key];
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
   }, [rows, resolutions]);
+  /* eslint-enable react-hooks/set-state-in-effect */
+
+  useEffect(() => {
+    if (!hideAmounts) return;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- mask currently focused input when hidden mode turns on
+    setFocusedCategory(null);
+  }, [hideAmounts]);
 
   // Focus heading on normal open, or the target category input from Set budget.
   useEffect(() => {
     if (initialFocusCategory) {
       const input = inputRefs.current[initialFocusCategory];
       if (input) {
-        input.focus();
+        focusAndReveal(input);
         return;
       }
     }
-    headingRef.current?.focus();
+    focusAndReveal(headingRef.current, 'start');
   }, [initialFocusCategory]);
+
+  // Move focus to the first invalid input (switching scope if needed).
+  useEffect(() => {
+    const category = pendingFocusRef.current;
+    if (!category) return;
+    pendingFocusRef.current = null;
+    focusAndReveal(inputRefs.current[category]);
+  }, [scope, rowErrors]);
 
   const drafts = scope === 'month' ? monthDrafts : defaultDrafts;
 
@@ -187,20 +289,26 @@ export function BudgetEditor({
     const values = new Map<string, number>();
     for (const row of rows) {
       const resolution = resolutions.get(row.category);
-      values.set(
-        row.category,
-        scope === 'month'
-          ? resolution?.effectiveAmount ?? 0
-          : resolution?.defaultAmount ?? 0
-      );
+      const key = baselineKey(scope, row.category);
+      if (key in baselineOverrides) {
+        values.set(row.category, baselineOverrides[key]);
+      } else {
+        values.set(
+          row.category,
+          scope === 'month'
+            ? resolution?.effectiveAmount ?? 0
+            : resolution?.defaultAmount ?? 0
+        );
+      }
     }
     return values;
-  }, [rows, resolutions, scope]);
+  }, [rows, resolutions, scope, baselineOverrides]);
 
   const draftSummary = useMemo(() => {
     let draftCentavos = 0;
     let currentCentavos = 0;
     let changeCount = 0;
+    let invalidCount = 0;
     for (const row of rows) {
       const parsed = parseBudgetTargetInput(drafts[row.category] ?? '');
       const current = currentScopeValues.get(row.category) ?? 0;
@@ -208,12 +316,9 @@ export function BudgetEditor({
       if (parsed.valid) {
         draftCentavos += toCentavos(parsed.amount);
         if (toCentavos(parsed.amount) !== toCentavos(current)) changeCount += 1;
+      } else {
+        invalidCount += 1;
       }
-    }
-    let invalidCount = 0;
-    for (const row of rows) {
-      const parsed = parseBudgetTargetInput(drafts[row.category] ?? '');
-      if (!parsed.valid) invalidCount += 1;
     }
     return {
       draftTotal: fromCentavos(draftCentavos),
@@ -238,30 +343,31 @@ export function BudgetEditor({
       monthStr
     );
     const nextDrafts: Record<string, string> = {};
+    const nextDirty = new Set<string>();
     for (const row of rows) {
-      nextDrafts[row.category] = draftValueForAmount(
-        previousTargets.get(row.category) ?? 0
-      );
+      const copiedAmount = previousTargets.get(row.category) ?? 0;
+      nextDrafts[row.category] = draftValueForAmount(copiedAmount);
+      const current = effectiveAmount(row.category, 'month');
+      if (toCentavos(copiedAmount) !== toCentavos(current)) {
+        nextDirty.add(row.category);
+      }
     }
     setMonthDrafts(nextDrafts);
-    dirtyRef.current.month = new Set(rows.map((row) => row.category));
+    dirtyRef.current.month = nextDirty;
     setRowErrors({});
     setSaveError(null);
   };
 
   const handleDraftChange = (category: string, value: string) => {
     setSaveError(null);
+    const activeErrorKey = errorKey(scope, category);
     setRowErrors((prev) => {
-      if (!(category in prev)) return prev;
+      if (!(activeErrorKey in prev)) return prev;
       const next = { ...prev };
-      delete next[category];
+      delete next[activeErrorKey];
       return next;
     });
-    const resolution = resolutions.get(category);
-    const currentAmount =
-      scope === 'month'
-        ? resolution?.effectiveAmount ?? 0
-        : resolution?.defaultAmount ?? 0;
+    const currentAmount = effectiveAmount(category, scope);
     const parsed = parseBudgetTargetInput(value);
     const dirty = dirtyRef.current[scope];
     if (parsed.valid && toCentavos(parsed.amount) === toCentavos(currentAmount)) {
@@ -276,37 +382,79 @@ export function BudgetEditor({
     }
   };
 
-  const handleSubmit = async (event: React.FormEvent) => {
-    event.preventDefault();
-    if (isSaving) return;
-    setSaveError(null);
-
-    const errors: Record<string, string> = {};
+  const collectScopeChanges = (
+    targetScope: BudgetEditorScope,
+    scopeDrafts: Record<string, string>,
+    errors: Record<string, string>
+  ): BudgetSaveChange[] => {
     const changes: BudgetSaveChange[] = [];
     for (const row of rows) {
-      const parsed = parseBudgetTargetInput(drafts[row.category] ?? '');
+      const parsed = parseBudgetTargetInput(scopeDrafts[row.category] ?? '');
       if (!parsed.valid) {
-        errors[row.category] = `Invalid budget amount for ${row.category}. Enter 0 or a positive number.`;
+        errors[errorKey(targetScope, row.category)] =
+          `Invalid budget amount for ${row.category}. Enter 0 or a positive number.`;
         continue;
       }
-      const current = currentScopeValues.get(row.category) ?? 0;
+      const current = effectiveAmount(row.category, targetScope);
       if (toCentavos(parsed.amount) !== toCentavos(current)) {
         changes.push({ category: row.category, amount: parsed.amount });
       }
     }
+    return changes;
+  };
+
+  const handleSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (isSaving) return;
+    setFocusedCategory(null);
+    setSaveError(null);
+
+    const errors: Record<string, string> = {};
+    const monthChanges = collectScopeChanges('month', monthDrafts, errors);
+    const defaultChanges = collectScopeChanges('default', defaultDrafts, errors);
 
     if (Object.keys(errors).length > 0) {
       setRowErrors(errors);
-      const firstInvalid = rows.find((row) => errors[row.category]);
-      if (firstInvalid) inputRefs.current[firstInvalid.category]?.focus();
+      const firstInvalid =
+        rows.find((row) => errors[errorKey('month', row.category)]) ??
+        rows.find((row) => errors[errorKey('default', row.category)]);
+      if (firstInvalid) {
+        const firstScope: BudgetEditorScope = errors[errorKey('month', firstInvalid.category)]
+          ? 'month'
+          : 'default';
+        pendingFocusRef.current = firstInvalid.category;
+        if (firstScope !== scope) setScope(firstScope);
+        else focusAndReveal(inputRefs.current[firstInvalid.category]);
+      }
       return;
+    }
+
+    const saves: BudgetScopeSave[] = [];
+    if (monthChanges.length > 0) {
+      saves.push({ scope: 'month', changes: monthChanges });
+    }
+    if (defaultChanges.length > 0) {
+      saves.push({ scope: 'default', changes: defaultChanges });
     }
 
     setRowErrors({});
     setIsSaving(true);
     try {
-      const outcome = await onSave(scope, changes);
+      const outcome = await onSave(saves);
       if (!outcome.ok) {
+        if (outcome.persistedChanges && outcome.persistedChanges.length > 0) {
+          setBaselineOverrides((prev) => {
+            const next = { ...prev };
+            for (const persisted of outcome.persistedChanges ?? []) {
+              next[baselineKey(persisted.scope, persisted.category)] = persisted.amount;
+            }
+            return next;
+          });
+          for (const persisted of outcome.persistedChanges) {
+            const dirty = dirtyRef.current[persisted.scope];
+            dirty.delete(persisted.category);
+          }
+        }
         setSaveError(
           outcome.message ?? 'Failed to save budget targets. Please try again.'
         );
@@ -326,15 +474,15 @@ export function BudgetEditor({
     }`;
 
   const singleRowClass =
-    'flex flex-col gap-2 border-b border-[var(--border-hairline)] py-3 first:pt-0 last:border-b-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between';
+    'flex scroll-mb-[calc(54px+env(safe-area-inset-bottom)+8rem)] flex-col gap-2 border-b border-[var(--border-hairline)] py-3 first:pt-0 last:border-b-0 last:pb-0 sm:flex-row sm:items-center sm:justify-between';
   const wideRowClass =
-    'flex flex-col gap-2 rounded-lg border border-[var(--border-hairline)] p-3 sm:flex-row sm:items-center sm:justify-between';
+    'flex scroll-mb-[calc(54px+env(safe-area-inset-bottom)+8rem)] flex-col gap-2 rounded-lg border border-[var(--border-hairline)] p-3 sm:flex-row sm:items-center sm:justify-between';
 
   return (
     <section
       data-testid="budget-editor"
       aria-label="Budget Targets editor"
-      className="surface-card border-hairline rounded-xl border p-4 shadow-xs sm:p-6"
+      className="surface-card border-hairline scroll-mt-20 rounded-xl border p-4 shadow-xs sm:p-6"
     >
       <form onSubmit={handleSubmit} noValidate>
         <div className="mb-4 flex flex-col gap-3">
@@ -342,7 +490,7 @@ export function BudgetEditor({
             <h2
               ref={headingRef}
               tabIndex={-1}
-              className="text-base font-semibold ink-primary focus:outline-none"
+              className="scroll-mt-20 scroll-mb-[calc(54px+env(safe-area-inset-bottom)+8rem)] rounded-sm text-base font-semibold ink-primary focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)] focus:ring-offset-2 focus:ring-offset-[var(--surface-card)] focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--surface-card)]"
             >
               Budget Targets
             </h2>
@@ -422,6 +570,7 @@ export function BudgetEditor({
                     : 'not-set';
               const slug = row.category.replace(/[^a-zA-Z0-9_-]+/g, '-') || 'category';
               const inputId = `budget-target-${index}-${slug}`;
+              const hiddenUnfocused = hideAmounts && focusedCategory !== row.category;
               return (
                 <div
                   key={row.category}
@@ -460,15 +609,23 @@ export function BudgetEditor({
                       step="0.01"
                       min={0}
                       inputMode="decimal"
-                      placeholder="0.00"
+                      placeholder={hiddenUnfocused ? '****' : '0.00'}
                       aria-label={`${row.category} budget target`}
-                      leading={<span>₱</span>}
-                      className="tabular-money"
-                      value={drafts[row.category] ?? ''}
+                      leading={
+                        hiddenUnfocused ? undefined : <span>₱</span>
+                      }
+                      className="tabular-money scroll-mb-[calc(54px+env(safe-area-inset-bottom)+8rem)]"
+                      value={hiddenUnfocused ? '' : drafts[row.category] ?? ''}
+                      onFocus={() => setFocusedCategory(row.category)}
+                      onBlur={() =>
+                        setFocusedCategory((prev) =>
+                          prev === row.category ? null : prev
+                        )
+                      }
                       onChange={(event) =>
                         handleDraftChange(row.category, event.target.value)
                       }
-                      error={rowErrors[row.category]}
+                      error={rowErrors[errorKey(scope, row.category)]}
                       disabled={isSaving}
                     />
                   </div>
@@ -490,45 +647,58 @@ export function BudgetEditor({
 
         <div
           data-testid="budget-editor-footer"
-          className="border-hairline sticky bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-10 -mx-4 mt-4 border-t bg-[var(--surface-card)] px-4 pt-3 pb-1 md:bottom-0 sm:-mx-6 sm:px-6"
+          className="border-hairline sticky bottom-[calc(54px+env(safe-area-inset-bottom)+0.5rem)] z-10 -mx-4 mt-4 border-t bg-[var(--surface-card)] px-4 pt-2 pb-1.5 md:bottom-0 sm:-mx-6 sm:px-6"
         >
-          <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 sm:flex-nowrap">
             <div className="min-w-0 text-xs ink-secondary">
-              <p>
-                Draft total:{' '}
-                <span
-                  data-testid="budget-editor-draft-total"
-                  className="tabular-money font-semibold ink-primary"
-                >
-                  {draftSummary.invalidCount > 0
-                    ? '—'
-                    : formatSignedPhp(draftSummary.draftTotal, { hideAmounts })}
-                </span>
-              </p>
               {draftSummary.invalidCount > 0 ? (
-                <p
-                  data-testid="budget-editor-change-summary"
-                  role="status"
-                  className="text-semantic-danger"
-                >
-                  Fix {draftSummary.invalidCount} invalid{' '}
-                  {draftSummary.invalidCount === 1 ? 'amount' : 'amounts'} before saving
+                <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                  <span>
+                    Draft total:{' '}
+                    <span
+                      data-testid="budget-editor-draft-total"
+                      className="tabular-money font-semibold ink-primary"
+                    >
+                      —
+                    </span>
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span
+                    data-testid="budget-editor-change-summary"
+                    role="status"
+                    className="text-semantic-danger"
+                  >
+                    Fix {draftSummary.invalidCount} invalid{' '}
+                    {draftSummary.invalidCount === 1 ? 'amount' : 'amounts'} before saving
+                  </span>
                 </p>
               ) : (
-                <p data-testid="budget-editor-change-summary" className="tabular-money">
-                  {draftSummary.changeCount}{' '}
-                  {draftSummary.changeCount === 1 ? 'change' : 'changes'} ·{' '}
-                  <span data-testid="budget-editor-delta">
-                    {formatSignedPhp(draftSummary.delta, {
-                      showPlus: draftSummary.delta > 0,
-                      hideAmounts,
-                    })}
-                  </span>{' '}
-                  vs current
+                <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
+                  <span>
+                    Draft total:{' '}
+                    <span
+                      data-testid="budget-editor-draft-total"
+                      className="tabular-money font-semibold ink-primary"
+                    >
+                      {formatSignedPhp(draftSummary.draftTotal, { hideAmounts })}
+                    </span>
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span data-testid="budget-editor-change-summary" className="tabular-money">
+                    {draftSummary.changeCount}{' '}
+                    {draftSummary.changeCount === 1 ? 'change' : 'changes'} ·{' '}
+                    <span data-testid="budget-editor-delta">
+                      {formatSignedPhp(draftSummary.delta, {
+                        showPlus: draftSummary.delta > 0,
+                        hideAmounts,
+                      })}
+                    </span>{' '}
+                    vs current
+                  </span>
                 </p>
               )}
             </div>
-            <div className="flex items-center justify-end gap-2">
+            <div className="flex shrink-0 items-center justify-end gap-2">
               <Button
                 variant="ghost"
                 size="sm"

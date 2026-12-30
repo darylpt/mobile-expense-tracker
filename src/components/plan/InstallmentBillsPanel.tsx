@@ -540,7 +540,7 @@ export function InstallmentBillsPanel({
                   ? 'bg-semantic-positive-soft text-semantic-positive'
                   : 'bg-[var(--surface-subtle)] text-[var(--ink-secondary)]'
                 : dueItem.urgency === 'overdue'
-                  ? 'bg-semantic-danger-soft text-semantic-danger'
+                  ? 'border border-[var(--semantic-danger)]/40 bg-[var(--surface-card)] text-semantic-danger'
                   : dueItem.urgency === 'today'
                     ? 'bg-semantic-warning-soft text-semantic-warning'
                     : 'bg-[var(--surface-subtle)] text-[var(--ink-secondary)]'

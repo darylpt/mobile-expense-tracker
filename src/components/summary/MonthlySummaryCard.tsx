@@ -19,7 +19,7 @@ import { useCategories } from '@/hooks/useCategories';
 import { getAllBudgetTargets, setBudgetTarget } from '@/lib/idb';
 import { getAuthGeneration } from '@/lib/auth-scope';
 import type { BalanceSheetSummary as BalanceSheetData } from '@/lib/aggregations';
-import { buildBudgetProgress } from '@/lib/budgets';
+import { buildBudgetProgress, formatBudgetSaveMessage } from '@/lib/budgets';
 import { fromCentavos, toCentavos } from '@/lib/money';
 import { SAVINGS_MIGRATION_NOTICE_KEY } from '@/lib/constants';
 import {
@@ -30,7 +30,7 @@ import {
 } from '@/lib/utils';
 import { OverviewHero } from './OverviewHero';
 import { BudgetEditor } from './BudgetEditor';
-import type { BudgetEditorScope, BudgetSaveChange, BudgetSaveOutcome } from './BudgetEditor';
+import type { BudgetPersistedChange, BudgetSaveOutcome, BudgetScopeSave } from './BudgetEditor';
 import { BudgetWatchlist } from './BudgetWatchlist';
 import { AccountsSnapshot } from './AccountsSnapshot';
 import { RecentTransactionsStrip } from './RecentTransactionsStrip';
@@ -80,7 +80,7 @@ export function MonthlySummaryCard() {
     isScopeVerified ? 'verified' : 'locked'
   }`;
 
-  const { categories, getCategoriesByType } = useCategories();
+  const { categories } = useCategories();
   const currentCalendarMonth = getCurrentMonthYear();
   const isCurrentMonth =
     monthYear.year === currentCalendarMonth.year &&
@@ -286,7 +286,7 @@ export function MonthlySummaryCard() {
 
   const openEditor = (focusCategory: string | null) => {
     if (!canReadLocalData) return;
-    if (getCategoriesByType('expense').length === 0) return;
+    if (budgetSummary.rows.length === 0) return;
     editorSessionRef.current += 1;
     setBudgetStatusMsg(null);
     restoreEditBudgetsFocusRef.current = false;
@@ -303,8 +303,7 @@ export function MonthlySummaryCard() {
   };
 
   const handleSaveBudgets = async (
-    scope: BudgetEditorScope,
-    changes: BudgetSaveChange[]
+    saves: BudgetScopeSave[]
   ): Promise<BudgetSaveOutcome> => {
     if (!canReadLocalData || getAuthGeneration() !== authGeneration) {
       return { ok: false, message: 'Local data is locked to another account.' };
@@ -316,31 +315,50 @@ export function MonthlySummaryCard() {
     const isStaleEditor = () =>
       session !== editorSessionRef.current ||
       startedMonthStr !== monthStrRef.current;
-    if (changes.length === 0) {
+    const hasChanges = saves.some((save) => save.changes.length > 0);
+    if (!hasChanges) {
       if (!isStaleEditor()) {
         closeEditor(true);
         setBudgetStatusMsg('No budget changes to save.');
       }
       return { ok: true, message: 'No budget changes to save.' };
     }
+    const persistedChanges: BudgetPersistedChange[] = [];
     try {
-      for (const change of changes) {
-        if (getAuthGeneration() !== generation || scopeTokenRef.current !== token) {
-          return { ok: false, message: 'Account changed while saving. Please reload.' };
-        }
-        if (scope === 'month') {
-          await setBudgetTarget(change.category, change.amount, startedMonthStr);
-        } else {
-          await setBudgetTarget(change.category, change.amount);
+      for (const save of saves) {
+        for (const change of save.changes) {
+          if (getAuthGeneration() !== generation || scopeTokenRef.current !== token) {
+            if (persistedChanges.length > 0) setBudgetVersion((v) => v + 1);
+            return {
+              ok: false,
+              message: 'Account changed while saving. Please reload.',
+              persistedChanges,
+            };
+          }
+          if (save.scope === 'month') {
+            await setBudgetTarget(change.category, change.amount, startedMonthStr);
+          } else {
+            await setBudgetTarget(change.category, change.amount);
+          }
+          persistedChanges.push({
+            scope: save.scope,
+            category: change.category,
+            amount: change.amount,
+          });
         }
       }
       if (getAuthGeneration() !== generation || scopeTokenRef.current !== token) {
-        return { ok: false, message: 'Account changed while saving. Please reload.' };
+        if (persistedChanges.length > 0) setBudgetVersion((v) => v + 1);
+        return {
+          ok: false,
+          message: 'Account changed while saving. Please reload.',
+          persistedChanges,
+        };
       }
-      const message =
-        scope === 'month'
-          ? `Saved ${changes.length} budget target${changes.length === 1 ? '' : 's'} for ${monthLabel}.`
-          : `Saved ${changes.length} monthly default target${changes.length === 1 ? '' : 's'}.`;
+      const message = formatBudgetSaveMessage(
+        saves.map((save) => ({ scope: save.scope, count: save.changes.length })),
+        monthLabel
+      );
       if (!isStaleEditor()) {
         closeEditor(true);
         setBudgetStatusMsg(message);
@@ -348,10 +366,20 @@ export function MonthlySummaryCard() {
       setBudgetVersion((v) => v + 1);
       return { ok: true, message };
     } catch {
+      // Refresh persisted targets even after a partial write failure.
+      setBudgetVersion((v) => v + 1);
       if (getAuthGeneration() !== generation || scopeTokenRef.current !== token) {
-        return { ok: false, message: 'Account changed while saving. Please reload.' };
+        return {
+          ok: false,
+          message: 'Account changed while saving. Please reload.',
+          persistedChanges,
+        };
       }
-      return { ok: false, message: 'Failed to save budget targets. Please try again.' };
+      return {
+        ok: false,
+        message: 'Failed to save budget targets. Please try again.',
+        persistedChanges,
+      };
     }
   };
 
@@ -481,7 +509,9 @@ export function MonthlySummaryCard() {
               totalDifference={budgetSummary.totalDifference}
               hideAmounts={hideAmounts}
               monthStr={monthStr}
-              onEditBudgets={handleEditBudgets}
+              onEditBudgets={
+                budgetSummary.rows.length > 0 ? handleEditBudgets : undefined
+              }
               onSetBudget={handleSetBudget}
               editButtonRef={editBudgetsButtonRef}
               showHealthSummary

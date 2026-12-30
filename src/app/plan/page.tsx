@@ -19,7 +19,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import { Header } from '@/components/layout/Header';
 import { Button } from '@/components/common/Button';
 import { BudgetEditor } from '@/components/summary/BudgetEditor';
-import type { BudgetEditorScope, BudgetSaveChange, BudgetSaveOutcome } from '@/components/summary/BudgetEditor';
+import type { BudgetPersistedChange, BudgetSaveOutcome, BudgetScopeSave } from '@/components/summary/BudgetEditor';
 import { BudgetWatchlist } from '@/components/summary/BudgetWatchlist';
 import { PayoutPlanBoard } from '@/components/plan/PayoutPlanBoard';
 import { InstallmentBillsPanel } from '@/components/plan/InstallmentBillsPanel';
@@ -35,7 +35,7 @@ import { useOccurrenceResolutions } from '@/hooks/useOccurrenceResolutions';
 import { deriveDueSuggestions, type DerivedDueSuggestion } from '@/lib/due-suggestions';
 import { getAllBudgetTargets, setBudgetTarget } from '@/lib/idb';
 import { getAuthGeneration } from '@/lib/auth-scope';
-import { buildBudgetProgress } from '@/lib/budgets';
+import { buildBudgetProgress, formatBudgetSaveMessage } from '@/lib/budgets';
 import {
   formatMonthYear,
   getNextMonthYear,
@@ -43,8 +43,10 @@ import {
   getToday,
 } from '@/lib/utils';
 import type { BudgetTarget } from '@/types';
+import { getRovingTabTarget } from '@/lib/roving-tablist';
 
 type PlanTab = 'budgets' | 'payout' | 'bills';
+const PLAN_TAB_ORDER: readonly PlanTab[] = ['budgets', 'payout', 'bills'];
 
 export default function PlanPage() {
   return (
@@ -84,6 +86,17 @@ function PlanContent() {
     });
   };
 
+  const handleTabKeyDown = (
+    event: React.KeyboardEvent<HTMLButtonElement>,
+    current: PlanTab
+  ) => {
+    const next = getRovingTabTarget(event.key, PLAN_TAB_ORDER, current);
+    if (!next) return;
+    event.preventDefault();
+    handleSelectTab(next);
+    document.getElementById(`plan-tab-${next}`)?.focus();
+  };
+
   return (
     <div className="space-y-6">
       {/* ── Top segmented tabs ── */}
@@ -99,7 +112,9 @@ function PlanContent() {
             id="plan-tab-budgets"
             aria-selected={activeTab === 'budgets'}
             aria-controls="plan-panel-budgets"
+            tabIndex={activeTab === 'budgets' ? 0 : -1}
             onClick={() => handleSelectTab('budgets')}
+            onKeyDown={(event) => handleTabKeyDown(event, 'budgets')}
             className={`min-h-11 flex-1 rounded-lg px-4 py-2 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] sm:flex-initial ${
               activeTab === 'budgets'
                 ? 'bg-[var(--accent-soft)] text-[var(--accent-text)] shadow-xs'
@@ -114,7 +129,9 @@ function PlanContent() {
             id="plan-tab-payout"
             aria-selected={activeTab === 'payout'}
             aria-controls="plan-panel-payout"
+            tabIndex={activeTab === 'payout' ? 0 : -1}
             onClick={() => handleSelectTab('payout')}
+            onKeyDown={(event) => handleTabKeyDown(event, 'payout')}
             className={`min-h-11 flex-1 rounded-lg px-4 py-2 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] sm:flex-initial ${
               activeTab === 'payout'
                 ? 'bg-[var(--accent-soft)] text-[var(--accent-text)] shadow-xs'
@@ -129,7 +146,9 @@ function PlanContent() {
             id="plan-tab-bills"
             aria-selected={activeTab === 'bills'}
             aria-controls="plan-panel-bills"
+            tabIndex={activeTab === 'bills' ? 0 : -1}
             onClick={() => handleSelectTab('bills')}
+            onKeyDown={(event) => handleTabKeyDown(event, 'bills')}
             className={`min-h-11 flex-1 rounded-lg px-4 py-2 text-sm font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] sm:flex-initial ${
               activeTab === 'bills'
                 ? 'bg-[var(--accent-soft)] text-[var(--accent-text)] shadow-xs'
@@ -322,8 +341,7 @@ function BudgetsTab() {
   };
 
   const handleSaveBudgets = async (
-    scope: BudgetEditorScope,
-    changes: BudgetSaveChange[]
+    saves: BudgetScopeSave[]
   ): Promise<BudgetSaveOutcome> => {
     if (!isScopeVerified || !canReadLocalData || getAuthGeneration() !== authGeneration) {
       return { ok: false, message: 'Local data is locked to another account.' };
@@ -335,31 +353,50 @@ function BudgetsTab() {
     const isStaleEditor = () =>
       session !== editorSessionRef.current ||
       startedMonthStr !== monthStrRef.current;
-    if (changes.length === 0) {
+    const hasChanges = saves.some((save) => save.changes.length > 0);
+    if (!hasChanges) {
       if (!isStaleEditor()) {
         closeEditor(true);
         setStatusMsg('No budget changes to save.');
       }
       return { ok: true, message: 'No budget changes to save.' };
     }
+    const persistedChanges: BudgetPersistedChange[] = [];
     try {
-      for (const change of changes) {
-        if (getAuthGeneration() !== generation || scopeTokenRef.current !== token) {
-          return { ok: false, message: 'Account changed while saving. Please reload.' };
-        }
-        if (scope === 'month') {
-          await setBudgetTarget(change.category, change.amount, startedMonthStr);
-        } else {
-          await setBudgetTarget(change.category, change.amount);
+      for (const save of saves) {
+        for (const change of save.changes) {
+          if (getAuthGeneration() !== generation || scopeTokenRef.current !== token) {
+            if (persistedChanges.length > 0) setBudgetVersion((v) => v + 1);
+            return {
+              ok: false,
+              message: 'Account changed while saving. Please reload.',
+              persistedChanges,
+            };
+          }
+          if (save.scope === 'month') {
+            await setBudgetTarget(change.category, change.amount, startedMonthStr);
+          } else {
+            await setBudgetTarget(change.category, change.amount);
+          }
+          persistedChanges.push({
+            scope: save.scope,
+            category: change.category,
+            amount: change.amount,
+          });
         }
       }
       if (getAuthGeneration() !== generation || scopeTokenRef.current !== token) {
-        return { ok: false, message: 'Account changed while saving. Please reload.' };
+        if (persistedChanges.length > 0) setBudgetVersion((v) => v + 1);
+        return {
+          ok: false,
+          message: 'Account changed while saving. Please reload.',
+          persistedChanges,
+        };
       }
-      const message =
-        scope === 'month'
-          ? `Saved ${changes.length} budget target${changes.length === 1 ? '' : 's'} for ${monthLabel}.`
-          : `Saved ${changes.length} monthly default target${changes.length === 1 ? '' : 's'}.`;
+      const message = formatBudgetSaveMessage(
+        saves.map((save) => ({ scope: save.scope, count: save.changes.length })),
+        monthLabel
+      );
       if (!isStaleEditor()) {
         closeEditor(true);
         setStatusMsg(message);
@@ -367,10 +404,20 @@ function BudgetsTab() {
       setBudgetVersion((v) => v + 1);
       return { ok: true, message };
     } catch {
+      // Refresh persisted targets even after a partial write failure.
+      setBudgetVersion((v) => v + 1);
       if (getAuthGeneration() !== generation || scopeTokenRef.current !== token) {
-        return { ok: false, message: 'Account changed while saving. Please reload.' };
+        return {
+          ok: false,
+          message: 'Account changed while saving. Please reload.',
+          persistedChanges,
+        };
       }
-      return { ok: false, message: 'Failed to save budget targets. Please try again.' };
+      return {
+        ok: false,
+        message: 'Failed to save budget targets. Please try again.',
+        persistedChanges,
+      };
     }
   };
 

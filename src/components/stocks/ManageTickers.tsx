@@ -10,16 +10,18 @@ import { Button } from '@/components/common/Button';
 import { ConfirmDialog } from '@/components/common/ConfirmDialog';
 import { useState, useEffect, useRef } from 'react';
 import type { Stock } from '@/types';
+import { formatSignedPhp } from '@/lib/money';
 
 interface ManageTickersProps {
   stocks: Stock[];
+  hideAmounts?: boolean;
   onAdd: (stock: Omit<Stock, 'id' | 'createdAt' | 'updatedAt'>) => Promise<string>;
   onUpdate: (stock: Partial<Stock> & Pick<Stock, 'id'>) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
   onMoveTo: (id: string, targetIndex: number) => Promise<void>;
 }
 
-export function ManageTickers({ stocks, onAdd, onUpdate, onDelete, onMoveTo }: ManageTickersProps) {
+export function ManageTickers({ stocks, hideAmounts = false, onAdd, onUpdate, onDelete, onMoveTo }: ManageTickersProps) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [addMode, setAddMode] = useState(false);
   const [editValues, setEditValues] = useState<Record<string, string>>({});
@@ -434,7 +436,7 @@ export function ManageTickers({ stocks, onAdd, onUpdate, onDelete, onMoveTo }: M
                     <span className="min-w-0 flex-1 text-sm text-[var(--ink-primary)]">{stock.name}</span>
                     {stock.currentPrice !== null && (
                       <span className="tabular-money text-xs text-[var(--ink-muted)]">
-                        ₱{stock.currentPrice.toFixed(2)}
+                        {formatSignedPhp(stock.currentPrice, { hideAmounts })}
                       </span>
                     )}
                     <Button variant="ghost" size="sm" onClick={() => startEdit(stock)}>Edit</Button>

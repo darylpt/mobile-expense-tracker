@@ -113,6 +113,9 @@ describe('BudgetEditor', () => {
 
     const heading = screen.getByRole('heading', { name: 'Budget Targets' });
     expect(heading.getAttribute('tabindex')).toBe('-1');
+    expect(heading.className).toContain('focus-visible:ring-2');
+    expect(heading.className).toContain('focus-visible:ring-[var(--accent-ring)]');
+    expect(heading.className).toContain('focus:outline-none');
     expect(document.activeElement).toBe(heading);
     expect(screen.getByText('Monthly targets for December 2026')).toBeTruthy();
 
@@ -140,7 +143,7 @@ describe('BudgetEditor', () => {
     expect(screen.getAllByText(/Spent this month:/)[0].textContent).toContain('₱600.00');
   });
 
-  test('keeps separate drafts per scope and saves only changed rows with the active scope', async () => {
+  test('keeps separate drafts per scope and saves both dirty scopes in deterministic order', async () => {
     const { onSave } = renderEditor();
 
     fireEvent.click(screen.getByRole('button', { name: 'Monthly default' }));
@@ -160,16 +163,15 @@ describe('BudgetEditor', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Save Budgets' }));
     await waitFor(() =>
-      expect(onSave).toHaveBeenCalledWith('month', [{ category: 'Food', amount: 1600 }])
+      expect(onSave).toHaveBeenCalledWith([
+        { scope: 'month', changes: [{ category: 'Food', amount: 1600 }] },
+        { scope: 'default', changes: [{ category: 'Food', amount: 2500 }] },
+      ])
     );
 
-    // Switch to default: the earlier Food=2500 draft is still intact.
+    // Non-active default drafts remain intact after save.
     fireEvent.click(screen.getByRole('button', { name: 'Monthly default' }));
     expect((screen.getByLabelText('Food budget target') as HTMLInputElement).value).toBe('2500');
-    fireEvent.click(screen.getByRole('button', { name: 'Save Budgets' }));
-    await waitFor(() =>
-      expect(onSave).toHaveBeenCalledWith('default', [{ category: 'Food', amount: 2500 }])
-    );
   });
 
   test('validates invalid/negative input before parent writes and keeps the editor open', async () => {
@@ -240,9 +242,14 @@ describe('BudgetEditor', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Save Budgets' }));
     await waitFor(() =>
-      expect(onSave).toHaveBeenCalledWith('month', [
-        { category: 'Food', amount: 900 },
-        { category: 'Transport', amount: 400 },
+      expect(onSave).toHaveBeenCalledWith([
+        {
+          scope: 'month',
+          changes: [
+            { category: 'Food', amount: 900 },
+            { category: 'Transport', amount: 400 },
+          ],
+        },
       ])
     );
   });
@@ -256,7 +263,9 @@ describe('BudgetEditor', () => {
     fireEvent.change(screen.getByLabelText('Utilities budget target'), { target: { value: '' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save Budgets' }));
     await waitFor(() =>
-      expect(onSave).toHaveBeenCalledWith('default', [{ category: 'Utilities', amount: 0 }])
+      expect(onSave).toHaveBeenCalledWith([
+        { scope: 'default', changes: [{ category: 'Utilities', amount: 0 }] },
+      ])
     );
   });
 
@@ -276,7 +285,10 @@ describe('BudgetEditor', () => {
 
     const footer = screen.getByTestId('budget-editor-footer');
     expect(footer.className).toContain('sticky');
-    expect(footer.className).toContain('bottom-[calc(4.5rem+env(safe-area-inset-bottom))]');
+    expect(footer.className).toContain(
+      'bottom-[calc(54px+env(safe-area-inset-bottom)+0.5rem)]'
+    );
+    expect(footer.className).toContain('md:bottom-0');
     expect(footer.textContent).toContain('Draft total:');
     expect(screen.getByRole('button', { name: 'Cancel' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Save Budgets' })).toBeTruthy();
@@ -343,7 +355,9 @@ describe('BudgetEditor', () => {
     fireEvent.change(screen.getByLabelText('Utilities budget target'), { target: { value: '' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save Budgets' }));
     await waitFor(() =>
-      expect(onSave).toHaveBeenCalledWith('month', [{ category: 'Utilities', amount: 0 }])
+      expect(onSave).toHaveBeenCalledWith([
+        { scope: 'month', changes: [{ category: 'Utilities', amount: 0 }] },
+      ])
     );
 
     // Reopen with an explicit zero month target: blank input + Override badge.
@@ -383,5 +397,179 @@ describe('BudgetEditor', () => {
     expect(screen.getByTestId('budget-editor-change-summary').textContent).toBe(
       'Fix 1 invalid amount before saving'
     );
+  });
+
+  test('masks unfocused target inputs under hideAmounts, reveals on focus, re-masks on blur, and saves drafts', async () => {
+    const { container, onSave } = renderEditor({ hideAmounts: true });
+
+    const foodInput = screen.getByLabelText('Food budget target') as HTMLInputElement;
+    const utilitiesInput = screen.getByLabelText('Utilities budget target') as HTMLInputElement;
+    expect(foodInput.type).toBe('number');
+    expect(foodInput.inputMode).toBe('decimal');
+    expect(foodInput.value).toBe('');
+    expect(foodInput.placeholder).toBe('****');
+    expect(utilitiesInput.value).toBe('');
+    expect(utilitiesInput.placeholder).toBe('****');
+    // No raw target values or currency amounts rendered in DOM while unfocused.
+    expect(container.textContent).not.toContain('₱');
+    expect(container.innerHTML).not.toContain('1500');
+    expect(container.innerHTML).not.toContain('1000');
+    expect(screen.getByTestId('budget-editor-draft-total').textContent).toBe('****');
+    expect(screen.getByTestId('budget-editor-delta').textContent).toBe('****');
+
+    fireEvent.focus(foodInput);
+    expect(foodInput.value).toBe('1500');
+    expect(foodInput.placeholder).toBe('0.00');
+    fireEvent.change(foodInput, { target: { value: '1600' } });
+    expect(foodInput.value).toBe('1600');
+
+    fireEvent.blur(foodInput);
+    expect(foodInput.value).toBe('');
+    expect(foodInput.placeholder).toBe('****');
+    expect(foodInput.value).not.toBe('1600');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save Budgets' }));
+    await waitFor(() =>
+      expect(onSave).toHaveBeenCalledWith([
+        { scope: 'month', changes: [{ category: 'Food', amount: 1600 }] },
+      ])
+    );
+  });
+
+  test('saves both dirty scopes in deterministic order and retries partially failed saves without double-writing', async () => {
+    const onSave = jest
+      .fn()
+      .mockResolvedValueOnce({
+        ok: false,
+        message: 'Failed to save budget targets. Please try again.',
+        persistedChanges: [{ scope: 'month', category: 'Food', amount: 1600 }],
+      })
+      .mockResolvedValueOnce({ ok: true });
+    const { rerender } = renderEditor({ onSave });
+
+    fireEvent.change(screen.getByLabelText('Food budget target'), { target: { value: '1600' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Monthly default' }));
+    fireEvent.change(screen.getByLabelText('Utilities budget target'), { target: { value: '1200' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Budgets' }));
+
+    await waitFor(() =>
+      expect(onSave).toHaveBeenNthCalledWith(1, [
+        { scope: 'month', changes: [{ category: 'Food', amount: 1600 }] },
+        { scope: 'default', changes: [{ category: 'Utilities', amount: 1200 }] },
+      ])
+    );
+    await waitFor(() =>
+      expect(screen.getByTestId('budget-editor-save-error').textContent).toBe(
+        'Failed to save budget targets. Please try again.'
+      )
+    );
+    // Editor stays open and drafts are preserved across scopes.
+    expect(screen.getByRole('heading', { name: 'Budget Targets' })).toBeTruthy();
+    expect((screen.getByLabelText('Utilities budget target') as HTMLInputElement).value).toBe('1200');
+    fireEvent.click(screen.getByRole('button', { name: 'This month' }));
+    expect((screen.getByLabelText('Food budget target') as HTMLInputElement).value).toBe('1600');
+
+    // Stale/old target props after failure must not reset the persisted baseline
+    // draft back to 1500/blank and cause a retry write over the saved value.
+    rerender(
+      <BudgetEditor
+        rows={makeRows()}
+        categories={CATEGORIES}
+        budgetTargets={makeTargets()}
+        monthStr="2026-12"
+        monthLabel="December 2026"
+        onCancel={jest.fn()}
+        onSave={onSave}
+      />
+    );
+    expect((screen.getByLabelText('Food budget target') as HTMLInputElement).value).toBe('1600');
+
+    // Retry writes only the still-unsaved default change (month Food is not double-written).
+    fireEvent.click(screen.getByRole('button', { name: 'Save Budgets' }));
+    await waitFor(() =>
+      expect(onSave).toHaveBeenNthCalledWith(2, [
+        { scope: 'default', changes: [{ category: 'Utilities', amount: 1200 }] },
+      ])
+    );
+  });
+
+  test('validates invalid drafts in a non-active scope before any parent write', async () => {
+    const { onSave } = renderEditor();
+    fireEvent.click(screen.getByRole('button', { name: 'Monthly default' }));
+    fireEvent.change(screen.getByLabelText('Food budget target'), { target: { value: '-5' } });
+    fireEvent.click(screen.getByRole('button', { name: 'This month' }));
+    fireEvent.change(screen.getByLabelText('Food budget target'), { target: { value: '1800' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Budgets' }));
+
+    expect(onSave).not.toHaveBeenCalled();
+    expect(screen.getByRole('button', { name: 'Monthly default' }).getAttribute('aria-pressed')).toBe('true');
+    expect(screen.getByText(/Invalid budget amount for Food/)).toBeTruthy();
+  });
+
+  test('Copy last month marks only differing rows dirty so untouched rows still resync from props', () => {
+    const targets: BudgetTarget[] = [
+      { id: 'g-food', category: 'Food', month: null, amount: 800, createdAt: 1, updatedAt: 1 },
+      { id: 'm-food-jan', category: 'Food', month: '2026-01', amount: 1200, createdAt: 2, updatedAt: 2 },
+      { id: 'm-food-dec', category: 'Food', month: '2025-12', amount: 900, createdAt: 1, updatedAt: 1 },
+      { id: 'g-util', category: 'Utilities', month: null, amount: 1000, createdAt: 1, updatedAt: 1 },
+      { id: 'm-transport-dec', category: 'Transport', month: '2025-12', amount: 400, createdAt: 1, updatedAt: 1 },
+    ];
+    const rows: BudgetProgressRow[] = [
+      { category: 'Food', planned: 1200, spent: 300, difference: 900, percentUsed: 25, status: 'ok', hasActivity: true },
+      { category: 'Utilities', planned: 1000, spent: 200, difference: 800, percentUsed: 20, status: 'ok', hasActivity: true },
+      { category: 'Transport', planned: 0, spent: 0, difference: 0, percentUsed: 0, status: 'unbudgeted', hasActivity: false },
+    ];
+    const { rerender, onSave } = renderEditor({
+      rows,
+      budgetTargets: targets,
+      monthStr: '2026-01',
+      monthLabel: 'January 2026',
+    });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Copy last month' }));
+    expect((screen.getByLabelText('Food budget target') as HTMLInputElement).value).toBe('900');
+    expect((screen.getByLabelText('Utilities budget target') as HTMLInputElement).value).toBe('1000');
+    expect((screen.getByLabelText('Transport budget target') as HTMLInputElement).value).toBe('400');
+    expect(screen.getByTestId('budget-editor-change-summary').textContent).toContain('2 changes');
+
+    // Utilities copied the same value as current, so it stayed pristine and
+    // resyncs when props update; differing copied rows keep their drafts.
+    const refreshedTargets = targets.map((target) =>
+      target.id === 'g-util' ? { ...target, amount: 1300 } : target
+    );
+    rerender(
+      <BudgetEditor
+        rows={rows}
+        categories={CATEGORIES}
+        budgetTargets={refreshedTargets}
+        monthStr="2026-01"
+        monthLabel="January 2026"
+        onCancel={jest.fn()}
+        onSave={onSave}
+      />
+    );
+    expect((screen.getByLabelText('Food budget target') as HTMLInputElement).value).toBe('900');
+    expect((screen.getByLabelText('Utilities budget target') as HTMLInputElement).value).toBe('1300');
+    expect((screen.getByLabelText('Transport budget target') as HTMLInputElement).value).toBe('400');
+  });
+  test('clears focused mask state on submit failure under hideAmounts', async () => {
+    const onSave = jest.fn(async () => ({
+      ok: false,
+      message: 'Failed to save budget targets. Please try again.',
+    }));
+    const { container } = renderEditor({ hideAmounts: true, onSave });
+    const foodInput = screen.getByLabelText('Food budget target') as HTMLInputElement;
+    fireEvent.focus(foodInput);
+    expect(foodInput.value).toBe('1500');
+    fireEvent.change(foodInput, { target: { value: '1600' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Budgets' }));
+    await waitFor(() =>
+      expect(screen.getByTestId('budget-editor-save-error').textContent).toBe(
+        'Failed to save budget targets. Please try again.'
+      )
+    );
+    expect(foodInput.value).toBe('');
+    expect(foodInput.placeholder).toBe('****');
+    expect(container.innerHTML).not.toContain('1600');
   });
 });

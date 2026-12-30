@@ -922,6 +922,11 @@ describe('TransactionList desktop passbook columns and accounting mode toggle', 
       '/accounts/detail/?id=acc-2',
       '/accounts/detail/?id=acc-1',
     ]);
+    for (const link of trfLinks) {
+      expect(link.className).toContain('min-h-11');
+      expect(link.className).toContain('lg:min-h-6');
+    }
+    expect(trfLinks[0].parentElement?.className).toContain('gap-x-2');
     expect(within(trfRow).getAllByText('₱400.00')).toHaveLength(1);
     expect(within(trfRow).getAllByText('Transfer').length).toBeGreaterThanOrEqual(1);
   });

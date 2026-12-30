@@ -27,6 +27,7 @@ Before any design/UX review or UI change, read [DESIGN.md](DESIGN.md) and [DESIG
 - Never silently reverse an `Accepted` decision. Record a superseding entry in `DESIGN_DECISIONS.md` with rationale, evidence, and user approval; statuses are `Accepted` / `Superseded`, and IDs are never renumbered or deleted.
 - Design Checker findings must cite the applicable decision ID when recommending a supersession, and reports begin with the decision IDs consulted plus any supersession recommendations.
 - Follow the mandatory preflight in [docs/design-audit.md](docs/design-audit.md) before launching the visual-audit harness.
+- If a reviewed repo has no `DESIGN_DECISIONS.md`, the Design Checker must produce a proposed initial register under `/tmp` (or include its full contents in its report) and the architect/builder commits it in the same checkpoint — do not skip governance.
 <!-- END:design-governance-rules -->
 
 <!-- BEGIN:documentation-rules -->

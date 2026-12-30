@@ -21,6 +21,10 @@ Before launching the harness or proposing visual changes:
 3. Begin the Design Checker report with the decision IDs consulted and any
    supersession recommendations, then findings, then a PASS/FAIL/BLOCKED
    verdict.
+4. If a reviewed repo has no `DESIGN_DECISIONS.md`, do not skip governance: the
+   Design Checker must produce a proposed initial register under `/tmp` (or
+   include the full contents in its report), and the architect/builder commits
+   it in the same checkpoint.
 
 ## 1. Prerequisites, build and serve a blank-env static export
 
@@ -181,8 +185,10 @@ For every matrix cell and opened surface:
   `BudgetEditor` on `/` and `/plan?tab=budgets` replaces the `Monthly Budget`
   watchlist in place, focuses the `Budget Targets` heading (or the category
   input from `Set budget`), restores focus to `Edit Budgets` on Cancel/Save, has
-  no focus trap, and keeps its sticky footer above the mobile `BottomNav` and
-  safe-area inset without covering inputs at 320×640 and 390×844.
+  no focus trap, and keeps its compact sticky footer above the mobile `BottomNav`
+  and safe-area inset without covering helper copy, first input, or the last
+  row at 320×640 and 390×844. Under `hideAmounts`, unfocused target inputs are
+  masked (`****` placeholder) and reveal the draft on focus.
 - **No mid-number wrap or truncation:** currency/date/running-balance values
   keep `.tabular-money` and never break mid-figure (`white-space: nowrap`), get
   ellipsized, or clip at 320/390px; labels may wrap instead.

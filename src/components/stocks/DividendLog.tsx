@@ -7,7 +7,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { formatCurrency } from '@/lib/utils';
+import { formatSignedPhp } from '@/lib/money';
 import { normalizeDividendRecord } from '@/lib/dividends';
 import { Input } from '@/components/common/Input';
 import { Button } from '@/components/common/Button';
@@ -16,6 +16,7 @@ import type { Dividend, Stock } from '@/types';
 interface DividendLogProps {
   dividends: Dividend[];
   stocks: Stock[];
+  hideAmounts?: boolean;
   onDelete: (id: string) => void;
   onUpdate: (id: string, updates: Partial<Dividend>) => Promise<void>;
 }
@@ -32,7 +33,8 @@ interface EditForm {
   notes: string;
 }
 
-export function DividendLog({ dividends, stocks, onDelete, onUpdate }: DividendLogProps) {
+export function DividendLog({ dividends, stocks, hideAmounts = false, onDelete, onUpdate }: DividendLogProps) {
+  const money = (amount: number) => formatSignedPhp(amount, { hideAmounts });
   const stockMap = new Map(stocks.map((s) => [s.id, s]));
   const sorted = dividends
     .map((dividend) => normalizeDividendRecord(dividend as unknown as Record<string, unknown>) as unknown as Dividend)
@@ -190,7 +192,7 @@ export function DividendLog({ dividends, stocks, onDelete, onUpdate }: DividendL
                     />
                   </td>
                   <td className="px-2 py-2 text-right tabular-money text-[var(--ink-muted)]">
-                    {formatCurrency((parseFloat(editForm.qty) || 0) * (parseFloat(editForm.rate) || 0))}
+                    {money((parseFloat(editForm.qty) || 0) * (parseFloat(editForm.rate) || 0))}
                   </td>
                   <td className="px-2 py-2">
                     <Input
@@ -204,7 +206,7 @@ export function DividendLog({ dividends, stocks, onDelete, onUpdate }: DividendL
                     />
                   </td>
                   <td className="px-2 py-2 text-right tabular-money text-[var(--ink-muted)]">
-                    {formatCurrency((parseFloat(editForm.qty) || 0) * (parseFloat(editForm.rate) || 0) - (parseFloat(editForm.fee) || 0))}
+                    {money((parseFloat(editForm.qty) || 0) * (parseFloat(editForm.rate) || 0) - (parseFloat(editForm.fee) || 0))}
                   </td>
                   <td className="px-2 py-2">
                     <div className="flex gap-1">
@@ -262,7 +264,7 @@ export function DividendLog({ dividends, stocks, onDelete, onUpdate }: DividendL
                     {d.qty > 0 ? d.qty.toLocaleString() : '—'}
                   </td>
                   <td className="px-2 py-3 text-right tabular-money text-[var(--ink-primary)]">
-                    {d.rate > 0 ? formatCurrency(d.rate) : '—'}
+                    {d.rate > 0 ? money(d.rate) : '—'}
                   </td>
                   <td className="px-2 py-3 text-right tabular-money text-[var(--ink-primary)]">
                     {d.dividendYield != null ? d.dividendYield.toFixed(2) + '%' : '—'}
@@ -278,13 +280,13 @@ export function DividendLog({ dividends, stocks, onDelete, onUpdate }: DividendL
                     })}
                   </td>
                   <td className="px-2 py-3 text-right tabular-money text-[var(--ink-primary)]">
-                    {formatCurrency(gross)}
+                    {money(gross)}
                   </td>
                   <td className="px-2 py-3 text-right tabular-money text-[var(--ink-primary)]">
-                    {d.fee > 0 ? formatCurrency(d.fee) : '—'}
+                    {d.fee > 0 ? money(d.fee) : '—'}
                   </td>
                   <td className={`px-2 py-3 text-right tabular-money ${net < 0 ? 'text-[var(--semantic-danger)]' : 'text-[var(--ink-primary)]'}`}>
-                    {formatCurrency(net)}
+                    {money(net)}
                   </td>
                   <td className="px-2 py-3">
                     <span
@@ -492,26 +494,26 @@ export function DividendLog({ dividends, stocks, onDelete, onUpdate }: DividendL
                 <div>
                   <span className="text-[var(--ink-muted)]">Gross </span>
                   <span className="tabular-money text-[var(--ink-primary)]">
-                    {formatCurrency(gross)}
+                    {money(gross)}
                   </span>
                 </div>
                 <div>
                   <span className="text-[var(--ink-muted)]">Fee </span>
                   <span className="tabular-money text-[var(--ink-primary)]">
-                    {d.fee > 0 ? formatCurrency(d.fee) : '—'}
+                    {d.fee > 0 ? money(d.fee) : '—'}
                   </span>
                 </div>
                 <div>
                   <span className="text-[var(--ink-muted)]">Net </span>
                   <span className={`tabular-money ${net < 0 ? 'text-[var(--semantic-danger)]' : 'text-[var(--ink-primary)]'}`}>
-                    {formatCurrency(net)}
+                    {money(net)}
                   </span>
                 </div>
               </div>
               {d.qty > 0 && (
                 <div className="mt-0.5 text-xs text-[var(--ink-muted)]">
                   <span className="tabular-money">
-                    {d.qty.toLocaleString()} × {formatCurrency(d.rate)} = {formatCurrency(gross)}
+                    {d.qty.toLocaleString()} × {money(d.rate)} = {money(gross)}
                   </span>
                 </div>
               )}

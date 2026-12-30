@@ -7,7 +7,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { formatCurrency } from '@/lib/utils';
+import { formatSignedPhp } from '@/lib/money';
 import { Input } from '@/components/common/Input';
 import { Button } from '@/components/common/Button';
 import type { StockTransaction, Stock } from '@/types';
@@ -15,6 +15,7 @@ import type { StockTransaction, Stock } from '@/types';
 interface TransactionLogProps {
   transactions: StockTransaction[];
   stocks: Stock[];
+  hideAmounts?: boolean;
   onDelete: (id: string) => void;
   onUpdate: (id: string, updates: Partial<StockTransaction>) => Promise<void>;
 }
@@ -27,7 +28,8 @@ interface EditForm {
   fees: string;
 }
 
-export function TransactionLog({ transactions, stocks, onDelete, onUpdate }: TransactionLogProps) {
+export function TransactionLog({ transactions, stocks, hideAmounts = false, onDelete, onUpdate }: TransactionLogProps) {
+  const money = (amount: number) => formatSignedPhp(amount, { hideAmounts });
   const stockMap = new Map(stocks.map((s) => [s.id, s]));
   const sorted = [...transactions].sort((a, b) => b.date.localeCompare(a.date));
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -152,7 +154,7 @@ export function TransactionLog({ transactions, stocks, onDelete, onUpdate }: Tra
                     />
                   </td>
                   <td className="px-4 py-2 text-right tabular-money text-[var(--ink-primary)]">
-                    {formatCurrency(
+                    {money(
                       (parseFloat(editForm.shares) || 0) * (parseFloat(editForm.pricePerShare) || 0) + (parseFloat(editForm.fees) || 0)
                     )}
                   </td>
@@ -191,10 +193,10 @@ export function TransactionLog({ transactions, stocks, onDelete, onUpdate }: Tra
                     {tx.shares.toFixed(4)}
                   </td>
                   <td className="px-4 py-3 text-right tabular-money text-[var(--ink-primary)]">
-                    {formatCurrency(tx.pricePerShare)}
+                    {money(tx.pricePerShare)}
                   </td>
                   <td className="px-4 py-3 text-right tabular-money text-[var(--ink-primary)]">
-                    {formatCurrency(tx.totalAmount)}
+                    {money(tx.totalAmount)}
                   </td>
                   <td className="whitespace-nowrap px-4 py-3 text-right">
                     <div className="flex items-center justify-end gap-0.5">
@@ -282,7 +284,7 @@ export function TransactionLog({ transactions, stocks, onDelete, onUpdate }: Tra
               />
               <div className="text-sm text-[var(--ink-secondary)]">
                 Total: <span className="font-semibold tabular-money text-[var(--ink-primary)]">
-                  {formatCurrency(
+                  {money(
                     (parseFloat(editForm.shares) || 0) * (parseFloat(editForm.pricePerShare) || 0) + (parseFloat(editForm.fees) || 0)
                   )}
                 </span>
@@ -342,7 +344,7 @@ export function TransactionLog({ transactions, stocks, onDelete, onUpdate }: Tra
                 </div>
                 <div className="text-right">
                   <span className="tabular-money text-[var(--ink-primary)]">
-                    {formatCurrency(tx.totalAmount)}
+                    {money(tx.totalAmount)}
                   </span>
                 </div>
               </div>
@@ -353,12 +355,12 @@ export function TransactionLog({ transactions, stocks, onDelete, onUpdate }: Tra
                 </div>
                 <div className="text-right">
                   <span className="text-[var(--ink-muted)]">@ </span>
-                  <span className="tabular-money text-[var(--ink-primary)]">{formatCurrency(tx.pricePerShare)}</span>
+                  <span className="tabular-money text-[var(--ink-primary)]">{money(tx.pricePerShare)}</span>
                 </div>
               </div>
               {tx.fees > 0 && (
                 <div className="mt-0.5 text-xs text-[var(--ink-muted)]">
-                  Fees: <span className="tabular-money">{formatCurrency(tx.fees)}</span>
+                  Fees: <span className="tabular-money">{money(tx.fees)}</span>
                 </div>
               )}
             </div>

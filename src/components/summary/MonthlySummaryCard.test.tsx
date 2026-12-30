@@ -1413,6 +1413,212 @@ describe('MonthlySummaryCard', () => {
     });
   });
 
+  test('saves both dirty scopes in order with a combined status and closes the editor', async () => {
+    setupMocks({
+      monthYear: { year: 2026, month: 11 },
+      budgetTargets: [
+        {
+          id: 'bt-food-month',
+          category: 'Food',
+          month: '2026-12',
+          amount: 2000,
+          createdAt: 1,
+          updatedAt: 1,
+        },
+        {
+          id: 'bt-util-global',
+          category: 'Utilities',
+          month: null,
+          amount: 1000,
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      ],
+    });
+    render(<MonthlySummaryCard />);
+    await waitFor(() => expect(mockGetAllBudgetTargets).toHaveBeenCalled());
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Budgets' }));
+    fireEvent.change(screen.getByLabelText('Food budget target'), { target: { value: '3500' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Monthly default' }));
+    fireEvent.change(screen.getByLabelText('Utilities budget target'), { target: { value: '1200' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Budgets' }));
+
+    await waitFor(() => {
+      expect(mockSetBudgetTarget.mock.calls).toEqual([
+        ['Food', 3500, '2026-12'],
+        ['Utilities', 1200],
+      ]);
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole('heading', { name: 'Budget Targets' })).toBeNull();
+    });
+    expect(screen.getByTestId('budget-save-status').textContent).toBe(
+      'Saved 1 budget target for December 2026 and 1 monthly default target.'
+    );
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit Budgets' }));
+  });
+
+  test('partial save failure keeps editor open/drafts, refreshes targets, and retry avoids double-write', async () => {
+    const initialTargets: BudgetTarget[] = [
+      {
+        id: 'bt-food-month',
+        category: 'Food',
+        month: '2026-12',
+        amount: 2000,
+        createdAt: 1,
+        updatedAt: 1,
+      },
+      {
+        id: 'bt-util-global',
+        category: 'Utilities',
+        month: null,
+        amount: 1000,
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ];
+    setupMocks({
+      monthYear: { year: 2026, month: 11 },
+      budgetTargets: initialTargets,
+    });
+    mockGetAllBudgetTargets
+      .mockResolvedValueOnce(initialTargets)
+      .mockResolvedValue([
+        { ...initialTargets[0], amount: 3500, updatedAt: 2 },
+        initialTargets[1],
+      ]);
+    mockSetBudgetTarget
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error('write failed'))
+      .mockResolvedValueOnce(undefined);
+
+    render(<MonthlySummaryCard />);
+    await waitFor(() => expect(mockGetAllBudgetTargets).toHaveBeenCalledTimes(1));
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Budgets' }));
+    fireEvent.change(screen.getByLabelText('Food budget target'), { target: { value: '3500' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Monthly default' }));
+    fireEvent.change(screen.getByLabelText('Utilities budget target'), { target: { value: '1200' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Budgets' }));
+
+    await waitFor(() =>
+      expect(screen.getByTestId('budget-editor-save-error').textContent).toBe(
+        'Failed to save budget targets. Please try again.'
+      )
+    );
+    expect(screen.getByRole('heading', { name: 'Budget Targets' })).toBeTruthy();
+    // Partial failure still bumps refresh so persisted rows reload.
+    await waitFor(() => expect(mockGetAllBudgetTargets).toHaveBeenCalledTimes(2));
+    // Drafts preserved in both scopes.
+    expect((screen.getByLabelText('Utilities budget target') as HTMLInputElement).value).toBe('1200');
+    fireEvent.click(screen.getByRole('button', { name: 'This month' }));
+    expect((screen.getByLabelText('Food budget target') as HTMLInputElement).value).toBe('3500');
+
+    // Retry only writes the failed default change (Food month is not double-written).
+    fireEvent.click(screen.getByRole('button', { name: 'Save Budgets' }));
+    await waitFor(() => {
+      expect(mockSetBudgetTarget.mock.calls).toEqual([
+        ['Food', 3500, '2026-12'],
+        ['Utilities', 1200],
+        ['Utilities', 1200],
+      ]);
+    });
+    await waitFor(() =>
+      expect(screen.getByTestId('budget-save-status').textContent).toBe(
+        'Saved 1 monthly default target.'
+      )
+    );
+    expect(screen.queryByRole('heading', { name: 'Budget Targets' })).toBeNull();
+  });
+
+  test('opens the editor for extra-category-only budgets and omits Edit Budgets when there are no rows', async () => {
+    setupMocks({
+      categories: [
+        { id: 'cat-inc-1', name: 'Salary', type: 'income', sortOrder: 0, createdAt: 1, updatedAt: 1 },
+      ],
+      monthTransactions: [
+        {
+          id: 'tx-salary',
+          amount: 1000,
+          date: '2026-12-05',
+          type: 'income',
+          category: 'Salary',
+          fromAccount: null,
+          toAccount: 'bank-a',
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      ],
+      allTransactions: [
+        {
+          id: 'tx-salary',
+          amount: 1000,
+          date: '2026-12-05',
+          type: 'income',
+          category: 'Salary',
+          fromAccount: null,
+          toAccount: 'bank-a',
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      ],
+      budgetTargets: [],
+    });
+    const { unmount } = render(<MonthlySummaryCard />);
+    await waitFor(() => expect(mockGetAllBudgetTargets).toHaveBeenCalled());
+    expect(screen.queryByRole('button', { name: 'Edit Budgets' })).toBeNull();
+    unmount();
+
+    setupMocks({
+      categories: [
+        { id: 'cat-inc-1', name: 'Salary', type: 'income', sortOrder: 0, createdAt: 1, updatedAt: 1 },
+      ],
+      monthTransactions: [
+        {
+          id: 'tx-legacy',
+          amount: 250,
+          date: '2026-12-06',
+          type: 'expense',
+          category: 'Legacy Extra',
+          fromAccount: 'cash',
+          toAccount: null,
+          createdAt: 2,
+          updatedAt: 2,
+        },
+      ],
+      allTransactions: [
+        {
+          id: 'tx-legacy',
+          amount: 250,
+          date: '2026-12-06',
+          type: 'expense',
+          category: 'Legacy Extra',
+          fromAccount: 'cash',
+          toAccount: null,
+          createdAt: 2,
+          updatedAt: 2,
+        },
+      ],
+      budgetTargets: [
+        {
+          id: 'bt-legacy',
+          category: 'Legacy Extra',
+          month: '2026-12',
+          amount: 500,
+          createdAt: 2,
+          updatedAt: 2,
+        },
+      ],
+    });
+    render(<MonthlySummaryCard />);
+    await waitFor(() => expect(mockGetAllBudgetTargets).toHaveBeenCalled());
+    const editButton = screen.getByRole('button', { name: 'Edit Budgets' });
+    fireEvent.click(editButton);
+    expect(screen.getByRole('heading', { name: 'Budget Targets' })).toBeTruthy();
+    expect(screen.getByLabelText('Legacy Extra budget target')).toBeTruthy();
+  });
+
   test('Set budget opens the shared editor focused on that category input', async () => {
     setupMocks({
       monthTransactions: [

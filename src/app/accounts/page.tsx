@@ -46,6 +46,7 @@ import {
   isCashAccount,
 } from '@/lib/reconciliation';
 import { formatSignedPhp } from '@/lib/money';
+import { getRovingTabTarget } from '@/lib/roving-tablist';
 import {
   ACCOUNT_TYPE_LABELS,
   isArchivedAccount,
@@ -65,6 +66,7 @@ import {
 import type { Account } from '@/types';
 
 type AccountsTab = 'accounts' | 'reconcile' | 'stocks';
+const ACCOUNTS_TAB_ORDER: readonly AccountsTab[] = ['accounts', 'reconcile', 'stocks'];
 
 type SnapshotMap = Awaited<ReturnType<typeof getBalanceSnapshots>>;
 
@@ -438,6 +440,17 @@ function AccountsHubContent() {
     [router, tabParam]
   );
 
+  const handleTabKeyDown = useCallback(
+    (event: React.KeyboardEvent<HTMLButtonElement>, current: AccountsTab) => {
+      const next = getRovingTabTarget(event.key, ACCOUNTS_TAB_ORDER, current);
+      if (!next) return;
+      event.preventDefault();
+      handleTabChange(next);
+      document.getElementById(`accounts-tab-${next}`)?.focus();
+    },
+    [handleTabChange]
+  );
+
   const {
     accountBalances,
     monthYear,
@@ -674,8 +687,12 @@ function AccountsHubContent() {
                 key={tab.id}
                 type="button"
                 role="tab"
+                id={`accounts-tab-${tab.id}`}
                 aria-selected={selected}
+                aria-controls={`accounts-panel-${tab.id}`}
+                tabIndex={selected ? 0 : -1}
                 onClick={() => handleTabChange(tab.id)}
+                onKeyDown={(event) => handleTabKeyDown(event, tab.id)}
                 className={`min-h-11 flex-1 rounded-lg px-4 py-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] sm:flex-none sm:text-sm ${
                   selected
                     ? 'bg-[var(--accent-soft)] text-[var(--accent-text)] shadow-xs'
@@ -760,7 +777,13 @@ function AccountsHubContent() {
 
       {/* ── TAB 1: ACCOUNTS ──────────────────────────────── */}
       {activeTab === 'accounts' && (
-        <div role="tabpanel" aria-label="Accounts" className="space-y-5">
+        <div
+          id="accounts-panel-accounts"
+          role="tabpanel"
+          aria-label="Accounts"
+          aria-labelledby="accounts-tab-accounts"
+          className="space-y-5"
+        >
           {accounts.length === 0 ? (
             <div className="passbook-card mx-auto max-w-lg px-6 py-12 text-center">
               <p className="text-base font-semibold text-[var(--ink-primary)]">
@@ -944,7 +967,13 @@ function AccountsHubContent() {
 
       {/* ── TAB 2: RECONCILE ─────────────────────────────── */}
       {activeTab === 'reconcile' && (
-        <div role="tabpanel" aria-label="Reconcile" className="space-y-5">
+        <div
+          id="accounts-panel-reconcile"
+          role="tabpanel"
+          aria-label="Reconcile"
+          aria-labelledby="accounts-tab-reconcile"
+          className="space-y-5"
+        >
           {accounts.length === 0 ? (
             <div className="passbook-card px-6 py-10 text-center text-sm text-[var(--ink-secondary)]">
               Add at least one account in{' '}
@@ -1125,12 +1154,18 @@ function AccountsHubContent() {
 
       {/* ── TAB 3: STOCKS ────────────────────────────────── */}
       {activeTab === 'stocks' && (
-        <div role="tabpanel" aria-label="Stocks" className="space-y-5">
+        <div
+          id="accounts-panel-stocks"
+          role="tabpanel"
+          aria-label="Stocks"
+          aria-labelledby="accounts-tab-stocks"
+          className="space-y-5"
+        >
           {stocksLoading || !aux.stocksLoaded ? (
             <div className="passbook-card h-36 animate-pulse p-5" />
           ) : aux.holdings && aux.holdings.holdings.length > 0 ? (
             <div className="space-y-4">
-              <PortfolioSummaryCard holdings={aux.holdings} />
+              <PortfolioSummaryCard holdings={aux.holdings} hideAmounts={hideAmounts} />
 
               <div className="passbook-card flex flex-wrap items-center justify-between gap-3 p-4">
                 <div>

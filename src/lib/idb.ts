@@ -18,6 +18,7 @@ import {
 } from './account-types';
 import { generateId } from './utils';
 import { parseCsv, type ParsedCsv } from './csv-import';
+import { selectBudgetTargetForScope } from './budgets';
 import {
   LOCAL_DATASET_OWNER,
   MANAGED_STORES,
@@ -2788,25 +2789,20 @@ export async function restoreOccurrence(occurrenceKey: string): Promise<number> 
  */
 export async function getBudgetTarget(category: string, month: string): Promise<number> {
   const db = await getDB();
+  const tx = db.transaction([STORES.CATEGORIES, STORES.BUDGET_TARGETS], 'readonly');
+  const categories = await tx.objectStore(STORES.CATEGORIES).getAll();
+  const targets = await tx.objectStore(STORES.BUDGET_TARGETS).getAll();
+  await tx.done;
 
-  // 1. Look for per-month override
-  const overrideIndex = db.transaction(STORES.BUDGET_TARGETS).store.index('category');
-  let cursor = await overrideIndex.openCursor(category);
-  while (cursor) {
-    if (cursor.value.month === month) {
-      return cursor.value.amount;
-    }
-    cursor = await cursor.continue();
-  }
+  // 1. Month override wins over the global default; within the scope, a
+  //    categoryId-linked row beats a legacy name-only row, and latest
+  //    updatedAt breaks ties (same precedence as buildBudgetProgress).
+  const override = selectBudgetTargetForScope(categories, targets, category, month);
+  if (override) return override.amount;
 
-  // 2. Look for global default (month IS NULL)
-  cursor = await overrideIndex.openCursor(category);
-  while (cursor) {
-    if (cursor.value.month === null) {
-      return cursor.value.amount;
-    }
-    cursor = await cursor.continue();
-  }
+  // 2. Global default (month IS NULL)
+  const globalDefault = selectBudgetTargetForScope(categories, targets, category, null);
+  if (globalDefault) return globalDefault.amount;
 
   // 3. Not found
   return 0;
@@ -2843,14 +2839,14 @@ export async function setBudgetTarget(
     'expense'
   );
 
-  // Look up existing target by resolved categoryId first, then legacy name.
+  // Select the winning row with the same precedence as reads/progress:
+  // categoryId-linked beats legacy name-only, then latest updatedAt.
   const targets = await store.getAll();
-  const existing = targets.find(
-    (target) =>
-      target.month === targetMonth &&
-      ((resolvedCategoryId !== null &&
-        target.categoryId === resolvedCategoryId) ||
-        target.category === category)
+  const existing = selectBudgetTargetForScope(
+    categories,
+    targets,
+    category,
+    targetMonth
   );
 
   if (existing) {

@@ -266,6 +266,38 @@ do not renumber or delete entries (mark them `Superseded`).
   pills/order (DD-005) remain.
 - **Source:** DD-004; `specs/budget-ux-improvements.md` §2.
 
+### DD-112 — BudgetEditor saves all dirty scopes with combined status and safe retry
+- **Status:** Accepted (2026-12-30, v0.35.1)
+- **Scope:** Shared `BudgetEditor` on `/` Overview and `/plan?tab=budgets`
+- **Decision:** Saving writes every dirty scope draft in deterministic order
+  (`This month`, then `Monthly default`) instead of discarding the non-active
+  scope; the editor validates all scopes before any write, closes only after all
+  scopes succeed, and shows a combined status (for example `Saved 2 budget
+  targets for December 2026 and 1 monthly default target.`). The zero-change
+  path keeps `No budget changes to save.` Partial failure keeps the editor open
+  with a `role="alert"` message, preserves unsaved drafts, refreshes persisted
+  targets, and retries only still-unsaved changes without double-writing rows
+  already persisted. `Copy last month` marks only rows whose copied value
+  differs from the current scope value dirty.
+- **Rationale:** Closes silent data loss when users edited both scopes in one
+  editor session and makes partial-write recovery safe.
+- **Clarifies:** DD-101/DD-103 save flow (no supersession of scope semantics).
+- **Source:** `specs/ux-quality-pass.md` W2; `specs/budget-ux-improvements.md`.
+
+### DD-113 — `hideAmounts` masks unfocused BudgetEditor target values
+- **Status:** Accepted (2026-12-30, v0.35.1)
+- **Scope:** `BudgetEditor` target inputs on `/` and `/plan?tab=budgets`
+- **Decision:** Under `hideAmounts`, an unfocused target input exposes no raw
+  target amount in its `value`, placeholder, or DOM text: it renders an empty
+  value with a `****` placeholder and no currency prefix. Focusing the input
+  reveals the draft value for editing (keeping numeric `type="number"`,
+  `inputMode="decimal"` semantics); blur re-masks; saving still uses the draft
+  state. Totals, delta, pacing, `Spent this month`, and ARIA copy remain masked.
+- **Rationale:** The prior editor rendered raw target amounts in input values
+  while hidden, leaking private amounts.
+- **Clarifies:** DD-002/DD-008 masking contract (no supersession).
+- **Source:** `specs/ux-quality-pass.md` W1.6.
+
 ---
 
 ## Superseded decisions (history retained)
@@ -283,3 +315,4 @@ do not renumber or delete entries (mark them `Superseded`).
 | Date | Reviewer/change | Active decision IDs consulted | Conflict found? | Supersession record |
 | --- | --- | --- | --- | --- |
 | 2026-12-30 | Design Checker budget UX review | DD-001–DD-009, DD-101–DD-111 | Yes: implicit budget scope, summary Difference, Plan editor focus/duplication, inactive defaults, capped progressbar | DD-101→DD-103, DD-102, DD-104→DD-105, DD-106→DD-108, DD-109; old DD-011–DD-013 marked superseded |
+| 2026-12-30 | UX quality pass (Builder) | DD-001–DD-009, DD-101–DD-111 | None: clarified both-scope save/partial retry and unfocused BudgetEditor masking without reversing accepted decisions | DD-112, DD-113 (no supersession; DD-001–DD-111 remain Accepted) |

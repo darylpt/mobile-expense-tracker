@@ -6,16 +6,17 @@
 'use client';
 
 import React from 'react';
-import { formatCurrency } from '@/lib/utils';
+import { formatSignedPhp } from '@/lib/money';
 import type { HoldingsResult, HoldingRow } from '@/lib/holdings';
 import type { Stock } from '@/types';
 
 interface HoldingsTableProps {
   holdings: HoldingsResult;
   stocks: Stock[];
+  hideAmounts?: boolean;
 }
 
-export function HoldingsTable({ holdings, stocks }: HoldingsTableProps) {
+export function HoldingsTable({ holdings, stocks, hideAmounts = false }: HoldingsTableProps) {
   const { holdings: rows } = holdings;
 
   const stockMap = new Map(stocks.map(s => [s.id, s]));
@@ -54,7 +55,7 @@ export function HoldingsTable({ holdings, stocks }: HoldingsTableProps) {
               </thead>
               <tbody>
                 {stockRows.map((r) => (
-                  <HoldingRowDesktop key={r.stockId} row={r} />
+                  <HoldingRowDesktop key={r.stockId} row={r} hideAmounts={hideAmounts} />
                 ))}
                </tbody>
              </table>
@@ -63,7 +64,7 @@ export function HoldingsTable({ holdings, stocks }: HoldingsTableProps) {
           {/* ── Mobile cards (stock rows) ── */}
           <div className="divide-y divide-[var(--border-hairline)] md:hidden">
             {stockRows.map((r) => (
-              <HoldingCard key={r.stockId} row={r} />
+              <HoldingCard key={r.stockId} row={r} hideAmounts={hideAmounts} />
             ))}
           </div>
         </div>
@@ -90,7 +91,7 @@ export function HoldingsTable({ holdings, stocks }: HoldingsTableProps) {
               </thead>
               <tbody>
                 {fundRows.map((r) => (
-                  <FundRowDesktop key={r.stockId} row={r} />
+                  <FundRowDesktop key={r.stockId} row={r} hideAmounts={hideAmounts} />
                 ))}
               </tbody>
             </table>
@@ -99,7 +100,7 @@ export function HoldingsTable({ holdings, stocks }: HoldingsTableProps) {
           {/* ── Mobile cards (fund rows) ── */}
           <div className="divide-y divide-[var(--border-hairline)] md:hidden">
             {fundRows.map((r) => (
-              <FundCard key={r.stockId} row={r} />
+              <FundCard key={r.stockId} row={r} hideAmounts={hideAmounts} />
             ))}
           </div>
         </div>
@@ -110,7 +111,8 @@ export function HoldingsTable({ holdings, stocks }: HoldingsTableProps) {
 
 // ── Fund desktop row (no G/L columns) ──
 
-function FundRowDesktop({ row }: { row: HoldingRow }) {
+function FundRowDesktop({ row, hideAmounts }: { row: HoldingRow; hideAmounts: boolean }) {
+  const money = (amount: number) => formatSignedPhp(amount, { hideAmounts });
   return (
     <tr className="border-b border-[var(--border-hairline)] transition-colors hover:bg-[var(--surface-subtle)]">
       <td className="px-4 py-3 font-medium text-[var(--ink-primary)]">
@@ -121,16 +123,16 @@ function FundRowDesktop({ row }: { row: HoldingRow }) {
         {row.shares.toFixed(4)}
       </td>
       <td className="px-4 py-3 text-right tabular-money text-[var(--ink-primary)]">
-        {formatCurrency(row.avgCostPerShare)}
+        {money(row.avgCostPerShare)}
       </td>
       <td className="px-4 py-3 text-right tabular-money text-[var(--ink-primary)]">
-        {row.currentPrice !== null ? formatCurrency(row.currentPrice) : '—'}
+        {row.currentPrice !== null ? money(row.currentPrice) : '—'}
       </td>
       <td className="px-4 py-3 text-right tabular-money text-[var(--ink-primary)]">
-        {row.marketValue !== null ? formatCurrency(row.marketValue) : '—'}
+        {row.marketValue !== null ? money(row.marketValue) : '—'}
       </td>
       <td className="px-4 py-3 text-right tabular-money text-[var(--ink-primary)]">
-        {formatCurrency(row.totalCost)}
+        {money(row.totalCost)}
       </td>
     </tr>
   );
@@ -138,7 +140,8 @@ function FundRowDesktop({ row }: { row: HoldingRow }) {
 
 // ── Fund mobile card (no G/L lines) ──
 
-function FundCard({ row }: { row: HoldingRow }) {
+function FundCard({ row, hideAmounts }: { row: HoldingRow; hideAmounts: boolean }) {
+  const money = (amount: number) => formatSignedPhp(amount, { hideAmounts });
   return (
     <div className="px-4 py-3">
       <div className="mb-1 flex items-center justify-between">
@@ -152,12 +155,12 @@ function FundCard({ row }: { row: HoldingRow }) {
         </div>
         <div>
           <span className="text-[var(--ink-muted)]">Avg </span>
-          <span className="tabular-money text-[var(--ink-primary)]">{formatCurrency(row.avgCostPerShare)}</span>
+          <span className="tabular-money text-[var(--ink-primary)]">{money(row.avgCostPerShare)}</span>
         </div>
         <div>
           <span className="text-[var(--ink-muted)]">Price </span>
           <span className="tabular-money text-[var(--ink-primary)]">
-            {row.currentPrice !== null ? formatCurrency(row.currentPrice) : '—'}
+            {row.currentPrice !== null ? money(row.currentPrice) : '—'}
           </span>
         </div>
       </div>
@@ -165,12 +168,12 @@ function FundCard({ row }: { row: HoldingRow }) {
         <div>
           <span className="text-[var(--ink-muted)]">Value </span>
           <span className="tabular-money text-[var(--ink-primary)]">
-            {row.marketValue !== null ? formatCurrency(row.marketValue) : '—'}
+            {row.marketValue !== null ? money(row.marketValue) : '—'}
           </span>
         </div>
         <div>
           <span className="text-[var(--ink-muted)]">Cost </span>
-          <span className="tabular-money text-[var(--ink-primary)]">{formatCurrency(row.totalCost)}</span>
+          <span className="tabular-money text-[var(--ink-primary)]">{money(row.totalCost)}</span>
         </div>
       </div>
     </div>
@@ -179,7 +182,8 @@ function FundCard({ row }: { row: HoldingRow }) {
 
 // ── Desktop row ──
 
-function HoldingRowDesktop({ row }: { row: HoldingRow }) {
+function HoldingRowDesktop({ row, hideAmounts }: { row: HoldingRow; hideAmounts: boolean }) {
+  const money = (amount: number) => formatSignedPhp(amount, { hideAmounts });
   const gl = row.unrealizedGainLoss;
   const glPct = row.unrealizedGainLossPct;
   return (
@@ -192,16 +196,16 @@ function HoldingRowDesktop({ row }: { row: HoldingRow }) {
         {row.shares.toFixed(4)}
       </td>
       <td className="px-4 py-3 text-right tabular-money text-[var(--ink-primary)]">
-        {formatCurrency(row.avgCostPerShare)}
+        {money(row.avgCostPerShare)}
       </td>
       <td className="px-4 py-3 text-right tabular-money text-[var(--ink-primary)]">
-        {row.currentPrice !== null ? formatCurrency(row.currentPrice) : '—'}
+        {row.currentPrice !== null ? money(row.currentPrice) : '—'}
       </td>
       <td className="px-4 py-3 text-right tabular-money text-[var(--ink-primary)]">
-        {row.marketValue !== null ? formatCurrency(row.marketValue) : '—'}
+        {row.marketValue !== null ? money(row.marketValue) : '—'}
       </td>
       <td className={`px-4 py-3 text-right tabular-money ${gainLossClass(gl)}`}>
-        {gl !== null ? formatCurrency(gl) : '—'}
+        {gl !== null ? money(gl) : '—'}
       </td>
       <td className={`px-4 py-3 text-right tabular-money ${gainLossClass(gl)}`}>
         {glPct !== null ? `${glPct >= 0 ? '+' : ''}${glPct.toFixed(2)}%` : '—'}
@@ -212,7 +216,8 @@ function HoldingRowDesktop({ row }: { row: HoldingRow }) {
 
 // ── Mobile card ──
 
-function HoldingCard({ row }: { row: HoldingRow }) {
+function HoldingCard({ row, hideAmounts }: { row: HoldingRow; hideAmounts: boolean }) {
+  const money = (amount: number) => formatSignedPhp(amount, { hideAmounts });
   const gl = row.unrealizedGainLoss;
   const glPct = row.unrealizedGainLossPct;
   return (
@@ -228,12 +233,12 @@ function HoldingCard({ row }: { row: HoldingRow }) {
         </div>
         <div>
           <span className="text-[var(--ink-muted)]">Avg </span>
-          <span className="tabular-money text-[var(--ink-primary)]">{formatCurrency(row.avgCostPerShare)}</span>
+          <span className="tabular-money text-[var(--ink-primary)]">{money(row.avgCostPerShare)}</span>
         </div>
         <div>
           <span className="text-[var(--ink-muted)]">Price </span>
           <span className="tabular-money text-[var(--ink-primary)]">
-            {row.currentPrice !== null ? formatCurrency(row.currentPrice) : '—'}
+            {row.currentPrice !== null ? money(row.currentPrice) : '—'}
           </span>
         </div>
       </div>
@@ -241,13 +246,13 @@ function HoldingCard({ row }: { row: HoldingRow }) {
         <div>
           <span className="text-[var(--ink-muted)]">Value </span>
           <span className="tabular-money text-[var(--ink-primary)]">
-            {row.marketValue !== null ? formatCurrency(row.marketValue) : '—'}
+            {row.marketValue !== null ? money(row.marketValue) : '—'}
           </span>
         </div>
         <div className={`${gainLossClass(gl)}`}>
           <span className="text-[var(--ink-muted)]">G/L </span>
           <span className="tabular-money">
-            {gl !== null ? formatCurrency(gl) : '—'}
+            {gl !== null ? money(gl) : '—'}
           </span>
         </div>
         <div className={`${gainLossClass(gl)}`}>

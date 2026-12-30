@@ -1005,4 +1005,41 @@ describe('InstallmentBillsPanel', () => {
     expect(skippedPill.className).not.toContain('text-semantic-positive');
   });
 
+  it('renders the overdue pill with an opaque card fill and danger border for Twilight contrast', () => {
+    const dueDate = getToday();
+    const occurrenceKey = `liability-cycle:${CARD_ACCOUNT.id}:${dueDate.slice(0, 7)}`;
+    const overdue: DerivedDueSuggestion = {
+      occurrenceKey,
+      sourceKind: 'liability_bill',
+      sourceId: CARD_ACCOUNT.id,
+      title: 'Credit Card Bill',
+      dueDate,
+      urgency: 'overdue',
+      daysFromToday: -2,
+      expectedAmount: 1900,
+      type: 'transaction',
+      entryKind: 'standard',
+      categoryName: '',
+      fromAccountId: null,
+      toAccountId: CARD_ACCOUNT.id,
+      subtitle: 'BPI Credit Card',
+      referenceWarning: null,
+      prefill: { type: 'transaction', date: dueDate, toAccount: CARD_ACCOUNT.id },
+      possibleMatch: null,
+      resolution: null,
+      linkedTransactionExists: false,
+    };
+    renderPanel({
+      accounts: [CARD_ACCOUNT],
+      bills: [PHONE_BILL],
+      dueByAccountId: new Map([[CARD_ACCOUNT.id, overdue]]),
+    });
+    const pill = screen.getByTestId(`bill-due-pill-${CARD_ACCOUNT.id}`);
+    expect(pill.textContent).toBe('Overdue');
+    expect(pill.className).toContain('bg-[var(--surface-card)]');
+    expect(pill.className).toContain('border-[var(--semantic-danger)]/40');
+    expect(pill.className).toContain('text-semantic-danger');
+    expect(pill.className).not.toContain('bg-semantic-danger-soft');
+  });
+
 });

@@ -185,6 +185,189 @@ describe('idb — budgetTargets', () => {
   });
 });
 
+describe('idb — budgetTargets precedence (categoryId-linked beats legacy, latest updatedAt)', () => {
+  beforeEach(async () => {
+    const db = await getDB();
+    const tx = db.transaction(
+      [STORES.BUDGET_TARGETS, STORES.CATEGORIES, STORES.SYNC_QUEUE],
+      'readwrite'
+    );
+    await tx.objectStore(STORES.BUDGET_TARGETS).clear();
+    await tx.objectStore(STORES.CATEGORIES).clear();
+    await tx.objectStore(STORES.SYNC_QUEUE).clear();
+    await tx.done;
+  });
+
+  async function seedFoodCategory() {
+    const db = await getDB();
+    await db.put(STORES.CATEGORIES, {
+      id: 'cat-food',
+      name: 'Food',
+      type: 'expense',
+      sortOrder: 0,
+      createdAt: 1,
+      updatedAt: 1,
+    });
+  }
+
+  it('getBudgetTarget prefers categoryId-linked rows over legacy name rows for month and global scopes', async () => {
+    await seedFoodCategory();
+    const db = await getDB();
+    const put = (row: Record<string, unknown>) =>
+      db.put(STORES.BUDGET_TARGETS, row);
+    // Legacy rows have newer timestamps but must lose to linked rows.
+    await put({
+      id: 'legacy-global',
+      category: 'Food',
+      categoryId: null,
+      month: null,
+      amount: 100,
+      createdAt: 1,
+      updatedAt: 50,
+    });
+    await put({
+      id: 'linked-global',
+      category: 'Food',
+      categoryId: 'cat-food',
+      month: null,
+      amount: 200,
+      createdAt: 1,
+      updatedAt: 10,
+    });
+    await put({
+      id: 'legacy-month',
+      category: 'Food',
+      categoryId: null,
+      month: MONTH,
+      amount: 300,
+      createdAt: 1,
+      updatedAt: 60,
+    });
+    await put({
+      id: 'linked-month',
+      category: 'Food',
+      categoryId: 'cat-food',
+      month: MONTH,
+      amount: 400,
+      createdAt: 1,
+      updatedAt: 5,
+    });
+
+    expect(await getBudgetTarget('Food', MONTH)).toBe(400);
+    expect(await getBudgetTarget('Food', '2026-07')).toBe(200);
+  });
+
+  it('getBudgetTarget breaks same-precedence ties by latest updatedAt', async () => {
+    await seedFoodCategory();
+    const db = await getDB();
+    await db.put(STORES.BUDGET_TARGETS, {
+      id: 'linked-newer',
+      category: 'Food',
+      categoryId: 'cat-food',
+      month: MONTH,
+      amount: 900,
+      createdAt: 1,
+      updatedAt: 20,
+    });
+    await db.put(STORES.BUDGET_TARGETS, {
+      id: 'linked-older',
+      category: 'Food',
+      categoryId: 'cat-food',
+      month: MONTH,
+      amount: 800,
+      createdAt: 1,
+      updatedAt: 10,
+    });
+    await db.put(STORES.BUDGET_TARGETS, {
+      id: 'legacy-newer',
+      category: 'Food',
+      categoryId: null,
+      month: null,
+      amount: 100,
+      createdAt: 1,
+      updatedAt: 99,
+    });
+    await db.put(STORES.BUDGET_TARGETS, {
+      id: 'legacy-older',
+      category: 'Food',
+      categoryId: null,
+      month: null,
+      amount: 50,
+      createdAt: 1,
+      updatedAt: 1,
+    });
+
+    expect(await getBudgetTarget('Food', MONTH)).toBe(900);
+    expect(await getBudgetTarget('Food', '2026-07')).toBe(100);
+
+    // Same updatedAt: deterministic latest-in-order wins (buildTargetMaps >=).
+    await db.delete(STORES.BUDGET_TARGETS, 'linked-newer');
+    await db.put(STORES.BUDGET_TARGETS, {
+      id: 'linked-tie',
+      category: 'Food',
+      categoryId: 'cat-food',
+      month: MONTH,
+      amount: 950,
+      createdAt: 1,
+      updatedAt: 10,
+    });
+    expect(await getBudgetTarget('Food', MONTH)).toBe(950);
+  });
+
+  it('setBudgetTarget updates the winning categoryId-linked row, not an earlier legacy duplicate', async () => {
+    await seedFoodCategory();
+    const db = await getDB();
+    await db.put(STORES.BUDGET_TARGETS, {
+      id: 'legacy-month',
+      category: 'Food',
+      categoryId: null,
+      month: MONTH,
+      amount: 300,
+      createdAt: 1,
+      updatedAt: 50,
+    });
+    await db.put(STORES.BUDGET_TARGETS, {
+      id: 'linked-month',
+      category: 'Food',
+      categoryId: 'cat-food',
+      month: MONTH,
+      amount: 400,
+      createdAt: 1,
+      updatedAt: 10,
+    });
+    await db.put(STORES.BUDGET_TARGETS, {
+      id: 'legacy-global',
+      category: 'Food',
+      categoryId: null,
+      month: null,
+      amount: 100,
+      createdAt: 1,
+      updatedAt: 50,
+    });
+    await db.put(STORES.BUDGET_TARGETS, {
+      id: 'linked-global',
+      category: 'Food',
+      categoryId: 'cat-food',
+      month: null,
+      amount: 200,
+      createdAt: 1,
+      updatedAt: 10,
+    });
+
+    await setBudgetTarget('Food', 777, MONTH);
+    expect((await db.get(STORES.BUDGET_TARGETS, 'linked-month'))?.amount).toBe(777);
+    expect((await db.get(STORES.BUDGET_TARGETS, 'legacy-month'))?.amount).toBe(300);
+    expect(await countTargets()).toBe(4);
+
+    await setBudgetTarget('Food', 888);
+    expect((await db.get(STORES.BUDGET_TARGETS, 'linked-global'))?.amount).toBe(888);
+    expect((await db.get(STORES.BUDGET_TARGETS, 'legacy-global'))?.amount).toBe(100);
+    expect(await countTargets()).toBe(4);
+    expect(await getBudgetTarget('Food', MONTH)).toBe(777);
+    expect(await getBudgetTarget('Food', '2026-07')).toBe(888);
+  });
+});
+
 describe('idb — typed accounts & retired category hasDestinationAccount', () => {
   beforeEach(async () => {
     const db = await getDB();

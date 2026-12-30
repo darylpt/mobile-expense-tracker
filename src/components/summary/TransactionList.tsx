@@ -985,7 +985,7 @@ function AccountLink({
   return (
     <Link
       href={`/accounts/detail/?id=${encodeURIComponent(accountId)}`}
-      className="inline-flex min-h-6 items-center rounded hover:text-[var(--accent-text)] hover:underline underline-offset-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
+      className="inline-flex min-h-11 items-center rounded py-0.5 hover:text-[var(--accent-text)] hover:underline underline-offset-2 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:min-h-6 lg:py-0"
     >
       {name}
     </Link>
@@ -999,40 +999,45 @@ function AccountFlow({
   tx: Transaction;
   accountMap: Map<string, string>;
 }) {
+  const flowClass = 'inline-flex flex-wrap items-center gap-x-2 gap-y-2';
   if (isRefundTransaction(tx)) {
     return (
-      <>
-        <span aria-hidden="true">→ </span>
+      <span className={flowClass}>
+        <span aria-hidden="true">→</span>
         <AccountLink accountId={tx.toAccount} accountMap={accountMap} />
-      </>
+      </span>
     );
   }
   if (tx.type === 'income') {
     return (
-      <>
-        <span aria-hidden="true">→ </span>
+      <span className={flowClass}>
+        <span aria-hidden="true">→</span>
         <AccountLink accountId={tx.toAccount} accountMap={accountMap} />
-      </>
+      </span>
     );
   }
   if (tx.type === 'expense') {
     if (tx.toAccount) {
       return (
-        <>
+        <span className={flowClass}>
           <AccountLink accountId={tx.fromAccount} accountMap={accountMap} />
-          <span aria-hidden="true"> → </span>
+          <span aria-hidden="true">→</span>
           <AccountLink accountId={tx.toAccount} accountMap={accountMap} />
-        </>
+        </span>
       );
     }
-    return <AccountLink accountId={tx.fromAccount} accountMap={accountMap} />;
+    return (
+      <span className={flowClass}>
+        <AccountLink accountId={tx.fromAccount} accountMap={accountMap} />
+      </span>
+    );
   }
   return (
-    <>
+    <span className={flowClass}>
       <AccountLink accountId={tx.fromAccount} accountMap={accountMap} />
-      <span aria-hidden="true"> → </span>
+      <span aria-hidden="true">→</span>
       <AccountLink accountId={tx.toAccount} accountMap={accountMap} />
-    </>
+    </span>
   );
 }
 
