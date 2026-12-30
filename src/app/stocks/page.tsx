@@ -20,8 +20,8 @@ import { getAllStockTransactions, addStockTransaction, deleteStockTransaction, u
 import { getAllDividends, addDividend, deleteDividend, updateDividend } from '@/lib/idb';
 import { refreshAllPrices } from '@/lib/stock-prices';
 import { computeHoldings, type HoldingsResult } from '@/lib/holdings';
+import { formatSignedPhp } from '@/lib/money';
 import { ManageTickers } from '@/components/stocks/ManageTickers';
-import { formatCurrency } from '@/lib/utils';
 import type { StockTransaction, Dividend } from '@/types';
 
 type Section = 'holdings' | 'transactions' | 'dividends';
@@ -93,7 +93,7 @@ export default function StocksPage() {
 
 function StocksContent() {
   const { stocks, isLoading: stocksLoading, refreshStocks, addStock, updateStock, deleteStock, moveStockTo } = useStocks();
-  const { isScopeVerified } = useTransactionContext();
+  const { isScopeVerified, hideAmounts = false } = useTransactionContext();
   const { state: authState, user, authGeneration = 0 } = useAuth();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -465,7 +465,7 @@ function StocksContent() {
       ) : !hasStocks ? (
         /* Empty state — show manage tickers inline */
         <div className="space-y-6">
-          <ManageTickers stocks={stocks} onAdd={addStock} onUpdate={updateStock} onDelete={deleteStock} onMoveTo={moveStockTo} />
+          <ManageTickers stocks={stocks} hideAmounts={hideAmounts} onAdd={addStock} onUpdate={updateStock} onDelete={deleteStock} onMoveTo={moveStockTo} />
         </div>
       ) : (
         <div className="space-y-6">
@@ -493,6 +493,8 @@ function StocksContent() {
                   mountedRef.current &&
                   isScopeCurrent(token, generation, scopeTokenRef.current);
                 if (!isCurrent()) return;
+                const money = (amount: number) =>
+                  formatSignedPhp(amount, { hideAmounts });
                 const lines: string[] = [
                   `My Portfolio (as of ${new Date().toLocaleDateString('en-US', { month: 'short', year: 'numeric' })})`,
                   '',
@@ -500,19 +502,19 @@ function StocksContent() {
                     const gl = h.unrealizedGainLoss;
                     const glPct = h.unrealizedGainLossPct;
                     const glStr = gl !== null
-                      ? `${gl >= 0 ? '+' : ''}${formatCurrency(gl)}${glPct !== null ? ` (${glPct >= 0 ? '+' : ''}${glPct.toFixed(2)}%)` : ''}`
+                      ? `${formatSignedPhp(gl, { showPlus: true, hideAmounts })}${glPct !== null ? ` (${glPct >= 0 ? '+' : ''}${glPct.toFixed(2)}%)` : ''}`
                       : '—';
-                    const val = h.marketValue !== null ? formatCurrency(h.marketValue) : '—';
+                    const val = h.marketValue !== null ? money(h.marketValue) : '—';
                     const hStock = stocks.find(s => s.id === h.stockId);
                     const typeLabel = hStock?.type === 'fund' ? ' [Fund]' : '';
-                    return `${h.ticker}${typeLabel}  ${h.shares.toFixed(2)} shs  @ ${formatCurrency(h.avgCostPerShare)}  = ${val}  ${glStr}`;
+                    return `${h.ticker}${typeLabel}  ${h.shares.toFixed(2)} shs  @ ${money(h.avgCostPerShare)}  = ${val}  ${glStr}`;
                   }),
                   '',
-                  `Total Invested:      ${formatCurrency(holdings.totalCost)}`,
-                  `Total Market Value:  ${holdings.totalMarketValue !== null ? formatCurrency(holdings.totalMarketValue) : '—'}`,
-                  `Total Unrealized Gain / Loss: ${holdings.totalUnrealizedGainLoss !== null ? formatCurrency(holdings.totalUnrealizedGainLoss) : '—'}`,
-                  `Total Dividends:     ${formatCurrency(holdings.totalDividends)}`,
-                  `Total Realized Gain / Loss:  ${formatCurrency(holdings.totalRealizedGainLoss)}`,
+                  `Total Invested:      ${money(holdings.totalCost)}`,
+                  `Total Market Value:  ${holdings.totalMarketValue !== null ? money(holdings.totalMarketValue) : '—'}`,
+                  `Total Unrealized Gain / Loss: ${holdings.totalUnrealizedGainLoss !== null ? money(holdings.totalUnrealizedGainLoss) : '—'}`,
+                  `Total Dividends:     ${money(holdings.totalDividends)}`,
+                  `Total Realized Gain / Loss:  ${money(holdings.totalRealizedGainLoss)}`,
                 ];
                 navigator.clipboard.writeText(lines.join('\n')).then(() => {
                   if (isCurrent()) {
@@ -542,6 +544,7 @@ function StocksContent() {
           {showManage && (
             <ManageTickers
               stocks={stocks}
+              hideAmounts={hideAmounts}
               onAdd={addStock}
               onUpdate={updateStock}
               onDelete={deleteStock}
@@ -550,7 +553,7 @@ function StocksContent() {
           )}
 
           {/* ── Portfolio summary card ── */}
-          <PortfolioSummaryCard holdings={holdings} />
+          <PortfolioSummaryCard holdings={holdings} hideAmounts={hideAmounts} />
 
           {/* ── Section tabs ── */}
           <div
@@ -587,7 +590,7 @@ function StocksContent() {
               role="tabpanel"
               aria-labelledby="stocks-tab-holdings"
             >
-              <HoldingsTable holdings={holdings} stocks={stocks} />
+              <HoldingsTable holdings={holdings} stocks={stocks} hideAmounts={hideAmounts} />
             </div>
           )}
 
@@ -607,11 +610,12 @@ function StocksContent() {
                 </Button>
               </div>
               {showTxForm && (
-                <StockTransactionForm stocks={stocks} onSubmit={handleAddTx} />
+                <StockTransactionForm stocks={stocks} hideAmounts={hideAmounts} onSubmit={handleAddTx} />
               )}
               <TransactionLog
                 transactions={transactions}
                 stocks={stocks}
+                hideAmounts={hideAmounts}
                 onDelete={handleDeleteTx}
                 onUpdate={handleUpdateTx}
               />
@@ -634,11 +638,12 @@ function StocksContent() {
                 </Button>
               </div>
               {showDivForm && (
-                <DividendForm stocks={stocks} onSubmit={handleAddDiv} />
+                <DividendForm stocks={stocks} hideAmounts={hideAmounts} onSubmit={handleAddDiv} />
               )}
               <DividendLog
                 dividends={dividends}
                 stocks={stocks}
+                hideAmounts={hideAmounts}
                 onDelete={handleDeleteDiv}
                 onUpdate={handleUpdateDiv}
               />

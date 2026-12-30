@@ -3,6 +3,8 @@
 **Status:** ✅ Done (`v0.32.0`)
 **Scope:** Overview trend presentation only — no IndexedDB schema/version, SQL, sync, auth, dependency, or aggregation-math changes. Reuses existing centavo-exact helpers.
 
+> **v0.35.0 naming/semantics note:** The locked Overview order and desktop pairing are unchanged. The budget slot's watchlist is now the shared `Monthly Budget` (`BudgetWatchlist`) and its editor is the shared `BudgetEditor` also used by `/plan?tab=budgets`; summary labels/rows/ARIA/inactive defaults and pacing follow [`budget-ux-improvements.md`](./budget-ux-improvements.md) (DD-101–DD-108) and supersede the old `BudgetWatchlist` summary wording in this spec and [`overview-redesign.md`](./overview-redesign.md).
+
 ---
 
 ## 1. Purpose

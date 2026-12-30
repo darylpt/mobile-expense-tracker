@@ -53,7 +53,7 @@ const RECORDS: Record<string, Record<string, unknown>> = {
     createdAt: 1,
     updatedAt: 1,
   },
-  [STORES.CASH_DENOMINATIONS]: { id: 'cash-1', date: '2026-01-01', denomination: 100, count: 1, createdAt: 1 },
+  [STORES.CASH_DENOMINATIONS]: { id: 'cash-1', accountId: 'acct-1', date: '2026-01-01', denomination: 100, count: 1, createdAt: 1 },
   [STORES.PAYOUTS]: { id: 'pay-1', date: '2026-01-01', grossAmount: 100, netAmount: 90, createdAt: 1, updatedAt: 1 },
   [STORES.PAYOUT_PLANS]: {
     id: 'plan-1',
@@ -295,6 +295,71 @@ test('a pre-v21 v2 backup that omits templates and occurrence resolutions import
   expect(exported.data[STORES.OCCURRENCE_RESOLUTIONS]).toEqual([]);
 });
 
+test('backup import tolerates malformed accounts with an empty cash-denomination array', async () => {
+  const backup: BackupData = {
+    version: 2,
+    exportedAt: '2026-12-31T00:00:00.000Z',
+    data: {
+      [STORES.ACCOUNTS]: [
+        { id: 'acct-missing-name', startingBalance: 0, sortOrder: 0 },
+        { id: 'acct-numeric-name', name: 123, startingBalance: 0, sortOrder: 1 },
+      ],
+      [STORES.CATEGORIES]: [],
+      [STORES.TRANSACTIONS]: [],
+      [STORES.CASH_DENOMINATIONS]: [],
+      [STORES.PAYOUTS]: [],
+      [STORES.BUDGET_TARGETS]: [],
+    },
+  };
+
+  await expect(importAllData(backup)).resolves.toBeUndefined();
+  const db = await getDB();
+  expect(await db.getAll(STORES.CASH_DENOMINATIONS)).toEqual([]);
+  expect(await db.get(STORES.ACCOUNTS, 'acct-missing-name')).toMatchObject({
+    accountType: 'other',
+    archived: false,
+  });
+});
+
+test('backup import handles malformed accounts alongside missing/explicit-null cash denomination scopes', async () => {
+  const backup: BackupData = {
+    version: 2,
+    exportedAt: '2026-12-31T00:00:00.000Z',
+    data: {
+      [STORES.ACCOUNTS]: [
+        { id: 'acct-missing-name', startingBalance: 0, sortOrder: 0 },
+        { id: 'acct-numeric-name', name: 123, startingBalance: 0, sortOrder: 1 },
+        {
+          id: 'acct-petty-cash',
+          name: 'Petty Cash',
+          startingBalance: 0,
+          sortOrder: 2,
+          accountClass: 'asset',
+          accountType: 'cash',
+          includeInSpendableTotal: true,
+        },
+      ],
+      [STORES.CATEGORIES]: [],
+      [STORES.TRANSACTIONS]: [],
+      [STORES.CASH_DENOMINATIONS]: [
+        { id: 'missing-scope', date: '2026-12-31', denomination: 100, count: 1 },
+        { id: 'explicit-null', accountId: null, date: '2026-12-31', denomination: 50, count: 2 },
+      ],
+      [STORES.PAYOUTS]: [],
+      [STORES.BUDGET_TARGETS]: [],
+    },
+  };
+
+  await expect(importAllData(backup)).resolves.toBeUndefined();
+  const db = await getDB();
+  expect(await db.get(STORES.CASH_DENOMINATIONS, 'missing-scope')).toMatchObject({
+    accountId: 'acct-petty-cash',
+  });
+  expect(await db.get(STORES.CASH_DENOMINATIONS, 'explicit-null')).toMatchObject({
+    accountId: null,
+  });
+});
+
 test('import normalizes template semantics and occurrence resolutions', async () => {
   const db = await getDB();
   const backup: BackupData = {
@@ -474,5 +539,56 @@ test('backup round-trips archived true and legacy/malformed accounts re-export a
   ).toBe(false);
   expect(exportedAccounts.find((a) => a.id === 'acct-malformed')?.archived).toBe(
     false
+  );
+});
+
+test('backup import normalizes missing cash-denomination accountId with safe fallback while preserving explicit null', async () => {
+  const cashAccount = {
+    id: 'cash-wallet-1',
+    name: 'Cash Wallet',
+    startingBalance: 100,
+    sortOrder: 0,
+    accountClass: 'asset',
+    accountType: 'cash',
+    includeInSpendableTotal: true,
+    createdAt: 1,
+    updatedAt: 1,
+  };
+  const backup: BackupData = {
+    version: 2,
+    exportedAt: '2026-12-31T00:00:00.000Z',
+    data: {
+      [STORES.ACCOUNTS]: [cashAccount],
+      [STORES.CATEGORIES]: [],
+      [STORES.TRANSACTIONS]: [],
+      [STORES.CASH_DENOMINATIONS]: [
+        { id: 'missing-scope', date: '2026-12-31', denomination: 100, count: 1 },
+        { id: 'explicit-null', accountId: null, date: '2026-12-31', denomination: 50, count: 2 },
+        { id: 'explicit-scope', accountId: 'other-account', date: '2026-12-31', denomination: 20, count: 3 },
+      ],
+      [STORES.PAYOUTS]: [],
+      [STORES.BUDGET_TARGETS]: [],
+    },
+  };
+
+  await importAllData(backup);
+  const db = await getDB();
+  expect(await db.get(STORES.CASH_DENOMINATIONS, 'missing-scope')).toMatchObject({
+    accountId: 'cash-wallet-1',
+  });
+  expect(await db.get(STORES.CASH_DENOMINATIONS, 'explicit-null')).toMatchObject({
+    accountId: null,
+  });
+  expect(await db.get(STORES.CASH_DENOMINATIONS, 'explicit-scope')).toMatchObject({
+    accountId: 'other-account',
+  });
+
+  const exported = await exportAllData();
+  expect(exported.data[STORES.CASH_DENOMINATIONS]).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ id: 'missing-scope', accountId: 'cash-wallet-1' }),
+      expect.objectContaining({ id: 'explicit-null', accountId: null }),
+      expect.objectContaining({ id: 'explicit-scope', accountId: 'other-account' }),
+    ]),
   );
 });

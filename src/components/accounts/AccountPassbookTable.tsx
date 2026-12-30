@@ -549,8 +549,12 @@ export function AccountPassbookTable({
                         </td>
                       </tr>
 
-                      {isExpanded && (
-                        <tr id={detailsId} className="bg-[var(--surface-subtle)]/40">
+                      <tr
+                        id={detailsId}
+                        hidden={!isExpanded}
+                        className={isExpanded ? 'bg-[var(--surface-subtle)]/40' : 'hidden'}
+                      >
+                        {isExpanded && (
                           <td colSpan={6} className="px-4 py-3 text-xs text-[var(--ink-secondary)]">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
@@ -603,8 +607,8 @@ export function AccountPassbookTable({
                               </Link>
                             </div>
                           </td>
-                        </tr>
-                      )}
+                        )}
+                      </tr>
                     </React.Fragment>
                   );
                 })
@@ -667,6 +671,7 @@ export function AccountPassbookTable({
               displayCategory
             );
             const isExpanded = expandedRowId === row.id;
+            const mobileDetailsId = `passbook-mobile-details-${row.id}`;
 
             let signedAmountDisplay: string;
             let amountColorClass: string;
@@ -695,23 +700,39 @@ export function AccountPassbookTable({
               <div
                 key={row.id}
                 onClick={() => handleRowSelect(row)}
-                role="button"
-                tabIndex={0}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    handleRowSelect(row);
-                  }
-                }}
-                aria-expanded={isExpanded}
-                className="passbook-card cursor-pointer p-3.5 transition-colors hover:border-[var(--accent-ring)]/40 hover:bg-[var(--surface-subtle)]/70 active:bg-[var(--surface-subtle)]/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
+                className="passbook-card cursor-pointer p-3.5 transition-colors hover:border-[var(--accent-ring)]/40 hover:bg-[var(--surface-subtle)]/70 active:bg-[var(--surface-subtle)]/70"
               >
-                <div className="flex items-start justify-between gap-3">
+                <div className="flex items-start gap-2">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      handleRowSelect(row);
+                    }}
+                    aria-expanded={isExpanded}
+                    aria-controls={mobileDetailsId}
+                    aria-label={`Toggle details for ${headline}`}
+                    className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
+                  >
+                    <svg
+                      xmlns="http://www.w3.org/2000/svg"
+                      viewBox="0 0 20 20"
+                      fill="currentColor"
+                      aria-hidden="true"
+                      className={`h-4 w-4 ${isExpanded ? 'rotate-180' : ''}`}
+                    >
+                      <path
+                        fillRule="evenodd"
+                        d="M5.23 7.21a.75.75 0 011.06.02L10 11.17l3.71-3.94a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z"
+                        clipRule="evenodd"
+                      />
+                    </svg>
+                  </button>
                   <div className="min-w-0 flex-1">
                     <div className="text-xs font-medium text-[var(--ink-muted)]">
                       {formatPassbookDate(row.date)}
                     </div>
-                    <div className="mt-0.5 truncate text-sm font-semibold text-[var(--ink-primary)]">
+                    <div className="mt-0.5 line-clamp-2 break-words text-sm font-semibold text-[var(--ink-primary)]">
                       {headline}
                     </div>
                     <div className="mt-1 flex flex-wrap items-center gap-1.5">
@@ -779,28 +800,38 @@ export function AccountPassbookTable({
                   </div>
                 </div>
 
-                {isExpanded && (
-                  <div className="mt-3 flex items-center justify-between border-t border-[var(--border-hairline)] pt-2.5 text-xs text-[var(--ink-secondary)]">
-                    <span>
-                      {row.entryKind === 'refund'
-                        ? 'Refund'
-                        : row.entryKind === 'reconciliation_adjustment'
-                          ? 'Adjustment'
-                          : getTypeLabel(row.type)}{' '}
-                      · {displayCategory || 'Uncategorized'}
-                      {row.feeAmount > 0
-                        ? ` · Fee ${formatSignedPhp(row.feeAmount, { hideAmounts })}${row.feeCategory ? ` (${row.feeCategory})` : ''}`
-                        : ''}
-                    </span>
-                    <Link
-                      href="/transactions"
-                      onClick={(e) => e.stopPropagation()}
-                      className="inline-flex min-h-11 items-center rounded-sm font-semibold text-[var(--accent-text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
-                    >
-                      View in Ledger →
-                    </Link>
-                  </div>
-                )}
+                <div
+                  id={mobileDetailsId}
+                  hidden={!isExpanded}
+                  className={
+                    isExpanded
+                      ? 'mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-hairline)] pt-2.5 text-xs text-[var(--ink-secondary)]'
+                      : 'hidden'
+                  }
+                >
+                  {isExpanded && (
+                    <>
+                      <span>
+                        {row.entryKind === 'refund'
+                          ? 'Refund'
+                          : row.entryKind === 'reconciliation_adjustment'
+                            ? 'Adjustment'
+                            : getTypeLabel(row.type)}{' '}
+                        · {displayCategory || 'Uncategorized'}
+                        {row.feeAmount > 0
+                          ? ` · Fee ${formatSignedPhp(row.feeAmount, { hideAmounts })}${row.feeCategory ? ` (${row.feeCategory})` : ''}`
+                          : ''}
+                      </span>
+                      <Link
+                        href="/transactions"
+                        onClick={(e) => e.stopPropagation()}
+                        className="inline-flex min-h-11 items-center rounded-sm font-semibold text-[var(--accent-text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
+                      >
+                        View in Ledger →
+                      </Link>
+                    </>
+                  )}
+                </div>
               </div>
             );
           })

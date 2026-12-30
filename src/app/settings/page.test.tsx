@@ -10,6 +10,13 @@ import { THEME_STORAGE_KEY } from '@/lib/theme';
 let mockMarker: DatasetReplacementMarker | null;
 let mockAutoBackup: { backup: unknown; timestamp: number } | null = null;
 let mockIsScopeVerified = true;
+let mockHideAmounts = false;
+let mockOrphanGroups: Array<{
+  accountId: string;
+  transactions: Transaction[];
+  inflow: number;
+  outflow: number;
+}> = [];
 let mockAuthState: 'disabled' | 'loading' | 'authenticated' | 'unauthenticated' = 'authenticated';
 let mockUserId: string | null = 'user-1';
 let mockAuthGeneration = 0;
@@ -85,6 +92,7 @@ jest.mock('@/context/TransactionContext', () => ({
     transactions: mockTransactions,
     refreshTransactions: mockRefresh,
     isScopeVerified: mockIsScopeVerified,
+    hideAmounts: mockHideAmounts,
   }),
 }));
 jest.mock('@/hooks/useAccounts', () => ({
@@ -141,7 +149,7 @@ jest.mock('@/lib/idb', () => ({
   getRecoverableSyncDeletions: async () => [],
   restoreDeletedSnapshotAsNewCopy: jest.fn(async () => ({ storeName: 'stocks', newRecordId: 'new' })),
   dismissSyncDeletionSnapshot: jest.fn(async () => true),
-  getOrphanAccountGroups: async () => [],
+  getOrphanAccountGroups: async () => mockOrphanGroups,
   getAutoBackup: () => mockAutoBackup,
   importAllData: (backup: unknown) => {
     void backup;
@@ -212,6 +220,8 @@ beforeEach(() => {
   mockTemplates = [];
   mockAutoBackup = null;
   mockIsScopeVerified = true;
+  mockHideAmounts = false;
+  mockOrphanGroups = [];
   mockAuthState = 'authenticated';
   mockUserId = 'user-1';
   mockAuthGeneration = 0;
@@ -822,7 +832,7 @@ it('forces custodial accounts out of Spendable Cash when editing', async () => {
 
 it('retires the legacy Requires To Account control when adding an expense category', async () => {
   render(<SettingsPage />);
-  fireEvent.click(screen.getByRole('button', { name: 'Categories' }));
+  fireEvent.click(screen.getAllByRole('button', { name: 'Categories' })[0]);
   fireEvent.click(screen.getByRole('button', { name: '+ Add Expense Category' }));
 
   expect(screen.queryByText('Requires To Account')).toBeNull();
@@ -861,7 +871,7 @@ it('blocks deleting a category referenced by categoryId even when the stored nam
   ];
 
   render(<SettingsPage />);
-  fireEvent.click(screen.getByRole('button', { name: 'Categories' }));
+  fireEvent.click(screen.getAllByRole('button', { name: 'Categories' })[0]);
   const expenseGroup = screen.getByRole('heading', { name: 'Expense' }).parentElement!;
   const table = within(expenseGroup).getByRole('table');
   fireEvent.click(within(table).getByRole('button', { name: 'Delete' }));
@@ -893,7 +903,7 @@ it('blocks deleting a category referenced by feeCategoryId on a transfer fee', a
   ];
 
   render(<SettingsPage />);
-  fireEvent.click(screen.getByRole('button', { name: 'Categories' }));
+  fireEvent.click(screen.getAllByRole('button', { name: 'Categories' })[0]);
   const expenseGroup = screen.getByRole('heading', { name: 'Expense' }).parentElement!;
   const table = within(expenseGroup).getByRole('table');
   fireEvent.click(within(table).getByRole('button', { name: 'Delete' }));
@@ -910,7 +920,7 @@ it('surfaces rename confirmation feedback and refreshes transactions/categories'
   mockRefresh.mockClear();
 
   render(<SettingsPage />);
-  fireEvent.click(screen.getByRole('button', { name: 'Categories' }));
+  fireEvent.click(screen.getAllByRole('button', { name: 'Categories' })[0]);
   const expenseGroup = screen.getByRole('heading', { name: 'Expense' }).parentElement!;
   fireEvent.click(within(expenseGroup).getByRole('button', { name: 'Edit' }));
 
@@ -982,7 +992,7 @@ it('refreshes templates after a same-SPA category rename so Templates editor sho
   );
 
   render(<SettingsPage />);
-  fireEvent.click(screen.getByRole('button', { name: 'Categories' }));
+  fireEvent.click(screen.getAllByRole('button', { name: 'Categories' })[0]);
   const expenseGroup = screen.getByRole('heading', { name: 'Expense' }).parentElement!;
   fireEvent.click(within(expenseGroup).getAllByRole('button', { name: 'Edit' })[0]);
   fireEvent.change(within(expenseGroup).getAllByLabelText('Category name')[0], {
@@ -1022,7 +1032,7 @@ it('syncs settings sections with the URL, desktop replace, mobile push, and Back
 it('pushes ?section= from the mobile hub and returns to the hub', () => {
   render(<SettingsPage />);
 
-  fireEvent.click(screen.getByRole('button', { name: 'Category Mapping' }));
+  fireEvent.click(screen.getAllByRole('button', { name: 'Categories' })[1]);
   expect(mockPush).toHaveBeenCalledWith('/settings?section=categories');
   expect(screen.getByRole('heading', { name: 'Categories' })).toBeTruthy();
 
@@ -1105,7 +1115,7 @@ it('confirms category deletion through ConfirmDialog and supports Cancel', async
     { id: 'cat-food', name: 'Food', type: 'expense', createdAt: 1, updatedAt: 1 },
   ];
   render(<SettingsPage />);
-  fireEvent.click(screen.getByRole('button', { name: 'Categories' }));
+  fireEvent.click(screen.getAllByRole('button', { name: 'Categories' })[0]);
 
   const expenseGroup = screen.getByRole('heading', { name: 'Expense' }).parentElement!;
   const table = within(expenseGroup).getByRole('table');
@@ -1265,4 +1275,241 @@ it('pushes ?section=templates from the mobile hub Quick Add Templates entry', ()
   fireEvent.click(screen.getByRole('button', { name: 'Quick Add Templates' }));
   expect(mockPush).toHaveBeenCalledWith('/settings?section=templates');
   expect(screen.getByRole('heading', { name: 'Templates' })).toBeTruthy();
+});
+
+it('masks account starting balances under hideAmounts while keeping account names and edit forms usable', () => {
+  mockHideAmounts = true;
+  mockAccounts = [
+    {
+      id: 'acct-asset',
+      name: 'BPI Checking',
+      startingBalance: 12345,
+      sortOrder: 0,
+      createdAt: 1,
+      updatedAt: 1,
+    },
+    {
+      id: 'acct-liability',
+      name: 'BPI Credit Card',
+      startingBalance: -14250,
+      sortOrder: 1,
+      accountClass: 'liability',
+      accountType: 'credit_card',
+      includeInSpendableTotal: false,
+      creditLimit: 50000,
+      statementDay: 5,
+      paymentDueDay: 25,
+      rollupGroup: null,
+      createdAt: 1,
+      updatedAt: 1,
+    },
+    {
+      id: 'acct-overpaid',
+      name: 'Rewards Card',
+      startingBalance: 500,
+      sortOrder: 2,
+      accountClass: 'liability',
+      accountType: 'credit_card',
+      includeInSpendableTotal: false,
+      creditLimit: 10000,
+      statementDay: 5,
+      paymentDueDay: 25,
+      rollupGroup: null,
+      createdAt: 1,
+      updatedAt: 1,
+    },
+  ];
+  const { container } = render(<SettingsPage />);
+  const table = screen.getByRole('table', { name: 'Accounts' });
+  const assetTableRow = within(table)
+    .getByText('BPI Checking')
+    .closest('tr') as HTMLElement;
+  expect(assetTableRow.textContent).toContain('****');
+  expect(container.textContent).toContain('Starting: ****');
+  expect(table.textContent).toContain('Owed: ****');
+  expect(table.textContent).toContain('Credit: ****');
+  expect(container.textContent).not.toContain('₱');
+  expect(container.textContent).not.toContain('12,345');
+  expect(container.textContent).not.toContain('14,250');
+
+  // Edit form inputs stay usable: masked while unfocused, raw draft revealed on focus.
+  const assetRow = within(table)
+    .getByText('BPI Checking')
+    .closest('tr') as HTMLElement;
+  fireEvent.click(within(assetRow).getByRole('button', { name: 'Edit' }));
+  const editRow = within(table).getByRole('button', { name: 'Save' }).closest('tr') as HTMLElement;
+  const startingInput = within(editRow).getByLabelText(/Starting/i) as HTMLInputElement;
+  expect(startingInput.value).toBe('');
+  expect(startingInput.placeholder).toBe('****');
+  fireEvent.focus(startingInput);
+  expect(startingInput.value).toBe('12345');
+  fireEvent.blur(startingInput);
+  expect(startingInput.value).toBe('');
+  // Non-monetary fields stay visible/usable.
+  expect((within(editRow).getByLabelText('Account name') as HTMLInputElement).value).toBe('BPI Checking');
+});
+
+it('masks Missing Account Review totals and transaction amounts under hideAmounts', async () => {
+  mockHideAmounts = true;
+  mockSearchParams = new URLSearchParams('section=data');
+  mockAccounts = [
+    {
+      id: 'acct-1',
+      name: 'BPI Checking',
+      startingBalance: 1000,
+      sortOrder: 0,
+      createdAt: 1,
+      updatedAt: 1,
+    },
+  ];
+  mockOrphanGroups = [
+    {
+      accountId: 'missing-account-id',
+      inflow: 2500,
+      outflow: 1200,
+      transactions: [
+        {
+          id: 'tx-orphan',
+          amount: 1200,
+          date: '2026-12-02',
+          type: 'expense',
+          category: 'Food',
+          fromAccount: 'missing-account-id',
+          toAccount: null,
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      ],
+    },
+  ];
+  render(<SettingsPage />);
+  const section = await screen.findByRole('heading', { name: 'Missing Account Review' });
+  const root = section.closest('section') as HTMLElement;
+  await waitFor(() => expect(root.textContent).toContain('missing-account-id'));
+  expect(root.textContent).toContain('In ****');
+  expect(root.textContent).toContain('Out ****');
+  expect(root.textContent).toContain('****');
+  expect(root.textContent).not.toContain('₱');
+  expect(root.textContent).not.toContain('2,500');
+  expect(root.textContent).not.toContain('1,200');
+  expect(root.textContent).toContain('Food');
+});
+
+it('renders persistent visible AccountFormFields labels tied by htmlFor/id and a 44px spendable checkbox row', () => {
+  render(<SettingsPage />);
+  fireEvent.click(screen.getByRole('button', { name: '+ Add Account' }));
+  const table = screen.getByRole('table');
+  const addRow = within(table).getByRole('button', { name: 'Save' }).closest('tr')!;
+
+  const nameInput = within(addRow).getByLabelText('Account name') as HTMLInputElement;
+  expect(
+    within(addRow).getByText('Account name', { selector: 'label' }).getAttribute('for'),
+  ).toBe(nameInput.id);
+
+  const startingInput = within(addRow).getByLabelText(
+    'Starting balance',
+  ) as HTMLInputElement;
+  expect(
+    within(addRow)
+      .getByText('Starting balance', { selector: 'label' })
+      .getAttribute('for'),
+  ).toBe(startingInput.id);
+
+  const rollupInput = within(addRow).getByLabelText('Rollup Group') as HTMLInputElement;
+  expect(
+    within(addRow).getByText('Rollup Group', { selector: 'label' }).getAttribute('for'),
+  ).toBe(rollupInput.id);
+
+  const spendableCheckbox = within(addRow).getByLabelText(
+    'Include in Spendable Cash',
+  );
+  const spendableLabel = spendableCheckbox.closest('label') as HTMLElement;
+  expect(spendableLabel.className).toContain('min-h-11');
+  expect(spendableLabel.className).toContain('lg:min-h-9');
+
+  fireEvent.change(within(addRow).getByLabelText('Account Type'), {
+    target: { value: 'credit_card' },
+  });
+  for (const label of [
+    'Starting Amount Owed (₱)',
+    'Credit Limit (₱)',
+    'Statement Day (1–28)',
+    'Payment Due Day (1–28)',
+  ]) {
+    const input = within(addRow).getByLabelText(label) as HTMLInputElement;
+    expect(
+      within(addRow).getByText(label, { selector: 'label' }).getAttribute('for'),
+    ).toBe(input.id);
+  }
+});
+
+it('renders persistent visible Category inline labels tied by htmlFor/id', () => {
+  mockSearchParams = new URLSearchParams('section=categories');
+  render(<SettingsPage />);
+  fireEvent.click(screen.getByRole('button', { name: '+ Add Expense Category' }));
+  const inputs = screen.getAllByLabelText('Category name') as HTMLInputElement[];
+  const visibleEditInput = inputs.find((input) => {
+    const id = input.id;
+    const label = document.querySelector(`label[for="${id}"]`);
+    return label?.textContent === 'Category name';
+  });
+  expect(visibleEditInput).toBeTruthy();
+  const label = document.querySelector(
+    `label[for="${visibleEditInput!.id}"]`,
+  ) as HTMLElement;
+  expect(label.textContent).toBe('Category name');
+});
+
+it('masks CsvImportPreview amounts when hideAmounts is on while keeping counts and names', () => {
+  const parsed: ParsedCsv = {
+    accounts: [
+      { id: 'a1', name: 'GoTyme', startingBalance: 5000, createdAt: 1, updatedAt: 1 },
+      { id: 'a2', name: 'Maya', startingBalance: -1200, createdAt: 1, updatedAt: 1 },
+    ],
+    categories: [
+      { id: 'c1', name: 'Food', type: 'expense', createdAt: 1, updatedAt: 1 },
+    ],
+    transactions: [
+      {
+        id: 't1',
+        date: '2026-04-02',
+        amount: 250,
+        type: 'expense',
+        category: 'Food',
+        fromAccount: 'a2',
+        toAccount: null,
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ],
+    errors: [],
+    summary: {
+      totalRows: 10,
+      validRows: 9,
+      errorRows: 0,
+      accountCount: 2,
+      categoryCount: 1,
+      incomeCount: 0,
+      expenseCount: 9,
+      transferCount: 0,
+      carryOverCount: 2,
+      totalAmount: 1000,
+      truncated: false,
+    },
+  };
+  const { container } = render(
+    <CsvImportPreview
+      parsed={parsed}
+      onImport={jest.fn()}
+      onCancel={jest.fn()}
+      isImporting={false}
+      hideAmounts
+    />
+  );
+  expect(container.textContent).not.toContain('₱');
+  expect(container.textContent).toContain('****');
+  expect(container.textContent).toContain('GoTyme');
+  expect(container.textContent).toContain('Maya');
+  expect(container.textContent).toContain('Valid Rows');
+  expect(container.textContent).toContain('9');
 });

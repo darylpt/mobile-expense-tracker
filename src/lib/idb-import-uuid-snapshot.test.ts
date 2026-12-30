@@ -255,6 +255,89 @@ describe('UUID migration of an imported replacement snapshot', () => {
     expect(localStorage.getItem(UUID_MIGRATION_DONE_KEY)).toBe('1');
   });
 
+  it('remaps legacy cash-denomination accountId, queue payloads, and marker snapshots', async () => {
+    const db = await getDB();
+    await db.put(STORES.ACCOUNTS, account({ id: LEGACY_CASH_ID, name: 'Cash' }));
+    await db.put(STORES.CASH_DENOMINATIONS, {
+      id: 'cd-legacy',
+      accountId: LEGACY_CASH_ID,
+      date: '2026-01-05',
+      denomination: 100,
+      count: 3,
+    });
+    await db.put(STORES.CASH_DENOMINATIONS, {
+      id: 'cd-unresolved',
+      accountId: null,
+      date: '2026-01-05',
+      denomination: 50,
+      count: 1,
+    });
+    await db.put(STORES.SYNC_QUEUE, {
+      id: 'queue-cash-denom',
+      storeName: STORES.CASH_DENOMINATIONS,
+      recordId: 'cd-legacy',
+      operation: 'create',
+      payload: {
+        id: 'cd-legacy',
+        accountId: LEGACY_CASH_ID,
+        date: '2026-01-05',
+        denomination: 100,
+        count: 3,
+      },
+      timestamp: 1,
+      retryCount: 0,
+    });
+    await putDatasetReplacementMarker(
+      marker({
+        snapshot: {
+          accounts: [account({ id: LEGACY_CASH_ID, name: 'Cash' })],
+          categories: [],
+          transactions: [],
+          cashDenominations: [
+            {
+              id: 'cd-snapshot',
+              accountId: LEGACY_CASH_ID,
+              date: '2026-01-05',
+              denomination: 100,
+              count: 2,
+            },
+            {
+              id: 'cd-snapshot-null',
+              accountId: null,
+              date: '2026-01-05',
+              denomination: 50,
+              count: 1,
+            },
+          ],
+          payouts: [],
+          budgetTargets: [],
+        },
+        snapshotId: 'cash-scope-snapshot',
+      }),
+    );
+
+    await ensureUuids();
+
+    const migratedAccount = (await db.getAll(STORES.ACCOUNTS))[0];
+    expect(migratedAccount.id).not.toBe(LEGACY_CASH_ID);
+    expect(await db.get(STORES.CASH_DENOMINATIONS, 'cd-legacy')).toMatchObject({
+      accountId: migratedAccount.id,
+      date: '2026-01-05',
+      denomination: 100,
+      count: 3,
+    });
+    expect(await db.get(STORES.CASH_DENOMINATIONS, 'cd-unresolved')).toMatchObject({
+      accountId: null,
+    });
+    const queueEntry = await db.get(STORES.SYNC_QUEUE, 'queue-cash-denom');
+    expect((queueEntry?.payload as { accountId?: string }).accountId).toBe(migratedAccount.id);
+    const saved = await getDatasetReplacementMarker(LOCAL_DATASET_OWNER);
+    expect(saved?.snapshot?.cashDenominations).toEqual([
+      expect.objectContaining({ id: 'cd-snapshot', accountId: migratedAccount.id }),
+      expect.objectContaining({ id: 'cd-snapshot-null', accountId: null }),
+    ]);
+  });
+
   it('does not write the completion flag when the migration fails', async () => {
     const db = await getDB();
     await db.put(STORES.CATEGORIES, category({ id: LEGACY_CATEGORY_ID, name: 'Food' }));

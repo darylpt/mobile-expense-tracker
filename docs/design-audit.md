@@ -5,6 +5,67 @@ Expense Tracker static export. It is local-only: no `.env.local` values are
 read, no Supabase/Phisix connection is made, and the seed script aborts any
 non-loopback network request.
 
+## 0. Mandatory preflight (design governance)
+
+Before launching the harness or proposing visual changes:
+
+1. Read [DESIGN.md](../DESIGN.md) and [DESIGN_DECISIONS.md](../DESIGN_DECISIONS.md)
+   first, then the feature spec(s) for each route under review (for example
+   [budget-ux-improvements.md](../specs/budget-ux-improvements.md) for `/` and
+   `/plan?tab=budgets`).
+2. List every active `Accepted` decision relevant to the surface and check for
+   conflicts before reporting findings. If a finding conflicts with an
+   `Accepted` decision, do not recommend a silent reversal: cite the decision ID
+   and propose a superseding entry with rationale; only an explicit supersession
+   in `DESIGN_DECISIONS.md` unblocks the change.
+3. Begin the Design Checker report with the decision IDs consulted and any
+   supersession recommendations, then findings, then a PASS/FAIL/BLOCKED
+   verdict.
+4. If a reviewed repo has no `DESIGN_DECISIONS.md`, do not skip governance: the
+   Design Checker must produce a proposed initial register under `/tmp` (or
+   include the full contents in its report), and the architect/builder commits
+   it in the same checkpoint.
+
+### v0.37.0 retention/discoverability audit focus
+
+Also consult DD-116–DD-122 and [`specs/retention-ux-pass.md`](../specs/retention-ux-pass.md).
+The existing deterministic seed profile already covers Overview (including
+budgetless/empty variants, due suggestions, templates, payout cycles, installment
+bills); verify the new surfaces with isolated synthetic data where needed:
+GettingStartedChecklist on empty Overview, aggregate pacing line, budgetless
+prompt + `Use last month's spending`, `This month`/mobile Ledger month controls,
+plain-cash default/opt-in denomination region + mobile reconcile sheet, and the
+v0.37.0 wrap/table/touch/bills polish at 320/390/768/1280 in Light/Twilight.
+
+### v0.38.0 cash scope / Pay action / PWA offline audit focus
+
+Consult DD-123–DD-125 and [`specs/cash-scope-paycard-pwa.md`](../specs/cash-scope-paycard-pwa.md)
+(plus amended DD-121 and DD-004/DD-110/DD-111, DD-014/015 masking, DD-003 touch).
+Verify with isolated synthetic data where needed:
+
+- **Overview Pay action (DD-123):** active owed credit-card/BNPL/loan rows show the
+  compact inline `Pay` action (visible `Pay Card`/`Pay BNPL`/`Pay Loan`, accessible
+  `${visibleLabel} for <account name>` e.g. `Pay Card for BPI Visa` containing the
+  visible label, ≥44px below `lg`, compact desktop, token/focus styling); no
+  action on assets, archived, paid-off/overpaid, orphan, rollup, or TOTAL rows.
+  Locked Overview section order/desktop pairing must remain unchanged.
+- **Per-account cash scope (DD-124):** two cash accounts on the same date keep
+  independent denomination pickers/breakdowns/save/plain-clear; archived cash keeps
+  its own scoped picker; legacy `accountId: null` rows never auto-open or attribute;
+  masking hides monetary totals while counts/labels stay visible; 320/390 no
+  overflow; plain-total fallback/coherence preserved.
+- **Install hint & offline shell (DD-125):** floating non-flow toast only when
+  non-standalone, not dismissed, local data present, and captured prompt
+  (`Install`/`Dismiss`) or iOS/Safari-like fallback guidance (`Dismiss` only);
+  bottom-right desktop/above BottomNav mobile, never covers BottomNav, zero
+  displacement of main/hero on show/dismiss at 1280/390/320 Light/Twilight,
+  ≥44px below `lg`/compact desktop, persistent device-local dismissal, no overflow
+  320–1536, no push permission request. Offline shell requires a
+  production build (`postbuild` generates `out/sw.js`); in devtools/Application or
+  Chromium offline mode verify precached route/asset cache, offline reload/navigation
+  with IndexedDB data, old cache cleanup, and no cross-origin/Supabase/API caching.
+  See `e2e/offline-app-shell.spec.ts` (`playwright.prod.config.ts`).
+
 ## 1. Prerequisites, build and serve a blank-env static export
 
 Install dependencies and the Playwright Chromium browser once:
@@ -23,7 +84,10 @@ PORT=4180 node e2e/serve-static.mjs
 
 Blank public Supabase values switch the app into offline local-only mode (no
 login gate, no background sync), and `out/` is served at
-`http://127.0.0.1:4180/`. Leave the server running in one terminal.
+`http://127.0.0.1:4180/`. The v0.38.0 `postbuild` step emits `out/sw.js`; the
+production-only service worker registers on load over localhost/HTTPS (dev server
+does not register) and precaches routes/assets under a versioned cache. Leave
+the server running in one terminal.
 
 ## 2. Seed the repeatable audit profile
 
@@ -47,12 +111,15 @@ Flags:
   are fixed for the calendar month, and current-month dates clamp to the
   reference day so no row is in the future).
 
-The seed script waits for the app's `No data yet` empty state, writes IDB v21
+The seed script waits for the app's `No data yet` empty state, writes IDB v22
 (18-store) records relative to the current and previous month (plus a next-month payout
-cycle), reloads and verifies the Overview renders `Net Cash Flow` plus the
+cycle; cashDenominations store is ready for per-account rows), reloads and verifies the Overview renders `Net Cash Flow` plus the
 conditional Due & Payday card, verifies `/settings?section=templates`, the
-seeded `/plan?tab=payout` and `/plan?tab=bills` states (including the Show
-Completed / Inactive toggle), returns to Overview, then closes the context. The
+seeded `/plan?tab=budgets` state (Monthly Budget, unbudgeted `Set budget`,
+collapsed inactive toggle, and editor `Override`/`Default`/`Not set` badges +
+`Copy last month`), the seeded `/plan?tab=payout` and `/plan?tab=bills` states
+(including the Show Completed / Inactive toggle), returns to Overview, then
+closes the context. The
 fixture covers:
 
 - Active asset accounts (BPI Checking, GCash Wallet, Cash Wallet, Emergency
@@ -65,9 +132,15 @@ fixture covers:
 - Current-month and previous-month transactions including income, expenses,
   a contra-expense refund, an atomic transfer fee, a credit-card payment, and
   a reconciliation adjustment.
-- Current/previous month `budgetTargets` with over (Food & Dining), near limit
-  (Groceries), on-track (Utilities, Transport, Bank Fees), and unbudgeted
-  spending (Health), plus an inactive unbudgeted category (Entertainment).
+- Seven budget targets mix global defaults (`month: null`: Food & Dining 3000,
+  Groceries 4500, Utilities 2500, Transport 2000, Bank Fees 100) with month
+  overrides (current-month Groceries 5000 keeps the near-limit 90% state;
+  previous-month Food & Dining 2800 demonstrates Copy last month). Current
+  effective plans preserve over (Food & Dining), near limit (Groceries),
+  on-track (Utilities, Transport, Bank Fees), unbudgeted spending (Health), and
+  inactive unbudgeted (Entertainment) states, and exercise the editor's
+  Default/Override/Not set source badges, Copy last month, and unbudgeted
+  Set budget action.
 - Two `payoutPlans` cycles: a current-month cycle with multiple income sources,
   account-grouped allocations (checked/unchecked, fractional labels, due days,
   transfer-checklist rows, and a live-linked installment weekly sinking share),
@@ -125,6 +198,11 @@ Theme preference is stored under `localStorage['expense_tracker_theme_v1']`
 (Appearance) or via `page.evaluate` followed by a reload. System dark mode uses
 `colorScheme: 'dark'` / `page.emulateMedia({ colorScheme: 'dark' })`.
 
+The device-local hide-amounts preference is stored under
+`localStorage['expense_tracker_hide_amounts_v1']` (`'true'` / `'false'`, default
+visible). It persists across reloads/routes as a device-level viewing preference
+and is never stored in IndexedDB or synced (DD-114).
+
 ## 4. Viewport, theme and motion matrix
 
 Exercise each route that the seed populates (`/`, `/transactions`, `/accounts`,
@@ -147,11 +225,23 @@ For every matrix cell and opened surface:
   (and the same for `document.body`); open mobile menus/sheets too.
 - **AA contrast:** normal text ≥ 4.5:1, large text and UI controls ≥ 3:1 in both
   Light and Twilight; semantic status text must not rely on color alone.
-- **Opened editors/dialogs in viewport and focus-managed:** inline budget/payout
-  editors, `QuickAddSheet`, `EditTransactionModal`, `ConfirmDialog`, and
-  `ReconcileDrawer` must open fully within the viewport with an internal scroll
-  surface, initial focus inside, Tab/Shift+Tab trap, Escape behavior, focus
-  restore, and body scroll lock.
+- **Opened editors/dialogs in viewport and focus-managed:** modal dialogs and
+  sheets (`QuickAddSheet`, `EditTransactionModal`, `ConfirmDialog`,
+  `ReconcileDrawer`, payout/installment modals) must open fully within the
+  viewport with an internal scroll surface, initial focus inside, Tab/Shift+Tab
+  trap, Escape behavior, focus restore, and body scroll lock. The inline
+  `BudgetEditor` on `/` and `/plan?tab=budgets` replaces the `Monthly Budget`
+  watchlist in place, focuses the `Budget Targets` heading (or the category
+  input from `Set budget`), restores focus to `Edit Budgets` on Cancel/Save, has
+  no focus trap, and keeps its compact sticky footer above the mobile `BottomNav`
+  and safe-area inset without covering helper copy, first input, or the last
+  row at 320×640 and 390×844. Under `hideAmounts`, every unfocused editable
+  monetary input across forms and dialogs (QuickAdd, Edit, BudgetEditor,
+  Reconcile/Available Balance, Installment/PayoutPlan/Template modals, Settings
+  accounts, Stocks, legacy `/payout`) is masked (empty value with `****`
+  placeholder, no raw amount or currency prefix); focus reveals the raw draft,
+  blur re-masks, and non-monetary counts/dates/shares/terms/percentages stay
+  visible (DD-115).
 - **No mid-number wrap or truncation:** currency/date/running-balance values
   keep `.tabular-money` and never break mid-figure (`white-space: nowrap`), get
   ellipsized, or clip at 320/390px; labels may wrap instead.
@@ -168,6 +258,19 @@ For every matrix cell and opened surface:
   finding).
 - **Reduced motion:** transitions/animations and smooth scrolling are disabled;
   no layout jump or hidden content results.
+- **PWA/offline (v0.38.0, DD-125):** verify `out/sw.js` exists and is served with
+  correct scope; every emitted `PRECACHE_URLS` entry is present in the installed
+  cache (install fails cleanly instead of activating incomplete), stale shell caches
+  were deleted, and a newly controlling worker does not auto-reload an open page;
+  the install hint is fixed/floating (hero/main box unchanged before/after show and
+  dismiss, no BottomNav overlap) and hidden on empty data/login/standalone and
+  dismissed via device-local storage, shows browser-menu guidance on iOS/Safari-like
+  UAs, has 44px below-`lg` Install/Dismiss and no overflow at 320–1536, and never
+  requests push permission. In Chromium offline mode (production build), reload `/`
+  and navigate `/transactions/`/`/plan/`: precached routes/assets render with local
+  IndexedDB data; cross-origin/Supabase/API/RSC requests are not cached or answered
+  with HTML; check old version caches are deleted on update and open pages are not
+  auto-reloaded.
 
 
 ## 6. Deterministic sync/conflict scenarios (v0.33.0)
@@ -179,7 +282,7 @@ shared Playwright helpers in `e2e/fixtures.ts`:
   route mock for auth `getUser`, PostgREST table GETs, and RPC outcomes; aborts
   every other non-loopback request and records requests for leak assertions.
 - `seedSyncScenario(page, scenario, options)` — installs the synthetic auth
-  shell (except `local-only`), seeds IDB v21 for the chosen scenario, reloads
+  shell (except `local-only`), seeds IDB v22 for the chosen scenario, reloads
   once, and returns `{ requests, releaseRpc }`. Scenarios: `local-only` (use
   the blank-env `out/` static export), `synced`, `offline-pending`, `paused`,
   `revision-conflict-edit`, `blocked-local-delete`, `manual-conflict`,

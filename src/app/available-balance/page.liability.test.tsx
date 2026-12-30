@@ -5,13 +5,15 @@ import AvailableBalancePage from '@/app/available-balance/page';
 
 const mockGetBalanceSnapshots = jest.fn();
 const mockUpsertBalanceSnapshot = jest.fn();
+const mockGetCashDenominationsForAccountDate = jest.fn();
 const mockUseTransactionContext = jest.fn();
 const mockUseAuth = jest.fn();
 
 jest.mock('@/lib/idb', () => ({
   getBalanceSnapshots: (...args: unknown[]) => mockGetBalanceSnapshots(...args),
   upsertBalanceSnapshot: (...args: unknown[]) => mockUpsertBalanceSnapshot(...args),
-  getAllCashDenominations: jest.fn().mockResolvedValue([]),
+  getCashDenominationsForAccountDate: (...args: unknown[]) =>
+    mockGetCashDenominationsForAccountDate(...args),
   addCashDenomination: jest.fn(),
   deleteCashDenominationsByDate: jest.fn(),
 }));
@@ -96,6 +98,7 @@ beforeEach(() => {
   window.localStorage.clear();
   mockGetBalanceSnapshots.mockReset().mockResolvedValue({});
   mockUpsertBalanceSnapshot.mockReset().mockResolvedValue(undefined);
+  mockGetCashDenominationsForAccountDate.mockReset().mockResolvedValue([]);
   setupPage(CARD);
 });
 
@@ -161,14 +164,19 @@ describe('AvailableBalancePage liability and cash-wallet presentation', () => {
     );
   });
 
-  test('renders CashDenominationInput for a typed cash account whose name is not Cash', async () => {
+  test('defaults a typed cash account to plain total and offers opt-in denominations', async () => {
     setupPage(CASH_WALLET);
     render(<AvailableBalancePage />);
 
+    expect(await screen.findAllByLabelText('Current balance for Main Wallet')).not.toHaveLength(0);
+    expect(screen.queryAllByTestId('cash-denomination-input')).toHaveLength(0);
+
+    fireEvent.click(
+      screen.getAllByRole('button', { name: 'Use denominations' })[0],
+    );
     const inputs = await screen.findAllByTestId('cash-denomination-input');
     expect(inputs.length).toBeGreaterThan(0);
     expect(inputs[0].textContent).toBe('uuid-cash-wallet');
-    expect(screen.queryByLabelText('Current balance for Main Wallet')).toBeNull();
   });
   test('pristine load shows neutral difference, empty placeholder, hidden Post Adjustment, and zero writes', async () => {
     render(<AvailableBalancePage />);
@@ -203,6 +211,42 @@ describe('AvailableBalancePage liability and cash-wallet presentation', () => {
     expect(screen.getAllByText('+₱1,500.00').length).toBeGreaterThan(0);
     expect(screen.getAllByTestId('btn-post-adjustment').length).toBeGreaterThan(0);
     expect(screen.queryByText('—')).toBeNull();
+  });
+
+  test('Post Adjustment inline confirm focuses Cancel first and restores focus to Post Adjustment on cancel', async () => {
+    render(<AvailableBalancePage />);
+    const inputs = (await screen.findAllByLabelText(
+      'Current owed for BPI Card',
+    )) as HTMLInputElement[];
+    fireEvent.change(inputs[0], { target: { value: '0' } });
+    await waitFor(() =>
+      expect(mockUpsertBalanceSnapshot).toHaveBeenCalledWith(
+        'card-1',
+        expect.objectContaining({ value: 0 }),
+      ),
+    );
+
+    const postButtons = screen.getAllByTestId('btn-post-adjustment');
+    fireEvent.click(postButtons[0]);
+
+    const cancelButtons = screen.getAllByTestId('btn-cancel-adjustment');
+    const confirmButtons = screen.getAllByTestId('btn-confirm-adjustment');
+    expect(cancelButtons.length).toBeGreaterThan(0);
+    expect(document.activeElement?.getAttribute('data-testid')).toBe(
+      'btn-cancel-adjustment',
+    );
+    expect(
+      cancelButtons[0].compareDocumentPosition(confirmButtons[0]) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+
+    fireEvent.click(cancelButtons[0]);
+    await waitFor(() =>
+      expect(document.activeElement?.getAttribute('data-testid')).toBe(
+        'btn-post-adjustment',
+      ),
+    );
+    expect(screen.queryAllByTestId('btn-confirm-adjustment')).toHaveLength(0);
   });
 
   test('allows intermediate drafts; only never-persisted drafts clear neutral, while a persisted row retains its saved value', async () => {
@@ -308,4 +352,171 @@ describe('AvailableBalancePage liability and cash-wallet presentation', () => {
     expect(nextInputs.every((el) => el.placeholder === 'Enter owed')).toBe(true);
   });
 
+  test('masks current balance and sub-split amount inputs under hideAmounts with focus reveal and raw save', async () => {
+    mockUseTransactionContext.mockReturnValue({
+      transactions: [],
+      accounts: [CARD],
+      isLoading: false,
+      isScopeVerified: true,
+      hideAmounts: true,
+      addTransaction: jest.fn().mockResolvedValue(undefined),
+      refreshTransactions: jest.fn().mockResolvedValue(undefined),
+    });
+    mockGetBalanceSnapshots.mockResolvedValue({
+      'card-1': { value: -1500, updatedAt: 1_700_000_000_000 },
+    });
+    render(<AvailableBalancePage />);
+    const inputs = (await screen.findAllByLabelText(
+      'Current owed for BPI Card',
+    )) as HTMLInputElement[];
+    expect(inputs.length).toBeGreaterThan(0);
+    await waitFor(() => expect(inputs[0].value).toBe(''));
+    expect(inputs[0].placeholder).toBe('****');
+
+    fireEvent.focus(inputs[0]);
+    expect(inputs[0].value).toBe('1500');
+    fireEvent.change(inputs[0], { target: { value: '5000' } });
+    expect(inputs[0].value).toBe('5000');
+    fireEvent.blur(inputs[0]);
+    expect(inputs[0].value).toBe('');
+    await waitFor(() =>
+      expect(mockUpsertBalanceSnapshot).toHaveBeenCalledWith(
+        'card-1',
+        expect.objectContaining({ value: -5000 }),
+      ),
+    );
+
+    // Sub-split amount inputs mask while unfocused; labels stay visible.
+    fireEvent.click(screen.getAllByLabelText('Enable sub-split')[0]);
+    fireEvent.click(screen.getAllByRole('button', { name: '+ Add sub-split' })[0]);
+    const subAmount = screen.getAllByLabelText('Sub-split amount')[0] as HTMLInputElement;
+    expect(subAmount.value).toBe('');
+    expect(subAmount.placeholder).toBe('****');
+    expect((screen.getAllByLabelText('Sub-split label')[0] as HTMLInputElement).placeholder).toBe('Label');
+    fireEvent.focus(subAmount);
+    expect(subAmount.placeholder).toBe('0.00');
+    fireEvent.change(subAmount, { target: { value: '250' } });
+    expect(subAmount.value).toBe('250');
+    fireEvent.blur(subAmount);
+    expect(subAmount.value).toBe('');
+  });
+
+});
+
+test('multi-cash accounts each get an independent denomination toggle and scope', async () => {
+  const secondCash: Account = {
+    ...CASH_WALLET,
+    id: 'uuid-petty-cash',
+    name: 'Petty Cash',
+  };
+  mockUseTransactionContext.mockReturnValue({
+    transactions: [],
+    accounts: [CASH_WALLET, secondCash],
+    isLoading: false,
+    isScopeVerified: true,
+    hideAmounts: false,
+    addTransaction: jest.fn().mockResolvedValue(undefined),
+    refreshTransactions: jest.fn().mockResolvedValue(undefined),
+  });
+  mockUseAuth.mockReturnValue({
+    state: 'authenticated',
+    user: { id: 'user-1' },
+    authGeneration: 0,
+  });
+  render(<AvailableBalancePage />);
+  expect(await screen.findAllByLabelText('Current balance for Main Wallet')).not.toHaveLength(0);
+  expect(await screen.findAllByLabelText('Current balance for Petty Cash')).not.toHaveLength(0);
+  expect(screen.getAllByTestId('cash-mode-toggle-uuid-cash-wallet').length).toBeGreaterThan(0);
+  expect(screen.getAllByTestId('cash-mode-toggle-uuid-petty-cash').length).toBeGreaterThan(0);
+  expect(screen.queryAllByTestId('cash-denomination-input')).toHaveLength(0);
+
+  fireEvent.click(screen.getAllByTestId('cash-mode-toggle-uuid-cash-wallet')[0]);
+  const mainInputs = await screen.findAllByTestId('cash-denomination-input');
+  expect(mainInputs.length).toBeGreaterThan(0);
+  expect(mainInputs.every((el) => el.textContent === 'uuid-cash-wallet')).toBe(true);
+  expect(screen.queryAllByTestId('cash-denomination-region-uuid-petty-cash')).toHaveLength(0);
+
+  fireEvent.click(screen.getAllByTestId('cash-mode-toggle-uuid-petty-cash')[0]);
+  const bothInputs = await screen.findAllByTestId('cash-denomination-input');
+  expect(bothInputs.some((el) => el.textContent === 'uuid-petty-cash')).toBe(true);
+  expect(bothInputs.some((el) => el.textContent === 'uuid-cash-wallet')).toBe(true);
+});
+
+test('existing today breakdown snapshot auto-opens denomination mode only for its scoped account', async () => {
+  const now = new Date();
+  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  mockGetCashDenominationsForAccountDate.mockImplementation(async (accountId: string) =>
+    accountId === CASH_WALLET.id
+      ? [{ id: 'd1', accountId: CASH_WALLET.id, date: today, denomination: 100, count: 4 }]
+      : [],
+  );
+  setupPage(CASH_WALLET);
+  render(<AvailableBalancePage />);
+  expect((await screen.findAllByTestId('cash-denomination-input')).length).toBeGreaterThan(0);
+  expect(
+    screen
+      .getAllByTestId('cash-denomination-input')
+      .every((el) => el.textContent === CASH_WALLET.id),
+  ).toBe(true);
+});
+
+test('legacy null accountId rows never auto-open or attribute to a cash account', async () => {
+  const now = new Date();
+  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  // Defensive: even if a caller/mocked read returns unscoped legacy rows, the
+  // page ignores anything whose accountId does not match the scoped account.
+  mockGetCashDenominationsForAccountDate.mockResolvedValue([
+    { id: 'legacy', accountId: null, date: today, denomination: 100, count: 4 },
+  ]);
+  setupPage(CASH_WALLET);
+  render(<AvailableBalancePage />);
+  expect(await screen.findAllByLabelText('Current balance for Main Wallet')).not.toHaveLength(0);
+  await act(async () => {
+    await Promise.resolve();
+  });
+  expect(screen.queryAllByTestId('cash-denomination-input')).toHaveLength(0);
+});
+
+test('archived cash account keeps its own scoped denomination picker alongside an active cash account', async () => {
+  const activeCash: Account = {
+    ...CASH_WALLET,
+    id: 'uuid-active-cash',
+    name: 'Active Wallet',
+  };
+  const archivedCash: Account = {
+    ...CASH_WALLET,
+    id: 'uuid-archived-cash',
+    name: 'Old Cash',
+    archived: true,
+  };
+  mockUseTransactionContext.mockReturnValue({
+    transactions: [],
+    accounts: [activeCash, archivedCash],
+    isLoading: false,
+    isScopeVerified: true,
+    hideAmounts: false,
+    addTransaction: jest.fn().mockResolvedValue(undefined),
+    refreshTransactions: jest.fn().mockResolvedValue(undefined),
+  });
+  mockUseAuth.mockReturnValue({
+    state: 'authenticated',
+    user: { id: 'user-1' },
+    authGeneration: 0,
+  });
+  render(<AvailableBalancePage />);
+  expect(await screen.findAllByLabelText('Current balance for Active Wallet')).not.toHaveLength(0);
+  expect(await screen.findAllByLabelText('Current balance for Old Cash')).not.toHaveLength(0);
+  expect(screen.getAllByTestId('cash-mode-toggle-uuid-active-cash').length).toBeGreaterThan(0);
+  expect(screen.getAllByTestId('cash-mode-toggle-uuid-archived-cash').length).toBeGreaterThan(0);
+
+  fireEvent.click(screen.getAllByTestId('cash-mode-toggle-uuid-active-cash')[0]);
+  const activeInputs = await screen.findAllByTestId('cash-denomination-input');
+  expect(activeInputs.length).toBeGreaterThan(0);
+  expect(activeInputs.every((el) => el.textContent === 'uuid-active-cash')).toBe(true);
+  expect(screen.queryAllByTestId('cash-denomination-region-uuid-archived-cash')).toHaveLength(0);
+
+  fireEvent.click(screen.getAllByTestId('cash-mode-toggle-uuid-archived-cash')[0]);
+  const allInputs = await screen.findAllByTestId('cash-denomination-input');
+  expect(allInputs.some((el) => el.textContent === 'uuid-archived-cash')).toBe(true);
+  expect(screen.queryAllByTestId('cash-denomination-region-uuid-archived-cash').length).toBeGreaterThan(0);
 });

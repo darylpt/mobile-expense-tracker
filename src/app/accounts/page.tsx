@@ -22,7 +22,9 @@ import React, {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react';
+import { useDialogBehavior } from '@/hooks/useDialogBehavior';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Header } from '@/components/layout/Header';
@@ -46,6 +48,7 @@ import {
   isCashAccount,
 } from '@/lib/reconciliation';
 import { formatSignedPhp } from '@/lib/money';
+import { getRovingTabTarget } from '@/lib/roving-tablist';
 import {
   ACCOUNT_TYPE_LABELS,
   isArchivedAccount,
@@ -56,6 +59,7 @@ import {
 } from '@/lib/account-types';
 import { toDisplayLiabilityBalance } from '@/lib/passbook';
 import { getPayLiabilityLabel } from '@/lib/account-labels';
+import { buildLiabilityPayPrefill, getTransferCategoryName } from '@/lib/pay-prefill';
 import {
   formatMonthYear,
   getNextMonthYear,
@@ -65,6 +69,7 @@ import {
 import type { Account } from '@/types';
 
 type AccountsTab = 'accounts' | 'reconcile' | 'stocks';
+const ACCOUNTS_TAB_ORDER: readonly AccountsTab[] = ['accounts', 'reconcile', 'stocks'];
 
 type SnapshotMap = Awaited<ReturnType<typeof getBalanceSnapshots>>;
 
@@ -91,6 +96,95 @@ function isScopeCurrent(
   liveToken: HubScopeToken
 ): boolean {
   return getAuthGeneration() === generation && liveToken === token;
+}
+
+const RECONCILE_MOBILE_QUERY = '(max-width: 1023px)';
+
+function subscribeReconcileMobile(onChange: () => void): () => void {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return () => undefined;
+  }
+  const query = window.matchMedia(RECONCILE_MOBILE_QUERY);
+  if (typeof query.addEventListener === 'function') {
+    query.addEventListener('change', onChange);
+    return () => query.removeEventListener('change', onChange);
+  }
+  if (typeof query.addListener === 'function') {
+    query.addListener(onChange);
+    return () => query.removeListener(onChange);
+  }
+  return () => undefined;
+}
+
+function getReconcileMobileSnapshot(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return false;
+  }
+  return window.matchMedia(RECONCILE_MOBILE_QUERY).matches;
+}
+
+function getReconcileMobileServerSnapshot(): boolean {
+  return false;
+}
+
+function MobileReconcileSheet({
+  account,
+  date,
+  onClose,
+  onSaved,
+}: {
+  account: Account;
+  date: string;
+  onClose: () => void;
+  onSaved: (value: number) => void;
+}): React.JSX.Element {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  useDialogBehavior(containerRef, {
+    isOpen: true,
+    onClose,
+    initialFocusRef: headingRef,
+  });
+  useEffect(() => {
+    const heading = headingRef.current;
+    if (!heading) return;
+    if (typeof heading.scrollIntoView === 'function') {
+      const reducedMotion =
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      heading.scrollIntoView({
+        block: 'start',
+        inline: 'nearest',
+        behavior: reducedMotion ? 'auto' : 'smooth',
+      });
+    }
+  }, [account.id]);
+  return (
+    <div
+      data-testid="reconcile-mobile-backdrop"
+      className="fixed inset-0 z-50 cursor-default bg-black/50 backdrop-blur-[2px] lg:hidden"
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <div
+        ref={containerRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Reconcile ${account.name}`}
+        tabIndex={-1}
+        className="fixed inset-x-0 bottom-0 z-50 max-h-[90dvh] overflow-y-auto overscroll-contain rounded-t-2xl bg-[var(--surface-canvas)] p-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] shadow-2xl focus:outline-none"
+      >
+        <ReconcileDrawer
+          account={account}
+          initialDate={date}
+          onClose={onClose}
+          onSaved={onSaved}
+          headingRef={headingRef}
+        />
+      </div>
+    </div>
+  );
 }
 
 function AccountsLoadingFallback() {
@@ -225,8 +319,9 @@ function AccountCard({
               role="progressbar"
               aria-label={`${account.name} credit utilization`}
               aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={Math.min(100, Math.max(0, Math.round(utilizationPct)))}
+              aria-valuemax={Math.max(100, Math.ceil(utilizationPct))}
+              aria-valuenow={Math.max(0, Math.round(utilizationPct))}
+              aria-valuetext={`${Math.max(0, Math.round(utilizationPct))}% used`}
               className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface-subtle)]"
             >
               <div
@@ -438,6 +533,17 @@ function AccountsHubContent() {
     [router, tabParam]
   );
 
+  const handleTabKeyDown = useCallback(
+    (event: React.KeyboardEvent<HTMLButtonElement>, current: AccountsTab) => {
+      const next = getRovingTabTarget(event.key, ACCOUNTS_TAB_ORDER, current);
+      if (!next) return;
+      event.preventDefault();
+      handleTabChange(next);
+      document.getElementById(`accounts-tab-${next}`)?.focus();
+    },
+    [handleTabChange]
+  );
+
   const {
     accountBalances,
     monthYear,
@@ -494,6 +600,11 @@ function AccountsHubContent() {
 
   const [reconcileDate, setReconcileDate] = useState<string>(() => getToday());
   const [selectedReconcileId, setSelectedReconcileId] = useState<string | null>(null);
+  const isMobileReconcile = useSyncExternalStore(
+    subscribeReconcileMobile,
+    getReconcileMobileSnapshot,
+    getReconcileMobileServerSnapshot,
+  );
 
   // Load saved balance snapshots when Reconcile tab is active (fenced by scope)
   const refreshSnapshots = useCallback(() => {
@@ -569,7 +680,7 @@ function AccountsHubContent() {
   }, [accountBalances]);
 
   const transferCategory = useMemo(
-    () => (categories ?? []).find((c) => c.type === 'transaction')?.name ?? 'Transfer',
+    () => getTransferCategoryName(categories),
     [categories]
   );
 
@@ -609,12 +720,7 @@ function AccountsHubContent() {
   const handlePayCard = useCallback(
     (account: Account) => {
       if (isArchivedAccount(account)) return;
-      openQuickAdd({
-        type: 'transaction',
-        toAccount: account.id,
-        category: transferCategory,
-        description: `Pay ${account.name}`,
-      });
+      openQuickAdd(buildLiabilityPayPrefill(account, transferCategory));
     },
     [openQuickAdd, transferCategory]
   );
@@ -626,6 +732,11 @@ function AccountsHubContent() {
       if (found) return found;
     }
     return accounts[0];
+  }, [accounts, selectedReconcileId]);
+
+  const mobileSelectedReconcileAccount = useMemo(() => {
+    if (!selectedReconcileId || accounts.length === 0) return null;
+    return accounts.find((a) => a.id === selectedReconcileId) ?? null;
   }, [accounts, selectedReconcileId]);
 
   const creditOwedWithLimitProp = (
@@ -674,8 +785,12 @@ function AccountsHubContent() {
                 key={tab.id}
                 type="button"
                 role="tab"
+                id={`accounts-tab-${tab.id}`}
                 aria-selected={selected}
+                aria-controls={selected ? `accounts-panel-${tab.id}` : undefined}
+                tabIndex={selected ? 0 : -1}
                 onClick={() => handleTabChange(tab.id)}
+                onKeyDown={(event) => handleTabKeyDown(event, tab.id)}
                 className={`min-h-11 flex-1 rounded-lg px-4 py-2 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] sm:flex-none sm:text-sm ${
                   selected
                     ? 'bg-[var(--accent-soft)] text-[var(--accent-text)] shadow-xs'
@@ -760,7 +875,13 @@ function AccountsHubContent() {
 
       {/* ── TAB 1: ACCOUNTS ──────────────────────────────── */}
       {activeTab === 'accounts' && (
-        <div role="tabpanel" aria-label="Accounts" className="space-y-5">
+        <div
+          id="accounts-panel-accounts"
+          role="tabpanel"
+          aria-label="Accounts"
+          aria-labelledby="accounts-tab-accounts"
+          className="space-y-5"
+        >
           {accounts.length === 0 ? (
             <div className="passbook-card mx-auto max-w-lg px-6 py-12 text-center">
               <p className="text-base font-semibold text-[var(--ink-primary)]">
@@ -944,7 +1065,13 @@ function AccountsHubContent() {
 
       {/* ── TAB 2: RECONCILE ─────────────────────────────── */}
       {activeTab === 'reconcile' && (
-        <div role="tabpanel" aria-label="Reconcile" className="space-y-5">
+        <div
+          id="accounts-panel-reconcile"
+          role="tabpanel"
+          aria-label="Reconcile"
+          aria-labelledby="accounts-tab-reconcile"
+          className="space-y-5"
+        >
           {accounts.length === 0 ? (
             <div className="passbook-card px-6 py-10 text-center text-sm text-[var(--ink-secondary)]">
               Add at least one account in{' '}
@@ -1014,6 +1141,7 @@ function AccountsHubContent() {
                         key={row.accountId}
                         type="button"
                         data-testid={`reconcile-row-${row.accountId}`}
+                        aria-pressed={isSelected}
                         onClick={() => setSelectedReconcileId(row.accountId)}
                         className={`flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent-ring)] ${
                           isSelected
@@ -1107,30 +1235,47 @@ function AccountsHubContent() {
                 </div>
               </div>
 
-              {/* Right: Inline ReconcileDrawer for the Selected Account */}
-              <div className="lg:col-span-5">
-                {activeReconcileAccount && (
-                  <ReconcileDrawer
-                    key={`${activeReconcileAccount.id}-${reconcileDate}`}
-                    account={activeReconcileAccount}
-                    initialDate={reconcileDate}
-                    onSaved={refreshSnapshots}
-                  />
-                )}
-              </div>
+              {/* Right: Inline ReconcileDrawer for the Selected Account (desktop) */}
+              {!isMobileReconcile && (
+                <div className="hidden lg:col-span-5 lg:block">
+                  {activeReconcileAccount && (
+                    <ReconcileDrawer
+                      key={`${activeReconcileAccount.id}-${reconcileDate}`}
+                      account={activeReconcileAccount}
+                      initialDate={reconcileDate}
+                      onSaved={refreshSnapshots}
+                    />
+                  )}
+                </div>
+              )}
             </div>
+          )}
+          {isMobileReconcile && mobileSelectedReconcileAccount && (
+            <MobileReconcileSheet
+              key={`${mobileSelectedReconcileAccount.id}-${reconcileDate}`}
+              account={mobileSelectedReconcileAccount}
+              date={reconcileDate}
+              onClose={() => setSelectedReconcileId(null)}
+              onSaved={refreshSnapshots}
+            />
           )}
         </div>
       )}
 
       {/* ── TAB 3: STOCKS ────────────────────────────────── */}
       {activeTab === 'stocks' && (
-        <div role="tabpanel" aria-label="Stocks" className="space-y-5">
+        <div
+          id="accounts-panel-stocks"
+          role="tabpanel"
+          aria-label="Stocks"
+          aria-labelledby="accounts-tab-stocks"
+          className="space-y-5"
+        >
           {stocksLoading || !aux.stocksLoaded ? (
             <div className="passbook-card h-36 animate-pulse p-5" />
           ) : aux.holdings && aux.holdings.holdings.length > 0 ? (
             <div className="space-y-4">
-              <PortfolioSummaryCard holdings={aux.holdings} />
+              <PortfolioSummaryCard holdings={aux.holdings} hideAmounts={hideAmounts} />
 
               <div className="passbook-card flex flex-wrap items-center justify-between gap-3 p-4">
                 <div>

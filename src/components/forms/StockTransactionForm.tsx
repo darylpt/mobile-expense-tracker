@@ -8,17 +8,19 @@ import React, { useState, useMemo } from 'react';
 import { Input } from '@/components/common/Input';
 import { Dropdown } from '@/components/common/Dropdown';
 import { Button } from '@/components/common/Button';
-import { getToday, formatCurrency } from '@/lib/utils';
+import { getToday } from '@/lib/utils';
+import { formatSignedPhp } from '@/lib/money';
 import type { Stock, StockTransaction } from '@/types';
 
 type TxInput = Omit<StockTransaction, 'id' | 'createdAt' | 'updatedAt'>;
 
 interface StockTransactionFormProps {
   stocks: Stock[];
+  hideAmounts?: boolean;
   onSubmit: (tx: TxInput) => Promise<void>;
 }
 
-export function StockTransactionForm({ stocks, onSubmit }: StockTransactionFormProps) {
+export function StockTransactionForm({ stocks, hideAmounts = false, onSubmit }: StockTransactionFormProps) {
   const [stockId, setStockId] = useState('');
   const [date, setDate] = useState(getToday());
   const [type, setType] = useState<'buy' | 'sell'>('buy');
@@ -142,25 +144,25 @@ export function StockTransactionForm({ stocks, onSubmit }: StockTransactionFormP
         <div className="flex flex-col gap-1.5">
           <span className="text-sm font-medium ink-secondary">Type</span>
           <div className="flex gap-3">
-            <label className="flex items-center gap-2 cursor-pointer">
+            <label className="flex min-h-11 items-center gap-2 cursor-pointer lg:min-h-9">
               <input
                 type="radio"
                 name="tx-type"
                 value="buy"
                 checked={type === 'buy'}
                 onChange={() => setType('buy')}
-                className="text-[var(--accent-primary)] focus:ring-[var(--accent-ring)]"
+                className="h-5 w-5 text-[var(--accent-primary)] focus:ring-[var(--accent-ring)]"
               />
               <span className="text-sm ink-primary">Buy</span>
             </label>
-            <label className="flex items-center gap-2 cursor-pointer">
+            <label className="flex min-h-11 items-center gap-2 cursor-pointer lg:min-h-9">
               <input
                 type="radio"
                 name="tx-type"
                 value="sell"
                 checked={type === 'sell'}
                 onChange={() => setType('sell')}
-                className="text-[var(--accent-primary)] focus:ring-[var(--accent-ring)]"
+                className="h-5 w-5 text-[var(--accent-primary)] focus:ring-[var(--accent-ring)]"
               />
               <span className="text-sm ink-primary">Sell</span>
             </label>
@@ -168,13 +170,13 @@ export function StockTransactionForm({ stocks, onSubmit }: StockTransactionFormP
         </div>
 
         {/* Enter by total amount toggle */}
-        <label className={`flex items-center gap-2 col-span-full ${selectedStock?.type === 'fund' ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'}`}>
+        <label className={`flex min-h-11 items-center gap-2 col-span-full lg:min-h-9 ${selectedStock?.type === 'fund' ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'}`}>
           <input
             type="checkbox"
             checked={byAmount}
             disabled={selectedStock?.type === 'fund'}
             onChange={(e) => { setByAmount(e.target.checked); setAmount(''); setShares(''); }}
-            className="rounded text-[var(--accent-primary)] focus:ring-[var(--accent-ring)] disabled:cursor-not-allowed"
+            className="h-5 w-5 rounded text-[var(--accent-primary)] focus:ring-[var(--accent-ring)] disabled:cursor-not-allowed"
           />
           <span className="text-sm ink-secondary">
             {selectedStock?.type === 'fund' ? 'Enter by total amount (funds only)' : 'Enter by total amount'}
@@ -184,7 +186,7 @@ export function StockTransactionForm({ stocks, onSubmit }: StockTransactionFormP
         {/* Shares / Amount */}
         {byAmount ? (
           <Input label="Amount" type="number" step="0.01" min="0" placeholder="0.00" value={amount}
-            onChange={(e) => setAmount(e.target.value)} leading={<span>₱</span>} required />
+            onChange={(e) => setAmount(e.target.value)} leading={<span>₱</span>} masked={hideAmounts} required />
         ) : (
           <Input label="Shares" type="number" step="any" min="0" placeholder="e.g. 100" value={shares}
             onChange={(e) => setShares(e.target.value)} required />
@@ -200,6 +202,7 @@ export function StockTransactionForm({ stocks, onSubmit }: StockTransactionFormP
           value={pricePerShare}
           onChange={(e) => setPricePerShare(e.target.value)}
           leading={<span>₱</span>}
+          masked={hideAmounts}
           required
         />
 
@@ -219,6 +222,7 @@ export function StockTransactionForm({ stocks, onSubmit }: StockTransactionFormP
           value={fees}
           onChange={(e) => setFees(e.target.value)}
           leading={<span>₱</span>}
+          masked={hideAmounts}
         />
       </div>
 
@@ -229,7 +233,7 @@ export function StockTransactionForm({ stocks, onSubmit }: StockTransactionFormP
             Total ({byAmount ? 'amount ± fees' : type === 'buy' ? 'shares × price + fees' : 'shares × price − fees'})
           </span>
           <span className="font-semibold tabular-nums ink-primary">
-            {formatCurrency(computedTotal)}
+            {formatSignedPhp(computedTotal, { hideAmounts })}
           </span>
         </div>
       </div>

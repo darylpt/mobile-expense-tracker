@@ -12,6 +12,10 @@ jest.mock('@/components/layout/GlobalErrorBanner', () => ({
   GlobalErrorBanner: () => <div data-testid="global-error-banner" />,
 }));
 
+jest.mock('@/components/layout/InstallHint', () => ({
+  InstallHint: () => null,
+}));
+
 jest.mock('@/components/layout/BottomNav', () => ({
   BottomNav: () => <nav data-testid="bottom-nav" />,
 }));

@@ -202,6 +202,7 @@ const NEGATIVE_PLAN = makePlan({
 
 interface RenderBoardOptions {
   plans?: PayoutPlan[];
+  hideAmounts?: boolean;
   readOnly?: boolean;
   isLoading?: boolean;
   error?: string | null;
@@ -225,7 +226,7 @@ function renderBoard(options: RenderBoardOptions = {}) {
       installmentSummary={INSTALLMENT_SUMMARY}
       isLoading={options.isLoading}
       error={options.error}
-      hideAmounts={false}
+      hideAmounts={options.hideAmounts ?? false}
       readOnly={options.readOnly}
       onAddPlan={onAddPlan}
       onUpdatePlan={onUpdatePlan}
@@ -359,6 +360,44 @@ describe('PayoutPlanBoard', () => {
     // No transfer checklist total -> prefill is disabled
     const prefill = col.getByTestId('btn-prefill-transfer') as HTMLButtonElement;
     expect(prefill.disabled).toBe(true);
+  });
+
+  it('masks the deficit copy under hideAmounts', () => {
+    renderBoard({ plans: [NEGATIVE_PLAN], hideAmounts: true });
+    const col = within(screen.getByTestId('payout-column-p2'));
+    expect(col.getByTestId('deficit-note').textContent).toBe(
+      'Deficit — savings splits clamped to ****',
+    );
+    expect(col.getByTestId('deficit-note').textContent).not.toContain('₱');
+  });
+
+  it('uses roving keyboard navigation on the mobile payout cycle tabs', () => {
+    renderBoard({ plans: [makePlan(), NEGATIVE_PLAN] });
+    const tablist = screen.getByRole('tablist', { name: 'Select payout cycle' });
+    const p1Tab = within(tablist).getByTestId('payout-chip-p1');
+    const p2Tab = within(tablist).getByTestId('payout-chip-p2');
+    expect(p1Tab.getAttribute('tabindex')).toBe('0');
+    expect(p2Tab.getAttribute('tabindex')).toBe('-1');
+    expect(p1Tab.getAttribute('aria-controls')).toBe('payout-cycle-panel-p1');
+
+    fireEvent.keyDown(p1Tab, { key: 'ArrowRight' });
+    expect(p2Tab.getAttribute('aria-selected')).toBe('true');
+    expect(p2Tab.getAttribute('tabindex')).toBe('0');
+    expect(p1Tab.getAttribute('tabindex')).toBe('-1');
+    expect(document.activeElement).toBe(p2Tab);
+
+    fireEvent.keyDown(p2Tab, { key: 'ArrowRight' });
+    expect(p1Tab.getAttribute('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(p1Tab);
+
+    fireEvent.keyDown(p1Tab, { key: 'ArrowLeft' });
+    expect(p2Tab.getAttribute('aria-selected')).toBe('true');
+    fireEvent.keyDown(p2Tab, { key: 'Home' });
+    expect(p1Tab.getAttribute('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(p1Tab);
+    fireEvent.keyDown(p1Tab, { key: 'End' });
+    expect(p2Tab.getAttribute('aria-selected')).toBe('true');
+    expect(document.activeElement).toBe(p2Tab);
   });
 
   it('toggles allocation and savings checkboxes inline via onUpdatePlan', async () => {
@@ -976,6 +1015,17 @@ describe('PayoutPlanBoard contextual payday due cues', () => {
       ...overrides,
     };
   }
+
+  it('renders the overdue pill with an opaque card fill and danger border for Twilight contrast', () => {
+    const due = makeDue({ urgency: 'overdue', daysFromToday: -2 });
+    renderBoard({ plans: [makePlan()], paydayDueItems: [due] });
+    const pill = screen.getByTestId('payday-due-pill-p1');
+    expect(pill.textContent).toBe('Overdue');
+    expect(pill.className).toContain('bg-[var(--surface-card)]');
+    expect(pill.className).toContain('border-[var(--semantic-danger)]/40');
+    expect(pill.className).toContain('text-semantic-danger');
+    expect(pill.className).not.toContain('bg-semantic-danger-soft');
+  });
 
   it('shows a due pill and Log Payday trigger opening Quick Add prefilled with today date', () => {
     const due = makeDue();

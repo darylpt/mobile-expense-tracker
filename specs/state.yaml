@@ -1,9 +1,9 @@
 project: "mobile-expense-tracker"
-version: "0.34.0"
+version: "0.38.0"
 phase: "build"
 current_epic: "personal-expense-bot-cutover"
-current_story: "templates-and-due-suggestions"
-last_action: "2026-12-30 — v0.34.0 QuickAdd templates + due/payday suggestions (IDB v21, local/reviewable migration 021, QuickAdd template strip/inline save, Settings Templates CRUD, conditional Overview Due & Payday card with explicit Review & Log/reversible Skip and zero silent writes, synced revision stores, seed/E2E matrix, docs). Previous: 2026-12-29 — v0.33.0 sync/conflict hardening: migration 020 non-managed write lockdown (local/reviewable, unapplied to hosting) with SQL suites; no direct PostgREST DML fallback + UpgradeRequiredSyncError/missing-revision read-only state machine; atomic local-delete archive/recovery for all 11 delete APIs + tombstone-safe restore; resyncAll 12 stores; honest last_sync_time gating; unified CloudSyncSection + sync-presentation (priority states, itemized decisions, Local-vs-Cloud comparison, masking, archive recovery, accurate dialogs, focus/ARIA/touch/contrast), Header/GlobalErrorBanner/ConfirmDialog/anchor fixes; scope-fenced hook refresh; deterministic seedSyncScenario fixtures + E2E matrix for all 10 UX states; docs/version 0.33.0; independent General Reviewer + Design Checker fix pass: cloud comparison fetch recovery, balance snapshot UUID restore/parent guards, plain dataset copy, reduced-motion Button, async ConfirmDialog lock, locked deep-link scroll, grammar/offline Try again/chaining/blockReason cleanup/discard semantics/archive-on-cloud-delete, user-scoped GlobalErrorBanner, Header title/version/pill responsive layout, GlobalErrorBanner 320px layout, Twilight badge contrast, deep-link in-viewport retry, duplicate stock labels/delete badges, offline strike icon."
+current_story: "cash-scope-paycard-pwa-pass"
+last_action: "2026-12-31 — v0.38.0 cash scope / Overview Pay action / PWA offline pass (IDB v22; migration 022 unchanged, operator-reported applied live 2026-12-31; no Supabase writer/API change): Track A per-account cash denominations (CashDenomination.accountId, v22 by-account-date index + deterministic cash/single/archived/null backfill, scoped CRUD/delete, scoped CashDenominationInput/available-balance/ReconcileDrawer, multi/archived cash independent pickers, legacy null ignored, ensureUuids/backup/sync null-omit + denom shape + unqueued pull adoption, schema probe, DD-124 retiring DD-121 single-cash guard); Track B Overview liability-row compact Pay action + shared pay-prefill QuickAdd prefill (DD-123 narrow DD-110/111 exception, locked order preserved, 44px below lg); Track C device-local dismissible install hint + build-generated versioned offline app-shell SW (postbuild out/sw.js, precache routes/assets, skipWaiting/clients.claim/no auto-reload, same-origin GET only/no cross-origin/API/RSC HTML cache, prod-only registration, DD-125 push declined); new unit tests + e2e/cash-account-scope.spec.ts, e2e/overview-pay-card.spec.ts, e2e/offline-app-shell.spec.ts (prod); DD-123–DD-125 + DD-121 note/conflict log + DESIGN/ARCHITECTURE_MAP/README/specs/project-spec/available-balance/retention/e2e/design-audit/state aligned; release follow-up: self-hosted latin variable fonts in src/app/fonts (next/font/local, OFL licenses) replacing build-time Google Fonts fetch to fix Next 16.2.9 CI build failures, offline E2E flake hardening; version 0.38.0."
 story_end: "2026-12-28T00:00:00Z"
 stories:
   - "stock-schema"
@@ -30,11 +30,17 @@ stories:
   - "overview-trend-charts"
   - "sync-conflict-hardening"
   - "templates-and-due-suggestions"
+  - "budget-ux-improvements"
+  - "ux-quality-pass"
+  - "ux-quality-pass-2"
+  - "ux-decisions-pass"
+  - "retention-ux-pass"
+  - "cash-scope-paycard-pwa-pass"
   - "personal-writer-single-principal-verify"
 metrics:
   total_skills_simulated: 97
   lifecycle_strictness: "maximum"
-  tests_passing: "1143/1143 Jest tests in 87 suites passed (v0.34.0, --runInBand, after review fixes); lint 0 errors/0 warnings and tsc clean; check:version and check:docs pass (migrations 001–021, DB v21, app 0.34.0); SQL suites expense-integration (incl. migration 021 tables/CHECKs/RPC/RLS/direct-DML lockdown), migration roles (incl. 021 missing-prereq 008/009/013, idempotency, role isolation) and staging-db (4 suites/78 tests) passed on disposable local PostgreSQL; blank-env static build success (13 routes); audit seed reset passed (6 templates, 2 occurrence resolutions, 0 blocked non-local requests); targeted blank-env Playwright templates-due-suggestions + overview-redesign 42/42 passed across chromium/mobile after final review fixes (earlier 63/63 incl. tablet); manual-blocked templates-due-manual-blocked 6/6 passed (desktop/mobile); production static-export E2E 24/24 passed (2026-12-30)"
+  tests_passing: "1308/1308 Jest tests in 104 suites passed (v0.38.0, --runInBand); lint 0 errors/0 warnings and tsc clean; check:version passes (0.38.0 across 5 files) and check:docs passes after doc updates; blank-env static build success (13 routes; postbuild emits out/sw.js with versioned cache and 55 precached URLs; fonts self-hosted in src/app/fonts via next/font/local); targeted blank-env Playwright plan §7 existing+new specs 141 passed / 1 pre-existing viewport-conditional skip across chromium/mobile (2026-12-31, 0 failures); prod static offline-app-shell spec 3/3 passed on each of three repeated runs with --repeat-each=3 (9/9, 2026-12-31); full prod static Playwright suite 27/27 passed (2026-12-31); affected dev specs cash-account-scope/overview-pay-card/retention-ux-pass 28/28 passed after follow-up fixes; migration 022 SQL verifier passed; migration 022 operator-reported applied live 2026-12-31 (not locally re-verified)"
   eslint_errors: 0
   eslint_warnings: 0
   ts_errors: 0

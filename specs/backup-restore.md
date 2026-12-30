@@ -19,7 +19,7 @@ One-click export of every store as a single portable JSON file.
 
 ### Stores included
 
-Every IndexedDB store the app owns (18 at DB v21): the fourteen financial/planning stores —
+Every IndexedDB store the app owns (18 at DB v22): the fourteen financial/planning stores —
 `transactions`, `accounts`, `categories`, `cashDenominations`, `payouts`,
 `payoutPlans`, `installmentBills`, `transactionTemplates`, `occurrenceResolutions`, `budgetTargets`, `balanceSnapshots`, `stocks`,
 `stockTransactions`, `dividends` — plus the safety stores `syncQueue`,
@@ -55,6 +55,15 @@ Every IndexedDB store the app owns (18 at DB v21): the fourteen financial/planni
 `data` is keyed by store name. Files written before 0.19.8 used `version: 1`
 with six camelCase fields; `normalizeBackup()` maps them onto the same store
 names, so old files still import.
+
+**Cash-denomination `accountId` normalization (v0.38.0, DB v22):** JSON backups
+round-trip `cashDenominations.accountId` (string or explicit `null`). When
+importing older backups that omit the field, `importAllData()` applies the same
+deterministic legacy fallback as the IDB v21→v22 upgrade: `'cash'` when that
+account id exists, else the single local cash-type account (including archived),
+else `null`. Explicit `null` values are preserved as unresolved legacy rows;
+explicit non-empty strings are preserved. Missing/malformed legacy account
+fields are tolerated during fallback classification and never block import.
 
 ### Implementation
 

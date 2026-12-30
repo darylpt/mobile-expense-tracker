@@ -30,6 +30,24 @@ async function checkTable(label, table, migration) {
   if (missing) failures += 1;
 }
 
+async function checkColumn(label, table, column, migration) {
+  const response = await fetch(
+    `${url}/rest/v1/${table}?select=${encodeURIComponent(column)}&limit=1`,
+    { headers },
+  );
+  const text = await response.text();
+  const missing =
+    response.status === 404 ||
+    response.status === 400 ||
+    text.includes('42703') ||
+    /column .* does not exist/i.test(text) ||
+    text.includes('PGRST204');
+  console.log(
+    `${missing ? 'MISSING' : 'ok     '}  column ${label} (${table}.${column})${missing ? `  — apply ${migration}` : ''}`,
+  );
+  if (missing) failures += 1;
+}
+
 async function checkRpc(label, fn, body, migration) {
   const response = await fetch(`${url}/rest/v1/rpc/${fn}`, {
     method: 'POST',
@@ -52,6 +70,12 @@ await checkTable('payout plans', 'payout_plans', '017_payout_plans_and_installme
 await checkTable('installment bills', 'installment_bills', '017_payout_plans_and_installments.sql');
 await checkTable('transaction templates', 'transaction_templates', '021_templates_and_occurrence_resolutions.sql');
 await checkTable('occurrence resolutions', 'occurrence_resolutions', '021_templates_and_occurrence_resolutions.sql');
+await checkColumn(
+  'cash denomination account scope',
+  'cash_denominations',
+  'account_id',
+  '022_cash_denomination_account_scope.sql',
+);
 
 await checkRpc(
   'managed write',

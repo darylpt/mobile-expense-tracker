@@ -34,7 +34,8 @@ import {
   getOrphanAccountGroups,
   relinkOrphanedAccountRefs,
 } from '@/lib/idb';
-import { formatCurrency, formatImportError } from '@/lib/utils';
+import { formatImportError } from '@/lib/utils';
+import { formatSignedPhp } from '@/lib/money';
 import {
   ACCOUNT_TYPE_LABELS,
   ASSET_ACCOUNT_TYPES,
@@ -211,7 +212,11 @@ function SettingsContent() {
     moveTemplateTo,
   } = useTemplates();
 
-  const { refreshTransactions, transactions = [] } = useTransactionContext();
+  const {
+    refreshTransactions,
+    transactions = [],
+    hideAmounts = false,
+  } = useTransactionContext();
   const { state: authState } = useAuth();
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -378,6 +383,7 @@ function SettingsContent() {
         return (
           <AccountsSection
             accounts={accounts}
+            hideAmounts={hideAmounts}
             onAdd={addAccount}
             onUpdate={updateAccount}
             onDelete={deleteAccount}
@@ -413,6 +419,7 @@ function SettingsContent() {
         return (
           <ManageTickers
             stocks={stocks}
+            hideAmounts={hideAmounts}
             onAdd={addStockFn}
             onUpdate={updateStockFn}
             onDelete={deleteStockFn}
@@ -432,7 +439,11 @@ function SettingsContent() {
           <div className="space-y-6">
             <BackupSection />
             <ImportSection onImported={refreshAfterReplacement} />
-            <OrphanReviewSection accounts={accounts} onRelinked={refreshAfterReplacement} />
+            <OrphanReviewSection
+              accounts={accounts}
+              hideAmounts={hideAmounts}
+              onRelinked={refreshAfterReplacement}
+            />
           </div>
         );
       case 'applock':
@@ -499,7 +510,7 @@ function SettingsContent() {
                 </h2>
                 <div className="overflow-hidden rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)]">
                   <HubLink onClick={() => openMobileSection('accounts')} icon={CreditCardIcon}>Accounts &amp; Balances</HubLink>
-                  <HubLink onClick={() => openMobileSection('categories')} icon={TagIcon}>Category Mapping</HubLink>
+                  <HubLink onClick={() => openMobileSection('categories')} icon={TagIcon}>Categories</HubLink>
                   <HubLink onClick={() => openMobileSection('templates')} icon={TemplateIcon}>Quick Add Templates</HubLink>
                   <HubLink onClick={() => openMobileSection('stocks')} icon={TrendingUpIcon}>Stock Tickers</HubLink>
                 </div>
@@ -725,11 +736,14 @@ function AccountTypeSelect({
 function AccountFormFields({
   values,
   onPatch,
+  hideAmounts = false,
 }: {
   values: Record<string, string>;
   onPatch: (patch: Record<string, string>) => void;
+  hideAmounts?: boolean;
 }) {
   const archivedHelpId = React.useId();
+  const fieldIdBase = React.useId();
   const accountType = (values.accountType as AccountType) || 'cash';
   const accountClass = getAccountClassForType(accountType);
   const liability = accountClass === 'liability';
@@ -738,6 +752,8 @@ function AccountFormFields({
   return (
     <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
       <Input
+        id={`${fieldIdBase}-name`}
+        label="Account name"
         value={values.name ?? ''}
         onChange={(e) => onPatch({ name: e.target.value })}
         placeholder="Account name"
@@ -754,6 +770,8 @@ function AccountFormFields({
         }}
       />
       <Input
+        id={`${fieldIdBase}-starting`}
+        label={liability ? 'Starting Amount Owed (₱)' : 'Starting balance'}
         type="number"
         step="any"
         value={values.startingBalance ?? '0'}
@@ -761,16 +779,17 @@ function AccountFormFields({
         placeholder={liability ? '0.00' : undefined}
         aria-label={liability ? 'Starting Amount Owed (₱)' : 'Starting balance'}
         leading={<span>₱</span>}
+        masked={hideAmounts}
       />
       {!liability && !custodial && (
-        <label className="flex items-center gap-2 self-end pb-2 text-sm text-[var(--ink-secondary)] transition-colors hover:text-[var(--ink-primary)]">
+        <label className="flex min-h-11 items-center gap-2 self-end text-sm text-[var(--ink-secondary)] transition-colors hover:text-[var(--ink-primary)] lg:min-h-9">
           <input
             type="checkbox"
             checked={(values.includeInSpendable ?? 'true') === 'true'}
             onChange={(e) =>
               onPatch({ includeInSpendable: e.target.checked ? 'true' : 'false' })
             }
-            className="rounded border-[var(--border-hairline)] text-[var(--accent-text)] focus:ring-[var(--accent-ring)]"
+            className="h-5 w-5 rounded border-[var(--border-hairline)] text-[var(--accent-text)] focus:ring-[var(--accent-ring)]"
           />
           Include in Spendable Cash
         </label>
@@ -788,6 +807,8 @@ function AccountFormFields({
       {liability && (
         <>
           <Input
+            id={`${fieldIdBase}-credit-limit`}
+            label="Credit Limit (₱)"
             type="number"
             step="any"
             min="0"
@@ -796,8 +817,11 @@ function AccountFormFields({
             placeholder="Optional"
             aria-label="Credit Limit (₱)"
             leading={<span>₱</span>}
+            masked={hideAmounts}
           />
           <Input
+            id={`${fieldIdBase}-statement-day`}
+            label="Statement Day (1–28)"
             type="number"
             min="1"
             max="28"
@@ -808,6 +832,8 @@ function AccountFormFields({
             aria-label="Statement Day (1–28)"
           />
           <Input
+            id={`${fieldIdBase}-payment-due-day`}
+            label="Payment Due Day (1–28)"
             type="number"
             min="1"
             max="28"
@@ -820,6 +846,8 @@ function AccountFormFields({
         </>
       )}
       <Input
+        id={`${fieldIdBase}-rollup-group`}
+        label="Rollup Group"
         type="text"
         value={values.rollupGroup ?? ''}
         onChange={(e) => onPatch({ rollupGroup: e.target.value })}
@@ -855,13 +883,21 @@ function AccountFormFields({
 
 interface AccountsSectionProps {
   accounts: Account[];
+  hideAmounts?: boolean;
   onAdd: (account: Omit<Account, 'id' | 'createdAt' | 'updatedAt'>) => Promise<string>;
   onUpdate: (account: Partial<Account> & Pick<Account, 'id'>) => Promise<void>;
   onDelete: (id: string) => Promise<void>;
   onMoveTo: (id: string, targetIndex: number) => Promise<void>;
 }
 
-function AccountsSection({ accounts, onAdd, onUpdate, onDelete, onMoveTo }: AccountsSectionProps) {
+function AccountsSection({
+  accounts,
+  hideAmounts = false,
+  onAdd,
+  onUpdate,
+  onDelete,
+  onMoveTo,
+}: AccountsSectionProps) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [addMode, setAddMode] = useState(false);
   const [editValues, setEditValues] = useState<Record<string, string>>({});
@@ -1019,14 +1055,14 @@ function AccountsSection({ accounts, onAdd, onUpdate, onDelete, onMoveTo }: Acco
               const startingBalanceDisplay =
                 startingDisplay !== null
                   ? startingDisplay.isOverpayment
-                    ? `Credit: ${formatCurrency(startingDisplay.overpaymentAmount)}`
-                    : `Owed: ${formatCurrency(startingDisplay.amountOwed)}`
-                  : formatCurrency(account.startingBalance ?? 0);
+                    ? `Credit: ${formatSignedPhp(startingDisplay.overpaymentAmount, { hideAmounts })}`
+                    : `Owed: ${formatSignedPhp(startingDisplay.amountOwed, { hideAmounts })}`
+                  : formatSignedPhp(account.startingBalance ?? 0, { hideAmounts });
 
               return editingId === account.id ? (
                 <tr key={account.id} className="border-b border-[var(--border-hairline)]">
                   <td colSpan={4} className="py-3">
-                    <AccountFormFields values={editValues} onPatch={patchEditValues} />
+                    <AccountFormFields values={editValues} onPatch={patchEditValues} hideAmounts={hideAmounts} />
                     <div className="mt-3 flex justify-end gap-1">
                       <Button variant="ghost" size="sm" onClick={handleSaveEdit}>Save</Button>
                       <Button variant="ghost" size="sm" onClick={cancelEdit}>Cancel</Button>
@@ -1081,11 +1117,11 @@ function AccountsSection({ accounts, onAdd, onUpdate, onDelete, onMoveTo }: Acco
                   </td>
                   <td className="py-2 px-2 text-right tabular-money">
                     {startingDisplay?.isOverpayment ? (
-                      <span className="inline-flex rounded-full bg-[var(--semantic-positive-soft)] px-1.5 py-0.5 text-xs font-semibold text-[var(--semantic-positive)]">
+                      <span className="tabular-money inline-flex rounded-full bg-[var(--semantic-positive-soft)] px-1.5 py-0.5 text-xs font-semibold text-[var(--semantic-positive)]">
                         {startingBalanceDisplay}
                       </span>
                     ) : (
-                      startingBalanceDisplay
+                      <span className="tabular-money">{startingBalanceDisplay}</span>
                     )}
                   </td>
                   <td className="py-2 pl-2 text-right">
@@ -1107,7 +1143,7 @@ function AccountsSection({ accounts, onAdd, onUpdate, onDelete, onMoveTo }: Acco
             {addMode && (
               <tr className="border-b border-[var(--border-hairline)]">
                 <td colSpan={4} className="py-3">
-                  <AccountFormFields values={editValues} onPatch={patchEditValues} />
+                  <AccountFormFields values={editValues} onPatch={patchEditValues} hideAmounts={hideAmounts} />
                   <div className="mt-3 flex justify-end gap-1">
                     <Button variant="ghost" size="sm" onClick={handleSaveAdd}>Save</Button>
                     <Button variant="ghost" size="sm" onClick={cancelAdd}>Cancel</Button>
@@ -1137,13 +1173,13 @@ function AccountsSection({ accounts, onAdd, onUpdate, onDelete, onMoveTo }: Acco
           const startingBalanceDisplay =
             startingDisplay !== null
               ? startingDisplay.isOverpayment
-                ? `Credit: ${formatCurrency(startingDisplay.overpaymentAmount)}`
-                : `Owed: ${formatCurrency(startingDisplay.amountOwed)}`
-              : formatCurrency(account.startingBalance ?? 0);
+                ? `Credit: ${formatSignedPhp(startingDisplay.overpaymentAmount, { hideAmounts })}`
+                : `Owed: ${formatSignedPhp(startingDisplay.amountOwed, { hideAmounts })}`
+              : formatSignedPhp(account.startingBalance ?? 0, { hideAmounts });
 
           return editingId === account.id ? (
             <div key={account.id} className="rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-subtle)] p-3">
-              <AccountFormFields values={editValues} onPatch={patchEditValues} />
+              <AccountFormFields values={editValues} onPatch={patchEditValues} hideAmounts={hideAmounts} />
               <div className="mt-2 flex justify-end gap-2">
                 <Button variant="primary" size="sm" onClick={handleSaveEdit}>Save</Button>
                 <Button variant="ghost" size="sm" onClick={cancelEdit}>Cancel</Button>
@@ -1163,7 +1199,7 @@ function AccountsSection({ accounts, onAdd, onUpdate, onDelete, onMoveTo }: Acco
                 />
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-1">
-                    <span className="truncate font-medium text-[var(--ink-primary)]">{account.name}</span>
+                    <span className="line-clamp-2 min-w-0 break-words font-medium text-[var(--ink-primary)]">{account.name}</span>
                     <span className="rounded-full bg-[var(--surface-subtle)] px-1.5 py-0.5 text-xs font-medium text-[var(--ink-secondary)]">
                       {typeLabel}
                     </span>
@@ -1183,7 +1219,7 @@ function AccountsSection({ accounts, onAdd, onUpdate, onDelete, onMoveTo }: Acco
                   </div>
                   <div className="text-xs text-[var(--ink-muted)]">
                     {startingDisplay?.isOverpayment ? (
-                      <span className="inline-flex rounded-full bg-[var(--semantic-positive-soft)] px-1.5 py-0.5 text-xs font-semibold text-[var(--semantic-positive)]">
+                      <span className="tabular-money inline-flex rounded-full bg-[var(--semantic-positive-soft)] px-1.5 py-0.5 text-xs font-semibold text-[var(--semantic-positive)]">
                         {startingBalanceDisplay}
                       </span>
                     ) : (
@@ -1222,7 +1258,7 @@ function AccountsSection({ accounts, onAdd, onUpdate, onDelete, onMoveTo }: Acco
         })}
         {addMode && (
           <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-subtle)] p-3">
-            <AccountFormFields values={editValues} onPatch={patchEditValues} />
+            <AccountFormFields values={editValues} onPatch={patchEditValues} hideAmounts={hideAmounts} />
             <div className="mt-2 flex justify-end gap-2">
               <Button variant="primary" size="sm" onClick={handleSaveAdd}>Save</Button>
               <Button variant="ghost" size="sm" onClick={cancelAdd}>Cancel</Button>
@@ -1470,6 +1506,8 @@ function CategoriesSection({
                         <td className="pr-1" />
                         <td className="py-2 pr-4">
                           <Input
+                            id={`category-edit-${cat.id}`}
+                            label="Category name"
                             value={editValues.name ?? cat.name}
                             onChange={(e) =>
                               setEditValues({ ...editValues, name: e.target.value })
@@ -1539,6 +1577,8 @@ function CategoriesSection({
                       <td className="pr-1" />
                       <td className="py-2 pr-4">
                         <Input
+                          id={`category-add-${type}`}
+                          label="Category name"
                           value={editValues.name ?? ''}
                           onChange={(e) =>
                             setEditValues({ ...editValues, name: e.target.value })
@@ -1575,6 +1615,8 @@ function CategoriesSection({
                 editingId === cat.id ? (
                   <div key={cat.id} className="rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-subtle)] p-3">
                     <Input
+                      id={`category-mobile-edit-${cat.id}`}
+                      label="Category name"
                       value={editValues.name ?? cat.name}
                       onChange={(e) => setEditValues({ ...editValues, name: e.target.value })}
                       placeholder="Category name"
@@ -1598,7 +1640,7 @@ function CategoriesSection({
                         onMove={(targetIndex) => onMoveTo(cat.id, targetIndex)}
                       />
                       <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
-                        <span className="truncate font-medium text-[var(--ink-primary)]">{cat.name}</span>
+                        <span className="line-clamp-2 min-w-0 break-words font-medium text-[var(--ink-primary)]">{cat.name}</span>
                         {cat.hasDestinationAccount && (
                           <span className="ml-1 shrink-0 rounded bg-[var(--accent-soft)] px-1.5 py-0.5 text-xs font-medium text-[var(--accent-text)]">
                             → To
@@ -1634,6 +1676,8 @@ function CategoriesSection({
               {isAdding && (
                 <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-subtle)] p-3">
                   <Input
+                    id={`category-mobile-add-${type}`}
+                    label="Category name"
                     value={editValues.name ?? ''}
                     onChange={(e) => setEditValues({ ...editValues, name: e.target.value })}
                     placeholder="Category name"
@@ -2085,7 +2129,7 @@ function replacementStatusMessage(marker: DatasetReplacementMarker | null, cloud
 
 function ImportSection({ onImported }: { onImported: () => Promise<void> }) {
   const { state: authState, user, authGeneration = 0 } = useAuth();
-  const { isScopeVerified } = useTransactionContext();
+  const { isScopeVerified, hideAmounts = false } = useTransactionContext();
   const [csvText, setCsvText] = useState('');
   const [parsed, setParsed] = useState<ParsedCsv | null>(null);
   const [isImporting, setIsImporting] = useState(false);
@@ -2373,6 +2417,7 @@ Date,Amount,Description,Type,Category,From Account,To Account
         onImport={handleImport}
         onCancel={handleCancel}
         isImporting={isImporting}
+        hideAmounts={hideAmounts}
       />
       </section>
 
@@ -2412,9 +2457,11 @@ Date,Amount,Description,Type,Category,From Account,To Account
 
 function OrphanReviewSection({
   accounts,
+  hideAmounts = false,
   onRelinked,
 }: {
   accounts: Account[];
+  hideAmounts?: boolean;
   onRelinked: () => Promise<void>;
 }) {
   const { transactions } = useTransactionContext();
@@ -2527,7 +2574,14 @@ function OrphanReviewSection({
                     </code>
                   </div>
                   <p className="shrink-0 text-sm text-[var(--ink-secondary)]">
-                    In {formatCurrency(group.inflow)} · Out {formatCurrency(group.outflow)}
+                    In{' '}
+                    <span className="tabular-money">
+                      {formatSignedPhp(group.inflow, { hideAmounts })}
+                    </span>{' '}
+                    · Out{' '}
+                    <span className="tabular-money">
+                      {formatSignedPhp(group.outflow, { hideAmounts })}
+                    </span>
                   </p>
                 </div>
 
@@ -2542,7 +2596,7 @@ function OrphanReviewSection({
                           {tx.date} · {tx.category}
                         </span>
                         <span className="tabular-money text-[var(--ink-primary)]">
-                          {formatCurrency(tx.amount)}
+                          {formatSignedPhp(tx.amount, { hideAmounts })}
                         </span>
                       </div>
                       <p className="mt-0.5 text-xs text-[var(--ink-muted)]">

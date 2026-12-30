@@ -225,8 +225,10 @@ for (const viewport of VIEWPORTS) {
         expect(await clickableRow.getAttribute('tabindex')).toBeNull();
         expect(await clickableRow.getAttribute('aria-expanded')).toBeNull();
       } else {
-        const clickableCard = visible(page.locator('main [role="button"][aria-expanded]'));
-        await expectCursor(clickableCard, 'pointer');
+        const mobilePassbookToggle = visible(
+          page.locator('main .passbook-card button[aria-expanded]').first()
+        );
+        await expectCursor(mobilePassbookToggle, 'pointer');
       }
       await expectCursor(
         visible(page.getByRole('link', { name: /Back to Accounts/ })),

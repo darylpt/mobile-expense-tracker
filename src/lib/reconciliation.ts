@@ -47,11 +47,10 @@ export function calculateReconciliationDiff(
 export function isCashAccount(
   account: Pick<Account, 'id' | 'name' | 'accountType'>
 ): boolean {
-  return (
-    account.accountType === 'cash' ||
-    account.id.trim().toLowerCase() === 'cash' ||
-    account.name.trim().toLowerCase() === 'cash'
-  );
+  const id = typeof account?.id === 'string' ? account.id.trim().toLowerCase() : '';
+  const name =
+    typeof account?.name === 'string' ? account.name.trim().toLowerCase() : '';
+  return account?.accountType === 'cash' || id === 'cash' || name === 'cash';
 }
 
 /**

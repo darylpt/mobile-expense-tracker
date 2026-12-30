@@ -320,7 +320,14 @@ test.describe('Empty-state onboarding guidance', () => {
       await expect(main.getByText(/Data Tools \(Import \/ Export Data on mobile\)/)).toBeVisible();
       await expect(main.getByText(/then Import from Google Sheets/)).toBeVisible();
       await expect(main.getByRole('link', { name: 'Open Settings' })).toHaveAttribute('href', /^\/settings\/?$/);
-      await expect(main.getByRole('link', { name: /import/i })).toHaveCount(0);
+      const importLinks = main.getByRole('link', { name: /import/i });
+      if (route.path === '/') {
+        // The first-run getting-started checklist links to Settings → Data Tools.
+        await expect(importLinks).toHaveCount(1);
+        await expect(importLinks).toHaveAttribute('href', /^\/settings\/?\?section=data$/);
+      } else {
+        await expect(importLinks).toHaveCount(0);
+      }
     }
   });
 });

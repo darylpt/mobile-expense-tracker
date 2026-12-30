@@ -21,12 +21,14 @@ import { validateInstallmentBill } from '@/lib/payout-plan';
 import { getToday } from '@/lib/utils';
 import type { Account, InstallmentBill } from '@/types';
 import { useDialogBehavior } from '@/hooks/useDialogBehavior';
+import { MaskedInput } from '@/components/common/MaskedInput';
 
 export interface InstallmentBillModalProps {
   open: boolean;
   /** Existing bill for edit mode, or null for create mode. */
   bill: InstallmentBill | null;
   accounts: Account[];
+  hideAmounts?: boolean;
   onClose: () => void;
   onSave: (
     bill: Omit<InstallmentBill, 'id' | 'createdAt' | 'updatedAt'>,
@@ -64,6 +66,7 @@ export function InstallmentBillModal({
   open,
   bill,
   accounts,
+  hideAmounts = false,
   onClose,
   onSave,
 }: InstallmentBillModalProps): React.JSX.Element | null {
@@ -387,7 +390,8 @@ export function InstallmentBillModal({
               <label htmlFor="installment-bill-monthly" className={labelClass}>
                 Monthly Bill (₱)
               </label>
-              <input
+              <MaskedInput
+                masked={hideAmounts}
                 id="installment-bill-monthly"
                 type="number"
                 min={0}
@@ -404,7 +408,8 @@ export function InstallmentBillModal({
               <label htmlFor="installment-bill-total-amount" className={labelClass}>
                 Total Amount (₱)
               </label>
-              <input
+              <MaskedInput
+                masked={hideAmounts}
                 id="installment-bill-total-amount"
                 type="number"
                 min={0}
@@ -426,11 +431,11 @@ export function InstallmentBillModal({
               <span>
                 Total preview:{' '}
                 <span className="tabular-money ink-primary">
-                  {formatSignedPhp(parsedTotalAmountPreview ?? 0)}
+                  {formatSignedPhp(parsedTotalAmountPreview ?? 0, { hideAmounts })}
                 </span>{' '}
                 ÷ {parsedTotalTermsPreview} terms ≈{' '}
                 <span className="tabular-money font-semibold text-[var(--ink-primary)]">
-                  {formatSignedPhp(previewMonthly)}
+                  {formatSignedPhp(previewMonthly, { hideAmounts })}
                 </span>
                 /month
               </span>

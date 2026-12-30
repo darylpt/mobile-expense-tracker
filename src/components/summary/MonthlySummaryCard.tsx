@@ -10,16 +10,24 @@
 
 'use client';
 
-import React, { useState, useEffect, useMemo, useRef, useLayoutEffect } from 'react';
+import React, { useCallback, useState, useEffect, useMemo, useRef, useLayoutEffect } from 'react';
 import Link from 'next/link';
 import { useAuth } from '@/context/AuthContext';
 import { useTransactionContext } from '@/context/TransactionContext';
+import { useQuickAdd } from '@/context/QuickAddContext';
 import { useTransactions } from '@/hooks/useTransactions';
 import { useCategories } from '@/hooks/useCategories';
+import { useAccounts } from '@/hooks/useAccounts';
 import { getAllBudgetTargets, setBudgetTarget } from '@/lib/idb';
 import { getAuthGeneration } from '@/lib/auth-scope';
 import type { BalanceSheetSummary as BalanceSheetData } from '@/lib/aggregations';
-import { buildBudgetProgress } from '@/lib/budgets';
+import {
+  buildBudgetProgress,
+  formatBudgetSaveMessage,
+  getPreviousMonthSpendingByCategory,
+  hasPreviousMonthBudgetHistory,
+} from '@/lib/budgets';
+import { useMonthRollover } from '@/hooks/useMonthRollover';
 import { fromCentavos, toCentavos } from '@/lib/money';
 import { SAVINGS_MIGRATION_NOTICE_KEY } from '@/lib/constants';
 import {
@@ -28,8 +36,9 @@ import {
   getPreviousMonthYear,
   getNextMonthYear,
 } from '@/lib/utils';
-import { Button } from '@/components/common/Button';
 import { OverviewHero } from './OverviewHero';
+import { BudgetEditor } from './BudgetEditor';
+import type { BudgetPersistedChange, BudgetSaveOutcome, BudgetScopeSave } from './BudgetEditor';
 import { BudgetWatchlist } from './BudgetWatchlist';
 import { AccountsSnapshot } from './AccountsSnapshot';
 import { RecentTransactionsStrip } from './RecentTransactionsStrip';
@@ -37,8 +46,11 @@ import { BalanceSheetSummary } from './BalanceSheetSummary';
 import { CashFlowTrendChart } from './CashFlowTrendChart';
 import { CategoryBreakdown } from './CategoryBreakdown';
 import { DueSuggestionsCard } from './DueSuggestionsCard';
+import { GettingStartedChecklist } from './GettingStartedChecklist';
 import { calculateOverviewTrends } from '@/lib/trends';
-import type { BudgetTarget, MonthYear } from '@/types';
+import { buildLiabilityPayPrefill, getTransferCategoryName } from '@/lib/pay-prefill';
+import { isArchivedAccount } from '@/lib/account-types';
+import type { Account, BudgetTarget, MonthYear } from '@/types';
 
 const EMPTY_BALANCE_SHEET: BalanceSheetData = {
   spendableCash: 0,
@@ -79,16 +91,31 @@ export function MonthlySummaryCard() {
     isScopeVerified ? 'verified' : 'locked'
   }`;
 
-  const { categories, getCategoriesByType } = useCategories();
+  const { categories } = useCategories();
+  const { accounts } = useAccounts();
+  const { openQuickAdd } = useQuickAdd();
+  const transferCategory = useMemo(
+    () => getTransferCategoryName(categories),
+    [categories],
+  );
+  const handlePayLiability = useCallback(
+    (account: Account) => {
+      if (!canReadLocalData || getAuthGeneration() !== authGeneration) return;
+      if (isArchivedAccount(account)) return;
+      openQuickAdd(buildLiabilityPayPrefill(account, transferCategory));
+    },
+    [canReadLocalData, authGeneration, openQuickAdd, transferCategory],
+  );
   const currentCalendarMonth = getCurrentMonthYear();
   const isCurrentMonth =
     monthYear.year === currentCalendarMonth.year &&
     monthYear.month === currentCalendarMonth.month;
   const [editingBudgets, setEditingBudgets] = useState(false);
-  const [budgetEdits, setBudgetEdits] = useState<Record<string, string>>({});
+  const [editorFocusCategory, setEditorFocusCategory] = useState<string | null>(null);
+  const [budgetStatusMsg, setBudgetStatusMsg] = useState<string | null>(null);
   const editBudgetsButtonRef = useRef<HTMLButtonElement>(null);
-  const budgetEditorHeadingRef = useRef<HTMLHeadingElement>(null);
   const restoreEditBudgetsFocusRef = useRef(false);
+  const editorSessionRef = useRef(0);
   const [migrationState, setMigrationState] = useState<{
     scopeKey: string;
     notice: string | null;
@@ -196,6 +223,8 @@ export function MonthlySummaryCard() {
     };
     setBudgetState(activeBudgetState);
     if (editingBudgets) setEditingBudgets(false);
+    if (editorFocusCategory !== null) setEditorFocusCategory(null);
+    if (budgetStatusMsg !== null) setBudgetStatusMsg(null);
   }
 
   const scopeToken = activeBudgetState.token;
@@ -216,6 +245,10 @@ export function MonthlySummaryCard() {
     const m = monthYear.month + 1;
     return `${monthYear.year}-${String(m).padStart(2, '0')}`;
   }, [monthYear]);
+  const monthStrRef = useRef(monthStr);
+  useLayoutEffect(() => {
+    monthStrRef.current = monthStr;
+  }, [monthStr]);
 
   // Fetch budget targets from IndexedDB only when auth scope is verified
   useEffect(() => {
@@ -258,13 +291,42 @@ export function MonthlySummaryCard() {
     [ctx.transactions, ctx.accounts, monthYear]
   );
 
-  // Move focus into the inline editor on open (it replaces BudgetWatchlist),
-  // and restore focus to the Edit Budgets button after Cancel/Save.
+  const previousMonthSpending = useMemo(
+    () =>
+      getPreviousMonthSpendingByCategory(ctx.transactions, categories, monthStr),
+    [ctx.transactions, categories, monthStr]
+  );
+
+  const previousMonthHasHistory = useMemo(
+    () =>
+      hasPreviousMonthBudgetHistory(
+        categories,
+        rawBudgetTargets,
+        ctx.transactions,
+        monthStr,
+      ),
+    [categories, rawBudgetTargets, ctx.transactions, monthStr],
+  );
+
+  const resetEditorForMonthChange = () => {
+    editorSessionRef.current += 1;
+    restoreEditBudgetsFocusRef.current = false;
+    setEditingBudgets(false);
+    setEditorFocusCategory(null);
+    setBudgetStatusMsg(null);
+  };
+
+  const selectMonth = (nextMonthYear: MonthYear) => {
+    resetEditorForMonthChange();
+    setMonthYear(nextMonthYear);
+  };
+
+  useMonthRollover(monthYear, selectMonth);
+
+  // Restore focus to the Edit Budgets button after Cancel/Save closes the
+  // shared editor (the editor itself focuses the heading or target input).
   useEffect(() => {
-    if (editingBudgets) {
-      budgetEditorHeadingRef.current?.focus();
-      return;
-    }
+    if (editingBudgets) return;
     if (restoreEditBudgetsFocusRef.current) {
       restoreEditBudgetsFocusRef.current = false;
       editBudgetsButtonRef.current?.focus();
@@ -273,60 +335,130 @@ export function MonthlySummaryCard() {
 
   // ── Editor handlers ─────────────────────────────────────────
 
-  const handleEditBudgets = () => {
+  const closeEditor = (restoreFocus: boolean) => {
+    restoreEditBudgetsFocusRef.current = restoreFocus;
+    setEditingBudgets(false);
+    setEditorFocusCategory(null);
+  };
+
+  const openEditor = (focusCategory: string | null) => {
     if (!canReadLocalData) return;
-    const cats = getCategoriesByType('expense');
-    if (cats.length === 0) return;
-    const plannedByCategory = new Map(
-      budgetSummary.rows.map((row) => [row.category, row.planned])
-    );
-    const edits: Record<string, string> = {};
-    for (const c of cats) {
-      edits[c.name] = String(plannedByCategory.get(c.name) ?? 0);
-    }
+    if (budgetSummary.rows.length === 0) return;
+    editorSessionRef.current += 1;
+    setBudgetStatusMsg(null);
     restoreEditBudgetsFocusRef.current = false;
-    setBudgetEdits(edits);
+    setEditorFocusCategory(focusCategory);
     setEditingBudgets(true);
   };
 
-  const handleSaveBudgets = async () => {
-    if (!canReadLocalData || getAuthGeneration() !== authGeneration) return;
+  const handleEditBudgets = () => {
+    openEditor(null);
+  };
+
+  const handleSetBudget = (category: string) => {
+    openEditor(category);
+  };
+
+  const handleSaveBudgets = async (
+    saves: BudgetScopeSave[]
+  ): Promise<BudgetSaveOutcome> => {
+    if (!canReadLocalData || getAuthGeneration() !== authGeneration) {
+      return { ok: false, message: 'Local data is locked to another account.' };
+    }
     const token = scopeToken;
     const generation = authGeneration;
-    for (const [cat, val] of Object.entries(budgetEdits)) {
-      if (getAuthGeneration() !== generation || scopeTokenRef.current !== token) return;
-      const parsed = parseFloat(val);
-      const amount =
-        Number.isFinite(parsed) && parsed >= 0 ? fromCentavos(toCentavos(parsed)) : 0;
-      await setBudgetTarget(cat, amount, monthStr);
+    const session = editorSessionRef.current;
+    const startedMonthStr = monthStr;
+    const isStaleEditor = () =>
+      session !== editorSessionRef.current ||
+      startedMonthStr !== monthStrRef.current;
+    const hasChanges = saves.some((save) => save.changes.length > 0);
+    if (!hasChanges) {
+      if (!isStaleEditor()) {
+        closeEditor(true);
+        setBudgetStatusMsg('No budget changes to save.');
+      }
+      return { ok: true, message: 'No budget changes to save.' };
     }
-    if (getAuthGeneration() !== generation || scopeTokenRef.current !== token) return;
-    restoreEditBudgetsFocusRef.current = true;
-    setEditingBudgets(false);
-    setBudgetVersion((v) => v + 1); // trigger re-fetch
+    const persistedChanges: BudgetPersistedChange[] = [];
+    try {
+      for (const save of saves) {
+        for (const change of save.changes) {
+          if (getAuthGeneration() !== generation || scopeTokenRef.current !== token) {
+            if (persistedChanges.length > 0) setBudgetVersion((v) => v + 1);
+            return {
+              ok: false,
+              message: 'Account changed while saving. Please reload.',
+              persistedChanges,
+            };
+          }
+          if (save.scope === 'month') {
+            await setBudgetTarget(change.category, change.amount, startedMonthStr);
+          } else {
+            await setBudgetTarget(change.category, change.amount);
+          }
+          persistedChanges.push({
+            scope: save.scope,
+            category: change.category,
+            amount: change.amount,
+          });
+        }
+      }
+      if (getAuthGeneration() !== generation || scopeTokenRef.current !== token) {
+        if (persistedChanges.length > 0) setBudgetVersion((v) => v + 1);
+        return {
+          ok: false,
+          message: 'Account changed while saving. Please reload.',
+          persistedChanges,
+        };
+      }
+      const message = formatBudgetSaveMessage(
+        saves.map((save) => ({ scope: save.scope, count: save.changes.length })),
+        monthLabel
+      );
+      if (!isStaleEditor()) {
+        closeEditor(true);
+        setBudgetStatusMsg(message);
+      }
+      setBudgetVersion((v) => v + 1);
+      return { ok: true, message };
+    } catch {
+      // Refresh persisted targets even after a partial write failure.
+      setBudgetVersion((v) => v + 1);
+      if (getAuthGeneration() !== generation || scopeTokenRef.current !== token) {
+        return {
+          ok: false,
+          message: 'Account changed while saving. Please reload.',
+          persistedChanges,
+        };
+      }
+      return {
+        ok: false,
+        message: 'Failed to save budget targets. Please try again.',
+        persistedChanges,
+      };
+    }
   };
 
   const handleCancelBudgets = () => {
-    restoreEditBudgetsFocusRef.current = true;
-    setEditingBudgets(false);
+    setBudgetStatusMsg(null);
+    closeEditor(true);
   };
 
   const handlePrevMonth = () => {
-    restoreEditBudgetsFocusRef.current = false;
-    setEditingBudgets(false);
-    setMonthYear(getPreviousMonthYear(monthYear));
+    selectMonth(getPreviousMonthYear(monthYear));
   };
 
   const handleNextMonth = () => {
-    restoreEditBudgetsFocusRef.current = false;
-    setEditingBudgets(false);
-    setMonthYear(getNextMonthYear(monthYear));
+    selectMonth(getNextMonthYear(monthYear));
   };
 
   const handleSelectTrendMonth = (nextMonthYear: MonthYear) => {
-    restoreEditBudgetsFocusRef.current = false;
-    setEditingBudgets(false);
-    setMonthYear(nextMonthYear);
+    selectMonth(nextMonthYear);
+  };
+
+  const handleThisMonth = () => {
+    selectMonth(getCurrentMonthYear());
   };
 
   if (isLoading || !canReadLocalData) {
@@ -353,6 +485,7 @@ export function MonthlySummaryCard() {
           >
             Open Settings
           </Link>
+          <GettingStartedChecklist accounts={accounts} categories={categories} />
         </div>
       </div>
     );
@@ -364,54 +497,6 @@ export function MonthlySummaryCard() {
     if (tx.type === 'transaction') transferCentavos += toCentavos(tx.amount);
   }
   const transferVolume = fromCentavos(transferCentavos);
-
-  const budgetEditor = (
-    <div className="surface-card border-hairline rounded-xl border p-4 shadow-xs sm:p-6">
-      <h2
-        ref={budgetEditorHeadingRef}
-        tabIndex={-1}
-        className="mb-1 text-base font-semibold ink-primary focus:outline-none"
-      >
-        Budget Targets
-      </h2>
-      <p className="mb-4 text-xs ink-muted">
-        Monthly targets for {monthLabel}
-      </p>
-      <div className="space-y-3">
-        {Object.entries(budgetEdits).map(([cat, value]) => (
-          <div key={cat} className="flex items-center gap-4">
-            <span className="w-36 shrink-0 truncate text-sm font-medium ink-secondary">
-              {cat}
-            </span>
-            <div className="relative max-w-48 flex-1">
-              <span className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-sm ink-muted">
-                ₱
-              </span>
-              <input
-                type="number"
-                step="0.01"
-                min="0"
-                aria-label={`${cat} budget target`}
-                value={value}
-                onChange={(e) =>
-                  setBudgetEdits({ ...budgetEdits, [cat]: e.target.value })
-                }
-                className="tabular-money surface-card border-hairline ink-primary min-h-11 w-full rounded-lg border py-1.5 pl-8 pr-3 text-sm transition-colors focus-visible:border-[var(--accent-ring)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:min-h-9"
-              />
-            </div>
-          </div>
-        ))}
-      </div>
-      <div className="mt-4 flex justify-end gap-2">
-        <Button variant="ghost" size="sm" onClick={handleCancelBudgets}>
-          Cancel
-        </Button>
-        <Button variant="primary" size="sm" onClick={handleSaveBudgets}>
-          Save Budgets
-        </Button>
-      </div>
-    </div>
-  );
 
   return (
     <div className="space-y-6">
@@ -427,6 +512,7 @@ export function MonthlySummaryCard() {
         allTransactions={ctx.transactions}
         onPreviousMonth={handlePrevMonth}
         onNextMonth={handleNextMonth}
+        onThisMonth={handleThisMonth}
       />
 
       {isCurrentMonth && <DueSuggestionsCard />}
@@ -441,8 +527,29 @@ export function MonthlySummaryCard() {
       */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start">
         <div className="flex min-w-0 flex-col gap-6 lg:col-span-7">
+          {budgetStatusMsg && !editingBudgets && (
+            <p
+              role="status"
+              aria-live="polite"
+              data-testid="budget-save-status"
+              className="rounded-lg border border-[var(--semantic-positive)]/30 bg-semantic-positive-soft px-3 py-2 text-sm text-semantic-positive"
+            >
+              {budgetStatusMsg}
+            </p>
+          )}
           {editingBudgets ? (
-            budgetEditor
+            <BudgetEditor
+              rows={budgetSummary.rows}
+              categories={categories}
+              budgetTargets={rawBudgetTargets}
+              monthStr={monthStr}
+              monthLabel={monthLabel}
+              hideAmounts={hideAmounts}
+              previousMonthSpending={previousMonthSpending}
+              initialFocusCategory={editorFocusCategory}
+              onCancel={handleCancelBudgets}
+              onSave={handleSaveBudgets}
+            />
           ) : (
             <BudgetWatchlist
               rows={budgetSummary.rows}
@@ -450,11 +557,15 @@ export function MonthlySummaryCard() {
               totalSpent={budgetSummary.totalSpent}
               totalDifference={budgetSummary.totalDifference}
               hideAmounts={hideAmounts}
-              monthLabel={monthLabel}
-              onEditBudgets={handleEditBudgets}
+              monthStr={monthStr}
+              onEditBudgets={
+                budgetSummary.rows.length > 0 ? handleEditBudgets : undefined
+              }
+              onSetBudget={handleSetBudget}
               editButtonRef={editBudgetsButtonRef}
               showHealthSummary
               prioritizeAlerts
+              previousMonthHasHistory={previousMonthHasHistory}
             />
           )}
           <CashFlowTrendChart
@@ -480,6 +591,7 @@ export function MonthlySummaryCard() {
             accounts={ctx.accounts}
             balanceSheet={balanceSheetSummary}
             hideAmounts={hideAmounts}
+            onPayLiability={handlePayLiability}
           />
         </div>
 

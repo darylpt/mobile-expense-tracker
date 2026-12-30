@@ -304,7 +304,7 @@ export function PayoutColumnCard({
         ? 'bg-semantic-positive-soft text-semantic-positive'
         : 'bg-[var(--surface-subtle)] text-[var(--ink-secondary)]'
       : paydayDueItem.urgency === 'overdue'
-        ? 'bg-semantic-danger-soft text-semantic-danger'
+        ? 'border border-[var(--semantic-danger)]/40 bg-[var(--surface-card)] text-semantic-danger'
         : paydayDueItem.urgency === 'today'
           ? 'bg-semantic-warning-soft text-semantic-warning'
           : 'bg-[var(--surface-subtle)] text-[var(--ink-secondary)]'
@@ -343,7 +343,7 @@ export function PayoutColumnCard({
               {isDeleting ? (
                 <span
                   data-testid="payout-status-pill"
-                  className="rounded-full bg-semantic-danger-soft px-1.5 py-0.5 text-xs font-semibold text-semantic-danger"
+                  className="rounded-full border border-[var(--semantic-danger)]/40 bg-[var(--surface-card)] px-1.5 py-0.5 text-xs font-semibold text-semantic-danger"
                 >
                   Deleting…
                 </span>
@@ -415,6 +415,7 @@ export function PayoutColumnCard({
                 </svg>
               </button>
 
+              {!(menuOpen && !readOnly) && <div id={menuId} hidden />}
               {menuOpen && !readOnly && (
                 <div
                   ref={menuRef}
@@ -685,7 +686,7 @@ export function PayoutColumnCard({
               data-testid="deficit-note"
               className="mt-1.5 rounded-md bg-[var(--semantic-danger-soft)] px-2.5 py-1.5 text-xs font-medium text-[var(--semantic-danger)]"
             >
-              Deficit — savings splits clamped to ₱0.00
+              Deficit — savings splits clamped to {formatSignedPhp(0, { hideAmounts })}
             </p>
           )}
 

@@ -2,7 +2,21 @@
 // budgets.test.ts — Tests for buildBudgetProgress
 // ============================================================
 
-import { buildBudgetProgress } from './budgets';
+import {
+  buildBudgetProgress,
+  getBudgetPacingNote,
+  getDailyAllowance,
+  getMonthPacing,
+  getPreviousMonthEffectiveTargets,
+  getPreviousMonthKey,
+  formatBudgetSaveMessage,
+  getAggregatePacingLine,
+  getPreviousMonthSpendingByCategory,
+  hasPreviousMonthBudgetHistory,
+  parseBudgetTargetInput,
+  resolveBudgetTargetsForMonth,
+  selectBudgetTargetForScope,
+} from './budgets';
 import { tx } from './test-utils';
 import type { BudgetTarget, Category, Transaction } from '@/types';
 
@@ -382,5 +396,290 @@ describe('Phase 3 budget semantics', () => {
       }),
     ], '2026-12');
     expect(monthlySummary.rows[0].planned).toBe(320);
+  });
+});
+
+describe('budget target resolution, previous-month copy, and pacing helpers', () => {
+  const categories: Category[] = [
+    cat('Food', { id: 'cat-food', sortOrder: 1 }),
+    cat('Utilities', { id: 'cat-utilities', sortOrder: 2 }),
+    cat('Transport', { id: 'cat-transport', sortOrder: 3 }),
+  ];
+
+  it('resolves default, override, and not-set sources with existing precedence', () => {
+    const targets: BudgetTarget[] = [
+      target('Food', null, 1000, { categoryId: 'cat-food', updatedAt: 1 }),
+      target('Food', '2026-12', 1500, { id: 'bt-food-dec', categoryId: 'cat-food', updatedAt: 2 }),
+      target('Utilities', null, 2000, { categoryId: 'cat-utilities', updatedAt: 1 }),
+      target('Transport', '2026-11', 500, { id: 'bt-transport-nov' }),
+    ];
+    const resolved = resolveBudgetTargetsForMonth(categories, targets, '2026-12');
+    expect(resolved.get('Food')).toMatchObject({
+      source: 'override',
+      effectiveAmount: 1500,
+      defaultAmount: 1000,
+      monthOverrideAmount: 1500,
+    });
+    expect(resolved.get('Utilities')).toMatchObject({
+      source: 'default',
+      effectiveAmount: 2000,
+      defaultAmount: 2000,
+      monthOverrideAmount: null,
+    });
+    expect(resolved.get('Transport')).toMatchObject({
+      source: 'not-set',
+      effectiveAmount: 0,
+      defaultAmount: null,
+      monthOverrideAmount: null,
+    });
+  });
+
+  it('copies previous calendar month effective targets across a year boundary', () => {
+    expect(getPreviousMonthKey('2026-01')).toBe('2025-12');
+    expect(getPreviousMonthKey('2026-12')).toBe('2026-11');
+
+    const targets: BudgetTarget[] = [
+      target('Food', null, 800, { categoryId: 'cat-food' }),
+      target('Food', '2025-12', 900, { id: 'bt-food-dec25', categoryId: 'cat-food' }),
+      target('Utilities', null, 1000, { categoryId: 'cat-utilities' }),
+      target('Transport', '2025-12', 400, { id: 'bt-transport-dec25' }),
+      target('Transport', '2026-01', 700, { id: 'bt-transport-jan26' }),
+    ];
+    const previous = getPreviousMonthEffectiveTargets(categories, targets, '2026-01');
+    expect(previous.get('Food')).toBe(900); // previous month override wins
+    expect(previous.get('Utilities')).toBe(1000); // global default inherits
+    expect(previous.get('Transport')).toBe(400); // current month override ignored
+  });
+
+  it('parses blank/zero drafts and rejects negative/non-finite input', () => {
+    expect(parseBudgetTargetInput('')).toEqual({ valid: true, amount: 0 });
+    expect(parseBudgetTargetInput('   ')).toEqual({ valid: true, amount: 0 });
+    expect(parseBudgetTargetInput('0')).toEqual({ valid: true, amount: 0 });
+    expect(parseBudgetTargetInput('12.3')).toEqual({ valid: true, amount: 12.3 });
+    expect(parseBudgetTargetInput('-5').valid).toBe(false);
+    expect(parseBudgetTargetInput('abc').valid).toBe(false);
+    expect(parseBudgetTargetInput('Infinity').valid).toBe(false);
+  });
+
+  it('computes month pacing for current, last-day, leap, past, future, and year-boundary dates', () => {
+    expect(getMonthPacing('2026-12', '2026-12-10')).toEqual({
+      isCurrentMonth: true,
+      dayOfMonth: 10,
+      daysInMonth: 31,
+      daysRemaining: 22,
+    });
+    expect(getMonthPacing('2026-12', '2026-12-31')).toEqual({
+      isCurrentMonth: true,
+      dayOfMonth: 31,
+      daysInMonth: 31,
+      daysRemaining: 1,
+    });
+    expect(getMonthPacing('2028-02', '2028-02-29')).toEqual({
+      isCurrentMonth: true,
+      dayOfMonth: 29,
+      daysInMonth: 29,
+      daysRemaining: 1,
+    });
+    expect(getMonthPacing('2026-11', '2026-12-10')).toEqual({
+      isCurrentMonth: false,
+      dayOfMonth: 0,
+      daysInMonth: 30,
+      daysRemaining: 0,
+    });
+    expect(getMonthPacing('2027-01', '2026-12-30')).toEqual({
+      isCurrentMonth: false,
+      dayOfMonth: 0,
+      daysInMonth: 31,
+      daysRemaining: 0,
+    });
+    expect(getMonthPacing('2027-01', '2027-01-01')).toEqual({
+      isCurrentMonth: true,
+      dayOfMonth: 1,
+      daysInMonth: 31,
+      daysRemaining: 31,
+    });
+  });
+
+  it('computes daily allowance and current-month pacing notes with masking', () => {
+    expect(getDailyAllowance(1000, 10)).toBe(100);
+    expect(getDailyAllowance(1000, 0)).toBe(0);
+    expect(getDailyAllowance(0, 10)).toBe(0);
+
+    expect(
+      getBudgetPacingNote({
+        remaining: 1100,
+        monthStr: '2026-12',
+        todayIso: '2026-12-10',
+      })
+    ).toBe('· ₱50.00/day left for 22 days');
+    expect(
+      getBudgetPacingNote({
+        remaining: 50,
+        monthStr: '2026-12',
+        todayIso: '2026-12-31',
+      })
+    ).toBe('· ₱50.00/day left for 1 day');
+    expect(
+      getBudgetPacingNote({
+        remaining: 1100,
+        monthStr: '2026-12',
+        todayIso: '2026-12-10',
+        hideAmounts: true,
+      })
+    ).toBe('· ****/day left for 22 days');
+    expect(
+      getBudgetPacingNote({
+        remaining: 0,
+        monthStr: '2026-12',
+        todayIso: '2026-12-10',
+      })
+    ).toBeNull();
+    expect(
+      getBudgetPacingNote({
+        remaining: 500,
+        monthStr: '2026-11',
+        todayIso: '2026-12-10',
+      })
+    ).toBeNull();
+    expect(
+      getBudgetPacingNote({
+        remaining: 500,
+        monthStr: '2027-01',
+        todayIso: '2026-12-10',
+      })
+    ).toBeNull();
+  });
+});
+
+describe('budget save status and scoped target selection helpers', () => {
+  it('formats single-scope and combined save status messages accurately', () => {
+    expect(
+      formatBudgetSaveMessage([{ scope: 'month', count: 2 }], 'December 2026')
+    ).toBe('Saved 2 budget targets for December 2026.');
+    expect(
+      formatBudgetSaveMessage([{ scope: 'month', count: 1 }], 'December 2026')
+    ).toBe('Saved 1 budget target for December 2026.');
+    expect(
+      formatBudgetSaveMessage([{ scope: 'default', count: 1 }], 'December 2026')
+    ).toBe('Saved 1 monthly default target.');
+    expect(
+      formatBudgetSaveMessage([{ scope: 'default', count: 3 }], 'December 2026')
+    ).toBe('Saved 3 monthly default targets.');
+    expect(
+      formatBudgetSaveMessage(
+        [
+          { scope: 'month', count: 2 },
+          { scope: 'default', count: 1 },
+        ],
+        'December 2026'
+      )
+    ).toBe('Saved 2 budget targets for December 2026 and 1 monthly default target.');
+  });
+
+  it('selects the winning row per scope with categoryId precedence and latest updatedAt', () => {
+    const categories = [cat('Food', { id: 'cat-food' })];
+    const targets: BudgetTarget[] = [
+      target('Food', null, 100, { id: 'legacy-global', updatedAt: 99 }),
+      target('Food', null, 200, {
+        id: 'linked-global',
+        categoryId: 'cat-food',
+        updatedAt: 1,
+      }),
+      target('Food', '2026-12', 300, { id: 'legacy-month', updatedAt: 99 }),
+      target('Food', '2026-12', 400, {
+        id: 'linked-month',
+        categoryId: 'cat-food',
+        updatedAt: 1,
+      }),
+    ];
+    expect(selectBudgetTargetForScope(categories, targets, 'Food', '2026-12')?.id).toBe(
+      'linked-month'
+    );
+    expect(selectBudgetTargetForScope(categories, targets, 'Food', null)?.id).toBe(
+      'linked-global'
+    );
+    expect(selectBudgetTargetForScope(categories, targets, 'Food', '2026-11')).toBeNull();
+  });
+});
+
+describe('retention budget helpers', () => {
+  it('builds an aggregate current-month pacing line and masks amounts', () => {
+    expect(
+      getAggregatePacingLine({
+        remaining: 500,
+        monthStr: '2026-12',
+        todayIso: '2026-12-21',
+      })
+    ).toBe('≈ ₱45.45/day left for 11 days');
+    expect(
+      getAggregatePacingLine({
+        remaining: 500,
+        monthStr: '2026-12',
+        todayIso: '2026-12-31',
+      })
+    ).toBe('≈ ₱500.00/day left for 1 day');
+    expect(
+      getAggregatePacingLine({
+        remaining: 500,
+        monthStr: '2026-12',
+        todayIso: '2026-12-21',
+        hideAmounts: true,
+      })
+    ).toBe('≈ ****/day left for 11 days');
+    expect(
+      getAggregatePacingLine({
+        remaining: 500,
+        monthStr: '2026-11',
+        todayIso: '2026-12-21',
+      })
+    ).toBeNull();
+    expect(
+      getAggregatePacingLine({
+        remaining: 0,
+        monthStr: '2026-12',
+        todayIso: '2026-12-21',
+      })
+    ).toBeNull();
+  });
+
+  it('computes previous-month spending with refund/fee/categoryId semantics across year boundaries', () => {
+    const categories = [
+      cat('Food', { id: 'cat-food' }),
+      cat('Bank Fees', { id: 'cat-fees' }),
+      cat('Renamed Dining', { id: 'cat-dining' }),
+    ];
+    const txs: Transaction[] = [
+      tx({ date: '2025-12-02', type: 'expense', amount: 100, category: 'Old Food', categoryId: 'cat-food' }),
+      tx({ date: '2025-12-03', type: 'expense', amount: 25, category: 'Food', categoryId: 'cat-food', entryKind: 'refund' }),
+      tx({
+        date: '2025-12-04',
+        type: 'transaction',
+        amount: 500,
+        category: 'Transfer',
+        fromAccount: 'a',
+        toAccount: 'b',
+        feeAmount: 15,
+        feeCategory: 'Bank Fees',
+        feeCategoryId: 'cat-fees',
+      }),
+      tx({ date: '2025-12-05', type: 'expense', amount: 999, category: 'Food', entryKind: 'reconciliation_adjustment' }),
+      tx({ date: '2026-01-01', type: 'expense', amount: 200, category: 'Food', categoryId: 'cat-food' }),
+    ];
+    const spending = getPreviousMonthSpendingByCategory(txs, categories, '2026-01');
+    expect(spending.get('Food')).toBe(75);
+    expect(spending.get('Bank Fees')).toBe(15);
+    expect(spending.get('Renamed Dining')).toBeUndefined();
+    expect(
+      hasPreviousMonthBudgetHistory(categories, [], txs, '2026-01')
+    ).toBe(true);
+    expect(
+      hasPreviousMonthBudgetHistory(
+        categories,
+        [target('Food', '2025-12', 500)],
+        [],
+        '2026-01'
+      )
+    ).toBe(true);
+    expect(hasPreviousMonthBudgetHistory(categories, [], [], '2026-01')).toBe(false);
   });
 });

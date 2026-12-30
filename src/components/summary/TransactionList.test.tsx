@@ -1,11 +1,11 @@
 import React from 'react';
-import { fireEvent, render, screen, waitFor, within, type RenderResult } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within, type RenderResult } from '@testing-library/react';
 import { TransactionList } from './TransactionList';
-import { QuickAddProvider } from '@/context/QuickAddContext';
+import { QuickAddProvider, useQuickAdd } from '@/context/QuickAddContext';
 import { QuickAddSheet } from '@/components/forms/QuickAddSheet';
 import { FILTERS_STORAGE_KEY } from '@/lib/transaction-filters';
 import { PASSBOOK_MODE_STORAGE_KEY } from '@/hooks/usePassbookMode';
-import { getCurrentMonthYear } from '@/lib/utils';
+import { getCurrentMonthYear, getToday } from '@/lib/utils';
 import type { Transaction } from '@/types';
 
 const mockUseTransactionContext = jest.fn();
@@ -922,6 +922,11 @@ describe('TransactionList desktop passbook columns and accounting mode toggle', 
       '/accounts/detail/?id=acc-2',
       '/accounts/detail/?id=acc-1',
     ]);
+    for (const link of trfLinks) {
+      expect(link.className).toContain('min-h-11');
+      expect(link.className).toContain('lg:min-h-6');
+    }
+    expect(trfLinks[0].parentElement?.className).toContain('gap-x-2');
     expect(within(trfRow).getAllByText('₱400.00')).toHaveLength(1);
     expect(within(trfRow).getAllByText('Transfer').length).toBeGreaterThanOrEqual(1);
   });
@@ -1175,9 +1180,12 @@ describe('TransactionList accessible desktop table and mobile action menu', () =
     const menu = screen.getByRole('menu', { name: 'Transaction actions' });
     expect(menu.getAttribute('id')).toBe(controlsId);
     const editItem = within(menu).getByRole('menuitem', { name: 'Edit' });
+    const repeatItem = within(menu).getByRole('menuitem', { name: 'Repeat' });
     const deleteItem = within(menu).getByRole('menuitem', { name: 'Delete' });
     expect(document.activeElement).toBe(editItem);
 
+    fireEvent.keyDown(document, { key: 'ArrowDown' });
+    expect(document.activeElement).toBe(repeatItem);
     fireEvent.keyDown(document, { key: 'ArrowDown' });
     expect(document.activeElement).toBe(deleteItem);
     fireEvent.keyDown(document, { key: 'ArrowDown' });
@@ -1204,6 +1212,32 @@ describe('TransactionList accessible desktop table and mobile action menu', () =
     expect(screen.getByRole('menu')).toBeTruthy();
     fireEvent.pointerDown(document.body);
     expect(screen.queryByRole('menu')).toBeNull();
+  });
+
+  test('row-menu Edit and Delete restore focus to the Transaction actions trigger on Escape/Cancel', () => {
+    mockUseTransactionContext.mockReturnValue(contextValue(makeTransactions(1)));
+    render(<TransactionList />);
+
+    const trigger = screen.getByRole('button', { name: 'Transaction actions' });
+    fireEvent.click(trigger);
+    fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Edit' }));
+    expect(screen.getByRole('dialog', { name: 'Edit Transaction' })).toBeTruthy();
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+
+    fireEvent.click(trigger);
+    fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Delete' }));
+    expect(screen.getByRole('alertdialog')).toBeTruthy();
+    fireEvent.click(screen.getByTestId('confirm-dialog-cancel'));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+
+    fireEvent.click(trigger);
+    fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Delete' }));
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
   });
 
   test('Delete opens the themed ConfirmDialog with Cancel focused; cancel aborts and confirm deletes', async () => {
@@ -1286,5 +1320,111 @@ describe('TransactionList mobile/tablet KPI summary', () => {
     expect(gridScope.getByText('Expenses').nextElementSibling?.textContent).toBe('₱500.00');
     expect(gridScope.getByText('Net').nextElementSibling?.textContent).toBe('+₱734.50');
     expect(container.querySelector('.hidden.lg\\:grid')).toBeNull();
+  });
+});
+
+function QuickAddProbe() {
+  const { isOpen, prefill, closeQuickAdd } = useQuickAdd();
+  return (
+    <div>
+      <span data-testid="qa-open-state">{isOpen ? 'open' : 'closed'}</span>
+      <pre data-testid="qa-prefill">{JSON.stringify(prefill)}</pre>
+      <button type="button" onClick={closeQuickAdd}>close-probe</button>
+    </div>
+  );
+}
+
+describe('TransactionList Repeat and month continuity additions', () => {
+  test('Repeat menu/desktop action prefills QuickAdd from a row with today date and no writes; adjustments excluded', () => {
+    const txs: Transaction[] = [
+      {
+        id: 'tx-food',
+        amount: 125.5,
+        date: currentMonthDate(15),
+        type: 'expense',
+        category: 'Food',
+        categoryId: 'cat-food',
+        fromAccount: 'acc-1',
+        toAccount: null,
+        description: 'Team lunch',
+        createdAt: 1,
+        updatedAt: 1,
+      },
+    ];
+    const ctx = contextValue(txs);
+    mockUseTransactionContext.mockReturnValue(ctx);
+    render(
+      <QuickAddProvider>
+        <TransactionList />
+        <QuickAddProbe />
+      </QuickAddProvider>
+    );
+    const trigger = screen.getAllByRole('button', { name: 'Transaction actions' })[0];
+    fireEvent.click(trigger);
+    fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Repeat' }));
+    expect(screen.getByTestId('qa-open-state').textContent).toBe('open');
+    const prefill = JSON.parse(screen.getByTestId('qa-prefill').textContent as string);
+    expect(prefill).toEqual(
+      expect.objectContaining({
+        type: 'expense',
+        category: 'Food',
+        fromAccount: 'acc-1',
+        toAccount: '',
+        amount: '125.5',
+        description: 'Team lunch',
+        date: getToday(),
+      })
+    );
+    expect(screen.queryByRole('menu')).toBeNull();
+    expect(ctx.addTransaction).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(trigger);
+    fireEvent.click(screen.getByRole('button', { name: 'close-probe' }));
+
+    // Desktop Repeat button opens the same prefill
+    fireEvent.click(screen.getByRole('button', { name: 'Repeat transaction' }));
+    expect(screen.getByTestId('qa-open-state').textContent).toBe('open');
+    expect(JSON.parse(screen.getByTestId('qa-prefill').textContent as string).amount).toBe('125.5');
+    fireEvent.click(screen.getByRole('button', { name: 'close-probe' }));
+    cleanup();
+
+    mockUseTransactionContext.mockReturnValue(
+      contextValue([
+        {
+          ...txs[0],
+          id: 'tx-adj',
+          entryKind: 'reconciliation_adjustment',
+          description: 'Balance fix',
+        },
+      ])
+    );
+    render(
+      <QuickAddProvider>
+        <TransactionList />
+        <QuickAddProbe />
+      </QuickAddProvider>
+    );
+    fireEvent.click(screen.getAllByRole('button', { name: 'Transaction actions' })[0]);
+    expect(within(screen.getByRole('menu')).queryByRole('menuitem', { name: 'Repeat' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Repeat transaction' })).toBeNull();
+  });
+
+  test('mobile Ledger exposes month controls without opening Filters and This month resets old months', () => {
+    const current = getCurrentMonthYear();
+    const ctx = {
+      ...contextValue([]),
+      monthYear: { year: current.year, month: current.month === 0 ? 11 : current.month - 1 },
+    };
+    mockUseTransactionContext.mockReturnValue(ctx);
+    render(<TransactionList />);
+    const controls = screen.getByTestId('ledger-mobile-month-controls');
+    expect(within(controls).getByRole('button', { name: 'Previous month' })).toBeTruthy();
+    expect(within(controls).getByRole('button', { name: 'Next month' })).toBeTruthy();
+    expect(within(controls).getByRole('button', { name: 'All time' })).toBeTruthy();
+    fireEvent.click(within(controls).getByRole('button', { name: 'This month' }));
+    const params = new URLSearchParams(window.location.search);
+    expect(params.get('month')).toBe(
+      `${current.year}-${String(current.month + 1).padStart(2, '0')}`
+    );
+    expect(ctx.setMonthYear).toHaveBeenCalledWith(current);
   });
 });

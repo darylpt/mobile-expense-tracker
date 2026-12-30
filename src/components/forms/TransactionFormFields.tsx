@@ -52,6 +52,8 @@ interface TransactionFormFieldsProps {
   accounts: Account[];
   /** Archived account ids preserved for the current record (edit mode only). */
   preserveAccountIds?: readonly string[];
+  /** Masks read-only computed previews while leaving inputs editable. */
+  hideAmounts?: boolean;
 }
 
 // ============================================================
@@ -166,6 +168,7 @@ export function TransactionFormFields({
   categories,
   accounts,
   preserveAccountIds = [],
+  hideAmounts = false,
 }: TransactionFormFieldsProps) {
   const entryKind = normalizeEntryKind(form.entryKind);
   const isReconciliation = entryKind === 'reconciliation_adjustment';
@@ -245,6 +248,7 @@ export function TransactionFormFields({
           value={form.amount}
           onChange={(e) => onFieldChange('amount', e.target.value)}
           leading={<span>₱</span>}
+          masked={hideAmounts}
           required
         />
 
@@ -387,6 +391,7 @@ export function TransactionFormFields({
                       value={form.feeAmount ?? ''}
                       onChange={(e) => onFieldChange('feeAmount', e.target.value)}
                       leading={<span>₱</span>}
+                      masked={hideAmounts}
                       data-testid="input-transfer-fee"
                     />
                     <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
@@ -427,6 +432,7 @@ export function TransactionFormFields({
                       feeAmount: feeAmountNum,
                       fromAccountName,
                       toAccountName,
+                      hideAmounts,
                     })}
                   </p>
                 )}

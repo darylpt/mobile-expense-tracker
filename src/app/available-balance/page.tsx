@@ -11,7 +11,12 @@
 'use client';
 
 import React, { useState, useMemo, useCallback, useEffect, useLayoutEffect, useRef } from 'react';
-import { getBalanceSnapshots, upsertBalanceSnapshot } from '@/lib/idb';
+import {
+  deleteCashDenominationsByDate,
+  getCashDenominationsForAccountDate,
+  getBalanceSnapshots,
+  upsertBalanceSnapshot,
+} from '@/lib/idb';
 import Link from 'next/link';
 import { useTransactionContext } from '@/context/TransactionContext';
 import { useAuth } from '@/context/AuthContext';
@@ -29,6 +34,7 @@ import { isLiabilityAccount } from '@/lib/account-types';
 import { toDisplayLiabilityBalance } from '@/lib/passbook';
 import { Header } from '@/components/layout/Header';
 import { CashDenominationInput } from '@/components/available-balance/CashDenominationInput';
+import { useMaskUntilFocus } from '@/hooks/useMaskUntilFocus';
 
 type BalanceSnapshotMap = Awaited<ReturnType<typeof getBalanceSnapshots>>;
 
@@ -434,10 +440,142 @@ export default function AvailableBalancePage() {
     save.seq,
   ]);
 
-  const [cashUseDenominations, setCashUseDenominations] = useState(true);
-  // ponytail: toggling plain→denomination mode abandons the plain-number value
-  // (denomination grid re-mounts from IDB). Fix: write plain value back to IDB on toggle,
-  // or pass it as initial value to the denomination grid.
+  // Cash defaults to plain-total entry. Each cash account has its own scoped
+  // denomination mode (opt-in or auto-opened when a breakdown snapshot already
+  // exists for that account+date); archived cash accounts stay scoped too.
+  const cashAccountIds = useMemo(
+    () =>
+      accounts
+        .filter((account) =>
+          isCashAccount({
+            id: account.id,
+            name: account.name,
+            accountType: account.accountType,
+          }),
+        )
+        .map((account) => account.id)
+        .sort(),
+    [accounts],
+  );
+  const cashAccountIdSet = useMemo(() => new Set(cashAccountIds), [cashAccountIds]);
+  const cashModeKey = `${scopeKey}\u0000${asOfDate}`;
+  const [cashSnapshotsState, setCashSnapshotsState] = useState<{
+    key: string;
+    byAccount: Record<string, { has: boolean; total: number | null }>;
+  }>(() => ({ key: cashModeKey, byAccount: {} }));
+  const [cashModeChoice, setCashModeChoice] = useState<{
+    key: string;
+    byAccount: Record<string, boolean | null>;
+  }>(() => ({ key: cashModeKey, byAccount: {} }));
+  // Reset render-time state when account/date/scope changes, including
+  // verification flips that return to the same descriptor later.
+  let activeCashSnapshots = cashSnapshotsState;
+  if (activeCashSnapshots.key !== cashModeKey) {
+    activeCashSnapshots = { key: cashModeKey, byAccount: {} };
+    setCashSnapshotsState(activeCashSnapshots);
+  }
+  let activeCashChoice = cashModeChoice;
+  if (activeCashChoice.key !== cashModeKey) {
+    activeCashChoice = { key: cashModeKey, byAccount: {} };
+    setCashModeChoice(activeCashChoice);
+  }
+  const cashSnapshots = activeCashSnapshots.byAccount;
+  const cashChoices = activeCashChoice.byAccount;
+
+  const cashSnapshotFor = useCallback(
+    (accountId: string) => cashSnapshots[accountId] ?? { has: false, total: null },
+    [cashSnapshots],
+  );
+  const conflictingCashSnapshotFor = useCallback(
+    (accountId: string) => {
+      const snapshot = cashSnapshotFor(accountId);
+      const saved = currentBalances[accountId];
+      return (
+        snapshot.has &&
+        saved !== undefined &&
+        snapshot.total !== null &&
+        toCentavos(saved.value) !== toCentavos(snapshot.total)
+      );
+    },
+    [cashSnapshotFor, currentBalances],
+  );
+  const showCashDenominationsFor = useCallback(
+    (accountId: string) => {
+      const choice = cashChoices[accountId];
+      if (choice !== undefined && choice !== null) return choice;
+      const snapshot = cashSnapshotFor(accountId);
+      return (
+        snapshot.has &&
+        !conflictingCashSnapshotFor(accountId) &&
+        phase === 'ready'
+      );
+    },
+    [cashChoices, cashSnapshotFor, conflictingCashSnapshotFor, phase],
+  );
+  const toggleCashDenominations = (accountId: string) => {
+    const next = !showCashDenominationsFor(accountId);
+    setCashModeChoice((previous) => ({
+      key: cashModeKey,
+      byAccount: {
+        ...(previous.key === cashModeKey ? previous.byAccount : {}),
+        [accountId]: next,
+      },
+    }));
+  };
+
+  useEffect(() => {
+    if (!canReadLocalData) return;
+    const key = cashModeKey;
+    const generation = authGeneration;
+    let cancelled = false;
+    if (typeof getCashDenominationsForAccountDate !== 'function') return;
+    const ids = cashAccountIds;
+    Promise.all(
+      ids.map((accountId) =>
+        Promise.resolve(getCashDenominationsForAccountDate(accountId, asOfDate))
+          .then((records) => {
+            const byDenomination = new Map<number, number>();
+            if (Array.isArray(records)) {
+              for (const record of records) {
+                if (record.date === asOfDate && record.accountId === accountId) {
+                  byDenomination.set(record.denomination, record.count);
+                }
+              }
+            }
+            let total = 0;
+            for (const [denomination, count] of byDenomination) {
+              total += denomination * count;
+            }
+            return [
+              accountId,
+              {
+                has: byDenomination.size > 0,
+                total: byDenomination.size > 0 ? total : null,
+              },
+            ] as const;
+          })
+          .catch(
+            () =>
+              [accountId, { has: false, total: null }] as const,
+          ),
+      ),
+    )
+      .then((entries) => {
+        if (cancelled || getAuthGeneration() !== generation) return;
+        const byAccount: Record<string, { has: boolean; total: number | null }> = {};
+        for (const [accountId, snapshot] of entries) {
+          byAccount[accountId] = snapshot;
+        }
+        setCashSnapshotsState({ key, byAccount });
+      })
+      .catch(() => {
+        if (cancelled || getAuthGeneration() !== generation) return;
+        setCashSnapshotsState({ key, byAccount: {} });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [canReadLocalData, authGeneration, cashModeKey, asOfDate, cashAccountIds]);
 
   // Expected balances are derived from context rows only while the local cache
   // is authorized; retained rows during a locked transition are not ownership
@@ -532,23 +670,72 @@ export default function AvailableBalancePage() {
       ...balances,
       [accountId]: { value: storedValue, updatedAt: Date.now() },
     }));
-  }, [canReadLocalData, scopeKey, scopeToken, authGeneration, hydratedAccountIds, updateBucketBalances, clearAdjustConfirmation, beginUserEdit]);
+    // A plain total supersedes only that account's older cash breakdown for
+    // the date so a later reload/toggle cannot resurrect stale counts.
+    if (cashAccountIdSet.has(accountId)) {
+      setCashSnapshotsState((previous) => ({
+        key: cashModeKey,
+        byAccount: {
+          ...(previous.key === cashModeKey ? previous.byAccount : {}),
+          [accountId]: { has: false, total: null },
+        },
+      }));
+      if (typeof deleteCashDenominationsByDate === 'function') {
+        void Promise.resolve(
+          deleteCashDenominationsByDate(asOfDate, accountId),
+        ).catch(() => {});
+      }
+    }
+  }, [
+    canReadLocalData,
+    scopeKey,
+    scopeToken,
+    authGeneration,
+    hydratedAccountIds,
+    updateBucketBalances,
+    clearAdjustConfirmation,
+    beginUserEdit,
+    cashAccountIdSet,
+    cashModeKey,
+    asOfDate,
+  ]);
 
   const handleCashTotalChange = useCallback(
     (accountId: string, total: number, meta?: { source: 'load' | 'edit' }) => {
       if (!canReadLocalData || getAuthGeneration() !== authGeneration) {
         return;
       }
+      const isHydration = meta?.source === 'load';
+      if (isHydration) {
+        // Never overwrite a saved plain balance from breakdown hydration.
+        updateBucketBalances(scopeToken, (balances) => {
+          if (accountId in balances) return balances;
+          return {
+            ...balances,
+            [accountId]: { value: total === 0 ? 0 : total, updatedAt: Date.now() },
+          };
+        });
+        return;
+      }
       clearAdjustConfirmation(accountId);
       clearDraftInput(accountId);
-      const isHydration = meta?.source === 'load';
-      if (!isHydration) beginUserEdit();
+      beginUserEdit();
       updateBucketBalances(scopeToken, (balances) => ({
         ...balances,
         [accountId]: { value: total === 0 ? 0 : total, updatedAt: Date.now() },
       }));
+      setCashSnapshotsState((previous) => ({
+        key: cashModeKey,
+        byAccount: {
+          ...(previous.key === cashModeKey ? previous.byAccount : {}),
+          [accountId]: {
+            has: total !== 0,
+            total: total !== 0 ? total : null,
+          },
+        },
+      }));
     },
-    [canReadLocalData, scopeToken, authGeneration, updateBucketBalances, clearAdjustConfirmation, clearDraftInput, beginUserEdit]
+    [canReadLocalData, scopeToken, authGeneration, updateBucketBalances, clearAdjustConfirmation, clearDraftInput, beginUserEdit, cashModeKey]
   );
 
   // ponytail: sub-split handlers — stable via useCallback, functional updater avoids closure deps
@@ -900,227 +1087,206 @@ export default function AvailableBalancePage() {
                           ? 'text-semantic-danger'
                           : 'text-[var(--ink-muted)]';
 
+                    const showDenominations =
+                      isCash && showCashDenominationsFor(row.accountId);
+                    const cashFallbackTotal =
+                      entry !== undefined ? entry.value : undefined;
+
                     return (
-                      <tr
-                        key={row.accountId}
-                        className="border-b border-[var(--border-hairline)] text-[var(--ink-primary)] last:border-0"
-                      >
-                        <td className="py-3 pl-4 pr-4 font-medium sm:pl-6">
-                          <Link
-                            href={`/accounts/detail/?id=${encodeURIComponent(row.accountId)}`}
-                            className="inline-flex min-h-11 items-center rounded hover:text-[var(--accent-text)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
+                      <React.Fragment key={row.accountId}>
+                        <tr
+                          className={`${
+                            showDenominations ? '' : 'border-b '
+                          }border-[var(--border-hairline)] text-[var(--ink-primary)] last:border-0`}
+                        >
+                          <td className="py-3 pl-4 pr-4 font-medium sm:pl-6">
+                            <Link
+                              href={`/accounts/detail/?id=${encodeURIComponent(row.accountId)}`}
+                              className="inline-flex min-h-11 items-center rounded hover:text-[var(--accent-text)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
+                            >
+                              {row.accountName}
+                            </Link>
+                          </td>
+                          <td className="py-3 px-2 text-right tabular-money">
+                            {isLiability ? (
+                              <div className="flex flex-col items-end gap-0.5">
+                                <span className="text-xs text-[var(--ink-muted)]">Amount Owed</span>
+                                <LiabilityBalanceValue
+                                  signedBalance={row.expected}
+                                  hideAmounts={hideAmounts}
+                                />
+                              </div>
+                            ) : (
+                              formatSignedPhp(row.expected, { hideAmounts })
+                            )}
+                          </td>
+                          <td className="py-3 px-2 text-right">
+                            {showDenominations ? (
+                              <div className="flex flex-col items-end gap-1">
+                                {entry !== undefined ? (
+                                  isLiability ? (
+                                    <LiabilityBalanceValue
+                                      signedBalance={entry.value}
+                                      hideAmounts={hideAmounts}
+                                    />
+                                  ) : (
+                                    <span className="tabular-money font-medium text-[var(--ink-primary)]">
+                                      {formatSignedPhp(entry.value, { hideAmounts })}
+                                    </span>
+                                  )
+                                ) : (
+                                  <span className="text-xs text-[var(--ink-muted)]">
+                                    Not entered
+                                  </span>
+                                )}
+                                <button
+                                  type="button"
+                                  data-testid={`cash-mode-toggle-${row.accountId}`}
+                                  onClick={() => toggleCashDenominations(row.accountId)}
+                                  className="inline-flex min-h-11 items-center rounded-md px-1 text-xs font-medium text-[var(--accent-text)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
+                                >
+                                  Enter total instead
+                                </button>
+                              </div>
+                            ) : (() => {
+                              const rowEntry = currentBalances[row.accountId];
+                              const rowIsSubSplit = rowEntry?.useSubSplit;
+                              return (
+                                <div className="flex flex-col items-end gap-0.5">
+                                  <div className="flex items-center gap-2">
+                                    {rowIsSubSplit ? (
+                                      isLiability ? (
+                                        <LiabilityBalanceValue
+                                          signedBalance={rowEntry!.value}
+                                          hideAmounts={hideAmounts}
+                                        />
+                                      ) : (
+                                        <span className="tabular-money font-medium text-[var(--ink-primary)]">
+                                          {formatSignedPhp(rowEntry!.value, { hideAmounts })}
+                                        </span>
+                                      )
+                                    ) : (
+                                      <CurrencyInput
+                                        value={displayInput}
+                                        placeholder={isLiability ? 'Enter owed' : 'Enter balance'}
+                                        onChange={(v) =>
+                                          handleCurrentChange(row.accountId, v, isLiability)
+                                        }
+                                        ariaLabel={
+                                          isLiability
+                                            ? `Current owed for ${row.accountName}`
+                                            : `Current balance for ${row.accountName}`
+                                        }
+                                        allowNegative={isLiability}
+                                        hideAmounts={hideAmounts}
+                                      />
+                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={() => handleSubSplitToggle(row.accountId)}
+                                      className={`flex h-11 w-11 items-center justify-center rounded-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] ${
+                                        rowIsSubSplit
+                                          ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                                          : 'text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-secondary)]'
+                                      }`}
+                                      aria-label={rowIsSubSplit ? 'Disable sub-split' : 'Enable sub-split'}
+                                    >
+                                      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" className="h-5 w-5">
+                                        <path d="M3.196 12.87l-.825.483a.75.75 0 000 1.294l7.25 4.25a.75.75 0 00.758 0l7.25-4.25a.75.75 0 000-1.294l-.825-.484-5.666 3.322a2.25 2.25 0 01-2.276 0L3.196 12.87z" />
+                                        <path d="M3.196 8.87l-.825.483a.75.75 0 000 1.294l7.25 4.25a.75.75 0 00.758 0l7.25-4.25a.75.75 0 000-1.294l-.825-.484-5.666 3.322a2.25 2.25 0 01-2.276 0L3.196 8.87z" />
+                                        <path d="M10.38 1.103a.75.75 0 00-.76 0l-7.25 4.25a.75.75 0 000 1.294l7.25 4.25a.75.75 0 00.76 0l7.25-4.25a.75.75 0 000-1.294l-7.25-4.25z" />
+                                      </svg>
+                                    </button>
+                                  </div>
+                                  {isLiability && !rowIsSubSplit && (
+                                    <span className="text-xs text-[var(--ink-muted)]">
+                                      Enter owed as positive; overpaid credit as negative.
+                                    </span>
+                                  )}
+                                  {rowIsSubSplit && (
+                                    <SubSplitEditor
+                                      subSplits={rowEntry!.subSplits!}
+                                      hideAmounts={hideAmounts}
+                                      onSubSplitChange={(subId, field, val) =>
+                                        handleSubSplitChange(row.accountId, subId, field, val, isLiability)
+                                      }
+                                      onAddSubSplit={() => handleAddSubSplit(row.accountId)}
+                                      onRemoveSubSplit={(subId) =>
+                                        handleRemoveSubSplit(row.accountId, subId, isLiability)
+                                      }
+                                    />
+                                  )}
+                                  {isCash && (
+                                    <button
+                                      type="button"
+                                      data-testid={`cash-mode-toggle-${row.accountId}`}
+                                      onClick={() => toggleCashDenominations(row.accountId)}
+                                      className="inline-flex min-h-11 items-center rounded-md px-1 text-xs font-medium text-[var(--accent-text)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
+                                    >
+                                      Use denominations
+                                    </button>
+                                  )}
+                                  {updatedAt && (
+                                    <span className="text-xs text-[var(--ink-muted)]">
+                                      Updated: {new Date(updatedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
+                                    </span>
+                                  )}
+                                </div>
+                              );
+                            })()}
+                          </td>
+                          <td
+                            className={`py-3 pr-4 pl-2 text-right tabular-money font-medium sm:pr-6 ${diffColorClass}`}
                           >
-                            {row.accountName}
-                          </Link>
-                        </td>
-                        <td className="py-3 px-2 text-right tabular-money">
-                          {isLiability ? (
-                            <div className="flex flex-col items-end gap-0.5">
-                              <span className="text-xs text-[var(--ink-muted)]">Amount Owed</span>
-                              <LiabilityBalanceValue
-                                signedBalance={row.expected}
-                                hideAmounts={hideAmounts}
-                              />
-                            </div>
-                          ) : (
-                            formatSignedPhp(row.expected, { hideAmounts })
-                          )}
-                        </td>
-                        <td className="py-3 px-2 text-right">
-                          {isCash ? (
                             <div className="flex flex-col items-end gap-1">
-                              {cashUseDenominations ? (
+                              {hasEnteredCurrent ? (
+                                <span>{formatSignedPhp(difference, { showPlus: true, hideAmounts })}</span>
+                              ) : (
+                                <span className="text-[var(--ink-muted)]">—</span>
+                              )}
+                              {isScopeVerified &&
+                                ((hasEnteredCurrent && toCentavos(difference) !== 0) ||
+                                  adjustMessage?.accountId === row.accountId) && (
+                                  <PostAdjustmentControl
+                                    difference={difference}
+                                    isConfirming={adjustConfirmAccountId === row.accountId}
+                                    isPosting={postingAccountId === row.accountId}
+                                    message={
+                                      adjustMessage?.accountId === row.accountId
+                                        ? adjustMessage
+                                        : null
+                                    }
+                                    onRequest={() => handleRequestAdjustment(row.accountId)}
+                                    onConfirm={() =>
+                                      handleConfirmAdjustment(row.accountId, difference)
+                                    }
+                                    onCancel={handleCancelAdjustment}
+                                  />
+                                )}
+                            </div>
+                          </td>
+                        </tr>
+                        {showDenominations && (
+                          <tr
+                            data-testid={`cash-denomination-region-${row.accountId}`}
+                            className="border-b border-[var(--border-hairline)] last:border-0"
+                          >
+                            <td colSpan={4} className="px-4 pb-4 sm:px-6">
+                              <div className="w-full space-y-2">
                                 <CashDenominationInput
                                   date={asOfDate}
                                   accountId={row.accountId}
                                   hideAmounts={hideAmounts}
+                                  fallbackTotal={cashFallbackTotal}
                                   onTotalChange={(total, meta) =>
                                     handleCashTotalChange(row.accountId, total, meta)
                                   }
                                 />
-                              ) : (() => {
-                                const cashEntry = currentBalances[row.accountId];
-                                const cashIsSubSplit = cashEntry?.useSubSplit;
-                                return (
-                                  <>
-                                    <div className="flex items-center gap-2">
-                                          {cashIsSubSplit ? (
-                                        isLiability ? (
-                                          <LiabilityBalanceValue
-                                            signedBalance={cashEntry!.value}
-                                            hideAmounts={hideAmounts}
-                                          />
-                                        ) : (
-                                          <span className="tabular-money font-medium text-[var(--ink-primary)]">
-                                            {formatSignedPhp(cashEntry!.value, { hideAmounts })}
-                                          </span>
-                                        )
-                                      ) : (
-                                        <CurrencyInput
-                                          value={displayInput}
-                                          placeholder={isLiability ? 'Enter owed' : 'Enter balance'}
-                                          onChange={(v) =>
-                                            handleCurrentChange(row.accountId, v, isLiability)
-                                          }
-                                          ariaLabel={
-                                            isLiability
-                                              ? `Current owed for ${row.accountName}`
-                                              : `Current balance for ${row.accountName}`
-                                          }
-                                          allowNegative={isLiability}
-                                        />
-                                      )}
-                                      <button
-                                        type="button"
-                                        onClick={() => handleSubSplitToggle(row.accountId)}
-                                        className={`flex h-11 w-11 items-center justify-center rounded-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] ${
-                                          cashIsSubSplit
-                                            ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
-                                            : 'text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-secondary)]'
-                                        }`}
-                                        aria-label={cashIsSubSplit ? 'Disable sub-split' : 'Enable sub-split'}
-                                      >
-                                        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" className="h-5 w-5">
-                                          <path d="M3.196 12.87l-.825.483a.75.75 0 000 1.294l7.25 4.25a.75.75 0 00.758 0l7.25-4.25a.75.75 0 000-1.294l-.825-.484-5.666 3.322a2.25 2.25 0 01-2.276 0L3.196 12.87z" />
-                                          <path d="M3.196 8.87l-.825.483a.75.75 0 000 1.294l7.25 4.25a.75.75 0 00.758 0l7.25-4.25a.75.75 0 000-1.294l-.825-.484-5.666 3.322a2.25 2.25 0 01-2.276 0L3.196 8.87z" />
-                                          <path d="M10.38 1.103a.75.75 0 00-.76 0l-7.25 4.25a.75.75 0 000 1.294l7.25 4.25a.75.75 0 00.76 0l7.25-4.25a.75.75 0 000-1.294l-7.25-4.25z" />
-                                        </svg>
-                                      </button>
-                                    </div>
-                                    {cashIsSubSplit && (
-                                      <SubSplitEditor
-                                        subSplits={cashEntry!.subSplits!}
-                                        onSubSplitChange={(subId, field, val) =>
-                                          handleSubSplitChange(row.accountId, subId, field, val, isLiability)
-                                        }
-                                        onAddSubSplit={() => handleAddSubSplit(row.accountId)}
-                                        onRemoveSubSplit={(subId) =>
-                                          handleRemoveSubSplit(row.accountId, subId, isLiability)
-                                        }
-                                      />
-                                    )}
-                                    {updatedAt && (
-                                      <span className="text-xs text-[var(--ink-muted)]">
-                                        Updated: {new Date(updatedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
-                                      </span>
-                                    )}
-                                  </>
-                                );
-                              })()}
-                              <button
-                                type="button"
-                                onClick={() => setCashUseDenominations((v) => !v)}
-                                className="inline-flex min-h-11 items-center rounded-md px-1 text-xs font-medium text-[var(--accent-text)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
-                              >
-                                {cashUseDenominations ? 'Enter total instead' : 'Use denominations'}
-                              </button>
-                            </div>
-                          ) : (() => {
-                            const ncEntry = currentBalances[row.accountId];
-                            const ncIsSubSplit = ncEntry?.useSubSplit;
-                            return (
-                              <div className="flex flex-col items-end gap-0.5">
-                                <div className="flex items-center gap-2">
-                                  {ncIsSubSplit ? (
-                                    isLiability ? (
-                                      <LiabilityBalanceValue
-                                        signedBalance={ncEntry!.value}
-                                        hideAmounts={hideAmounts}
-                                      />
-                                    ) : (
-                                      <span className="tabular-money font-medium text-[var(--ink-primary)]">
-                                        {formatSignedPhp(ncEntry!.value, { hideAmounts })}
-                                      </span>
-                                    )
-                                  ) : (
-                                    <CurrencyInput
-                                      value={displayInput}
-                                      placeholder={isLiability ? 'Enter owed' : 'Enter balance'}
-                                      onChange={(v) =>
-                                        handleCurrentChange(row.accountId, v, isLiability)
-                                      }
-                                      ariaLabel={
-                                        isLiability
-                                          ? `Current owed for ${row.accountName}`
-                                          : `Current balance for ${row.accountName}`
-                                      }
-                                      allowNegative={isLiability}
-                                    />
-                                  )}
-                                  <button
-                                    type="button"
-                                    onClick={() => handleSubSplitToggle(row.accountId)}
-                                    className={`flex h-11 w-11 items-center justify-center rounded-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] ${
-                                      ncIsSubSplit
-                                        ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
-                                        : 'text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-secondary)]'
-                                    }`}
-                                    aria-label={ncIsSubSplit ? 'Disable sub-split' : 'Enable sub-split'}
-                                  >
-                                    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" className="h-5 w-5">
-                                      <path d="M3.196 12.87l-.825.483a.75.75 0 000 1.294l7.25 4.25a.75.75 0 00.758 0l7.25-4.25a.75.75 0 000-1.294l-.825-.484-5.666 3.322a2.25 2.25 0 01-2.276 0L3.196 12.87z" />
-                                      <path d="M3.196 8.87l-.825.483a.75.75 0 000 1.294l7.25 4.25a.75.75 0 00.758 0l7.25-4.25a.75.75 0 000-1.294l-.825-.484-5.666 3.322a2.25 2.25 0 01-2.276 0L3.196 8.87z" />
-                                      <path d="M10.38 1.103a.75.75 0 00-.76 0l-7.25 4.25a.75.75 0 000 1.294l7.25 4.25a.75.75 0 00.76 0l7.25-4.25a.75.75 0 000-1.294l-7.25-4.25z" />
-                                    </svg>
-                                  </button>
-                                </div>
-                                {isLiability && !ncIsSubSplit && (
-                                  <span className="text-xs text-[var(--ink-muted)]">
-                                    Enter owed as positive; overpaid credit as negative.
-                                  </span>
-                                )}
-                                {ncIsSubSplit && (
-                                  <SubSplitEditor
-                                    subSplits={ncEntry!.subSplits!}
-                                    onSubSplitChange={(subId, field, val) =>
-                                      handleSubSplitChange(row.accountId, subId, field, val, isLiability)
-                                    }
-                                    onAddSubSplit={() => handleAddSubSplit(row.accountId)}
-                                    onRemoveSubSplit={(subId) =>
-                                      handleRemoveSubSplit(row.accountId, subId, isLiability)
-                                    }
-                                  />
-                                )}
-                                {updatedAt && (
-                                  <span className="text-xs text-[var(--ink-muted)]">
-                                    Updated: {new Date(updatedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
-                                  </span>
-                                )}
                               </div>
-                            );
-                          })()}
-                        </td>
-                        <td
-                          className={`py-3 pr-4 pl-2 text-right tabular-money font-medium sm:pr-6 ${diffColorClass}`}
-                        >
-                          <div className="flex flex-col items-end gap-1">
-                            {hasEnteredCurrent ? (
-                              <span>{formatSignedPhp(difference, { showPlus: true, hideAmounts })}</span>
-                            ) : (
-                              <span className="text-[var(--ink-muted)]">—</span>
-                            )}
-                            {isScopeVerified &&
-                              ((hasEnteredCurrent && toCentavos(difference) !== 0) ||
-                                adjustMessage?.accountId === row.accountId) && (
-                                <PostAdjustmentControl
-                                  difference={difference}
-                                  isConfirming={adjustConfirmAccountId === row.accountId}
-                                  isPosting={postingAccountId === row.accountId}
-                                  message={
-                                    adjustMessage?.accountId === row.accountId
-                                      ? adjustMessage
-                                      : null
-                                  }
-                                  onRequest={() => handleRequestAdjustment(row.accountId)}
-                                  onConfirm={() =>
-                                    handleConfirmAdjustment(row.accountId, difference)
-                                  }
-                                  onCancel={handleCancelAdjustment}
-                                />
-                              )}
-                          </div>
-                        </td>
-                      </tr>
+                            </td>
+                          </tr>
+                        )}
+                      </React.Fragment>
                     );
                   })}
                 </tbody>
@@ -1171,195 +1337,220 @@ export default function AvailableBalancePage() {
                   ? 'text-semantic-danger'
                   : 'text-[var(--ink-muted)]';
 
-            return (
-              <div
-                key={row.accountId}
-                className="passbook-card p-4 shadow-xs"
-              >
-                {/* Account name */}
-                <div className="text-sm font-semibold text-[var(--ink-primary)]">
-                  <Link
-                    href={`/accounts/detail/?id=${encodeURIComponent(row.accountId)}`}
-                    className="inline-flex min-h-11 items-center rounded hover:text-[var(--accent-text)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
-                  >
-                    {row.accountName}
-                  </Link>
-                </div>
+            const showDenominations =
+              isCash && showCashDenominationsFor(row.accountId);
+            const cashFallbackTotal =
+              entry !== undefined ? entry.value : undefined;
 
-                <div className="mt-3 space-y-1.5">
-                  {/* Expected */}
-                  <div className="flex items-center justify-between text-sm">
-                    <span className="text-[var(--ink-secondary)]">
-                      {isLiability ? 'Expected Owed' : 'Expected'}
-                    </span>
-                    <span className="tabular-money text-[var(--ink-primary)]">
-                      {isLiability ? (
-                        <LiabilityBalanceValue
-                          signedBalance={row.expected}
-                          hideAmounts={hideAmounts}
-                        />
-                      ) : (
-                        formatSignedPhp(row.expected, { hideAmounts })
-                      )}
-                    </span>
+            return (
+              <React.Fragment key={row.accountId}>
+                <div className="passbook-card p-4 shadow-xs">
+                  {/* Account name */}
+                  <div className="text-sm font-semibold text-[var(--ink-primary)]">
+                    <Link
+                      href={`/accounts/detail/?id=${encodeURIComponent(row.accountId)}`}
+                      className="inline-flex min-h-11 items-center rounded hover:text-[var(--accent-text)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
+                    >
+                      {row.accountName}
+                    </Link>
                   </div>
 
-                  {/* Current */}
-                  {isCash && cashUseDenominations ? (
-                    <div className="space-y-2">
-                      <div className="text-sm text-[var(--ink-secondary)]">
-                        {isLiability ? 'Current Owed' : 'Current'}
-                      </div>
-                      <CashDenominationInput
-                        date={asOfDate}
-                        accountId={row.accountId}
-                        hideAmounts={hideAmounts}
-                        onTotalChange={(total, meta) =>
-                          handleCashTotalChange(row.accountId, total, meta)
-                        }
-                      />
-                      {updatedAt && (
-                        <span className="block text-right text-xs text-[var(--ink-muted)]">
-                          Updated: {new Date(updatedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
-                        </span>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => setCashUseDenominations((v) => !v)}
-                        className="inline-flex min-h-11 items-center rounded-md px-1 text-xs font-medium text-[var(--accent-text)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
-                      >
-                        Enter total instead
-                      </button>
+                  <div className="mt-3 space-y-1.5">
+                    {/* Expected */}
+                    <div className="flex items-center justify-between text-sm">
+                      <span className="text-[var(--ink-secondary)]">
+                        {isLiability ? 'Expected Owed' : 'Expected'}
+                      </span>
+                      <span className="tabular-money text-[var(--ink-primary)]">
+                        {isLiability ? (
+                          <LiabilityBalanceValue
+                            signedBalance={row.expected}
+                            hideAmounts={hideAmounts}
+                          />
+                        ) : (
+                          formatSignedPhp(row.expected, { hideAmounts })
+                        )}
+                      </span>
                     </div>
-                  ) : (
-                    <>
-                      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 text-sm">
+
+                    {/* Current */}
+                    {showDenominations ? (
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
                         <span className="shrink-0 text-[var(--ink-secondary)]">
-                          {isLiability ? 'Current Owed' : 'Current'}
+                          Current
                         </span>
                         <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2">
-                          {(() => {
-                            const mEntry = currentBalances[row.accountId];
-                            const mIsSubSplit = mEntry?.useSubSplit;
-                            return mIsSubSplit ? (
-                              isLiability ? (
-                                <LiabilityBalanceValue
-                                  signedBalance={mEntry!.value}
-                                  hideAmounts={hideAmounts}
-                                />
-                              ) : (
-                                <span className="tabular-money font-medium text-[var(--ink-primary)]">
-                                  {formatSignedPhp(mEntry!.value, { hideAmounts })}
-                                </span>
-                              )
-                            ) : (
-                              <CurrencyInput
-                                value={displayInput}
-                                placeholder={isLiability ? 'Enter owed' : 'Enter balance'}
-                                onChange={(v) =>
-                                  handleCurrentChange(row.accountId, v, isLiability)
-                                }
-                                ariaLabel={
-                                  isLiability
-                                    ? `Current owed for ${row.accountName}`
-                                    : `Current balance for ${row.accountName}`
-                                }
-                                allowNegative={isLiability}
-                              />
-                            );
-                          })()}
+                          {entry !== undefined ? (
+                            <span className="tabular-money font-medium text-[var(--ink-primary)]">
+                              {formatSignedPhp(entry.value, { hideAmounts })}
+                            </span>
+                          ) : (
+                            <span className="text-xs text-[var(--ink-muted)]">
+                              Not entered
+                            </span>
+                          )}
                           <button
                             type="button"
-                            onClick={() => handleSubSplitToggle(row.accountId)}
-                            className={`flex h-11 w-11 items-center justify-center rounded-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] ${
-                              currentBalances[row.accountId]?.useSubSplit
-                                ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
-                                : 'text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-secondary)]'
-                            }`}
-                            aria-label={
-                              currentBalances[row.accountId]?.useSubSplit ? 'Disable sub-split' : 'Enable sub-split'
-                            }
+                            data-testid={`cash-mode-toggle-${row.accountId}`}
+                            onClick={() => toggleCashDenominations(row.accountId)}
+                            className="inline-flex min-h-11 items-center whitespace-nowrap rounded-md px-1 text-xs font-medium text-[var(--accent-text)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
                           >
-                            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" className="h-5 w-5">
-                              <path d="M3.196 12.87l-.825.483a.75.75 0 000 1.294l7.25 4.25a.75.75 0 00.758 0l7.25-4.25a.75.75 0 000-1.294l-.825-.484-5.666 3.322a2.25 2.25 0 01-2.276 0L3.196 12.87z" />
-                              <path d="M3.196 8.87l-.825.483a.75.75 0 000 1.294l7.25 4.25a.75.75 0 00.758 0l7.25-4.25a.75.75 0 000-1.294l-.825-.484-5.666 3.322a2.25 2.25 0 01-2.276 0L3.196 8.87z" />
-                              <path d="M10.38 1.103a.75.75 0 00-.76 0l-7.25 4.25a.75.75 0 000 1.294l7.25 4.25a.75.75 0 00.76 0l7.25-4.25a.75.75 0 000-1.294l-7.25-4.25z" />
-                            </svg>
+                            Enter total instead
                           </button>
-                          {isCash && (
-                            <button
-                              type="button"
-                              onClick={() => setCashUseDenominations((v) => !v)}
-                              className="inline-flex min-h-11 items-center whitespace-nowrap rounded-md px-1 text-xs font-medium text-[var(--accent-text)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
-                            >
-                              Use denominations
-                            </button>
-                          )}
                         </div>
                       </div>
-                      {isLiability && !currentBalances[row.accountId]?.useSubSplit && (
-                        <div className="text-right text-xs text-[var(--ink-muted)]">
-                          Enter owed as positive; overpaid credit as negative.
-                        </div>
-                      )}
-                      {currentBalances[row.accountId]?.useSubSplit && (
-                        <div className="mt-1.5">
-                          <SubSplitEditor
-                            subSplits={currentBalances[row.accountId]!.subSplits!}
-                            onSubSplitChange={(subId, field, val) =>
-                              handleSubSplitChange(row.accountId, subId, field, val, isLiability)
-                            }
-                            onAddSubSplit={() => handleAddSubSplit(row.accountId)}
-                            onRemoveSubSplit={(subId) =>
-                              handleRemoveSubSplit(row.accountId, subId, isLiability)
-                            }
-                          />
-                        </div>
-                      )}
-                      {updatedAt && (
-                        <div className="text-right text-xs text-[var(--ink-muted)]">
-                          Updated: {new Date(updatedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
-                        </div>
-                      )}
-                    </>
-                  )}
-
-                  {/* Divider */}
-                  <div className="border-t border-[var(--border-hairline)]" />
-
-                  {/* Difference */}
-                  <div className="flex items-center justify-between text-sm">
-                    <span className="text-[var(--ink-secondary)]">Difference</span>
-                    {hasEnteredCurrent ? (
-                      <span className={`tabular-money font-medium ${diffColorClass}`}>
-                        {formatSignedPhp(difference, { showPlus: true, hideAmounts })}
-                      </span>
                     ) : (
-                      <span className="text-[var(--ink-muted)]">—</span>
+                      <>
+                        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 text-sm">
+                          <span className="shrink-0 text-[var(--ink-secondary)]">
+                            {isLiability ? 'Current Owed' : 'Current'}
+                          </span>
+                          <div className="ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-2">
+                            {(() => {
+                              const mEntry = currentBalances[row.accountId];
+                              const mIsSubSplit = mEntry?.useSubSplit;
+                              return mIsSubSplit ? (
+                                isLiability ? (
+                                  <LiabilityBalanceValue
+                                    signedBalance={mEntry!.value}
+                                    hideAmounts={hideAmounts}
+                                  />
+                                ) : (
+                                  <span className="tabular-money font-medium text-[var(--ink-primary)]">
+                                    {formatSignedPhp(mEntry!.value, { hideAmounts })}
+                                  </span>
+                                )
+                              ) : (
+                                <CurrencyInput
+                                  value={displayInput}
+                                  placeholder={isLiability ? 'Enter owed' : 'Enter balance'}
+                                  onChange={(v) =>
+                                    handleCurrentChange(row.accountId, v, isLiability)
+                                  }
+                                  ariaLabel={
+                                    isLiability
+                                      ? `Current owed for ${row.accountName}`
+                                      : `Current balance for ${row.accountName}`
+                                  }
+                                  allowNegative={isLiability}
+                                  hideAmounts={hideAmounts}
+                                />
+                              );
+                            })()}
+                            <button
+                              type="button"
+                              onClick={() => handleSubSplitToggle(row.accountId)}
+                              className={`flex h-11 w-11 items-center justify-center rounded-md transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] ${
+                                currentBalances[row.accountId]?.useSubSplit
+                                  ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                                  : 'text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-secondary)]'
+                              }`}
+                              aria-label={
+                                currentBalances[row.accountId]?.useSubSplit ? 'Disable sub-split' : 'Enable sub-split'
+                              }
+                            >
+                              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" className="h-5 w-5">
+                                <path d="M3.196 12.87l-.825.483a.75.75 0 000 1.294l7.25 4.25a.75.75 0 00.758 0l7.25-4.25a.75.75 0 000-1.294l-.825-.484-5.666 3.322a2.25 2.25 0 01-2.276 0L3.196 12.87z" />
+                                <path d="M3.196 8.87l-.825.483a.75.75 0 000 1.294l7.25 4.25a.75.75 0 00.758 0l7.25-4.25a.75.75 0 000-1.294l-.825-.484-5.666 3.322a2.25 2.25 0 01-2.276 0L3.196 8.87z" />
+                                <path d="M10.38 1.103a.75.75 0 00-.76 0l-7.25 4.25a.75.75 0 000 1.294l7.25 4.25a.75.75 0 00.76 0l7.25-4.25a.75.75 0 000-1.294l-7.25-4.25z" />
+                              </svg>
+                            </button>
+                            {isCash && (
+                              <button
+                                type="button"
+                                data-testid={`cash-mode-toggle-${row.accountId}`}
+                                onClick={() => toggleCashDenominations(row.accountId)}
+                                className="inline-flex min-h-11 items-center whitespace-nowrap rounded-md px-1 text-xs font-medium text-[var(--accent-text)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
+                              >
+                                Use denominations
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                        {isLiability && !currentBalances[row.accountId]?.useSubSplit && (
+                          <div className="text-right text-xs text-[var(--ink-muted)]">
+                            Enter owed as positive; overpaid credit as negative.
+                          </div>
+                        )}
+                        {currentBalances[row.accountId]?.useSubSplit && (
+                          <div className="mt-1.5">
+                            <SubSplitEditor
+                              subSplits={currentBalances[row.accountId]!.subSplits!}
+                              hideAmounts={hideAmounts}
+                              onSubSplitChange={(subId, field, val) =>
+                                handleSubSplitChange(row.accountId, subId, field, val, isLiability)
+                              }
+                              onAddSubSplit={() => handleAddSubSplit(row.accountId)}
+                              onRemoveSubSplit={(subId) =>
+                                handleRemoveSubSplit(row.accountId, subId, isLiability)
+                              }
+                            />
+                          </div>
+                        )}
+                        {updatedAt && (
+                          <div className="text-right text-xs text-[var(--ink-muted)]">
+                            Updated: {new Date(updatedAt).toLocaleDateString('en-US', { month: 'short', day: 'numeric' })}
+                          </div>
+                        )}
+                      </>
                     )}
-                  </div>
 
-                  {isScopeVerified &&
-                    ((hasEnteredCurrent && toCentavos(difference) !== 0) ||
-                      adjustMessage?.accountId === row.accountId) && (
-                      <PostAdjustmentControl
-                        difference={difference}
-                        isConfirming={adjustConfirmAccountId === row.accountId}
-                        isPosting={postingAccountId === row.accountId}
-                        message={
-                          adjustMessage?.accountId === row.accountId
-                            ? adjustMessage
-                            : null
-                        }
-                        onRequest={() => handleRequestAdjustment(row.accountId)}
-                        onConfirm={() =>
-                          handleConfirmAdjustment(row.accountId, difference)
-                        }
-                        onCancel={handleCancelAdjustment}
-                      />
-                    )}
+                    {/* Divider */}
+                    <div className="border-t border-[var(--border-hairline)]" />
+
+                    {/* Difference */}
+                    <div className="flex items-center justify-between text-sm">
+                      <span className="text-[var(--ink-secondary)]">Difference</span>
+                      {hasEnteredCurrent ? (
+                        <span className={`tabular-money font-medium ${diffColorClass}`}>
+                          {formatSignedPhp(difference, { showPlus: true, hideAmounts })}
+                        </span>
+                      ) : (
+                        <span className="text-[var(--ink-muted)]">—</span>
+                      )}
+                    </div>
+
+                    {isScopeVerified &&
+                      ((hasEnteredCurrent && toCentavos(difference) !== 0) ||
+                        adjustMessage?.accountId === row.accountId) && (
+                        <PostAdjustmentControl
+                          difference={difference}
+                          isConfirming={adjustConfirmAccountId === row.accountId}
+                          isPosting={postingAccountId === row.accountId}
+                          message={
+                            adjustMessage?.accountId === row.accountId
+                              ? adjustMessage
+                              : null
+                          }
+                          onRequest={() => handleRequestAdjustment(row.accountId)}
+                          onConfirm={() =>
+                            handleConfirmAdjustment(row.accountId, difference)
+                          }
+                          onCancel={handleCancelAdjustment}
+                        />
+                      )}
+                  </div>
                 </div>
-              </div>
+                {showDenominations && (
+                  <div
+                    data-testid={`cash-denomination-region-${row.accountId}`}
+                    className="passbook-card w-full p-4 shadow-xs"
+                  >
+                    <div className="mb-2 text-xs font-medium text-[var(--ink-secondary)]">
+                      Cash Denomination Breakdown
+                    </div>
+                    <CashDenominationInput
+                      date={asOfDate}
+                      accountId={row.accountId}
+                      hideAmounts={hideAmounts}
+                      fallbackTotal={cashFallbackTotal}
+                      onTotalChange={(total, meta) =>
+                        handleCashTotalChange(row.accountId, total, meta)
+                      }
+                    />
+                  </div>
+                )}
+              </React.Fragment>
             );
           })}
 
@@ -1401,6 +1592,21 @@ function PostAdjustmentControl({
   onCancel: () => void;
 }) {
   const canPost = toCentavos(difference) !== 0;
+  const cancelButtonRef = useRef<HTMLButtonElement>(null);
+  const postButtonRef = useRef<HTMLButtonElement>(null);
+  const previousControlStateRef = useRef({ isConfirming, isPosting });
+
+  useEffect(() => {
+    const previous = previousControlStateRef.current;
+    previousControlStateRef.current = { isConfirming, isPosting };
+    if (isConfirming) {
+      cancelButtonRef.current?.focus();
+      return;
+    }
+    if ((previous.isConfirming || previous.isPosting) && !isPosting) {
+      postButtonRef.current?.focus();
+    }
+  }, [isConfirming, isPosting]);
 
   return (
     <div className="flex flex-col items-end gap-1">
@@ -1410,7 +1616,16 @@ function PostAdjustmentControl({
             Posting…
           </span>
         ) : isConfirming ? (
-          <div className="flex items-center justify-end gap-1.5">
+          <div className="flex items-center justify-end gap-2">
+            <button
+              ref={cancelButtonRef}
+              type="button"
+              data-testid="btn-cancel-adjustment"
+              onClick={onCancel}
+              className="inline-flex min-h-11 items-center justify-center rounded-md px-2.5 py-1 text-xs font-medium text-[var(--ink-secondary)] transition hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:min-h-9"
+            >
+              Cancel
+            </button>
             <button
               type="button"
               data-testid="btn-confirm-adjustment"
@@ -1419,16 +1634,10 @@ function PostAdjustmentControl({
             >
               Confirm
             </button>
-            <button
-              type="button"
-              onClick={onCancel}
-              className="inline-flex min-h-11 items-center justify-center rounded-md px-2.5 py-1 text-xs font-medium text-[var(--ink-secondary)] transition hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:min-h-9"
-            >
-              Cancel
-            </button>
           </div>
         ) : (
           <button
+            ref={postButtonRef}
             type="button"
             data-testid="btn-post-adjustment"
             onClick={onRequest}
@@ -1462,23 +1671,30 @@ function CurrencyInput({
   ariaLabel,
   placeholder = '0.00',
   allowNegative = false,
+  hideAmounts = false,
 }: {
   value: string | null;
   onChange: (v: string) => void;
   ariaLabel: string;
   placeholder?: string;
   allowNegative?: boolean;
+  hideAmounts?: boolean;
 }) {
+  const mask = useMaskUntilFocus(hideAmounts);
   return (
     <div className="flex items-center rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] transition-colors focus-within:border-[var(--accent-primary)] focus-within:ring-2 focus-within:ring-[var(--accent-ring)]">
-      <span className="pl-3 text-sm text-[var(--ink-muted)]">₱</span>
+      {!mask.masked && (
+        <span className="pl-3 text-sm text-[var(--ink-muted)]">₱</span>
+      )}
       <input
         type="text"
         inputMode="decimal"
         autoComplete="off"
-        placeholder={placeholder}
-        value={value ?? ''}
+        placeholder={mask.masked ? '****' : placeholder}
+        value={mask.masked ? '' : value ?? ''}
         onChange={(e) => onChange(e.target.value)}
+        onFocus={mask.handleFocus}
+        onBlur={mask.handleBlur}
         aria-label={ariaLabel}
         data-allow-negative={allowNegative ? 'true' : undefined}
         className="min-h-11 w-28 bg-transparent px-2 py-1.5 text-right text-sm text-[var(--ink-primary)] outline-none placeholder:text-[var(--ink-muted)] sm:w-32 lg:min-h-9"
@@ -1514,11 +1730,13 @@ function LoadingSkeleton() {
 
 function SubSplitEditor({
   subSplits,
+  hideAmounts = false,
   onSubSplitChange,
   onAddSubSplit,
   onRemoveSubSplit,
 }: {
   subSplits: { id: string; label: string; amount: number }[];
+  hideAmounts?: boolean;
   onSubSplitChange: (subId: string, field: 'label' | 'amount', value: string) => void;
   onAddSubSplit: () => void;
   onRemoveSubSplit: (subId: string) => void;
@@ -1526,39 +1744,13 @@ function SubSplitEditor({
   return (
     <div className="mt-2 space-y-1.5">
       {subSplits.map((ss) => (
-        <div key={ss.id} className="flex items-center justify-end gap-1.5">
-          <input
-            type="text"
-            placeholder="Label"
-            aria-label="Sub-split label"
-            value={ss.label}
-            onChange={(e) => onSubSplitChange(ss.id, 'label', e.target.value)}
-            className="w-20 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2 py-1 text-xs text-[var(--ink-primary)] outline-none transition-colors focus:border-[var(--accent-primary)] focus:ring-2 focus:ring-[var(--accent-ring)]"
-          />
-          <div className="flex items-center rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] transition-colors focus-within:border-[var(--accent-primary)] focus-within:ring-2 focus-within:ring-[var(--accent-ring)]">
-            <span className="pl-2 text-xs text-[var(--ink-muted)]">₱</span>
-            <input
-              type="number"
-              step="any"
-              min="0"
-              placeholder="0.00"
-              aria-label="Sub-split amount"
-              value={ss.amount || ''}
-              onChange={(e) => onSubSplitChange(ss.id, 'amount', e.target.value)}
-              className="w-16 bg-transparent px-1.5 py-1 text-right text-xs text-[var(--ink-primary)] outline-none"
-            />
-          </div>
-          <button
-            type="button"
-            onClick={() => onRemoveSubSplit(ss.id)}
-            className="flex h-11 w-11 items-center justify-center rounded text-[var(--ink-muted)] transition-colors hover:bg-[var(--semantic-danger-soft)] hover:text-[var(--semantic-danger)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:h-9 lg:w-9"
-            aria-label="Remove sub-split"
-          >
-            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" className="h-3.5 w-3.5">
-              <path d="M6.28 5.22a.75.75 0 00-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 101.06 1.06L10 11.06l3.72 3.72a.75.75 0 101.06-1.06L11.06 10l3.72-3.72a.75.75 0 00-1.06-1.06L10 8.94 6.28 5.22z" />
-            </svg>
-          </button>
-        </div>
+        <SubSplitRow
+          key={ss.id}
+          subSplit={ss}
+          hideAmounts={hideAmounts}
+          onSubSplitChange={onSubSplitChange}
+          onRemoveSubSplit={onRemoveSubSplit}
+        />
       ))}
       <div className="flex justify-end">
         <button
@@ -1569,6 +1761,60 @@ function SubSplitEditor({
           + Add sub-split
         </button>
       </div>
+    </div>
+  );
+}
+
+function SubSplitRow({
+  subSplit,
+  hideAmounts,
+  onSubSplitChange,
+  onRemoveSubSplit,
+}: {
+  subSplit: { id: string; label: string; amount: number };
+  hideAmounts: boolean;
+  onSubSplitChange: (subId: string, field: 'label' | 'amount', value: string) => void;
+  onRemoveSubSplit: (subId: string) => void;
+}) {
+  const amountMask = useMaskUntilFocus(hideAmounts);
+  const ss = subSplit;
+  return (
+    <div className="flex items-center justify-end gap-2">
+      <input
+        type="text"
+        placeholder="Label"
+        aria-label="Sub-split label"
+        value={ss.label}
+        onChange={(e) => onSubSplitChange(ss.id, 'label', e.target.value)}
+        className="min-h-11 w-20 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2 py-1 text-xs text-[var(--ink-primary)] outline-none transition-colors focus:border-[var(--accent-primary)] focus:ring-2 focus:ring-[var(--accent-ring)] lg:min-h-9"
+      />
+      <div className="flex items-center rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] transition-colors focus-within:border-[var(--accent-primary)] focus-within:ring-2 focus-within:ring-[var(--accent-ring)]">
+        {!amountMask.masked && (
+          <span className="pl-2 text-xs text-[var(--ink-muted)]">₱</span>
+        )}
+        <input
+          type="number"
+          step="any"
+          min="0"
+          placeholder={amountMask.masked ? '****' : '0.00'}
+          aria-label="Sub-split amount"
+          value={amountMask.masked ? '' : ss.amount || ''}
+          onChange={(e) => onSubSplitChange(ss.id, 'amount', e.target.value)}
+          onFocus={amountMask.handleFocus}
+          onBlur={amountMask.handleBlur}
+          className="min-h-11 w-16 bg-transparent px-1.5 py-1 text-right text-xs text-[var(--ink-primary)] outline-none lg:min-h-9"
+        />
+      </div>
+      <button
+        type="button"
+        onClick={() => onRemoveSubSplit(ss.id)}
+        className="flex h-11 w-11 items-center justify-center rounded text-[var(--ink-muted)] transition-colors hover:bg-[var(--semantic-danger-soft)] hover:text-[var(--semantic-danger)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:h-9 lg:w-9"
+        aria-label="Remove sub-split"
+      >
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" className="h-3.5 w-3.5">
+          <path d="M6.28 5.22a.75.75 0 00-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 101.06 1.06L10 11.06l3.72 3.72a.75.75 0 101.06-1.06L11.06 10l3.72-3.72a.75.75 0 00-1.06-1.06L10 8.94 6.28 5.22z" />
+        </svg>
+      </button>
     </div>
   );
 }

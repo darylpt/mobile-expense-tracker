@@ -24,13 +24,14 @@ async function setPersonPct(page: Page, name: string, pct: string) {
 test('uses generic default split names with aria-labeled inputs and gates warnings until interaction', async ({
   page,
 }) => {
-  // Generic defaults replace former personal names.
-  await expect(page.getByLabel('Person 1 name')).toHaveValue('Savings');
-  await expect(page.getByLabel('Person 2 name')).toHaveValue('Person 1');
-  await expect(page.getByLabel('Person 3 name')).toHaveValue('Person 2');
-  await expect(page.getByLabel('Person 4 name')).toHaveValue('Person 3');
-  await expect(page.getByLabel('Person 5 name')).toHaveValue('Person 4');
-  for (let i = 1; i <= 5; i += 1) {
+  // Generic defaults replace former personal names; labels derive from row identity.
+  await expect(page.getByLabel('Savings name')).toHaveValue('Savings');
+  await expect(page.getByLabel('Person 1 name')).toHaveValue('Person 1');
+  await expect(page.getByLabel('Person 2 name')).toHaveValue('Person 2');
+  await expect(page.getByLabel('Person 3 name')).toHaveValue('Person 3');
+  await expect(page.getByLabel('Person 4 name')).toHaveValue('Person 4');
+  await expect(page.getByLabel('Savings percentage')).toBeVisible();
+  for (let i = 1; i <= 4; i += 1) {
     await expect(page.getByLabel(`Person ${i} percentage`)).toBeVisible();
   }
 
@@ -154,7 +155,7 @@ test('legacy payout rows keep a readable full-width name input at 390 and 320 wi
     await page.setViewportSize({ width, height: 800 });
     await page.goto('/payout');
     await page.waitForSelector('text=Total Amount');
-    const nameInput = page.getByLabel('Person 1 name');
+    const nameInput = page.getByLabel('Savings name');
     await expect(nameInput).toBeVisible();
     const box = await nameInput.boundingBox();
     expect(box).toBeTruthy();

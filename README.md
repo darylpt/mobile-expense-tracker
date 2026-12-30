@@ -4,7 +4,7 @@ A local-first personal finance tracker with optional Supabase cloud sync.
 Data lives in IndexedDB on your device — the app works fully offline.
 When Supabase is configured, changes sync across devices automatically.
 
-**Status:** Phase 1 and Phase 2 complete. Active use since June 2026. Current release: [`APP_VERSION`](src/lib/version.ts).
+**Status:** Active use since June 2026. Current release: [`APP_VERSION`](src/lib/version.ts).
 
 ---
 
@@ -23,7 +23,7 @@ When Supabase is configured, changes sync across devices automatically.
 
 Everything is `'use client'` — no server components, API routes, or server actions.
 
-The separate [Expense Integration pilot](specs/expense-integration.md) runs on loopback against disposable PostgreSQL. A hardened WSL local-only writer profile keeps that loopback listener and connects only outbound to the separate synthetic Supabase staging database with pinned verified TLS and a project-reference check; `P3` synthetic staging passed `HS-01`–`HS-07`. The hosted synthetic staging `HS-09` writer was deployed on Host 1 on 2026-12-23 using the `deploy/` package (non-root systemd unit, loopback upstream, restricted-path Nginx TLS proxy, protected environment and production runtime packaging), passed hosted HTTPS route, auth-isolation, replay/conflict, stale-generation, foreign-resource, concurrency and path-boundary checks, and has a repeatable `npm run verify:hosted-writer` check; a 2026-12-24 simulated-Telegram bot path over the hosted writer passed confirm/duplicate/restart recovery. Live staging-bot HTTPS delivery and PWA re-sync remain follow-up checks. A scoped data-only restore drill into a new socket-only disposable local PostgreSQL cluster is shipped, and the synthetic `P3` run verified encrypted R2 backup/restore plus operation-key replay (`HS-07`); production recovery remains a separate gate. Household Assistant docs record the Host 1 single-household personal cutover passed `G1`–`G12` on 2026-12-26, and the personal PWA is live at `v0.33.0` (PR #22/#23/#24 merged 2026-12-29; verified public origin + `/manifest.json`); operator applied `020_lockdown_non_managed_writes.sql` on 2026-12-29 with SELECT-only grants verified, and migration `021_templates_and_occurrence_resolutions.sql` is local/reviewable pending rollout. Authenticated live sync and Host 1 bot smoke remain operator follow-ups (not verified here). It does not change the PWA's static deployment or use the portfolio server.
+The separate [Expense Integration pilot](specs/expense-integration.md) runs on loopback against disposable PostgreSQL. A hardened WSL local-only writer profile keeps that loopback listener and connects only outbound to the separate synthetic Supabase staging database with pinned verified TLS and a project-reference check; `P3` synthetic staging passed `HS-01`–`HS-07`. The hosted synthetic staging `HS-09` writer was deployed on Host 1 on 2026-12-23 using the `deploy/` package (non-root systemd unit, loopback upstream, restricted-path Nginx TLS proxy, protected environment and production runtime packaging), passed hosted HTTPS route, auth-isolation, replay/conflict, stale-generation, foreign-resource, concurrency and path-boundary checks, and has a repeatable `npm run verify:hosted-writer` check; a 2026-12-24 simulated-Telegram bot path over the hosted writer passed confirm/duplicate/restart recovery. Live 1-sender staging-bot HTTPS delivery and Chromium staging PWA cloud-to-device re-sync passed on 2026-12-24. A scoped data-only restore drill into a new socket-only disposable local PostgreSQL cluster is shipped, and the synthetic `P3` run verified encrypted R2 backup/restore plus operation-key replay (`HS-07`); production recovery remains a separate gate. Household Assistant docs record the Host 1 single-household personal cutover passed `G1`–`G12` on 2026-12-26, and the personal PWA is live at `v0.33.0` (PR #22/#23/#24 merged 2026-12-29; verified public origin + `/manifest.json`); operator applied `020_lockdown_non_managed_writes.sql` on 2026-12-29 with SELECT-only grants verified; `021_templates_and_occurrence_resolutions.sql` is local/reviewable pending rollout, and `022_cash_denomination_account_scope.sql` (per-account cash denomination scope) is unchanged and operator-reported applied to live Supabase on 2026-12-31 (column/index/FK/functions OK, anon EXECUTE revoked, 0 legacy rows in table; not independently re-verified from this environment); its client adoption landed in `v0.38.0` (IDB v22). Authenticated live sync and Host 1 bot smoke remain operator follow-ups (not verified here). It does not change the PWA's static deployment or use the portfolio server.
 
 ---
 
@@ -35,21 +35,32 @@ src/
 │   ├── page.tsx            # /          – Summary / Dashboard
 │   ├── login/
 │   │   └── page.tsx        # /login     – Google OAuth + magic-link sign-in
+│   ├── accounts/
+│   │   ├── page.tsx        # /accounts  – Accounts hub (Accounts / Reconcile / Stocks)
+│   │   └── detail/
+│   │       └── page.tsx    # /accounts/detail/?id=<uuid> – Account passbook
+│   ├── plan/
+│   │   └── page.tsx        # /plan      – Budgets / Payout / Bills & CC tabs
+│   ├── stocks/
+│   │   └── page.tsx        # /stocks    – Holdings / Transactions / Dividends
 │   ├── transactions/
 │   │   └── page.tsx        # /transactions – Full transaction list
 │   ├── available-balance/
-│   │   └── page.tsx        # /available-balance – Cash reconciliation
+│   │   └── page.tsx        # /available-balance – Balance reconciliation
 │   ├── payout/
-│   │   └── page.tsx        # /payout    – Payout calculator
+│   │   └── page.tsx        # /payout    – Legacy payout calculator
 │   └── settings/
-│       └── page.tsx        # /settings  – Accounts, Categories, Cloud Sync, Backup
+│       └── page.tsx        # /settings  – Accounts, Categories, Templates, Stocks, Sync, Data, App Lock
 ├── components/
 │   ├── auth/               # AuthGuard (route gate), PinScreen (PIN entry overlay)
 │   ├── common/             # Button, Input, Dropdown
 │   ├── forms/              # QuickAddSheet, EditTransactionModal, TransactionFormFields
-│   ├── layout/             # Header (tab nav, user email, sign-out, version badge, sync status, mobile bottom nav)
-│   ├── summary/            # MonthlySummaryCard orchestrator, OverviewHero, BudgetWatchlist, AccountsSnapshot, RecentTransactionsStrip, BalanceSheetSummary, CategoryBreakdown, TransactionList
-│   └── available-balance/  # CashDenominationInput
+│   ├── layout/             # Header (tab nav, user email, sign-out, version badge, sync status, mobile bottom nav), InstallHint, ServiceWorkerRegistration, ThemeSync, AutoBackup, GlobalErrorBanner
+│   ├── summary/            # MonthlySummaryCard orchestrator, OverviewHero, BudgetWatchlist, BudgetEditor, AccountsSnapshot, RecentTransactionsStrip, BalanceSheetSummary, PortfolioSummaryCard, CategoryBreakdown, TransactionList
+│   ├── plan/               # PayoutPlanBoard/ColumnCard/Editor, InstallmentBillsPanel/Modal
+│   ├── stocks/             # HoldingsTable, TransactionLog, DividendLog, ManageTickers
+│   ├── accounts/           # AccountPassbookTable, ReconcileDrawer
+│   └── available-balance/  # CashDenominationInput (per-account scoped)
 ├── context/
 │   ├── AuthContext.tsx     # Auth provider, app lock state, OAuth + magic-link sign-in/sign-out
 │   └── TransactionContext.tsx  # Global state + auth-aware cache lifecycle
@@ -64,9 +75,12 @@ src/
 │   ├── utils.ts               # Formatting, date math, aggregations
 │   ├── aggregations.ts        # Account balance, income/expense breakdown
 │   ├── reconciliation.ts      # Expected balance computation
+│   ├── pay-prefill.ts         # Shared liability Pay QuickAdd prefill helper
+│   ├── install-prompt.ts      # Device-local A2HS prompt capture/standalone helper
 │   ├── csv-import.ts          # Google Sheets CSV import
 │   ├── constants.ts           # DB config, store names
 │   └── *.test.ts              # Co-located unit tests
+├── scripts/generate-sw.mjs    # postbuild: versioned out/sw.js precache app-shell generator
 └── types/
     └── index.d.ts             # All TypeScript interfaces
 ```
@@ -105,16 +119,35 @@ Decision-first Overview orchestrated by `MonthlySummaryCard`:
   compact divided metric strip (`Income`, `Expenses`, `Transfers`, `Saved`
   `this month`). When the previous month has transactions, a spending context
   line compares against it (masked when amounts are hidden).
+- **Retention & discoverability (v0.37.0):** empty Overview `GettingStartedChecklist` + QuickAdd setup guidance/Settings deep links, aggregate current-month pacing line, draft-only `Use last month's spending`, budgetless prompt + `This month` resets/safe rollover/mobile Ledger month row, scope-keyed non-monetary QuickAdd sticky defaults + Ledger `Repeat`, plain-cash default with opt-in full-width denominations (single-cash guard retired by DD-124 in v0.38.0; other clauses active)/mobile reconcile sheet, wrapping identities/compact mobile bills/template action layout. See [retention plan](specs/retention-ux-pass.md).
 - **Due & Payday (conditional, v0.34.0):** derived suggestions from scheduled templates, payout paydays, and liability billing cycles in a 14-day lookback / 7-day lookahead window; explicit `Review & Log` opens prefilled QuickAdd, `Skip` is reversible, and no ledger writes happen silently.
-- **Budget Watchlist:** Overview-only health summary pills (over, near limit,
-  unbudgeted, on track) and alert-first ordering, plus Planned/Actual/Difference
-  totals, per-category progress bars, inactive-category toggle, and the single
-  `Edit Budgets` button with the month-keyed budget targets editor.
+- **Monthly Budget:** Overview-only health summary pills (over, near limit,
+  unbudgeted, on track) and alert-first ordering, plus `Planned` / `Spent` /
+  `Left` or `Over` summary with an exception line, simplified category rows with
+  real over-budget ARIA and one-tap `Set budget`, current-month pacing, and the
+  inactive-category toggle. The single `Edit Budgets` button opens the shared
+  `BudgetEditor` (also at `/plan?tab=budgets`) with `This month` / `Monthly
+  default` scopes, source badges, draft-only `Copy last month`, and save-all-
+  dirty-scopes behavior.
 - **Accounts Snapshot:** compact rows at every breakpoint (no horizontal-scroll
   table) showing each account's Ending Balance prominently plus Starting,
   Inflow, and Outflow, account link, liability type/owed/credit badge, rollups,
   `_orphaned` row with orphan review link, `TOTAL` footer, and internal-transfer
-  footnote. Archived accounts remain visible.
+  footnote. Archived accounts remain visible. Active owed liability rows include
+  the compact inline **Pay** action (`Pay Card`/`Pay BNPL`/`Pay Loan`; accessible
+  name `${visibleLabel} for <account name>`, e.g. `Pay Card for BPI Visa`), opening QuickAdd prefilled as a transfer into the
+  liability with no write until Save (DD-123).
+- **Install hint / offline shell:** a dismissible device-local `Install Expense
+  Tracker for faster access` hint renders as a non-flow floating toast (bottom-right
+  on desktop, above the mobile BottomNav on smaller viewports) only when
+  non-standalone, not dismissed, local transaction data exists, and a
+  `beforeinstallprompt` event was captured (`Install` + `Dismiss`) or iOS/Safari-like
+  browser-menu guidance applies (guidance + `Dismiss` only). Showing/dismissing never
+  shifts page content. Production builds emit a versioned offline app-shell service
+  worker (`out/sw.js`) that only activates after every precache URL is confirmed
+  cached (failed install deletes the partial cache and retries); open pages are never
+  auto-reloaded, stale caches are removed, and push notifications are declined
+  (DD-125).
 - **Cash Flow Trend:** paired trailing six-month Income/Expense bars with month selection and sr-only table.
 - **Recent Transactions:** latest five selected-month transactions with refund,
   reconciliation adjustment, and transfer-fee semantics, or an empty-month
@@ -125,10 +158,36 @@ Decision-first Overview orchestrated by `MonthlySummaryCard`:
 - **Breakdown:** one unified Expense → Income → Transfers grouped
   category/account view with Category/Account tabs on every viewport.
 
-Current locked DOM order: **Hero → Due & Payday (conditional) → Budget Watchlist/editor → Cash Flow Trend → Recent Transactions → Balance Sheet → Accounts Snapshot → Category Breakdown**. Desktop (`lg+`) uses a full-width Hero, the conditional Due & Payday card, a top two-column pair (Budget/editor + Trend left; Recent + Balance right), and full-width Accounts Snapshot + Breakdown below. Mobile/tablet stack in the same DOM order. The
+Current locked DOM order: **Hero → Due & Payday (conditional) → Monthly Budget/editor → Cash Flow Trend → Recent Transactions → Balance Sheet → Accounts Snapshot → Category Breakdown**. Desktop (`lg+`) uses a full-width Hero, the conditional Due & Payday card, a top two-column pair (Budget/editor + Trend left; Recent + Balance right), and full-width Accounts Snapshot + Breakdown below. Mobile/tablet stack in the same DOM order. The
 empty state shows `No data yet` setup guidance with an `Open Settings` link. All
 amounts respect the header hide-amounts toggle. See the
 [overview redesign spec](specs/overview-redesign.md).
+
+### `/accounts` (and `/accounts/detail/?id=<uuid>`) — Accounts Hub & Passbooks
+
+Accounts hub with `?tab=accounts|reconcile|stocks` roving-keyboard tabs: account
+cards with links to derived passbook statements, inline reconciliation list and
+drawer, and an embedded Portfolio summary driven by Stocks holdings. Historical
+accounts stay visible (including archived cards); detail pages show the
+per-account passbook with consumer/accounting header modes.
+
+### `/plan` (`?tab=budgets|payout|bills`) — Plan Hub
+
+Three URL-synced client tabs: **Budgets** (shared `Monthly Budget` watchlist and
+`BudgetEditor`, month selector), **Payout** (rolling payout-plan board with
+cycle chips, income sources, account-grouped allocations, linked installment
+sinking, auto-split savings and transfer checklist), and **Bills & CC**
+(installment tracker grouped by liability account). Plan and Accounts use
+roving keyboard tabs (`ArrowLeft/Right`, `Home/End`); the mobile payout cycle
+chips use the same pattern.
+
+### `/stocks` — Stocks Portfolio
+
+Holdings table/cards, transaction log, dividend log, Manage Tickers, Portfolio
+summary card, price refresh, and Copy Summary text export. All display amounts
+respect the hide-amounts toggle (including Copy Summary clipboard output), and
+unfocused monetary inputs show `****` until focused while non-monetary fields
+stay visible (DD-115); edit forms stay editable.
 
 ### `/transactions` — Transaction List
 
@@ -143,8 +202,18 @@ for storage scope and account isolation.
 ### `/available-balance` — Cash Reconciliation
 
 Per-account expected balance computed from transaction history up to a user-
-selected date. Cash account has a denomination breakdown grid (₱1000, ₱500,
-… ₱1). Difference column shows variance. Read-only — no adjusting entries.
+selected date. Cash accounts have a per-account scoped denomination breakdown
+grid (₱1000, ₱500, … ₱1); difference shows `current - expected`. Multiple cash
+accounts (including archived cash) reconcile independently, plain-total saves
+clear only that account's breakdown for the date, and legacy unresolved
+`accountId: null` rows are preserved in storage/backups but ignored by the UI
+(DD-124). This is not read-only: valid
+balances persist snapshots, and an explicit **Post Adjustment** posts a signed
+reconciliation adjustment that converges expected balance while remaining
+excluded from monthly income, spending, budgets, and bot summary. Pristine
+unentered rows stay neutral until a valid number (including explicit `0`) is
+entered; liability rows display neutral Expected Owed / Current Owed / Credit
+while persisting canonical signed values.
 
 ### `/payout` — Payout Calculator
 
@@ -155,19 +224,30 @@ does **not** create ledger transactions.
 
 ### `/settings` — Settings
 
-**Accounts:** inline add/edit/delete with delete-blocked-if-in-use checks,
-drag-and-drop reordering. **Categories:** grouped by type (Income/Expense/Transfer),
-same CRUD + reorder. Same-name categories allowed across types. **Templates:**
-`?section=templates` manages QuickAdd templates (name, type/entry kind, optional
-amount, category/accounts/fee/note, optional cadence/schedule, reorder, delete
-with confirmation, broken-reference warnings, read-only scope lock).
-**Tab Visibility:** toggle Balances/Payout/Stocks tabs on/off.
-**App Lock:** enable/disable a local PIN-based privacy lock, change PIN.
-PIN is hashed with PBKDF2 and stored only in localStorage.
-**Cloud Sync:** sync status, last sync time, Sync Now, Re-sync All buttons.
-**Sign out** (visible when authenticated). **Backup & Restore:** export all data
-as JSON, export transactions as CSV, import from JSON or CSV (Google Sheets format).
-CSV re-import replaces the managed dataset; Settings shows local/cloud progress and offers explicit conflict recovery. Missing Account Review lets you inspect unknown account IDs and choose a replacement account. See the [CSV import contract](specs/csv-import.md) for replacement scope and repair safeguards.
+Settings sections are URL-synced via `?section=accounts|categories|templates|stocks|preferences|data|applock`
+inside `<Suspense>`. **Accounts:** inline add/edit/delete with
+delete-blocked-if-in-use checks, drag-and-drop/keyboard reordering, and
+`Hide from pickers` / `Archived`. **Categories:** grouped by
+type (Income/Expense/Transfer), same CRUD + reorder; same-name categories
+allowed across types. **Templates:** manages QuickAdd templates (name,
+type/entry kind, optional amount, category/accounts/fee/note, optional
+cadence/schedule, reorder, delete with confirmation, broken-reference warnings,
+read-only scope lock). **Stocks:** Manage Tickers. **Preferences & Sync:**
+Appearance (`Light`/`Twilight`/`System`), Passbook Statement Headers
+(consumer/accounting), and Cloud Sync status, last sync time, decision
+items, Sync Now, and Re-sync all. **Data Tools:** Backup & Restore (JSON
+export/import below), CSV export, import from JSON or CSV (Google Sheets
+format) with preview, and Missing Account Review. CSV re-import replaces the
+managed dataset; Settings shows local/cloud progress and offers explicit
+conflict recovery. Missing Account Review lets you inspect unknown account IDs
+and choose a replacement account. See the [CSV import contract](specs/csv-import.md)
+for replacement scope and repair safeguards. **App Lock:** enable/disable a
+local PIN-based privacy lock, change PIN; the PIN is hashed with PBKDF2 and
+stored only in localStorage. **Sign out** is visible when authenticated. Hidden
+amounts persist as a device-local viewing preference (DD-114) and mask displayed
+account balances, review/preview amounts, ticker prices, and unfocused monetary
+inputs (`****` until focus; non-monetary fields stay visible, DD-115) while edit
+forms remain usable.
 
 ---
 
@@ -204,7 +284,7 @@ Data on mobile). Choose Import from Google Sheets for a CSV export.
    NEXT_PUBLIC_SUPABASE_ANON_KEY=your-anon-key
    ```
 3. Run the migrations in `supabase/migrations/` via Supabase Dashboard →
-   SQL Editor (run every file in order: 001 through 021)
+   SQL Editor (run every file in order: 001 through 022)
    > **Cutover warning:** migration `007_dataset_generation.sql` revokes direct
    > INSERT/UPDATE/DELETE on the six CSV-managed tables (`accounts`,
    > `categories`, `transactions`, `cash_denominations`, `payouts`,
@@ -241,19 +321,46 @@ Data on mobile). Choose Import from Google Sheets for a CSV export.
 5. Invite users via Supabase Dashboard → Authentication → Users → Invite
 6. Restart the dev server — the login page appears on next load
 
+### Offline app shell & install hint (v0.38.0)
+
+`npm run build` runs `next build` and the `postbuild` script
+`scripts/generate-sw.mjs`, which writes `out/sw.js` with a versioned cache
+(`expense-tracker-shell-<app version>-<content hash>`) and a precache manifest
+for all exported route HTML files, `/manifest.json`, `/icons/*`, and
+`/_next/static/*` assets. The service worker:
+
+- fetches every precache URL with bounded concurrency and retries, verifies all
+  entries exist in the cache, and only then calls `skipWaiting()`; if any URL still
+  fails it deletes the partial cache and rejects install so the browser retries
+  instead of activating an incomplete shell; on activation it claims clients,
+  deletes old shell caches, and never auto-reloads open pages (new shell applies
+  on next navigation/reload);
+- ignores non-GET and cross-origin requests entirely (Supabase/auth/foreign
+  origins are never cached), never caches API/JSON user data, and keeps Next
+  `_rsc`/`.txt` RSC payload requests network-only without HTML fallback;
+- serves navigations network-first with cached route/`/` fallback and
+  same-origin precached static assets cache-first with network fallback.
+
+Registration is client-only and production-only at `/sw.js?v=<APP_VERSION>`
+(`ServiceWorkerRegistration`); `next dev`/Jest never register. The service worker
+requires a production/static build served over HTTPS or localhost, and IndexedDB
+remains the source of truth. The install hint is device-local and dismissible
+(`expense_tracker_install_hint_dismissed_v1`); push notifications are explicitly
+declined (DD-125). See [`specs/cash-scope-paycard-pwa.md`](specs/cash-scope-paycard-pwa.md).
+
 ### Scripts
 
 | Command | Purpose |
 |---|---|
 | `npm run dev` | Development server |
-| `npm run build` | Production build |
+| `npm run build` | Production build + `postbuild` `scripts/generate-sw.mjs` generating `out/sw.js` |
 | `npm run start` | Serve production build |
 | `npm run lint` | ESLint |
 | `npm run check:docs` | Docs/config consistency check (links, migrations, versions, Turbopack root) |
 | `npm run audit:seed` | Seed repeatable local design-audit profile (see [docs/design-audit.md](docs/design-audit.md)) |
 | `npm test` | Unit tests (Jest) |
 | `npm run test:e2e` | E2E tests (Playwright, `next dev`) |
-| `npm run test:e2e:prod` | Filter E2E suite against the built static export |
+| `npm run test:e2e:prod` | Static-export E2E suite (filters/archive/templates/offline app shell) |
 | `npm run server` | Portfolio API Server (port 4000, requires Supabase service_role key) |
 | `npm run server:expenses` | Loopback Expense Integration writer (`127.0.0.1:43188`) |
 | `npm run start:expenses` | Production dependency entrypoint for the loopback Expense Integration writer |
@@ -315,12 +422,15 @@ Deploy anywhere that serves static files:
 
 ```bash
 npm run build
-# Deploy the .next/ directory to Vercel, Cloudflare Pages, etc.
+# Static export is written to out/ — deploy the out/ directory to Vercel, Cloudflare Pages, etc.
 ```
 
 **Recommended:** Vercel (optimized for Next.js), Cloudflare Pages, or any
 static host. Zero backend configuration required — auth and sync connect to
-your Supabase project at runtime.
+your Supabase project at runtime. The generated `out/sw.js` must be deployed
+with the rest of `out/`; service worker registration only happens in production
+builds over HTTPS or localhost (not `next dev`), and offline navigation uses the
+versioned precache manifest. Push notifications are not implemented.
 
 ---
 
@@ -340,8 +450,11 @@ From **Settings → Backup & Restore**:
 - **Import CSV (Google Sheets)** — paste Google Sheets CSV data, preview,
   bulk-import accounts, categories, and transactions.
 
-There is no auto-backup. Make it a habit to export after significant data entry.
-Cloud sync via Supabase provides cross-device redundancy.
+Auto-backup exists: on app load the app snapshots data to `localStorage`
+(throttled to once per 24 hours), and **Settings → Backup & Restore** offers
+**Restore from auto-backup** (`specs/auto-backup.md`). Keep exporting
+externally as a habit — localStorage is on-device only and not a substitute for
+off-device backups. Cloud sync via Supabase provides cross-device redundancy.
 
 ---
 

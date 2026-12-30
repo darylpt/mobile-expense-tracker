@@ -31,6 +31,8 @@ interface EditTransactionModalProps {
   transaction: Transaction | null;
   onClose: () => void;
   mode?: 'edit' | 'create';
+  /** Masks read-only computed previews while leaving inputs editable. */
+  hideAmounts?: boolean;
 }
 
 // ============================================================
@@ -67,7 +69,7 @@ function createEmptyForm(): FormState {
   };
 }
 
-export function EditTransactionModal({ transaction, onClose, mode = 'edit' }: EditTransactionModalProps) {
+export function EditTransactionModal({ transaction, onClose, mode = 'edit', hideAmounts = false }: EditTransactionModalProps) {
   const { updateTransaction, addTransaction } = useTransactions();
   const { categories } = useCategories();
   const { accounts } = useAccounts();
@@ -381,6 +383,7 @@ export function EditTransactionModal({ transaction, onClose, mode = 'edit' }: Ed
           error={error}
           categories={categories}
           accounts={accounts}
+          hideAmounts={hideAmounts}
           preserveAccountIds={
             mode === 'edit' && transaction
               ? [transaction.fromAccount, transaction.toAccount].filter(

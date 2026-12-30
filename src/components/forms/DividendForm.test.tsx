@@ -192,6 +192,54 @@ describe('DividendForm', () => {
   });
 
   // ----------------------------------------------------------
+  // DD-115 — masked monetary inputs under hideAmounts
+  // ----------------------------------------------------------
+  test('masks rate/fee inputs under hideAmounts while qty stays visible and saves raw drafts', async () => {
+    const onSubmit = jest.fn().mockResolvedValue(undefined);
+    const { container } = render(
+      <DividendForm stocks={mockStocks} hideAmounts onSubmit={onSubmit} />,
+    );
+
+    const els = getFormElements();
+    expect(els.rateInput.value).toBe('');
+    expect(els.rateInput.placeholder).toBe('****');
+    expect(els.feeInput.value).toBe('');
+    expect(els.feeInput.placeholder).toBe('****');
+    // Qty is a share count and remains visible.
+    expect(els.qtyInput.placeholder).toBe('e.g. 1000');
+
+    fireEvent.change(els.stockSelect, { target: { value: 's1' } });
+    fireEvent.change(els.qtyInput, { target: { value: '1000' } });
+    expect(els.qtyInput.value).toBe('1000');
+    fireEvent.focus(els.rateInput);
+    expect(els.rateInput.placeholder).toBe('0.00');
+    fireEvent.change(els.rateInput, { target: { value: '2.5' } });
+    expect(els.rateInput.value).toBe('2.5');
+    fireEvent.blur(els.rateInput);
+    expect(els.rateInput.value).toBe('');
+    expect(els.rateInput.placeholder).toBe('****');
+    fireEvent.change(els.exDateInput, { target: { value: '2026-06-15' } });
+    fireEvent.change(els.payDateInput, { target: { value: '2026-06-20' } });
+    fireEvent.focus(els.feeInput);
+    fireEvent.change(els.feeInput, { target: { value: '10' } });
+    expect(els.feeInput.value).toBe('10');
+    fireEvent.blur(els.feeInput);
+    expect(els.feeInput.value).toBe('');
+    expect(container.innerHTML).not.toContain('value="10"');
+
+    fireEvent.click(els.submitButton);
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(onSubmit).toHaveBeenCalledWith(
+      expect.objectContaining({
+        qty: 1000,
+        rate: 2.5,
+        amount: 2500,
+        fee: 10,
+      }),
+    );
+  });
+
+  // ----------------------------------------------------------
   // Test 7 — loading state on submit button
   // ----------------------------------------------------------
   test('shows loading state on submit button', async () => {

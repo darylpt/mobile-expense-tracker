@@ -57,16 +57,15 @@ test.describe('Phase 1 Precision Passbook revamp', () => {
     await expect(page.getByRole('button', { name: 'Edit Budgets' })).toBeVisible();
     await page.getByRole('button', { name: 'Edit Budgets' }).click();
     await expect(page.getByRole('heading', { name: 'Budget Targets' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'This month' })).toHaveAttribute('aria-pressed', 'true');
 
-    const budgetInput = page
-      .getByRole('heading', { name: 'Budget Targets' })
-      .locator('xpath=..')
-      .locator('input[type="number"]')
-      .first();
+    const budgetInput = page.getByLabel('Food budget target');
     await budgetInput.fill('2500');
     await page.getByRole('button', { name: 'Save Budgets' }).click();
 
-    // Planned and actual visible on mobile
+    // Planned and spent visible on mobile after saving.
+    await expect(page.getByRole('status').filter({ hasText: /Saved 1 budget target/ })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Monthly Budget' })).toBeVisible();
     await expect(page.getByText('₱2,500.00').first()).toBeVisible();
 
     // Navigate to previous month (empty): budget must not overwrite other months & no NaN%
@@ -172,9 +171,17 @@ test.describe('Phase 1 Precision Passbook revamp', () => {
     await bpiInput.fill('22400');
     await expect(bpiRow.getByText('+₱400.00')).toBeVisible();
 
-    // UUID Cash account ('acct-cash-uuid-002') must expose Cash Denomination controls by default
+    // UUID Cash account ('acct-cash-uuid-002') defaults to plain total, with opt-in denominations
     const cashRow = page.locator('tr', { hasText: 'Cash' }).first();
-    await expect(cashRow.getByRole('button', { name: 'Save Snapshot' })).toBeVisible();
+    await expect(cashRow.getByLabel('Current balance for Cash')).toBeVisible();
+    await expect(cashRow.getByRole('button', { name: 'Use denominations' })).toBeVisible();
+    await cashRow.getByRole('button', { name: 'Use denominations' }).click();
+    const cashDenomRegion = page
+      .locator('[data-testid^="cash-denomination-region-"]')
+      .filter({ visible: true })
+      .first();
+    await expect(cashDenomRegion).toBeVisible();
+    await expect(cashDenomRegion.getByRole('button', { name: 'Save Breakdown' })).toBeVisible();
     await expect(cashRow.getByRole('button', { name: 'Enter total instead' })).toBeVisible();
     await cashRow.getByRole('button', { name: 'Enter total instead' }).click();
     await expect(cashRow.getByRole('button', { name: 'Use denominations' })).toBeVisible();
@@ -271,12 +278,7 @@ test('available-balance stays overflow-free at 320/390/768/1280 with readable pr
       expect((box?.x ?? 0) + (box?.width ?? 0)).toBeLessThanOrEqual(viewport.width + 1);
     }
 
-    // Plain-number mode for Cash (after switching from denominations) also fits.
-    await page
-      .getByRole('button', { name: 'Enter total instead', exact: true })
-      .filter({ visible: true })
-      .first()
-      .click();
+    // Plain-total Cash default fits every viewport.
     const cashInput = page
       .getByLabel('Current balance for Cash')
       .filter({ visible: true })
@@ -286,6 +288,27 @@ test('available-balance stays overflow-free at 320/390/768/1280 with readable pr
     const cashBox = await cashInput.boundingBox();
     expect(cashBox).toBeTruthy();
     expect((cashBox?.x ?? 0) + (cashBox?.width ?? 0)).toBeLessThanOrEqual(viewport.width + 1);
+
+    // Opt-in denomination picker renders full-width below the row/card.
+    await page
+      .getByRole('button', { name: 'Use denominations', exact: true })
+      .filter({ visible: true })
+      .first()
+      .click();
+    const region = page
+      .locator('[data-testid^="cash-denomination-region-"]')
+      .filter({ visible: true })
+      .first();
+    await expect(region).toBeVisible();
+    const regionBox = await region.boundingBox();
+    expect(regionBox).toBeTruthy();
+    expect((regionBox?.x ?? 0) + (regionBox?.width ?? 0)).toBeLessThanOrEqual(viewport.width + 1);
+    await page
+      .getByRole('button', { name: 'Enter total instead', exact: true })
+      .filter({ visible: true })
+      .first()
+      .click();
+    await expect(cashInput).toBeVisible();
 
     const overflow = await page.evaluate(() => ({
       docScroll: document.documentElement.scrollWidth,

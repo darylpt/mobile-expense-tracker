@@ -1,6 +1,10 @@
 # Spec: Budget Target Persistence
 
 > **v0.31.0 Overview note:** The persistence contract below is unchanged. The Historical Overview wording about an inline editor under an Expenses Breakdown table is superseded: since v0.31.0 the `Budget Targets` editor opens inline in the `BudgetWatchlist` slot (replacing the watchlist while editing) with heading focus and `Cancel` / `Save Budgets`; see [`overview-redesign.md`](./overview-redesign.md).
+>
+> **v0.35.0 superseding note (DD-101 / DD-103):** The implicit editor scope behavior in §2.1 ("update month override → update global default → create global default") is superseded. The shared `BudgetEditor` on Overview and `/plan?tab=budgets` exposes an explicit scope choice: `This month` saves/updates a `month: "YYYY-MM"` override (`setBudgetTarget(cat, amount, monthStr)`) and `Monthly default` saves a `month: null` global target (`setBudgetTarget(cat, amount)`). Saving only changed rows; blank/`0` updates an existing target to `0` but never creates an empty target row where none existed; new months with no override inherit the global default. See [`budget-ux-improvements.md`](./budget-ux-improvements.md) and [`DESIGN_DECISIONS.md`](../DESIGN_DECISIONS.md). The hybrid lookup/persistence contract and data model below are unchanged.
+
+> **v0.35.1 precedence alignment note (W3, DD-101/DD-103):** `getBudgetTarget` and `setBudgetTarget` in `src/lib/idb.ts` now select target rows with the same precedence as `buildBudgetProgress`/`resolveBudgetTargetsForMonth`: month override beats global default; within a scope a `categoryId`-linked row beats a legacy name-only row; ties break on latest `updatedAt`. `setBudgetTarget` updates the winning row rather than the first `getAll()` match. The hybrid data model and write shapes are unchanged; see [`ux-quality-pass.md`](./ux-quality-pass.md) §W3.
 
 **For:** Architect agent → delegate to Coder / Critic
 **Status:** Decision confirmed (hybrid). Ready to hand off to Coder.
@@ -35,10 +39,12 @@ A category has one global default target (`month = null`) that applies to every 
 2. If not found, look for record where `category = cat AND month IS NULL`
 3. If neither found, return 0
 
-**Editor behavior:** reads the effective target for the currently viewed month. When user saves a value:
+**Editor behavior (superseded v0.35.0 by DD-101 / DD-103 — see note above):** reads the effective target for the currently viewed month. When user saves a value:
 - If an override exists for the current month: update it.
 - If no override but a global default exists: update the global default.
 - If neither exists: create a global default (`month = null`).
+
+> The shipped v0.35.0 UI does not use this implicit fallback: it offers explicit `This month` override and `Monthly default` global scopes with separate drafts and source badges, writing only changed rows through the existing `setBudgetTarget` functions.
 
 **No per-month entry required unless it differs from global.** The inline editor works as-is since it already scopes to the current month's view.
 

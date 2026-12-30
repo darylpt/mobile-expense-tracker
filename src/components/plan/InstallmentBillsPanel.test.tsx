@@ -416,6 +416,34 @@ describe('InstallmentBillsPanel', () => {
     );
   });
 
+  it('inline delete confirm focuses Cancel first and restores focus to Delete on cancel', async () => {
+    renderPanel({ accounts: [CARD_ACCOUNT], bills: [PHONE_BILL] });
+    const deleteButton = screen.getByTestId(
+      'btn-delete-bill-bill-phone',
+    ) as HTMLButtonElement;
+    deleteButton.focus();
+    fireEvent.click(deleteButton);
+
+    const cancelButton = screen.getByTestId(
+      'btn-cancel-delete-bill-bill-phone',
+    ) as HTMLButtonElement;
+    const confirmButton = screen.getByTestId(
+      'btn-confirm-delete-bill-bill-phone',
+    ) as HTMLButtonElement;
+    expect(document.activeElement).toBe(cancelButton);
+    expect(
+      cancelButton.compareDocumentPosition(confirmButton) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
+
+    fireEvent.click(cancelButton);
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByTestId('btn-delete-bill-bill-phone'),
+      ),
+    );
+  });
+
   it('creates a new bill through InstallmentBillModal and auto-fills billingDay from statementDay', async () => {
     const { onAddBill } = renderPanel({
       accounts: [CARD_ACCOUNT, BNPL_ACCOUNT],
@@ -529,7 +557,7 @@ describe('InstallmentBillsPanel', () => {
     const settingsLink = within(
       screen.getByTestId('empty-no-liability-note'),
     ).getByRole('link');
-    expect(settingsLink.getAttribute('href')).toBe('/settings');
+    expect(settingsLink.getAttribute('href')).toBe('/settings?section=accounts');
 
     fireEvent.click(screen.getByTestId('btn-add-bill'));
     expect(screen.getByTestId('modal-no-liability-note').textContent).toMatch(
@@ -1003,6 +1031,43 @@ describe('InstallmentBillsPanel', () => {
     expect(skippedPill.className).toContain('text-[var(--ink-secondary)]');
     expect(skippedPill.className).not.toContain('bg-semantic-positive-soft');
     expect(skippedPill.className).not.toContain('text-semantic-positive');
+  });
+
+  it('renders the overdue pill with an opaque card fill and danger border for Twilight contrast', () => {
+    const dueDate = getToday();
+    const occurrenceKey = `liability-cycle:${CARD_ACCOUNT.id}:${dueDate.slice(0, 7)}`;
+    const overdue: DerivedDueSuggestion = {
+      occurrenceKey,
+      sourceKind: 'liability_bill',
+      sourceId: CARD_ACCOUNT.id,
+      title: 'Credit Card Bill',
+      dueDate,
+      urgency: 'overdue',
+      daysFromToday: -2,
+      expectedAmount: 1900,
+      type: 'transaction',
+      entryKind: 'standard',
+      categoryName: '',
+      fromAccountId: null,
+      toAccountId: CARD_ACCOUNT.id,
+      subtitle: 'BPI Credit Card',
+      referenceWarning: null,
+      prefill: { type: 'transaction', date: dueDate, toAccount: CARD_ACCOUNT.id },
+      possibleMatch: null,
+      resolution: null,
+      linkedTransactionExists: false,
+    };
+    renderPanel({
+      accounts: [CARD_ACCOUNT],
+      bills: [PHONE_BILL],
+      dueByAccountId: new Map([[CARD_ACCOUNT.id, overdue]]),
+    });
+    const pill = screen.getByTestId(`bill-due-pill-${CARD_ACCOUNT.id}`);
+    expect(pill.textContent).toBe('Overdue');
+    expect(pill.className).toContain('bg-[var(--surface-card)]');
+    expect(pill.className).toContain('border-[var(--semantic-danger)]/40');
+    expect(pill.className).toContain('text-semantic-danger');
+    expect(pill.className).not.toContain('bg-semantic-danger-soft');
   });
 
 });

@@ -92,3 +92,10 @@ Person/savings input rows stack below `sm` so the Name input stays readable at 3
 | `src/app/payout/page.tsx` | Full route — input form, output table, validation, save |
 | `src/types/index.d.ts` | `Payout`, `PayoutSplit` interfaces |
 | `src/lib/idb.ts` | `addPayout()` |
+
+
+## Payout Plan Board Copy & Mobile Cycle Rail (`v0.37.0`, DD-116/DD-122)
+
+- The `/plan?tab=payout` empty state uses plain language (no raw `/payout` route mention or personal example account names) with `No payout cycles yet` and `Create First Payout Plan`; the legacy standalone calculator link on the Payout tab is clearly labeled `Open legacy payout calculator` and remains accessible at `/payout`.
+- At `<md`, the payout cycle selector rail wraps (`flex-wrap`) so every cycle tab is discoverable at 320/390 without clipping or hidden horizontal overflow; WAI-ARIA `role="tablist"`/roving `tabIndex`/Arrow/Home/End keyboard behavior and `aria-selected`/`aria-controls` remain unchanged.
+- Verified by `PayoutPlanBoard.test.tsx` and `e2e/retention-ux-pass.spec.ts` R10.

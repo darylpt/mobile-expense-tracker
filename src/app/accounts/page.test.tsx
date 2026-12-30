@@ -1,5 +1,5 @@
 import React from 'react';
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import AccountsPage from './page';
 import type { Account, AccountBalanceRow, Transaction } from '@/types';
 import type { BalanceSheetSummary } from '@/lib/aggregations';
@@ -204,6 +204,39 @@ test('accounts KPI Credit Owed is green only when nothing is owed and a card is 
   expect(creditValue.className).toContain('text-[var(--semantic-positive)]');
 });
 
+test('over-limit credit utilization progressbar exposes real valuenow/valuemax/valuetext without amounts', () => {
+  setup({
+    accounts: [{ ...CARD, creditLimit: 10000 }],
+  });
+  render(<AccountsPage />);
+
+  const progress = screen.getByRole('progressbar', {
+    name: 'BPI Credit Card credit utilization',
+  });
+  // 14250 owed / 10000 limit = 142.5% -> max 143, rounded now 143.
+  expect(progress.getAttribute('aria-valuemax')).toBe('143');
+  expect(progress.getAttribute('aria-valuenow')).toBe('143');
+  expect(progress.getAttribute('aria-valuetext')).toBe('143% used');
+  expect(progress.getAttribute('aria-valuetext')).not.toContain('₱');
+  expect(progress.getAttribute('aria-valuetext')).not.toContain('14,250');
+  const fill = progress.firstElementChild as HTMLElement;
+  expect(fill.style.width).toBe('100%');
+});
+
+test('reconcile account rows expose selected state via aria-pressed', async () => {
+  mockSearchParams = new URLSearchParams('tab=reconcile');
+  render(<AccountsPage />);
+
+  const checkingRow = screen.getByTestId(`reconcile-row-${CHECKING.id}`);
+  const cardRow = screen.getByTestId(`reconcile-row-${CARD.id}`);
+  expect(checkingRow.getAttribute('aria-pressed')).toBe('true');
+  expect(cardRow.getAttribute('aria-pressed')).toBe('false');
+
+  fireEvent.click(cardRow);
+  expect(checkingRow.getAttribute('aria-pressed')).toBe('false');
+  expect(cardRow.getAttribute('aria-pressed')).toBe('true');
+});
+
 test('reconcile account list keeps pristine rows neutral and formats liability expected/current as positive owed', async () => {
   mockSearchParams = new URLSearchParams('tab=reconcile');
   render(<AccountsPage />);
@@ -268,4 +301,84 @@ test('reconcile account list hydrates saved snapshots with canonical liability s
   expect(within(cardRow).getByTestId(`reconcile-diff-${CARD.id}`).textContent).toBe('-₱750.00');
   expect(within(cardRow).getByTestId(`reconcile-status-${CARD.id}`).textContent).toBe('shortage');
   expect(cardRow.textContent).not.toContain('-₱15,000.00');
+});
+
+test('Accounts workspace tabs support roving keyboard navigation with URL sync', () => {
+  render(<AccountsPage />);
+  const tablist = screen.getByRole('tablist', { name: 'Accounts workspace sections' });
+  const accountsTab = tablist.querySelector('#accounts-tab-accounts') as HTMLButtonElement;
+  const reconcileTab = tablist.querySelector('#accounts-tab-reconcile') as HTMLButtonElement;
+  const stocksTab = tablist.querySelector('#accounts-tab-stocks') as HTMLButtonElement;
+  expect(accountsTab.tabIndex).toBe(0);
+  expect(reconcileTab.tabIndex).toBe(-1);
+  expect(stocksTab.tabIndex).toBe(-1);
+  expect(accountsTab.getAttribute('aria-controls')).toBe('accounts-panel-accounts');
+
+  fireEvent.keyDown(accountsTab, { key: 'ArrowRight' });
+  expect(mockReplace).toHaveBeenCalledWith('/accounts?tab=reconcile', { scroll: false });
+  expect(reconcileTab.getAttribute('aria-selected')).toBe('true');
+  expect(reconcileTab.tabIndex).toBe(0);
+  expect(accountsTab.tabIndex).toBe(-1);
+  expect(accountsTab.getAttribute('aria-controls')).toBeNull();
+  expect(reconcileTab.getAttribute('aria-controls')).toBe('accounts-panel-reconcile');
+  expect(document.getElementById('accounts-panel-reconcile')).toBeTruthy();
+  expect(document.activeElement).toBe(reconcileTab);
+
+  fireEvent.keyDown(reconcileTab, { key: 'ArrowRight' });
+  expect(mockReplace).toHaveBeenCalledWith('/accounts?tab=stocks', { scroll: false });
+  expect(stocksTab.getAttribute('aria-selected')).toBe('true');
+  expect(document.activeElement).toBe(stocksTab);
+
+  fireEvent.keyDown(stocksTab, { key: 'ArrowLeft' });
+  expect(reconcileTab.getAttribute('aria-selected')).toBe('true');
+  expect(document.activeElement).toBe(reconcileTab);
+
+  fireEvent.keyDown(reconcileTab, { key: 'Home' });
+  expect(accountsTab.getAttribute('aria-selected')).toBe('true');
+  expect(document.activeElement).toBe(accountsTab);
+
+  fireEvent.keyDown(accountsTab, { key: 'End' });
+  expect(stocksTab.getAttribute('aria-selected')).toBe('true');
+  expect(document.activeElement).toBe(stocksTab);
+
+  const tabs = tablist.querySelectorAll('[role="tab"]');
+  expect(Array.from(tabs).filter((tab) => (tab as HTMLElement).tabIndex === 0)).toHaveLength(1);
+});
+
+test('mobile reconcile selection opens an accessible sheet immediately and restores focus on close', () => {
+  mockSearchParams = new URLSearchParams('tab=reconcile');
+  const originalMatchMedia = window.matchMedia;
+  Object.defineProperty(window, 'matchMedia', {
+    configurable: true,
+    writable: true,
+    value: jest.fn().mockImplementation(() => ({
+      matches: true,
+      media: '(max-width: 1023px)',
+      addEventListener: jest.fn(),
+      removeEventListener: jest.fn(),
+      addListener: jest.fn(),
+      removeListener: jest.fn(),
+      dispatchEvent: jest.fn(),
+    })),
+  });
+  try {
+    render(<AccountsPage />);
+    const cardRow = screen.getByTestId(`reconcile-row-${CARD.id}`);
+    cardRow.focus();
+    fireEvent.click(cardRow);
+    const dialog = screen.getByRole('dialog', { name: `Reconcile ${CARD.name}` });
+    expect(dialog).toBeTruthy();
+    expect(screen.getByTestId('reconcile-drawer-stub')).toBeTruthy();
+    expect(document.body.style.overflow).toBe('hidden');
+    fireEvent.keyDown(document, { key: 'Escape' });
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(document.activeElement).toBe(cardRow);
+    expect(document.body.style.overflow).toBe('');
+  } finally {
+    Object.defineProperty(window, 'matchMedia', {
+      configurable: true,
+      writable: true,
+      value: originalMatchMedia,
+    });
+  }
 });

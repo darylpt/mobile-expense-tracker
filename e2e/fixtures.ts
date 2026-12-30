@@ -11,6 +11,13 @@ export interface SeedAccount {
   name: string;
   startingBalance: number;
   archived?: boolean;
+  accountClass?: string;
+  accountType?: string;
+  includeInSpendableTotal?: boolean;
+  creditLimit?: number | null;
+  statementDay?: number | null;
+  paymentDueDay?: number | null;
+  rollupGroup?: string | null;
 }
 
 export interface SeedCategory {
@@ -70,12 +77,32 @@ export interface SeedOccurrenceResolution {
   updatedAt: number;
 }
 
+export interface SeedBudgetTarget {
+  id: string;
+  category: string;
+  categoryId?: string | null;
+  month: string | null;
+  amount: number;
+  createdAt?: number;
+  updatedAt?: number;
+}
+
+export interface SeedCashDenomination {
+  id?: string;
+  accountId: string | null;
+  date: string;
+  denomination: number;
+  count: number;
+}
+
 export interface SeedData {
   accounts: SeedAccount[];
   categories: SeedCategory[];
   transactions: SeedTransaction[];
+  budgetTargets?: SeedBudgetTarget[];
   transactionTemplates?: SeedTransactionTemplate[];
   occurrenceResolutions?: SeedOccurrenceResolution[];
+  cashDenominations?: SeedCashDenomination[];
 }
 
 // ── Default seed data ──────────────────────────────────────────
@@ -160,6 +187,12 @@ export async function seedIndexedDB(page: Page, data: SeedData): Promise<void> {
     if (seedData.occurrenceResolutions && seedData.occurrenceResolutions.length > 0) {
       stores.push('occurrenceResolutions');
     }
+    if (seedData.budgetTargets && seedData.budgetTargets.length > 0) {
+      stores.push('budgetTargets');
+    }
+    if (seedData.cashDenominations && seedData.cashDenominations.length > 0) {
+      stores.push('cashDenominations');
+    }
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(stores, 'readwrite');
       for (const a of seedData.accounts) {
@@ -202,6 +235,28 @@ export async function seedIndexedDB(page: Page, data: SeedData): Promise<void> {
         const store = tx.objectStore('occurrenceResolutions');
         for (const resolution of seedData.occurrenceResolutions) {
           store.put(resolution);
+        }
+      }
+      if (seedData.budgetTargets && seedData.budgetTargets.length > 0) {
+        const store = tx.objectStore('budgetTargets');
+        for (const target of seedData.budgetTargets) {
+          store.put({
+            categoryId: null,
+            createdAt: now,
+            updatedAt: now,
+            ...target,
+          });
+        }
+      }
+      if (seedData.cashDenominations && seedData.cashDenominations.length > 0) {
+        const store = tx.objectStore('cashDenominations');
+        for (const record of seedData.cashDenominations) {
+          store.put({
+            id:
+              record.id ??
+              'seed-cd-' + Math.random().toString(36).slice(2, 10),
+            ...record,
+          });
         }
       }
       tx.oncomplete = () => {

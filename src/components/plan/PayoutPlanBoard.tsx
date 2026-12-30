@@ -19,6 +19,7 @@ import { calculatePayoutPlanSummary } from '@/lib/payout-plan';
 import { getToday } from '@/lib/utils';
 import { PayoutColumnCard, formatPayoutDateLabel } from './PayoutColumnCard';
 import { PayoutPlanEditorModal } from './PayoutPlanEditorModal';
+import { getRovingTabTarget } from '@/lib/roving-tablist';
 
 export interface PayoutPlanBoardProps {
   plans: PayoutPlan[];
@@ -106,6 +107,21 @@ export function PayoutPlanBoard({
     mobileSelectedId && plans.some((plan) => plan.id === mobileSelectedId)
       ? mobileSelectedId
       : sortedPlans[0]?.id ?? null;
+
+  const handleCycleTabKeyDown = (
+    event: React.KeyboardEvent<HTMLButtonElement>,
+    currentId: string,
+  ) => {
+    const nextId = getRovingTabTarget(
+      event.key,
+      sortedPlans.map((plan) => plan.id),
+      currentId,
+    );
+    if (!nextId) return;
+    event.preventDefault();
+    setMobileSelectedId(nextId);
+    document.getElementById(`payout-cycle-tab-${nextId}`)?.focus();
+  };
 
   const openNewPlan = () => {
     if (readOnly) return;
@@ -286,10 +302,9 @@ export function PayoutPlanBoard({
             No payout cycles yet
           </h3>
           <p className="mx-auto mt-1.5 max-w-lg text-sm text-[var(--ink-secondary)]">
-            Create your first rolling payout plan to map paycheck income sources against
-            account-grouped bills (Cash, GCash, GoTyme), link credit card or BNPL
-            installments to their weekly sinking share (monthly bill ÷ 4), and auto-split
-            remaining savings into your real accounts.
+            Create your first payout cycle to plan income against your bills. You can link
+            credit card or BNPL installments to their weekly share and split what&apos;s left
+            into savings.
           </p>
           <button
             type="button"
@@ -307,7 +322,8 @@ export function PayoutPlanBoard({
           <div
             role="tablist"
             aria-label="Select payout cycle"
-            className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1 md:hidden"
+            data-testid="payout-mobile-cycle-rail"
+            className="-mx-1 flex flex-wrap gap-2 px-1 pb-1 md:hidden"
           >
             {sortedPlans.map((plan) => {
               const selected = plan.id === effectiveMobileSelectedId;
@@ -316,9 +332,13 @@ export function PayoutPlanBoard({
                   key={plan.id}
                   type="button"
                   role="tab"
+                  id={`payout-cycle-tab-${plan.id}`}
                   aria-selected={selected}
+                  aria-controls={`payout-cycle-panel-${plan.id}`}
+                  tabIndex={selected ? 0 : -1}
                   data-testid={`payout-chip-${plan.id}`}
                   onClick={() => setMobileSelectedId(plan.id)}
+                  onKeyDown={(event) => handleCycleTabKeyDown(event, plan.id)}
                   className={`inline-flex min-h-11 shrink-0 items-center rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] ${
                     selected
                       ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
@@ -365,6 +385,9 @@ export function PayoutPlanBoard({
               return (
                 <div
                   key={plan.id}
+                  id={`payout-cycle-panel-${plan.id}`}
+                  role="tabpanel"
+                  aria-labelledby={`payout-cycle-tab-${plan.id}`}
                   className={`${
                     isMobileSelected ? 'flex' : 'hidden'
                   } min-w-0 w-full flex-col md:flex md:w-auto`}
@@ -401,6 +424,7 @@ export function PayoutPlanBoard({
           accounts={accounts}
           installmentSummary={installmentSummary}
           readOnly={readOnly}
+          hideAmounts={hideAmounts}
           onClose={() => setEditorState(null)}
           onSubmit={handleEditorSubmit}
         />

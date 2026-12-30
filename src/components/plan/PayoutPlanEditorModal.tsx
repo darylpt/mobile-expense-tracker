@@ -20,6 +20,7 @@ import { validatePayoutPlan } from '@/lib/payout-plan';
 import type { InstallmentBillsSummary } from '@/lib/payout-plan';
 import { getToday } from '@/lib/utils';
 import { useDialogBehavior } from '@/hooks/useDialogBehavior';
+import { MaskedInput } from '@/components/common/MaskedInput';
 
 export interface PayoutPlanEditorModalProps {
   isOpen: boolean;
@@ -27,6 +28,7 @@ export interface PayoutPlanEditorModalProps {
   accounts: Account[];
   installmentSummary?: InstallmentBillsSummary;
   readOnly?: boolean;
+  hideAmounts?: boolean;
   onClose: () => void;
   onSubmit: (
     draft: Omit<PayoutPlan, 'id' | 'createdAt' | 'updatedAt'>,
@@ -157,6 +159,7 @@ export function PayoutPlanEditorModal({
   accounts,
   installmentSummary,
   readOnly = false,
+  hideAmounts = false,
   onClose,
   onSubmit,
 }: PayoutPlanEditorModalProps): React.JSX.Element | null {
@@ -614,7 +617,8 @@ export function PayoutPlanEditorModal({
                   />
                 </div>
                 <div className="w-32 sm:w-40">
-                  <input
+                  <MaskedInput
+                    masked={hideAmounts}
                     type="number"
                     step="any"
                     data-testid={`income-amount-${index}`}
@@ -744,7 +748,8 @@ export function PayoutPlanEditorModal({
                       )}
                     </select>
 
-                    <input
+                    <MaskedInput
+                      masked={hideAmounts}
                       type="number"
                       step="any"
                       data-testid={`allocation-amount-${index}`}

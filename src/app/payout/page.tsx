@@ -15,8 +15,10 @@ import Link from 'next/link';
 import { Header } from '@/components/layout/Header';
 import { Button } from '@/components/common/Button';
 import { Input } from '@/components/common/Input';
-import { formatCurrency, getToday } from '@/lib/utils';
+import { getToday } from '@/lib/utils';
+import { formatSignedPhp } from '@/lib/money';
 import { addPayout } from '@/lib/idb';
+import { useTransactionContext } from '@/context/TransactionContext';
 
 // ── Types ───────────────────────────────────────────────────
 interface SplitRow {
@@ -56,6 +58,9 @@ const LABELS: Record<keyof SavingsSubSplit, string> = {
 // ── Page ─────────────────────────────────────────────────────
 
 export default function PayoutPage() {
+  const { hideAmounts } = useTransactionContext();
+  const formatAmountDisplay = (amount: number) =>
+    formatSignedPhp(amount, { hideAmounts });
   const [totalAmount, setTotalAmount] = useState(0);
   const [splitMode, setSplitMode] = useState<'amount' | 'percentage'>('percentage');
   const [splits, setSplits] = useState<SplitRow[]>(() =>
@@ -103,7 +108,7 @@ export default function PayoutPage() {
   } else {
     if (Math.abs(allocated - totalAmount) > 0.01) {
       warnings.push(
-        `Allocated (${formatCurrency(allocated)}) ≠ Total (${formatCurrency(totalAmount)})`
+        `Allocated (${formatAmountDisplay(allocated)}) ≠ Total (${formatAmountDisplay(totalAmount)})`
       );
     }
   }
@@ -262,20 +267,29 @@ export default function PayoutPage() {
                   setHasInteracted(true);
                   setTotalAmount(parseFloat(e.target.value) || 0);
                 }}
+                masked={hideAmounts}
                 className="min-h-11 lg:min-h-9"
               />
             </section>
 
             {/* ── Split Mode Toggle ────────────────────────── */}
             <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] p-4 shadow-sm sm:p-6">
-              <label className="mb-2 block text-sm font-medium text-[var(--ink-secondary)]">
+              <span
+                id="payout-split-mode-label"
+                className="mb-2 block text-sm font-medium text-[var(--ink-secondary)]"
+              >
                 Split Mode
-              </label>
-              <div className="inline-flex rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-subtle)] p-0.5">
+              </span>
+              <div
+                role="group"
+                aria-labelledby="payout-split-mode-label"
+                className="inline-flex rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-subtle)] p-0.5"
+              >
                 {(['percentage', 'amount'] as const).map((mode) => (
                   <button
                     key={mode}
                     type="button"
+                    aria-pressed={splitMode === mode}
                     onClick={() => {
                       setHasInteracted(true);
                       setSplitMode(mode);
@@ -295,7 +309,9 @@ export default function PayoutPage() {
             {/* ── Person Rows ──────────────────────────────── */}
             <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] shadow-sm">
               <div className="divide-y divide-[var(--border-hairline)]">
-                {splits.map((split, idx) => (
+                {splits.map((split, idx) => {
+                  const rowIdentity = split.person.trim() || `row ${idx + 1}`;
+                  return (
                   <Fragment key={split.id}>
                     <div className="flex flex-col gap-2 p-4 sm:flex-row sm:items-end sm:gap-3 sm:px-6">
                       <div className="w-full min-w-0 sm:flex-1">
@@ -310,7 +326,7 @@ export default function PayoutPage() {
                         <Input
                           id={`payout-name-${split.id}`}
                           label={idx === 0 ? 'Name' : undefined}
-                          aria-label={`Person ${idx + 1} name`}
+                          aria-label={`${rowIdentity} name`}
                           placeholder="Name"
                           value={split.person}
                           onChange={(e) => handlePersonChange(split.id, 'person', e.target.value)}
@@ -323,8 +339,8 @@ export default function PayoutPage() {
                             label={idx === 0 ? splitMode === 'percentage' ? 'Percent' : 'Amount' : undefined}
                             aria-label={
                               splitMode === 'percentage'
-                                ? `Person ${idx + 1} percentage`
-                                : `Person ${idx + 1} amount`
+                                ? `${rowIdentity} percentage`
+                                : `${rowIdentity} amount`
                             }
                             type="number"
                             step="any"
@@ -332,6 +348,7 @@ export default function PayoutPage() {
                             placeholder="0"
                             value={split.value || ''}
                             onChange={(e) => handlePersonChange(split.id, 'value', e.target.value)}
+                            masked={hideAmounts && splitMode === 'amount'}
                             className="w-full min-w-0"
                             {...(splitMode === 'percentage'
                               ? { trailing: <span>%</span> }
@@ -351,7 +368,8 @@ export default function PayoutPage() {
                               ? 'bg-[var(--accent-soft)] text-[var(--accent-text)]'
                               : 'text-[var(--ink-muted)] hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-secondary)]'
                           }`}
-                          aria-label={split.subSplit ? 'Disable sub-split' : 'Enable sub-split'}
+                          aria-pressed={split.subSplit}
+                          aria-label={`${split.subSplit ? 'Disable' : 'Enable'} sub-split for ${rowIdentity}`}
                         >
                           <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" className="h-5 w-5" aria-hidden="true">
                             <path d="M3.196 12.87l-.825.483a.75.75 0 000 1.294l7.25 4.25a.75.75 0 00.758 0l7.25-4.25a.75.75 0 000-1.294l-.825-.484-5.666 3.322a2.25 2.25 0 01-2.276 0L3.196 12.87z" />
@@ -378,6 +396,7 @@ export default function PayoutPage() {
                         <button
                           type="button"
                           aria-expanded={split.subSplitOpen}
+                          aria-label={`${rowIdentity} Savings Sub-Split`}
                           onClick={() => {
                             setHasInteracted(true);
                             setSplits((prev) =>
@@ -415,6 +434,7 @@ export default function PayoutPage() {
                                       min={0}
                                       max={100}
                                       value={split.savingsSplit[key] || ''}
+                                      aria-label={`${rowIdentity} ${LABELS[key]} percentage`}
                                       onChange={(e) => handleSubSplitChange(split.id, key, e.target.value)}
                                       className="min-h-11 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-1.5 pr-7 text-sm text-[var(--ink-primary)] transition-colors focus:border-[var(--accent-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)] lg:min-h-9"
                                     />
@@ -431,7 +451,8 @@ export default function PayoutPage() {
                     )}
 
                   </Fragment>
-                ))}
+                  );
+                })}
               </div>
 
               <div className="border-t border-[var(--border-hairline)] px-4 py-3 sm:px-6">
@@ -453,7 +474,7 @@ export default function PayoutPage() {
                 <span className="text-sm font-medium text-[var(--ink-secondary)]">
                   Total:{' '}
                   <span className="tabular-money text-[var(--ink-primary)]">
-                    {formatCurrency(totalAmount)}
+                    {formatAmountDisplay(totalAmount)}
                   </span>
                 </span>
                 <span className="text-sm font-medium text-[var(--ink-secondary)]">
@@ -467,7 +488,7 @@ export default function PayoutPage() {
                   >
                     {splitMode === 'percentage'
                       ? `${((allocated / (totalAmount || 1)) * 100).toFixed(1)}%`
-                      : formatCurrency(allocated)}
+                      : formatAmountDisplay(allocated)}
                   </span>
                 </span>
               </div>
@@ -530,7 +551,7 @@ export default function PayoutPage() {
                               {split.person || '(unnamed)'}
                             </td>
                             <td className="py-2 px-2 text-right tabular-money tabular-nums">
-                              {formatCurrency(amount)}
+                              {formatAmountDisplay(amount)}
                             </td>
                           </tr>
                           {ssa && amount > 0 && (
@@ -544,7 +565,7 @@ export default function PayoutPage() {
                                     └ {LABELS[key]}
                                   </td>
                                   <td className="py-1.5 px-2 text-right text-xs tabular-money tabular-nums">
-                                    {formatCurrency(ssa[key])}
+                                    {formatAmountDisplay(ssa[key])}
                                   </td>
                                 </tr>
                               ))}
@@ -558,7 +579,7 @@ export default function PayoutPage() {
                     <tr className="border-t border-[var(--border-hairline)] font-semibold text-[var(--ink-primary)]">
                       <td className="py-2 pl-4 pr-4 sm:pl-6">Total</td>
                       <td className="py-2 px-2 text-right tabular-money tabular-nums">
-                        {formatCurrency(allocated)}
+                        {formatAmountDisplay(allocated)}
                       </td>
                     </tr>
                   </tfoot>
@@ -577,7 +598,7 @@ export default function PayoutPage() {
                           {split.person || '(unnamed)'}
                         </span>
                         <span className="text-sm font-semibold tabular-money tabular-nums text-[var(--ink-primary)]">
-                          {formatCurrency(amount)}
+                          {formatAmountDisplay(amount)}
                         </span>
                       </div>
                       {ssa && amount > 0 && (
@@ -588,7 +609,7 @@ export default function PayoutPage() {
                                 └ {LABELS[key]}
                               </span>
                               <span className="tabular-money tabular-nums text-[var(--ink-secondary)]">
-                                {formatCurrency(ssa[key])}
+                                {formatAmountDisplay(ssa[key])}
                               </span>
                             </div>
                           ))}
@@ -603,7 +624,7 @@ export default function PayoutPage() {
               <div className="border-t border-[var(--border-hairline)] px-4 py-3 lg:hidden">
                 <div className="flex items-center justify-between text-sm font-semibold text-[var(--ink-primary)]">
                   <span>Total</span>
-                  <span className="tabular-money tabular-nums">{formatCurrency(allocated)}</span>
+                  <span className="tabular-money tabular-nums">{formatAmountDisplay(allocated)}</span>
                 </div>
               </div>
 

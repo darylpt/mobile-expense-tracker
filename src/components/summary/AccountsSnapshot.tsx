@@ -15,9 +15,11 @@ import type { BalanceSheetSummary } from '@/lib/aggregations';
 import { formatSignedPhp } from '@/lib/money';
 import {
   ACCOUNT_TYPE_LABELS,
+  isArchivedAccount,
   isLiabilityAccount,
   normalizeAccountMetadata,
 } from '@/lib/account-types';
+import { getPayLiabilityLabel } from '@/lib/account-labels';
 import { toDisplayLiabilityBalance } from '@/lib/passbook';
 
 export interface AccountsSnapshotProps {
@@ -25,6 +27,8 @@ export interface AccountsSnapshotProps {
   accounts: Account[];
   balanceSheet: BalanceSheetSummary;
   hideAmounts?: boolean;
+  /** Opens prefilled QuickAdd payment for an active owed liability row. */
+  onPayLiability?: (account: Account) => void;
 }
 
 export function AccountsSnapshot({
@@ -32,6 +36,7 @@ export function AccountsSnapshot({
   accounts,
   balanceSheet,
   hideAmounts = false,
+  onPayLiability,
 }: AccountsSnapshotProps): React.JSX.Element {
   if (rows.length === 0) {
     return (
@@ -64,7 +69,7 @@ export function AccountsSnapshot({
                     <p className="text-xs ink-muted">Ending</p>
                     <p
                       data-testid="account-snapshot-ending"
-                      className={`tabular-money break-words text-base font-semibold ${
+                      className={`tabular-money whitespace-nowrap text-base font-semibold ${
                         row.endingBalance >= 0 ? 'ink-primary' : 'text-semantic-danger'
                       }`}
                     >
@@ -82,6 +87,18 @@ export function AccountsSnapshot({
           const liability = meta ? isLiabilityAccount(meta) : false;
           const liabilityDisplay =
             liability && meta ? toDisplayLiabilityBalance(row.endingBalance) : null;
+          const canPayLiability = Boolean(
+            onPayLiability &&
+              account &&
+              meta &&
+              !isArchivedAccount(account) &&
+              isLiabilityAccount(meta) &&
+              liabilityDisplay &&
+              liabilityDisplay.amountOwed > 0,
+          );
+          const payLiabilityLabel = meta
+            ? getPayLiabilityLabel(meta.accountType)
+            : 'Pay Balance';
 
           return (
             <li
@@ -91,22 +108,34 @@ export function AccountsSnapshot({
             >
               <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
                 <div className="min-w-0">
-                  <Link
-                    href={`/accounts/detail/?id=${encodeURIComponent(row.accountId)}`}
-                    className="inline-flex min-h-11 max-w-full items-center gap-1 py-1 font-medium ink-primary transition-colors hover:text-[var(--accent-text)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:min-h-6"
-                  >
-                    <span className="break-words">{row.accountName}</span>
-                    <svg
-                      aria-hidden="true"
-                      className="h-3.5 w-3.5 shrink-0 ink-muted"
-                      fill="none"
-                      viewBox="0 0 24 24"
-                      stroke="currentColor"
-                      strokeWidth={2}
+                  <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                    <Link
+                      href={`/accounts/detail/?id=${encodeURIComponent(row.accountId)}`}
+                      className="inline-flex min-h-11 max-w-full items-center gap-1 py-1 font-medium ink-primary transition-colors hover:text-[var(--accent-text)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:min-h-6"
                     >
-                      <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
-                    </svg>
-                  </Link>
+                      <span className="break-words">{row.accountName}</span>
+                      <svg
+                        aria-hidden="true"
+                        className="h-3.5 w-3.5 shrink-0 ink-muted"
+                        fill="none"
+                        viewBox="0 0 24 24"
+                        stroke="currentColor"
+                        strokeWidth={2}
+                      >
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M9 5l7 7-7 7" />
+                      </svg>
+                    </Link>
+                    {canPayLiability && account && meta && onPayLiability && (
+                      <button
+                        type="button"
+                        onClick={() => onPayLiability(account)}
+                        aria-label={`${payLiabilityLabel} for ${account.name}`}
+                        className="inline-flex min-h-11 shrink-0 items-center rounded-md border border-[var(--accent-primary)] bg-[var(--surface-card)] px-2.5 text-xs font-semibold text-[var(--accent-text)] transition-colors hover:bg-[var(--accent-soft)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:min-h-9"
+                      >
+                        {payLiabilityLabel}
+                      </button>
+                    )}
+                  </div>
                   {liability && meta && liabilityDisplay && (
                     <div className="mt-1">
                       <span
@@ -132,9 +161,7 @@ export function AccountsSnapshot({
                   <p className="text-xs ink-muted">Ending</p>
                   <p
                     data-testid="account-snapshot-ending"
-                    className={`tabular-money text-base font-semibold ${
-                      liability ? 'min-w-0' : 'break-words'
-                    } ${
+                    className={`tabular-money whitespace-nowrap text-base font-semibold ${
                       liability || row.endingBalance >= 0 ? 'ink-primary' : 'text-semantic-danger'
                     }`}
                   >
@@ -177,7 +204,7 @@ export function AccountsSnapshot({
                 <p className="text-xs ink-muted">Ending</p>
                 <p
                   data-testid="account-snapshot-ending"
-                  className={`tabular-money break-words text-base font-semibold ${
+                  className={`tabular-money whitespace-nowrap text-base font-semibold ${
                     rollup.endingBalance < 0 ? 'text-semantic-danger' : 'ink-primary'
                   }`}
                 >
@@ -210,7 +237,7 @@ export function AccountsSnapshot({
                 <p className="text-xs font-medium ink-muted">Ending</p>
                 <p
                   data-testid="account-snapshot-ending"
-                  className={`tabular-money break-words text-base font-semibold ${
+                  className={`tabular-money whitespace-nowrap text-base font-semibold ${
                     totalRow.endingBalance < 0 ? 'text-semantic-danger' : 'ink-primary'
                   }`}
                 >

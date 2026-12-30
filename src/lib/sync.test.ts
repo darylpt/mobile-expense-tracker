@@ -1215,6 +1215,111 @@ describe('pullStore generation fence', () => {
 });
 
 
+describe('cash denomination account scope payload and pull merge', () => {
+  it('preparePayloadForRemote preserves non-null account_id and does not fill balance-snapshot fields', () => {
+    const outbound = preparePayloadForRemote({
+      id: 'cd-1',
+      accountId: 'acct-cash',
+      date: '2026-12-31',
+      denomination: 100,
+      count: 3,
+    });
+    expect(outbound).toMatchObject({
+      id: 'cd-1',
+      account_id: 'acct-cash',
+      date: '2026-12-31',
+      denomination: 100,
+      count: 3,
+    });
+    expect(outbound).not.toHaveProperty('value');
+    expect(outbound).not.toHaveProperty('use_sub_split');
+    expect(outbound).not.toHaveProperty('sub_splits');
+    expect(outbound).not.toHaveProperty('updated_at');
+  });
+
+  it('preparePayloadForRemote omits null/undefined account_id for cash denominations', () => {
+    for (const accountId of [null, undefined]) {
+      const outbound = preparePayloadForRemote({
+        id: 'cd-1',
+        accountId,
+        date: '2026-12-31',
+        denomination: 100,
+        count: 3,
+      });
+      expect(outbound).not.toHaveProperty('account_id');
+      expect(outbound).not.toHaveProperty('value');
+      expect(outbound).toMatchObject({ date: '2026-12-31', denomination: 100, count: 3 });
+    }
+  });
+
+  it('pullStore adopts remote account_id onto unresolved local rows without a pending entry', async () => {
+    await putDatasetReplacementMarker(
+      marker({ status: 'applied', generation: 1, snapshot: null }),
+    );
+    const db = await getDB();
+    const base = {
+      date: '2026-12-31',
+      denomination: 100,
+      count: 2,
+    };
+    await db.put(STORES.CASH_DENOMINATIONS, { ...base, id: 'cd-null', accountId: null });
+    await db.put(STORES.CASH_DENOMINATIONS, {
+      ...base,
+      id: 'cd-missing',
+    } as never);
+    await db.put(STORES.CASH_DENOMINATIONS, {
+      ...base,
+      id: 'cd-local',
+      accountId: 'local-acct',
+    });
+    await db.put(STORES.CASH_DENOMINATIONS, { ...base, id: 'cd-pending', accountId: null });
+    await db.put(STORES.SYNC_QUEUE, {
+      id: 'pending-cash',
+      storeName: STORES.CASH_DENOMINATIONS,
+      recordId: 'cd-pending',
+      operation: 'update',
+      payload: { ...base, id: 'cd-pending', accountId: null },
+      timestamp: 1,
+      retryCount: 0,
+      datasetGeneration: 1,
+    });
+    const remoteRow = (id: string, accountId: string | null) => ({
+      id,
+      account_id: accountId,
+      date: base.date,
+      denomination: base.denomination,
+      count: base.count,
+      user_id: USER,
+      dataset_generation: 1,
+      deleted_at: null,
+    });
+    state.pulls.cash_denominations = [
+      remoteRow('cd-null', 'remote-acct'),
+      remoteRow('cd-missing', 'remote-acct-2'),
+      remoteRow('cd-local', 'remote-different'),
+      remoteRow('cd-pending', 'remote-pending'),
+    ];
+
+    await pullStore(STORES.CASH_DENOMINATIONS, USER, 1);
+
+    expect(await db.get(STORES.CASH_DENOMINATIONS, 'cd-null')).toMatchObject({
+      accountId: 'remote-acct',
+      date: base.date,
+      denomination: base.denomination,
+      count: base.count,
+    });
+    expect(await db.get(STORES.CASH_DENOMINATIONS, 'cd-missing')).toMatchObject({
+      accountId: 'remote-acct-2',
+    });
+    expect(await db.get(STORES.CASH_DENOMINATIONS, 'cd-local')).toMatchObject({
+      accountId: 'local-acct',
+    });
+    expect(await db.get(STORES.CASH_DENOMINATIONS, 'cd-pending')).toMatchObject({
+      accountId: null,
+    });
+  });
+});
+
 describe('import sync interleavings', () => {
   it('rejects an old pull after an import commits during SELECT', async () => {
     await putDatasetReplacementMarker(marker({ status: 'applied', generation: 1, snapshot: null }));
@@ -1268,13 +1373,46 @@ describe('import sync interleavings', () => {
   it('acknowledges cash writes without requiring an absent updated_at column', async () => {
     await putDatasetReplacementMarker(marker({ status: 'applied', generation: 2, snapshot: null }));
     const db = await getDB();
-    const payload = { id: 'cash-row', date: '2026-01-01', denomination: 100, count: 2, createdAt: 1 };
+    const payload = {
+      id: 'cash-row',
+      accountId: 'acct-cash',
+      date: '2026-01-01',
+      denomination: 100,
+      count: 2,
+      createdAt: 1,
+    };
     await db.put(STORES.SYNC_QUEUE, { id: 'cash-edit', recordId: payload.id,
       storeName: STORES.CASH_DENOMINATIONS, operation: 'create', payload, timestamp: 2,
       retryCount: 0, datasetGeneration: 2 });
     await processSyncQueue(2);
     expect(await getSyncQueueCount()).toBe(0);
     expect(state.pulls.cash_denominations[0].count).toBe(2);
+    const managedCall = state.rpcCalls.find((call) => call.name === 'apply_managed_write');
+    expect((managedCall?.params.p_record as Record<string, unknown>).account_id).toBe('acct-cash');
+  });
+
+  it('omits null/undefined account_id from cash-denomination push payloads', async () => {
+    await putDatasetReplacementMarker(marker({ status: 'applied', generation: 2, snapshot: null }));
+    const db = await getDB();
+    const payload = {
+      id: 'cash-null',
+      accountId: null,
+      date: '2026-01-01',
+      denomination: 100,
+      count: 2,
+      createdAt: 1,
+    };
+    await db.put(STORES.SYNC_QUEUE, { id: 'cash-null-edit', recordId: payload.id,
+      storeName: STORES.CASH_DENOMINATIONS, operation: 'update', payload, timestamp: 2,
+      retryCount: 0, datasetGeneration: 2 });
+    await processSyncQueue(2);
+    expect(await getSyncQueueCount()).toBe(0);
+    const managedCall = state.rpcCalls.find((call) => call.name === 'apply_managed_write');
+    const outbound = managedCall?.params.p_record as Record<string, unknown>;
+    expect(outbound).toBeDefined();
+    expect(outbound).not.toHaveProperty('account_id');
+    expect(outbound).not.toHaveProperty('value');
+    expect(outbound).not.toHaveProperty('use_sub_split');
   });
 
   it.each([STORES.PAYOUTS, STORES.BUDGET_TARGETS, STORES.CATEGORIES])(

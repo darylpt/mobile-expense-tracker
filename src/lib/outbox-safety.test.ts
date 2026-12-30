@@ -516,8 +516,8 @@ test('a real account create stamps the owning account on the queued entry', asyn
 test('a cash deletion follows the managed RPC path', async () => {
   // Managed entries are fenced to the applied dataset generation.
   setActiveDatasetGeneration(GENERATION);
-  await addCashDenomination({ date: '2026-01-02', denomination: 100, count: 1 });
-  await deleteCashDenominationsByDate('2026-01-02');
+  await addCashDenomination({ accountId: 'acct-cash', date: '2026-01-02', denomination: 100, count: 1 });
+  await deleteCashDenominationsByDate('2026-01-02', 'acct-cash');
 
   const rpcCalls: string[] = [];
   (supabase as unknown as { rpc: jest.Mock }).rpc.mockImplementation(

@@ -361,10 +361,12 @@ describe('DueSuggestionsCard', () => {
     expect(screen.getByTestId('due-suggestions-heading').textContent).toBe(
       'All due items handled (1)',
     );
-    expect(screen.getByTestId('due-handled-toggle').textContent).toBe(
-      'Completed & Skipped (1)',
-    );
-    fireEvent.click(screen.getByTestId('due-handled-toggle'));
+    const handledToggle = screen.getByTestId('due-handled-toggle');
+    expect(handledToggle.textContent).toBe('Completed & Skipped (1)');
+    expect(handledToggle.getAttribute('aria-controls')).toBeNull();
+    fireEvent.click(handledToggle);
+    expect(handledToggle.getAttribute('aria-controls')).toBe('due-handled-list');
+    expect(document.getElementById('due-handled-list')).toBeTruthy();
     const handledRow = screen.getByTestId(`due-handled-row-template:tpl-1:${TODAY}`);
     expect(handledRow.textContent).toContain('Logged');
     expect(handledRow.textContent).toContain('Transaction removed');

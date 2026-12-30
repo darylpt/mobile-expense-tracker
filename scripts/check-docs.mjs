@@ -26,6 +26,8 @@ const LINK_DOCS = [
   'AGENTS.md',
   'README.md',
   'DESIGN.md',
+  'DESIGN_DECISIONS.md',
+  'specs/budget-ux-improvements.md',
   '.agents/workflow.md',
 ];
 

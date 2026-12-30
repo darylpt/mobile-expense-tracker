@@ -215,7 +215,7 @@ test('Overview keeps locked section order and a unified Expense-first Breakdown 
     await expect(page.getByText('Net Cash Flow', { exact: true })).toBeVisible();
 
     const hero = page.getByRole('region', { name: 'Monthly overview' });
-    const budget = page.getByRole('region', { name: 'Budget Watchlist' });
+    const budget = page.getByRole('region', { name: 'Monthly Budget' });
     const trend = page.getByTestId('cash-flow-trend-chart');
     const accounts = page.getByRole('region', { name: 'Accounts' });
     const recent = page.getByRole('region', { name: 'Recent Transactions' });
@@ -295,22 +295,35 @@ test('Overview budget health summary and alert-first row ordering work with a si
   await expect(page.getByTestId('budget-health-unbudgeted')).toHaveText('1 unbudgeted');
   await expect(page.getByTestId('budget-health-ok')).toHaveText('1 on track');
 
-  const budgetRegion = page.getByRole('region', { name: 'Budget Watchlist' });
+  const budgetRegion = page.getByRole('region', { name: 'Monthly Budget' });
+  // Alert-first row order; unbudgeted spending (Transport) has no progressbar.
+  const rowOrder = await budgetRegion
+    .locator('[data-testid^="budget-row-"][data-budget-category]')
+    .evaluateAll((els) => els.map((el) => el.getAttribute('data-budget-category')));
+  expect(rowOrder).toEqual(['Food', 'Utilities', 'Transport', 'Groceries']);
   const order = await budgetRegion.getByRole('progressbar').evaluateAll((bars) =>
     bars.map((bar) => bar.getAttribute('aria-label'))
   );
   expect(order).toEqual([
     'Food budget usage',
     'Utilities budget usage',
-    'Transport budget usage',
     'Groceries budget usage',
   ]);
+  const transportRow = budgetRegion.getByTestId('budget-row-Transport');
+  await expect(transportRow.getByRole('progressbar')).toHaveCount(0);
+  await expect(transportRow.getByRole('button', { name: 'Set budget for Transport' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Edit Budgets', exact: true })).toHaveCount(1);
 
-  const foodRow = budgetRegion.getByRole('progressbar', { name: 'Food budget usage' }).locator('xpath=..');
-  await expect(foodRow).toContainText('₱2,500.00');
-  await expect(foodRow).toContainText('₱2,000.00');
-  await expect(foodRow).toContainText('-₱500.00');
+  const foodBar = budgetRegion.getByRole('progressbar', { name: 'Food budget usage' });
+  const foodRow = foodBar.locator('xpath=..');
+  await expect(foodRow.getByTestId('budget-row-spent-planned')).toHaveText('₱2,500.00 of ₱2,000.00');
+  await expect(foodRow.getByTestId('budget-row-outcome')).toHaveText('₱500.00 over');
+  await expect(foodBar).toHaveAttribute('aria-valuemax', '125');
+  await expect(foodBar).toHaveAttribute('aria-valuenow', '125');
+  await expect(foodBar).toHaveAttribute('aria-valuetext', '125% used, ₱500.00 over budget');
+  await expect(budgetRegion.getByTestId('budget-exception-line')).toContainText(
+    '₱200.00 unbudgeted · 1 category over budget'
+  );
 });
 
 test('Overview accounts snapshot shows all four values and archived accounts at 320px and 390px with zero horizontal overflow', async ({
@@ -406,12 +419,17 @@ test('Overview accounts snapshot shows all four values and archived accounts at 
     expect(startingCreditBadgeHeight).toBeLessThanOrEqual(24);
 
     // Budget summary totals are full text (no ellipsis/truncation) at 320/390.
-    const budgetRegion = page.getByRole('region', { name: 'Budget Watchlist' });
-    await expect(budgetRegion.getByText('₱4,000.00', { exact: true })).toBeVisible();
-    await expect(budgetRegion.getByText('₱3,650.00', { exact: true })).toBeVisible();
-    await expect(budgetRegion.getByText('+₱350.00', { exact: true })).toBeVisible();
+    const budgetRegion = page.getByRole('region', { name: 'Monthly Budget' });
+    await expect(budgetRegion.getByTestId('budget-summary-planned')).toHaveText('₱4,000.00');
+    await expect(budgetRegion.getByTestId('budget-summary-spent')).toHaveText('₱3,650.00');
+    await expect(budgetRegion.getByTestId('budget-summary-net-label')).toHaveText('Left');
+    await expect(budgetRegion.getByTestId('budget-summary-net-value')).toHaveText('₱350.00');
+    await expect(budgetRegion.getByTestId('budget-exception-line')).toHaveText(
+      '₱200.00 unbudgeted · 1 category over budget'
+    );
     const budgetSummaryStyles = await budgetRegion
-      .locator('div.surface-subtle .tabular-money')
+      .getByTestId('budget-summary')
+      .locator('.tabular-money')
       .evaluateAll((els) =>
         els.map((el) => ({
           overflow: getComputedStyle(el).textOverflow,
@@ -557,7 +575,7 @@ test('Overview mounts a conditional Due & Payday card directly below Hero and ab
     await page.setViewportSize({ width: viewport.width, height: viewport.height });
     await expect(dueCard).toBeVisible();
     const hero = page.getByRole('region', { name: 'Monthly overview' });
-    const budget = page.getByRole('region', { name: 'Budget Watchlist' });
+    const budget = page.getByRole('region', { name: 'Monthly Budget' });
     const [heroBox, dueBox, budgetBox] = await Promise.all([
       hero.boundingBox(),
       dueCard.boundingBox(),

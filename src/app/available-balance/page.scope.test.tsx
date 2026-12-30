@@ -151,6 +151,8 @@ let mockCashTotalChange: ((total: number) => void) | null = null;
 jest.mock('@/lib/idb', () => ({
   getBalanceSnapshots: jest.fn(),
   upsertBalanceSnapshot: jest.fn(),
+  getCashDenominationsForAccountDate: jest.fn(async () => []),
+  deleteCashDenominationsByDate: jest.fn(async () => {}),
 }));
 
 jest.mock('@/components/layout/Header', () => ({
@@ -1304,6 +1306,9 @@ describe('AvailableBalancePage verification-only scope', () => {
         <AvailableBalancePage />
       </React.Profiler>,
     );
+    fireEvent.click(
+      screen.getAllByRole('button', { name: 'Use denominations' })[0],
+    );
     await waitFor(() => {
       expect(mockGetBalanceSnapshots.mock.calls.length).toBeGreaterThanOrEqual(2);
       expect(mockCashTotalChange).not.toBeNull();
@@ -1322,6 +1327,11 @@ describe('AvailableBalancePage verification-only scope', () => {
     });
     await waitFor(() => {
       expect(mockGetBalanceSnapshots.mock.calls.length).toBeGreaterThanOrEqual(3);
+    });
+    fireEvent.click(
+      screen.getAllByRole('button', { name: 'Use denominations' })[0],
+    );
+    await waitFor(() => {
       expect(mockCashTotalChange).not.toBeNull();
     });
 

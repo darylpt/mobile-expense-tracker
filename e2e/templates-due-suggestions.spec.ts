@@ -389,6 +389,31 @@ async function assertNoMaskedLeak(locator: ReturnType<Page['locator']>): Promise
   }
 }
 
+async function ensureHideAmounts(page: Page): Promise<void> {
+  const toggle = page.getByRole('button', { name: 'Toggle hide amounts' });
+  await expect(toggle).toBeVisible();
+  // Deterministic hydration gate: wait for React to attach props to the
+  // server-rendered button before the single click, then poll pressed state.
+  await expect
+    .poll(
+      () =>
+        toggle.evaluate((el) =>
+          Object.keys(el).some(
+            (key) =>
+              key.startsWith('__reactProps$') || key.startsWith('__reactFiber$'),
+          ),
+        ),
+      { timeout: 10000 },
+    )
+    .toBe(true);
+  if ((await toggle.getAttribute('aria-pressed')) !== 'true') {
+    await toggle.click();
+  }
+  await expect
+    .poll(() => toggle.getAttribute('aria-pressed'), { timeout: 5000 })
+    .toBe('true');
+}
+
 async function assertTouchTargetsAndGaps(page: Page, scopeSelector: string): Promise<void> {
   const width = await page.evaluate(() => window.innerWidth);
   if (width >= 1024) return;
@@ -1223,7 +1248,7 @@ test('G10: hideAmounts masks QuickAdd chips, Settings templates, Overview card, 
   ]);
   await page.reload();
   await expect(page.getByText('Net Cash Flow', { exact: true })).toBeVisible();
-  await page.getByRole('button', { name: 'Toggle hide amounts' }).click();
+  await ensureHideAmounts(page);
   const dueCard = page.getByTestId('due-suggestions-card');
   await expect(dueCard).toContainText('****');
   await assertNoMaskedLeak(dueCard);
@@ -1231,7 +1256,7 @@ test('G10: hideAmounts masks QuickAdd chips, Settings templates, Overview card, 
   await assertNoMaskedLeak(dueCard);
 
   await page.goto('/settings?section=templates');
-  await page.getByRole('button', { name: 'Toggle hide amounts' }).click();
+  await ensureHideAmounts(page);
   const section = page.getByTestId('templates-section');
   await expect(section).toContainText('****');
   await assertNoMaskedLeak(section);
@@ -1243,12 +1268,12 @@ test('G10: hideAmounts masks QuickAdd chips, Settings templates, Overview card, 
   await page.keyboard.press('Escape');
 
   await page.goto('/plan?tab=payout');
-  await page.getByRole('button', { name: 'Toggle hide amounts' }).click();
+  await ensureHideAmounts(page);
   const payoutPill = page.getByTestId('payday-due-pill-plan-mask');
   await expect(payoutPill).toBeVisible();
   await expect(page.getByText(/\u20b1\s?\d/)).toHaveCount(0);
   await page.goto('/plan?tab=bills');
-  await page.getByRole('button', { name: 'Toggle hide amounts' }).click();
+  await ensureHideAmounts(page);
   await expect(page.getByTestId(`bill-due-pill-${ACCOUNT_IDS.card}`)).toBeVisible();
   await expect(page.getByText(/\u20b1\s?\d/)).toHaveCount(0);
 });

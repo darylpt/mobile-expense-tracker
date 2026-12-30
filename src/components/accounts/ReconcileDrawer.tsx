@@ -19,7 +19,12 @@ import type { Account } from '@/types';
 import { useTransactionContext } from '@/context/TransactionContext';
 import { useAuth } from '@/context/AuthContext';
 import { getAuthGeneration } from '@/lib/auth-scope';
-import { getBalanceSnapshots, upsertBalanceSnapshot } from '@/lib/idb';
+import {
+  deleteCashDenominationsByDate,
+  getCashDenominationsForAccountDate,
+  getBalanceSnapshots,
+  upsertBalanceSnapshot,
+} from '@/lib/idb';
 import {
   calculateExpectedBalances,
   calculateReconciliationDiff,
@@ -31,6 +36,7 @@ import { getToday } from '@/lib/utils';
 import { toDisplayLiabilityBalance } from '@/lib/passbook';
 import { isLiabilityAccount } from '@/lib/account-types';
 import { CashDenominationInput } from '@/components/available-balance/CashDenominationInput';
+import { useMaskUntilFocus } from '@/hooks/useMaskUntilFocus';
 
 export interface ReconcileDrawerProps {
   /** Account being reconciled */
@@ -41,6 +47,8 @@ export interface ReconcileDrawerProps {
   onClose?: () => void;
   /** Optional callback notified when a snapshot is persisted */
   onSaved?: (value: number) => void;
+  /** Optional ref for the dialog heading (mobile sheet initial focus). */
+  headingRef?: React.RefObject<HTMLHeadingElement | null>;
 }
 
 interface SnapshotScopeToken {
@@ -60,6 +68,8 @@ interface SnapshotBucket {
   readonly hasSnapshot: boolean;
   /** True when a persisted snapshot (or loaded cash denominations) existed at load. */
   readonly hydratedSnapshot: boolean;
+  /** Which authority last populated the bucket (saved snapshot beats breakdown load). */
+  readonly origin: 'none' | 'snapshot' | 'cash-load' | 'user';
 }
 
 function isScopeCurrent(
@@ -110,10 +120,12 @@ export function ReconcileDrawer({
   initialDate,
   onClose,
   onSaved,
+  headingRef,
 }: ReconcileDrawerProps) {
   const { transactions, accounts, isScopeVerified, hideAmounts, addTransaction, refreshTransactions } =
     useTransactionContext();
   const { state: authState, user, authGeneration = 0 } = useAuth();
+  const currentAmountMask = useMaskUntilFocus(hideAmounts);
 
   const userId = user?.id ?? '';
   const canReadLocalData =
@@ -126,7 +138,6 @@ export function ReconcileDrawer({
   }`;
 
   const [asOfDate, setAsOfDate] = useState<string>(() => initialDate || getToday());
-  const [cashUseDenominations, setCashUseDenominations] = useState(true);
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved'>('idle');
 
   const [bucketState, setBucketState] = useState<SnapshotBucket>(() => ({
@@ -138,6 +149,7 @@ export function ReconcileDrawer({
     loaded: false,
     hasSnapshot: false,
     hydratedSnapshot: false,
+    origin: 'none',
   }));
 
   let bucket = bucketState;
@@ -151,6 +163,7 @@ export function ReconcileDrawer({
       loaded: false,
       hasSnapshot: false,
       hydratedSnapshot: false,
+      origin: 'none',
     };
     setBucketState(bucket);
   }
@@ -174,9 +187,97 @@ export function ReconcileDrawer({
     setAdjustState(adjust);
   }
   const adjustInFlightRef = useRef(false);
+  const postAdjustButtonRef = useRef<HTMLButtonElement>(null);
+  const cancelAdjustButtonRef = useRef<HTMLButtonElement>(null);
+  const previousAdjustRef = useRef({ key: scopeKey, step: adjust.step });
+
+  useEffect(() => {
+    const previous = previousAdjustRef.current;
+    previousAdjustRef.current = { key: scopeKey, step: adjust.step };
+    if (previous.key !== scopeKey) return;
+    if (adjust.step === 'confirm') {
+      cancelAdjustButtonRef.current?.focus();
+    } else if (previous.step === 'confirm' && adjust.step === 'idle') {
+      postAdjustButtonRef.current?.focus();
+    }
+  }, [adjust.step, scopeKey]);
 
   const cashAccount = isCashAccount(account);
   const isLiability = isLiabilityAccount(account);
+  // Per-account cashDenominations scope: every cash account (including
+  // archived cash accounts) keeps its own denomination picker and legacy
+  // `accountId: null` rows are never attributed here.
+  const canUseDenominations = cashAccount;
+  const cashModeKey = `${scopeKey}\u0000${asOfDate}`;
+  const [cashSnapshotState, setCashSnapshotState] = useState<{
+    key: string;
+    has: boolean;
+    total: number | null;
+  }>(() => ({ key: cashModeKey, has: false, total: null }));
+  const [cashModeChoice, setCashModeChoice] = useState<{
+    key: string;
+    value: boolean | null;
+  }>(() => ({ key: cashModeKey, value: null }));
+  let activeCashChoice = cashModeChoice;
+  if (cashModeChoice.key !== cashModeKey) {
+    activeCashChoice = { key: cashModeKey, value: null };
+    setCashModeChoice(activeCashChoice);
+  }
+  const hasCashSnapshotForDate =
+    cashSnapshotState.key === cashModeKey && cashSnapshotState.has;
+  const savedPlainValue =
+    bucket.hasSnapshot &&
+    (bucket.origin === 'snapshot' || bucket.origin === 'user')
+      ? bucket.value
+      : null;
+  const conflictingCashSnapshot =
+    hasCashSnapshotForDate &&
+    savedPlainValue !== null &&
+    cashSnapshotState.total !== null &&
+    toCentavos(savedPlainValue) !== toCentavos(cashSnapshotState.total);
+  const canAutoOpenCashDenominations =
+    hasCashSnapshotForDate && !conflictingCashSnapshot && bucket.loaded;
+  const showDenominations =
+    canUseDenominations &&
+    (activeCashChoice.value !== null
+      ? activeCashChoice.value
+      : canAutoOpenCashDenominations);
+
+  useEffect(() => {
+    if (!canReadLocalData) return;
+    const key = cashModeKey;
+    const generation = authGeneration;
+    let cancelled = false;
+    if (typeof getCashDenominationsForAccountDate !== 'function') return;
+    Promise.resolve(getCashDenominationsForAccountDate(account.id, asOfDate))
+      .then((records) => {
+        if (cancelled || getAuthGeneration() !== generation) return;
+        const byDenomination = new Map<number, number>();
+        if (Array.isArray(records)) {
+          for (const record of records) {
+            if (record.date === asOfDate && record.accountId === account.id) {
+              byDenomination.set(record.denomination, record.count);
+            }
+          }
+        }
+        let total = 0;
+        for (const [denomination, count] of byDenomination) {
+          total += denomination * count;
+        }
+        setCashSnapshotState({
+          key,
+          has: byDenomination.size > 0,
+          total: byDenomination.size > 0 ? total : null,
+        });
+      })
+      .catch(() => {
+        if (cancelled || getAuthGeneration() !== generation) return;
+        setCashSnapshotState({ key, has: false, total: null });
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [canReadLocalData, authGeneration, cashModeKey, asOfDate, account.id]);
 
   // Load existing balance snapshot for this account within verified scope
   useEffect(() => {
@@ -197,7 +298,12 @@ export function ReconcileDrawer({
         if (!snap) {
           setBucketState((prev) => {
             if (prev.token !== token) return prev;
-            if (prev.hasSnapshot || prev.inputText !== '') {
+            if (
+              prev.origin === 'user' ||
+              prev.origin === 'cash-load' ||
+              prev.hasSnapshot ||
+              prev.inputText !== ''
+            ) {
               // Cash-denomination hydration or an early user edit already
               // populated this scope; never clobber it with an empty snapshot.
               return { ...prev, loaded: true };
@@ -212,6 +318,7 @@ export function ReconcileDrawer({
               loaded: true,
               hasSnapshot: false,
               hydratedSnapshot: false,
+              origin: 'none',
             };
           });
           return;
@@ -220,8 +327,8 @@ export function ReconcileDrawer({
         const displayValue = toDisplaySnapshotValue(storedValue, isLiability);
         setBucketState((prev) => {
           if (prev.token !== token) return prev;
-          if (prev.hasSnapshot || prev.inputText !== '') {
-            // Preserve an already-started edit or cash-denomination load.
+          if (prev.origin === 'user' || prev.origin === 'snapshot') {
+            // Preserve an already-applied saved snapshot or early user edit.
             return { ...prev, loaded: true };
           }
           return {
@@ -234,6 +341,7 @@ export function ReconcileDrawer({
             loaded: true,
             hasSnapshot: true,
             hydratedSnapshot: true,
+            origin: 'snapshot',
           };
         });
       })
@@ -266,6 +374,7 @@ export function ReconcileDrawer({
               loaded: true,
               hasSnapshot: true,
               hydratedSnapshot: true,
+              origin: 'user',
             }
           : prev
       );
@@ -332,17 +441,44 @@ export function ReconcileDrawer({
       const displayValue = parsed === 0 ? 0 : parsed;
       const nextValue = toCanonicalSnapshotValue(displayValue, isLiability);
       persistValue(nextValue, raw);
+      if (canUseDenominations) {
+        setCashSnapshotState((previous) =>
+          previous.key === cashModeKey
+            ? { key: previous.key, has: false, total: null }
+            : previous,
+        );
+        if (typeof deleteCashDenominationsByDate === 'function') {
+          void Promise.resolve(
+            deleteCashDenominationsByDate(asOfDate, account.id),
+          ).catch(() => {});
+        }
+      }
     },
-    [canReadLocalData, authGeneration, persistValue, isLiability, scopeKey, scopeToken]
+    [
+      canReadLocalData,
+      authGeneration,
+      persistValue,
+      isLiability,
+      scopeKey,
+      scopeToken,
+      canUseDenominations,
+      cashModeKey,
+      asOfDate,
+      account.id,
+      setAdjustState,
+      setCashSnapshotState,
+    ]
   );
 
   const handleCashTotalChange = useCallback(
     (total: number, meta?: { source: 'load' | 'edit' }) => {
       if (meta?.source === 'load') {
-        // Hydrate displayed value only when no snapshot/entry exists; never trigger an IDB write on mount.
+        // Hydrate displayed value only when no saved snapshot/entry exists;
+        // never trigger an IDB write or overwrite a saved plain total.
         const storedTotal = toCanonicalSnapshotValue(total, isLiability);
         setBucketState((prev) =>
-          prev.token === scopeToken && !prev.hasSnapshot
+          prev.token === scopeToken &&
+          (prev.origin === 'none' || prev.origin === 'cash-load')
             ? {
                 ...prev,
                 value: storedTotal,
@@ -350,6 +486,7 @@ export function ReconcileDrawer({
                 hasSnapshot: true,
                 hydratedSnapshot: true,
                 loaded: true,
+                origin: 'cash-load',
               }
             : prev
         );
@@ -484,7 +621,11 @@ export function ReconcileDrawer({
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-[var(--border-hairline)] pb-3">
         <div>
           <div className="flex items-center gap-2">
-            <h2 className="text-sm font-semibold text-[var(--ink-primary)]">
+            <h2
+              ref={headingRef}
+              tabIndex={headingRef ? -1 : undefined}
+              className="scroll-mt-4 rounded-sm text-sm font-semibold text-[var(--ink-primary)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
+            >
               Reconcile {account.name}
             </h2>
             <span
@@ -533,8 +674,8 @@ export function ReconcileDrawer({
       </div>
 
       {/* Metrics Summary */}
-      <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <div className="rounded-lg bg-[var(--surface-subtle)]/70 p-3">
+      <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-[repeat(auto-fit,minmax(160px,1fr))]">
+        <div className="min-w-0 rounded-lg bg-[var(--surface-subtle)]/70 p-3">
           <p className="text-xs font-medium uppercase tracking-wider text-[var(--ink-muted)]">
             {isLiability ? 'Expected Owed' : 'Expected Balance'}
           </p>
@@ -558,7 +699,7 @@ export function ReconcileDrawer({
           )}
         </div>
 
-        <div className="rounded-lg bg-[var(--surface-subtle)]/70 p-3">
+        <div className="min-w-0 rounded-lg bg-[var(--surface-subtle)]/70 p-3">
           <p className="text-xs font-medium uppercase tracking-wider text-[var(--ink-muted)]">
             {isLiability ? 'Current Owed' : 'Actual / Current'}
           </p>
@@ -589,13 +730,13 @@ export function ReconcileDrawer({
           )}
         </div>
 
-        <div className="rounded-lg bg-[var(--surface-subtle)]/70 p-3">
+        <div className="min-w-0 rounded-lg bg-[var(--surface-subtle)]/70 p-3">
           <p className="text-xs font-medium uppercase tracking-wider text-[var(--ink-muted)]">
             Difference
           </p>
           <p
             data-testid="reconcile-difference-value"
-            className={`mt-1 text-base font-bold tabular-money ${diffColorClass}`}
+            className={`mt-1 whitespace-nowrap text-base font-bold tabular-money ${diffColorClass}`}
           >
             {hasEnteredCurrent
               ? formatSignedPhp(difference, { showPlus: true, hideAmounts })
@@ -622,15 +763,9 @@ export function ReconcileDrawer({
                 </p>
                 <div className="flex items-center gap-2">
                   <button
+                    ref={cancelAdjustButtonRef}
                     type="button"
-                    data-testid="btn-confirm-adjustment"
-                    onClick={handleConfirmAdjustment}
-                    className="inline-flex min-h-11 items-center justify-center rounded-lg bg-[var(--accent-primary)] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-primary-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:min-h-9"
-                  >
-                    Confirm
-                  </button>
-                  <button
-                    type="button"
+                    data-testid="btn-cancel-adjustment"
                     onClick={() =>
                       setAdjustState((prev) =>
                         prev.key === scopeKey
@@ -641,6 +776,14 @@ export function ReconcileDrawer({
                     className="inline-flex min-h-11 items-center justify-center rounded-lg px-3 py-1.5 text-xs font-medium text-[var(--ink-secondary)] transition hover:bg-[var(--surface-card)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:min-h-9"
                   >
                     Cancel
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="btn-confirm-adjustment"
+                    onClick={handleConfirmAdjustment}
+                    className="inline-flex min-h-11 items-center justify-center rounded-lg bg-[var(--accent-primary)] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[var(--accent-primary-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:min-h-9"
+                  >
+                    Confirm
                   </button>
                 </div>
               </div>
@@ -657,6 +800,7 @@ export function ReconcileDrawer({
                   </span>
                 </span>
                 <button
+                  ref={postAdjustButtonRef}
                   type="button"
                   data-testid="btn-post-adjustment"
                   onClick={() =>
@@ -697,15 +841,18 @@ export function ReconcileDrawer({
 
       {/* Input Area */}
       <div className="mt-4 space-y-3">
-        {cashAccount && cashUseDenominations ? (
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
+        {canUseDenominations && showDenominations ? (
+          <div
+            data-testid="reconcile-cash-denomination-region"
+            className="w-full space-y-2"
+          >
+            <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-medium text-[var(--ink-secondary)]">
                 Cash Denomination Breakdown
               </span>
               <button
                 type="button"
-                onClick={() => setCashUseDenominations(false)}
+                onClick={() => setCashModeChoice({ key: cashModeKey, value: false })}
                 className="inline-flex min-h-11 items-center rounded-md px-1 text-xs font-medium text-[var(--accent-text)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
               >
                 Enter total instead
@@ -716,6 +863,7 @@ export function ReconcileDrawer({
               date={asOfDate}
               accountId={account.id}
               hideAmounts={hideAmounts}
+              fallbackTotal={bucket.hasSnapshot ? bucket.value : undefined}
               onTotalChange={handleCashTotalChange}
             />
           </div>
@@ -728,10 +876,10 @@ export function ReconcileDrawer({
               >
                 {isLiability ? 'Current Owed' : 'Current Balance'}
               </label>
-              {cashAccount && (
+              {canUseDenominations && (
                 <button
                   type="button"
-                  onClick={() => setCashUseDenominations(true)}
+                  onClick={() => setCashModeChoice({ key: cashModeKey, value: true })}
                   className="inline-flex min-h-11 items-center rounded-md px-1 text-xs font-medium text-[var(--accent-text)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
                 >
                   Use cash denominations
@@ -739,15 +887,25 @@ export function ReconcileDrawer({
               )}
             </div>
             <div className="flex items-center rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] transition-colors focus-within:border-[var(--accent-primary)] focus-within:ring-2 focus-within:ring-[var(--accent-ring)]">
-              <span className="pl-3 text-sm text-[var(--ink-muted)]">₱</span>
+              {!currentAmountMask.masked && (
+                <span className="pl-3 text-sm text-[var(--ink-muted)]">₱</span>
+              )}
               <input
                 id={`reconcile-input-${account.id}`}
                 type="text"
                 inputMode="decimal"
                 autoComplete="off"
-                placeholder={isLiability ? 'Enter owed' : 'Enter balance'}
-                value={bucket.inputText}
+                placeholder={
+                  currentAmountMask.masked
+                    ? '****'
+                    : isLiability
+                      ? 'Enter owed'
+                      : 'Enter balance'
+                }
+                value={currentAmountMask.masked ? '' : bucket.inputText}
                 onChange={(e) => handleManualInputChange(e.target.value)}
+                onFocus={currentAmountMask.handleFocus}
+                onBlur={currentAmountMask.handleBlur}
                 aria-label={
                   isLiability
                     ? `Current owed for ${account.name}`

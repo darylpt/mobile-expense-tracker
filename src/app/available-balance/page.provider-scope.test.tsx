@@ -21,7 +21,7 @@
 // ============================================================
 
 import React from 'react';
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { Account, Transaction } from '@/types';
 import { publishAuthIdentity } from '@/lib/auth-scope';
 import { LAST_USER_STORAGE_KEY } from '@/lib/constants';
@@ -117,8 +117,9 @@ jest.mock('@/lib/idb', () => ({
   updateTransaction: jest.fn(),
   deleteTransaction: jest.fn(),
   getAllCashDenominations: jest.fn(),
+  getCashDenominationsForAccountDate: jest.fn(async () => []),
   addCashDenomination: jest.fn(),
-  deleteCashDenominationsByDate: jest.fn(),
+  deleteCashDenominationsByDate: jest.fn(async () => {}),
 }));
 
 const mockGetBalanceSnapshots = jest.mocked(getBalanceSnapshots);
@@ -514,6 +515,9 @@ test('isolates owner A financial state from a locked owner B transition and swit
     expect(screen.getByTestId('provider-loading').textContent).toBe('false'),
   );
   await waitFor(() => expect(commits.some(isOwnerASourceCommit)).toBe(true));
+  fireEvent.click(
+    screen.getAllByRole('button', { name: 'Use denominations' })[0],
+  );
   await waitFor(() => {
     expect(mockCashTotalChange).not.toBeNull();
   });

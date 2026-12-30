@@ -51,7 +51,7 @@ test('delete referenced account shows warning and does not remove row', async ({
 });
 
 test('delete referenced category shows warning and does not remove row', async ({ page }) => {
-  await openSection(page, 'Categories', 'Category Mapping');
+  await openSection(page, 'Categories', 'Categories');
 
   await clickDelete(page, 'Food');
 
@@ -97,7 +97,7 @@ test('delete unreferenced category uses themed confirmation and succeeds', async
     await dialog.dismiss();
   });
 
-  await openSection(page, 'Categories', 'Category Mapping');
+  await openSection(page, 'Categories', 'Categories');
 
   await expect(rowLocator(page, 'Bonus')).toHaveCount(1);
 

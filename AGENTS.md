@@ -18,6 +18,18 @@ Never stage another agent's unfinished work, and never treat a worker's success
 report as proof of behavior.
 <!-- END:delegation-rules -->
 
+<!-- BEGIN:design-governance-rules -->
+# Design & UX Governance (HARD RULE)
+
+Before any design/UX review or UI change, read [DESIGN.md](DESIGN.md) and [DESIGN_DECISIONS.md](DESIGN_DECISIONS.md) first, then the relevant feature spec(s) under [specs/](specs/README.md).
+
+- Check every active (`Accepted`) decision that touches the surface or behavior before proposing or implementing a change.
+- Never silently reverse an `Accepted` decision. Record a superseding entry in `DESIGN_DECISIONS.md` with rationale, evidence, and user approval; statuses are `Accepted` / `Superseded`, and IDs are never renumbered or deleted.
+- Design Checker findings must cite the applicable decision ID when recommending a supersession, and reports begin with the decision IDs consulted plus any supersession recommendations.
+- Follow the mandatory preflight in [docs/design-audit.md](docs/design-audit.md) before launching the visual-audit harness.
+- If a reviewed repo has no `DESIGN_DECISIONS.md`, the Design Checker must produce a proposed initial register under `/tmp` (or include its full contents in its report) and the architect/builder commits it in the same checkpoint — do not skip governance.
+<!-- END:design-governance-rules -->
+
 <!-- BEGIN:documentation-rules -->
 # Documentation Completeness (HARD RULE)
 
@@ -30,6 +42,7 @@ Requirements:
 - **`specs/README.md` index** must be kept in sync (add new entries, mark status, update stale notes)
 - **`specs/project-spec.md`** must reflect current reality (DB version, test counts, store list, schema)
 - **Decision records**: significant architectural choices (API changes, data model changes, migration strategies) should be documented either in the feature spec's "Key Decisions" section or in `specs/adr/`
+- **Design/UX decision** → record accepted/superseded decisions in `DESIGN_DECISIONS.md` and keep `DESIGN.md`, the feature spec, and `docs/design-audit.md` consistent with it
 
 VIOLATION: A commit that adds or modifies a feature without a matching documentation update is non-compliant and must be amended before closing.
 <!-- END:documentation-rules -->

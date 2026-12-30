@@ -1,7 +1,7 @@
 # Spec: UI Accessibility & Empty-State Onboarding
 
-**Status:** ✅ Done
-**Version:** 0.19.0
+**Status:** ✅ Done (updated `v0.37.0`: retention/first-run checklist, QuickAdd setup guidance, Settings Categories label)
+**Version:** 0.37.0
 
 ---
 
@@ -139,3 +139,14 @@ Regression coverage lives in `e2e/quick-add-summary.spec.ts`:
 `seedIndexedDB` initializes the app at `/` and waits for `No data yet` before opening the existing database without a lower version, so the v4→v13 upgrade no longer clears seeded records. Callers keep the same signature and re-navigate to the route under test after seeding.
 
 The parent run executes lint, TypeScript, Jest, and Playwright after integration. Dark-mode contrast for the touched surfaces is rechecked in the review pass; no axe suite is checked in.
+
+
+---
+
+## v0.37.0 Retention / First-Run Addendum (DD-116)
+
+- **Empty Overview checklist:** The empty Overview keeps `No data yet`, the existing setup/import sentences, and the exact `Open Settings` link (`/settings`) unchanged, and adds a read-only `GettingStartedChecklist` with deep links: Add an account (`/settings?section=accounts`), Add expense categories (`/settings?section=categories`) plus `Import a spreadsheet` (`/settings?section=data`), Record your first transaction (primary `Add transaction` QuickAdd CTA only when an active account and an expense category exist; otherwise explains adding them first), and optional `Set a monthly budget` (`/plan?tab=budgets`). Progress shows text + icon (`Done`/`To do`), not color alone; the section has an accessible heading/list, token styling, and ≥44px controls below `lg`.
+- **Onboarding link contract update:** The checklist's `Import a spreadsheet` link is a Settings Data Tools deep link (`/settings?section=data`), not a direct import route; existing `Open Settings` exact path and setup sentences are preserved. Transactions and Available Balance empty states remain unchanged.
+- **QuickAdd setup guidance:** When active accounts or categories for the selected type are missing, QuickAdd shows a top-of-sheet setup notice with `/settings?section=accounts` and `/settings?section=categories` links and validation copy appends `Add one in Settings.` (Empty chip rails remain visible; no auto-created data or writes). When a due liability-bill suggestion lacks a source account, a neutral `Choose a source account to continue.` guidance renders instead of a false archived-account alert; real archived template/account references still show the archived alert.
+- **Copy/labels:** Settings mobile hub label is `Categories` (same section URL/testids; desktop already used Categories). Payout empty copy is plain language without raw route/personal account names and keeps a clear `Open legacy payout calculator` link. Installment no-liability link targets `/settings?section=accounts`. After saving a QuickAdd template, a polite visible hint links `/settings?section=templates` to add a schedule for Due & Payday suggestions (existing status announcement preserved).
+- **Verification:** `GettingStartedChecklist.test.tsx`, `MonthlySummaryCard.test.tsx`, `QuickAddSheet.test.tsx`, `e2e/retention-ux-pass.spec.ts` (R1), updated `e2e/quick-add-summary.spec.ts` empty-state link assertion.

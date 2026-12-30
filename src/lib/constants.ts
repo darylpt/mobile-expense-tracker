@@ -4,7 +4,7 @@
 
 /** IDB database configuration */
 export const DB_NAME = 'expense-tracker-db';
-export const DB_VERSION = 21;
+export const DB_VERSION = 22;
 
 /** Default fee category label for atomic transfer fees. */
 export const DEFAULT_TRANSFER_FEE_CATEGORY = 'Bank Fees';
@@ -17,6 +17,12 @@ export const SAVINGS_MIGRATION_NOTICE_KEY = 'savings_transfer_migration_notice_v
 
 /** localStorage key identifying which account's data is cached locally. */
 export const LAST_USER_STORAGE_KEY = 'lastUserId';
+
+/**
+ * Device-local viewing preference for masking monetary amounts (`hideAmounts`).
+ * Never synced to Supabase or stored in IndexedDB (DD-114).
+ */
+export const HIDE_AMOUNTS_STORAGE_KEY = 'expense_tracker_hide_amounts_v1';
 
 /** Object store names */
 export const STORES = {

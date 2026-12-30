@@ -7,15 +7,47 @@
 
 import React, { useEffect, useState } from 'react';
 import { Button } from '@/components/common/Button';
-import { formatCurrency } from '@/lib/utils';
+import { formatSignedPhp } from '@/lib/money';
 import type { ParsedCsv } from '@/lib/csv-import';
 import { checkStorageQuota } from '@/lib/csv-import';
+
+export function maskCsvErrorMessage(message: string, hideAmounts: boolean): string {
+  if (!hideAmounts) return message;
+  // Invalid amount diagnostics contain a single quoted amount payload.
+  if (/^Invalid amount: "/.test(message)) {
+    return 'Invalid amount: "****"';
+  }
+  // Column-count diagnostics keep counts and raw row text, masking only the
+  // numeric/currency tokens inside the quoted source line.
+  const columnsMatch = /^(Expected \d+ columns, got \d+: ")([\s\S]*)(")$/.exec(message);
+  if (columnsMatch) {
+    // Preserve date-shaped tokens in the echoed malformed row while masking
+    // amount/numeric payloads.
+    const protectedDates: string[] = [];
+    const lineWithPlaceholders = columnsMatch[2].replace(
+      /\b(?:\d{4}-\d{2}-\d{2}|\d{1,2}\/\d{1,2}\/\d{4})\b/g,
+      (match) => {
+        protectedDates.push(match);
+        return `\uE000${'A'.repeat(protectedDates.length)}\uE001`;
+      }
+    );
+    const maskedLine = lineWithPlaceholders
+      .replace(/₱?\s*(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?/g, '****')
+      .replace(/\uE000([A-Z]+)\uE001/g, (_, letters: string) =>
+        protectedDates[letters.length - 1]
+      );
+    return `${columnsMatch[1]}${maskedLine}${columnsMatch[3]}`;
+  }
+  // Invalid date and structural diagnostics remain intact (no amount payload).
+  return message;
+}
 
 interface CsvImportPreviewProps {
   parsed: ParsedCsv | null;
   onImport: () => void;
   onCancel: () => void;
   isImporting: boolean;
+  hideAmounts?: boolean;
 }
 
 export function CsvImportPreview({
@@ -23,6 +55,7 @@ export function CsvImportPreview({
   onImport,
   onCancel,
   isImporting,
+  hideAmounts = false,
 }: CsvImportPreviewProps) {
   const [storageWarning, setStorageWarning] = useState<string | null>(null);
 
@@ -38,6 +71,9 @@ export function CsvImportPreview({
   const hasErrors = errors.length > 0;
   const openingBalanceAccounts = accounts.filter((a) => a.startingBalance !== 0);
   const openingBalanceCount = openingBalanceAccounts.length;
+  const accountNamesById = new Map(accounts.map((account) => [account.id, account.name]));
+  const resolveAccountName = (accountId: string): string =>
+    accountNamesById.get(accountId) ?? 'Unknown account';
 
   return (
     <section className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] p-4 shadow-sm sm:p-6">
@@ -61,7 +97,7 @@ export function CsvImportPreview({
         <SummaryStat label="Opening Carry Overs" value={String(openingBalanceCount)} />
         <SummaryStat
           label="Total"
-          value={formatCurrency(summary.totalAmount)}
+          value={formatSignedPhp(summary.totalAmount, { hideAmounts })}
           className="tabular-money"
         />
       </div>
@@ -81,7 +117,10 @@ export function CsvImportPreview({
           {openingBalanceCount > 0 && (
             <p className="mt-1 text-xs text-semantic-positive">
               {openingBalanceAccounts
-                .map((a) => `${a.name}: ${formatCurrency(a.startingBalance)}`)
+                .map(
+                  (a) =>
+                    `${a.name}: ${formatSignedPhp(a.startingBalance, { hideAmounts })}`
+                )
                 .join(' · ')}
             </p>
           )}
@@ -125,7 +164,10 @@ export function CsvImportPreview({
         <div className="mb-4 rounded-lg border border-[var(--border-hairline)] bg-semantic-warning-soft px-3 py-2 text-sm text-semantic-warning">
           {accounts
             .filter((a) => a.startingBalance < 0)
-            .map((a) => `Account "${a.name}" has a negative starting balance (${formatCurrency(a.startingBalance)}).`)
+            .map(
+              (a) =>
+                `Account "${a.name}" has a negative starting balance (${formatSignedPhp(a.startingBalance, { hideAmounts })}).`
+            )
             .join(' ')} This may indicate an overdraft.
         </div>
       )}
@@ -150,7 +192,7 @@ export function CsvImportPreview({
                 key={idx}
                 className="rounded bg-semantic-danger-soft px-2 py-1 text-semantic-danger"
               >
-                Row {err.row}: {err.message}
+                Row {err.row}: {maskCsvErrorMessage(err.message, hideAmounts)}
               </li>
             ))}
           </ul>
@@ -183,12 +225,14 @@ export function CsvImportPreview({
                 >
                   <td className="py-1 pr-2">{tx.date}</td>
                   <td className="py-1 pr-2">{tx.category}</td>
-                  <td className="py-1 pr-2 tabular-money">{formatCurrency(tx.amount)}</td>
+                  <td className="py-1 pr-2 tabular-money">
+                    {formatSignedPhp(tx.amount, { hideAmounts })}
+                  </td>
                   <td className="py-1 pr-2">{tx.type}</td>
                   <td className="py-1">
-                    {tx.fromAccount || ''}
+                    {tx.fromAccount ? resolveAccountName(tx.fromAccount) : ''}
                     {tx.fromAccount && tx.toAccount && ' → '}
-                    {tx.toAccount || ''}
+                    {tx.toAccount ? resolveAccountName(tx.toAccount) : ''}
                   </td>
                 </tr>
               ))}

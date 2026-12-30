@@ -1,6 +1,6 @@
 # Quick Add — Sticky Defaults
 
-**Status:** ✅ Implemented *(Unified on `QuickAddSheet` in `v0.28.1`)*
+**Status:** ✅ Implemented *(Unified on `QuickAddSheet` in `v0.28.1`; scope-keyed persisted defaults + Repeat added `v0.37.0`, DD-118)*
 
 A UX optimization for `QuickAddSheet`: after submitting a transaction, `type`, `category`, and account selections persist instead of resetting to empty defaults, while per-entry fields clear cleanly.
 
@@ -47,3 +47,13 @@ Legacy inline `QuickAddForm` (`#quick-add-panel`) was retired in `v0.28.1`. See 
 | `src/components/forms/QuickAddSheet.tsx` | Sticky defaults after submit, `Ctrl/Cmd+Enter` submit, Phase 3 Refund & Transfer Fee support, `scopeKey` reset |
 | `src/components/forms/QuickAddSheet.test.tsx` | Sticky-default, Refund, Transfer Fee, and `Ctrl/Cmd+Enter` unit tests |
 | `e2e/quick-add-summary.spec.ts` | Unified `QuickAddSheet` → Summary sync & sheet accessibility E2E coverage |
+
+
+## Scope-Keyed Persisted Defaults & Ledger Repeat (`v0.37.0`, DD-118)
+
+- **What persists:** Only non-monetary sticky selections — `type`, category name, `fromAccount`, and `toAccount` — are stored in device-local `localStorage['expense_tracker_quick_add_defaults_v1']` as `{ version: 1, scopeKey, defaults }`, where `scopeKey` includes auth state, user id, auth generation, and verified/locked marker. `amount`, transfer `feeAmount`, `description`/note, `date`, and template selection are never persisted; storage reads/writes are wrapped in `try/catch`.
+- **Restore & sanitize:** On open, saved defaults are applied only when the record's `scopeKey` matches the current verified scope. Archived/unknown accounts resolve to empty (active picker accounts only), categories must exist for the selected type, and archived/missing values clear silently (no false archived alert). Other scopes' records are ignored and never leak. When no persisted defaults exist and exactly one active account/category exists, single unambiguous choices preselect (e.g., one active account + one expense category).
+- **After submit:** Existing behavior stays — amount, note, and transfer fee clear, `entryKind` resets to standard, and type/category/accounts remain sticky (and the non-monetary sticky set persists for later sessions).
+- **Ledger `Repeat`:** Mobile row action menu and desktop row actions expose `Repeat` for non-`reconciliation_adjustment` rows. It opens `QuickAddSheet` prefilled from the selected transaction (type/refund entryKind, category display name, from/to accounts, transfer fee when present, description, amount) with the date reset to today and no ledger write until Save. Archived referenced accounts flow through the existing QuickAdd prefill safeguards (cleared with archived alert; no auto-fallback). Adjustment rows omit Repeat. The menu closes, QuickAdd takes focus, and closing QuickAdd restores focus to the row trigger where feasible.
+- **Discoverability additions (`v0.37.0`):** Missing account/category setup notice with Settings deep links and `Add one in Settings` validation suffix; after saving a template, a visible polite hint links `/settings?section=templates` for scheduling Due & Payday reminders; template chips with archived/missing refs show a visible + accessible warning indicator (`Needs template update`) while selection guidance still shows the alert.
+- **Tests:** `QuickAddSheet.test.tsx` (persistence scope isolation/no sensitive fields/archived clear/single preselect/setup notice/broken chip/warning), `TransactionList.test.tsx` (Repeat mobile/desktop/adjustment exclusion/focus), `e2e/retention-ux-pass.spec.ts` R1/R5/R6/R10.

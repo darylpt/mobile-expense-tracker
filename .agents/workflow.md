@@ -12,6 +12,15 @@ rules and the traps.
 
 ## Quality gates (hard rules)
 
+### Design governance
+
+Before any design/UX review or UI change, read [DESIGN.md](../DESIGN.md) and
+[DESIGN_DECISIONS.md](../DESIGN_DECISIONS.md) (plus the route's feature specs).
+Check active `Accepted` decisions first; never silently reverse one — record a
+superseding entry with rationale and user approval in the register. Design
+Checker findings cite the decision ID when recommending a supersession, and
+`docs/design-audit.md` §0 is the audit preflight.
+
 ### Documentation completeness
 
 Every feature, story or non-trivial change updates documentation:
@@ -19,7 +28,7 @@ Every feature, story or non-trivial change updates documentation:
 - **New feature/epic** → `specs/<feature-name>.md` with purpose, data model, key decisions, file map
 - **Existing feature change** → the relevant spec, `project-spec.md`, and the `specs/README.md` index
 - **Acceptance criteria** must describe what was actually built
-- **Decision records** → the feature spec's "Key Decisions" section
+- **Design/UX decisions** → `DESIGN_DECISIONS.md` register; **Architecture decision records** → the feature spec's "Key Decisions" section or `specs/adr/`
 
 ### Version bumping
 

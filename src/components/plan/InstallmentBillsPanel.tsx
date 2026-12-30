@@ -9,7 +9,7 @@
 
 'use client';
 
-import React, { useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import { ACCOUNT_TYPE_LABELS } from '@/lib/account-types';
 import { formatSignedPhp } from '@/lib/money';
@@ -142,6 +142,10 @@ export function InstallmentBillsPanel({
   );
   const pendingBillRef = useRef<Set<string>>(new Set());
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const cancelDeleteRef = useRef<HTMLButtonElement>(null);
+  const deleteTriggersRef = useRef<Map<string, HTMLButtonElement | null>>(new Map());
+  const restoreDeleteFocusRef = useRef<string | null>(null);
+  const previousConfirmDeleteIdRef = useRef<string | null>(null);
   const isMobile = useSyncExternalStore(
     subscribeToMobile,
     getMobileSnapshot,
@@ -218,8 +222,22 @@ export function InstallmentBillsPanel({
     );
   };
 
+  useEffect(() => {
+    const previous = previousConfirmDeleteIdRef.current;
+    previousConfirmDeleteIdRef.current = confirmDeleteId;
+    if (confirmDeleteId) {
+      cancelDeleteRef.current?.focus();
+      return;
+    }
+    if (previous && restoreDeleteFocusRef.current === previous) {
+      restoreDeleteFocusRef.current = null;
+      deleteTriggersRef.current.get(previous)?.focus();
+    }
+  }, [confirmDeleteId]);
+
   const handleDelete = (billId: string) => {
     if (readOnly) return;
+    restoreDeleteFocusRef.current = null;
     setConfirmDeleteId(null);
     void runBillMutation(
       billId,
@@ -300,7 +318,7 @@ export function InstallmentBillsPanel({
                 ? 'Resume the bill to mark terms paid'
                 : undefined
           }
-          className="inline-flex min-h-11 items-center justify-center rounded-md bg-[var(--accent-soft)] px-2 py-1 text-xs font-semibold text-[var(--accent-text)] transition-colors hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:bg-[var(--surface-disabled)] disabled:text-[var(--ink-disabled)] lg:min-h-9"
+          className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md bg-[var(--accent-soft)] px-2 py-1 text-xs font-semibold text-[var(--accent-text)] transition-colors hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:bg-[var(--surface-disabled)] disabled:text-[var(--ink-disabled)] lg:min-h-9"
         >
           +1 Paid
         </button>
@@ -309,7 +327,7 @@ export function InstallmentBillsPanel({
           data-testid={`btn-toggle-active-${bill.id}`}
           disabled={controlsDisabled}
           onClick={() => handleToggleActive(bill)}
-          className="inline-flex min-h-11 items-center justify-center rounded-md border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2 py-1 text-xs font-medium ink-secondary transition-colors hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:bg-[var(--surface-disabled)] disabled:text-[var(--ink-disabled)] lg:min-h-9"
+          className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2 py-1 text-xs font-medium ink-secondary transition-colors hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:bg-[var(--surface-disabled)] disabled:text-[var(--ink-disabled)] lg:min-h-9"
         >
           {bill.active ? 'Pause' : 'Resume'}
         </button>
@@ -318,38 +336,45 @@ export function InstallmentBillsPanel({
           data-testid={`btn-edit-bill-${bill.id}`}
           disabled={controlsDisabled}
           onClick={() => setModal({ mode: 'edit', bill })}
-          className="inline-flex min-h-11 items-center justify-center rounded-md border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2 py-1 text-xs font-medium ink-secondary transition-colors hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:bg-[var(--surface-disabled)] disabled:text-[var(--ink-disabled)] lg:min-h-9"
+          className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2 py-1 text-xs font-medium ink-secondary transition-colors hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:bg-[var(--surface-disabled)] disabled:text-[var(--ink-disabled)] lg:min-h-9"
         >
           Edit
         </button>
         {confirmDeleteId === bill.id ? (
           <>
             <button
+              ref={cancelDeleteRef}
+              type="button"
+              data-testid={`btn-cancel-delete-bill-${bill.id}`}
+              disabled={controlsDisabled}
+              onClick={() => {
+                restoreDeleteFocusRef.current = bill.id;
+                setConfirmDeleteId(null);
+              }}
+              className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2 py-1 text-xs font-medium ink-secondary transition-colors hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:bg-[var(--surface-disabled)] disabled:text-[var(--ink-disabled)] lg:min-h-9"
+            >
+              Cancel
+            </button>
+            <button
               type="button"
               data-testid={`btn-confirm-delete-bill-${bill.id}`}
               disabled={controlsDisabled}
               onClick={() => handleDelete(bill.id)}
-              className="inline-flex min-h-11 items-center justify-center rounded-md border border-[var(--semantic-danger)] bg-[var(--semantic-danger-soft)] px-2 py-1 text-xs font-semibold text-semantic-danger transition-opacity hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:bg-[var(--surface-disabled)] disabled:text-[var(--ink-disabled)] lg:min-h-9"
+              className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md border border-[var(--semantic-danger)] bg-[var(--semantic-danger-soft)] px-2 py-1 text-xs font-semibold text-semantic-danger transition-opacity hover:opacity-85 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:bg-[var(--surface-disabled)] disabled:text-[var(--ink-disabled)] lg:min-h-9"
             >
               {isPending ? 'Deleting…' : 'Confirm'}
-            </button>
-            <button
-              type="button"
-              data-testid={`btn-cancel-delete-bill-${bill.id}`}
-              disabled={controlsDisabled}
-              onClick={() => setConfirmDeleteId(null)}
-              className="inline-flex min-h-11 items-center justify-center rounded-md border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2 py-1 text-xs font-medium ink-secondary transition-colors hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:bg-[var(--surface-disabled)] disabled:text-[var(--ink-disabled)] lg:min-h-9"
-            >
-              Cancel
             </button>
           </>
         ) : (
           <button
+            ref={(node) => {
+              deleteTriggersRef.current.set(bill.id, node);
+            }}
             type="button"
             data-testid={`btn-delete-bill-${bill.id}`}
             disabled={controlsDisabled}
             onClick={() => setConfirmDeleteId(bill.id)}
-            className="inline-flex min-h-11 items-center justify-center rounded-md border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2 py-1 text-xs font-medium text-semantic-danger transition-colors hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:bg-[var(--surface-disabled)] disabled:text-[var(--ink-disabled)] lg:min-h-9"
+            className="inline-flex min-h-11 min-w-11 items-center justify-center rounded-md border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2 py-1 text-xs font-medium text-semantic-danger transition-colors hover:opacity-80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:bg-[var(--surface-disabled)] disabled:text-[var(--ink-disabled)] lg:min-h-9"
           >
             Delete
           </button>
@@ -429,37 +454,40 @@ export function InstallmentBillsPanel({
         </div>
       )}
 
-      {/* KPI Summary Strip */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <div className="passbook-card p-4">
-          <p className="text-xs font-semibold uppercase tracking-wide ink-muted">
+      {/* KPI Summary Strip — compact 3-col grid on mobile so bills stay near the fold */}
+      <div
+        data-testid="installment-bills-summary"
+        className="grid grid-cols-2 gap-2 min-[380px]:grid-cols-3 sm:gap-3"
+      >
+        <div className="passbook-card min-w-0 p-2 sm:p-4">
+          <p className="break-words text-xs font-semibold uppercase tracking-wide ink-muted">
             Combined Monthly Bill
           </p>
           <p
             data-testid="combined-monthly-total"
-            className="tabular-money mt-1 truncate text-lg font-bold text-[var(--ink-primary)]"
+            className="tabular-money mt-1 whitespace-nowrap text-xs font-bold text-[var(--ink-primary)] sm:text-lg"
           >
             {formatSignedPhp(summary.combinedMonthlyTotal, { hideAmounts })}
           </p>
         </div>
-        <div className="passbook-card p-4">
-          <p className="text-xs font-semibold uppercase tracking-wide ink-muted">
+        <div className="passbook-card min-w-0 p-2 sm:p-4">
+          <p className="break-words text-xs font-semibold uppercase tracking-wide ink-muted">
             Your Monthly Share
           </p>
           <p
             data-testid="combined-half-total"
-            className="tabular-money mt-1 truncate text-lg font-bold ink-primary"
+            className="tabular-money mt-1 whitespace-nowrap text-xs font-bold ink-primary sm:text-lg"
           >
             {formatSignedPhp(summary.combinedHalfTotal, { hideAmounts })}
           </p>
         </div>
-        <div className="passbook-card p-4">
-          <p className="text-xs font-semibold uppercase tracking-wide ink-muted">
+        <div className="passbook-card min-w-0 p-2 sm:p-4">
+          <p className="break-words text-xs font-semibold uppercase tracking-wide ink-muted">
             Shared Monthly Total
           </p>
           <p
             data-testid="combined-shared-total"
-            className="tabular-money mt-1 truncate text-lg font-bold ink-primary"
+            className="tabular-money mt-1 whitespace-nowrap text-xs font-bold ink-primary sm:text-lg"
           >
             {formatSignedPhp(summary.combinedSharedTotal, { hideAmounts })}
           </p>
@@ -490,7 +518,7 @@ export function InstallmentBillsPanel({
             >
               You don&apos;t have a liability account yet.{' '}
               <Link
-                href="/settings"
+                href="/settings?section=accounts"
                 className="rounded font-semibold underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
               >
                 Add a Credit Card, BNPL, or Loan in Settings
@@ -540,7 +568,7 @@ export function InstallmentBillsPanel({
                   ? 'bg-semantic-positive-soft text-semantic-positive'
                   : 'bg-[var(--surface-subtle)] text-[var(--ink-secondary)]'
                 : dueItem.urgency === 'overdue'
-                  ? 'bg-semantic-danger-soft text-semantic-danger'
+                  ? 'border border-[var(--semantic-danger)]/40 bg-[var(--surface-card)] text-semantic-danger'
                   : dueItem.urgency === 'today'
                     ? 'bg-semantic-warning-soft text-semantic-warning'
                     : 'bg-[var(--surface-subtle)] text-[var(--ink-secondary)]'
@@ -784,6 +812,7 @@ export function InstallmentBillsPanel({
           open
           bill={modal.mode === 'edit' ? modal.bill : null}
           accounts={accounts}
+          hideAmounts={hideAmounts}
           onClose={() => setModal(null)}
           onSave={handleModalSave}
         />
