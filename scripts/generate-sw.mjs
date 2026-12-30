@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Generate the production offline app-shell service worker (`out/sw.js`).
 //
-// Runs automatically via the npm `postbuild` script after `next build`
+// Runs as the explicit final command of `npm run build`
+// (`next build && node scripts/generate-sw.mjs`) after `next build`
 // produces the static export in `out/`. Precache manifest covers every exported
 // route HTML file, `/manifest.json`, `/icons/*`, and all `/_next/static/*`
 // assets. Cache name versions from the app version plus a content hash.

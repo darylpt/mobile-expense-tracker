@@ -1,11 +1,10 @@
 {
   "name": "temp-expense-tracker",
-  "version": "0.38.0",
+  "version": "0.38.1",
   "private": true,
   "scripts": {
     "dev": "next dev",
-    "build": "next build",
-    "postbuild": "node scripts/generate-sw.mjs",
+    "build": "next build && node scripts/generate-sw.mjs",
     "start": "next start",
     "server": "tsx server/index.ts",
     "server:expenses": "tsx server/expense-integration.ts",
