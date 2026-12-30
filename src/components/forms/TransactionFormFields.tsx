@@ -248,6 +248,7 @@ export function TransactionFormFields({
           value={form.amount}
           onChange={(e) => onFieldChange('amount', e.target.value)}
           leading={<span>₱</span>}
+          masked={hideAmounts}
           required
         />
 
@@ -390,6 +391,7 @@ export function TransactionFormFields({
                       value={form.feeAmount ?? ''}
                       onChange={(e) => onFieldChange('feeAmount', e.target.value)}
                       leading={<span>₱</span>}
+                      masked={hideAmounts}
                       data-testid="input-transfer-fee"
                     />
                     <div className="mt-1.5 flex flex-wrap items-center gap-1.5">

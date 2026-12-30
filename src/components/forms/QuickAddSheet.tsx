@@ -18,6 +18,7 @@ import { useTemplates } from '@/hooks/useTemplates';
 import { useOccurrenceResolutions } from '@/hooks/useOccurrenceResolutions';
 import { useDialogBehavior } from '@/hooks/useDialogBehavior';
 import { NumericKeypad, evaluateAmountExpression } from './NumericKeypad';
+import { MaskedInput } from '@/components/common/MaskedInput';
 import {
   validateTransactionForm,
   normalizeEntryKind,
@@ -1264,8 +1265,9 @@ export function QuickAddSheet(): React.JSX.Element | null {
               <span className="font-mono text-2xl font-semibold text-[var(--ink-muted)]">
                 ₱
               </span>
-              <input
+              <MaskedInput
                 ref={amountInputRef}
+                masked={hideAmounts}
                 type="text"
                 inputMode="decimal"
                 aria-label="Amount"
@@ -1417,7 +1419,8 @@ export function QuickAddSheet(): React.JSX.Element | null {
                       >
                         Fee Amount (₱)
                       </label>
-                      <input
+                      <MaskedInput
+                        masked={hideAmounts}
                         id="quick-add-fee-amount"
                         data-testid="input-transfer-fee"
                         type="number"

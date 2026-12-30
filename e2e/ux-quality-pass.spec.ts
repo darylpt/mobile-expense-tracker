@@ -199,7 +199,13 @@ test('hideAmounts masks Settings accounts, orphan review, and CSV preview while 
     .getByLabel(/Starting balance/i)
     .filter({ visible: true })
     .first();
+  await expect(startingInput).toHaveValue('');
+  await expect(startingInput).toHaveAttribute('placeholder', '****');
+  await startingInput.focus();
   await expect(startingInput).toHaveValue('12345');
+  await startingInput.blur();
+  await expect(startingInput).toHaveValue('');
+  await expect(startingInput).toHaveAttribute('placeholder', '****');
   await accountsSection.getByRole('button', { name: 'Cancel', exact: true }).filter({ visible: true }).first().click();
 
   // Missing Account Review masks totals and per-transaction amounts.
@@ -314,7 +320,16 @@ test('hideAmounts masks Portfolio and Stocks surfaces and Copy Summary clipboard
     .getByLabel(/Price per [Ss]hare/i)
     .filter({ visible: true })
     .first();
+  await expect(priceInput).toHaveValue('');
+  await expect(priceInput).toHaveAttribute('placeholder', '****');
+  await priceInput.focus();
   await expect(priceInput).toHaveValue('100');
+  await priceInput.blur();
+  await expect(priceInput).toHaveValue('');
+  // Shares quantity stays visible.
+  await expect(
+    page.getByLabel(/^Shares/i).filter({ visible: true }).first()
+  ).toHaveValue('10');
   await page.getByRole('button', { name: 'Cancel', exact: true }).filter({ visible: true }).first().click();
 
   // Dividends log masks, edit inputs stay raw.
@@ -323,9 +338,16 @@ test('hideAmounts masks Portfolio and Stocks surfaces and Copy Summary clipboard
   await expect(page.locator('main')).toContainText('****');
   await expectNoCurrency(page.locator('main'));
   await page.getByRole('button', { name: 'Edit dividend record' }).filter({ visible: true }).first().click();
+  const rateInput = page.getByLabel(/^Rate/i).filter({ visible: true }).first();
+  await expect(rateInput).toHaveValue('');
+  await expect(rateInput).toHaveAttribute('placeholder', '****');
+  await rateInput.focus();
+  await expect(rateInput).toHaveValue('2.5');
+  await rateInput.blur();
+  await expect(rateInput).toHaveValue('');
   await expect(
-    page.getByLabel(/^Rate/i).filter({ visible: true }).first()
-  ).toHaveValue('2.5');
+    page.getByLabel(/^Qty/i).filter({ visible: true }).first()
+  ).toHaveValue('10');
   await page.getByRole('button', { name: 'Cancel', exact: true }).filter({ visible: true }).first().click();
 
   // Manage Tickers display price masks.

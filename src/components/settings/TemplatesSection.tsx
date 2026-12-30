@@ -12,6 +12,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ConfirmDialog } from '@/components/common/ConfirmDialog';
+import { MaskedInput } from '@/components/common/MaskedInput';
 import { useAuth } from '@/context/AuthContext';
 import { useTransactionContext } from '@/context/TransactionContext';
 import { useQuickAdd } from '@/context/QuickAddContext';
@@ -243,6 +244,7 @@ function TemplateEditorModal({
   categories,
   existingTemplates,
   isSaving,
+  hideAmounts = false,
   onClose,
   onSave,
 }: {
@@ -251,6 +253,7 @@ function TemplateEditorModal({
   categories: Category[];
   existingTemplates: readonly TransactionTemplate[];
   isSaving: boolean;
+  hideAmounts?: boolean;
   onClose: () => void;
   onSave: (
     payload: Omit<TransactionTemplate, 'id' | 'createdAt' | 'updatedAt' | 'sortOrder'>,
@@ -590,7 +593,8 @@ function TemplateEditorModal({
             <label htmlFor="template-amount-input" className={LABEL_CLASS}>
               Default Amount (₱)
             </label>
-            <input
+            <MaskedInput
+              masked={hideAmounts}
               id="template-amount-input"
               data-testid="template-amount-input"
               type="number"
@@ -697,7 +701,8 @@ function TemplateEditorModal({
                     <label htmlFor="template-fee-amount-input" className={LABEL_CLASS}>
                       Fee Amount (₱)
                     </label>
-                    <input
+                    <MaskedInput
+                      masked={hideAmounts}
                       id="template-fee-amount-input"
                       data-testid="template-fee-amount-input"
                       type="number"
@@ -1440,6 +1445,7 @@ export function TemplatesSection({
           categories={categories}
           existingTemplates={templates}
           isSaving={isSaving}
+          hideAmounts={hideAmounts}
           onClose={() => {
             if (!isSaving) setModalState(null);
           }}

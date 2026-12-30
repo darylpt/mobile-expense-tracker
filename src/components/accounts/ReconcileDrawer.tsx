@@ -31,6 +31,7 @@ import { getToday } from '@/lib/utils';
 import { toDisplayLiabilityBalance } from '@/lib/passbook';
 import { isLiabilityAccount } from '@/lib/account-types';
 import { CashDenominationInput } from '@/components/available-balance/CashDenominationInput';
+import { useMaskUntilFocus } from '@/hooks/useMaskUntilFocus';
 
 export interface ReconcileDrawerProps {
   /** Account being reconciled */
@@ -114,6 +115,7 @@ export function ReconcileDrawer({
   const { transactions, accounts, isScopeVerified, hideAmounts, addTransaction, refreshTransactions } =
     useTransactionContext();
   const { state: authState, user, authGeneration = 0 } = useAuth();
+  const currentAmountMask = useMaskUntilFocus(hideAmounts);
 
   const userId = user?.id ?? '';
   const canReadLocalData =
@@ -756,15 +758,25 @@ export function ReconcileDrawer({
               )}
             </div>
             <div className="flex items-center rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] transition-colors focus-within:border-[var(--accent-primary)] focus-within:ring-2 focus-within:ring-[var(--accent-ring)]">
-              <span className="pl-3 text-sm text-[var(--ink-muted)]">₱</span>
+              {!currentAmountMask.masked && (
+                <span className="pl-3 text-sm text-[var(--ink-muted)]">₱</span>
+              )}
               <input
                 id={`reconcile-input-${account.id}`}
                 type="text"
                 inputMode="decimal"
                 autoComplete="off"
-                placeholder={isLiability ? 'Enter owed' : 'Enter balance'}
-                value={bucket.inputText}
+                placeholder={
+                  currentAmountMask.masked
+                    ? '****'
+                    : isLiability
+                      ? 'Enter owed'
+                      : 'Enter balance'
+                }
+                value={currentAmountMask.masked ? '' : bucket.inputText}
                 onChange={(e) => handleManualInputChange(e.target.value)}
+                onFocus={currentAmountMask.handleFocus}
+                onBlur={currentAmountMask.handleBlur}
                 aria-label={
                   isLiability
                     ? `Current owed for ${account.name}`

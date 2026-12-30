@@ -424,6 +424,7 @@ export function PayoutPlanBoard({
           accounts={accounts}
           installmentSummary={installmentSummary}
           readOnly={readOnly}
+          hideAmounts={hideAmounts}
           onClose={() => setEditorState(null)}
           onSubmit={handleEditorSubmit}
         />

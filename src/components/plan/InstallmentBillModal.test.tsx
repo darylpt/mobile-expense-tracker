@@ -50,7 +50,8 @@ test('uses min-h-11 lg:min-h-9 on modal inputs and the custom split-ratio input'
   }
 });
 
-test('masks the computed Total/Monthly preview under hideAmounts while keeping inputs and term counts usable', () => {
+test('masks the computed Total/Monthly preview and unfocused monetary inputs under hideAmounts while term counts stay visible', () => {
+  const onSave = jest.fn().mockResolvedValue(undefined);
   render(
     <InstallmentBillModal
       open
@@ -58,20 +59,42 @@ test('masks the computed Total/Monthly preview under hideAmounts while keeping i
       accounts={[CARD]}
       hideAmounts
       onClose={jest.fn()}
-      onSave={jest.fn()}
+      onSave={onSave}
     />,
   );
 
-  fireEvent.change(screen.getByLabelText('Total Amount (₱)'), {
-    target: { value: '1200' },
-  });
-  fireEvent.change(screen.getByLabelText('Total Terms'), {
-    target: { value: '12' },
-  });
+  const totalInput = screen.getByLabelText('Total Amount (₱)') as HTMLInputElement;
+  const monthlyInput = screen.getByLabelText('Monthly Bill (₱)') as HTMLInputElement;
+  const termsInput = screen.getByLabelText('Total Terms') as HTMLInputElement;
+  expect(totalInput.value).toBe('');
+  expect(totalInput.placeholder).toBe('****');
+  expect(monthlyInput.value).toBe('');
+  expect(monthlyInput.placeholder).toBe('****');
+  expect(termsInput.value).toBe('');
+
+  fireEvent.focus(totalInput);
+  expect(totalInput.value).toBe('');
+  fireEvent.change(totalInput, { target: { value: '1200' } });
+  expect(totalInput.value).toBe('1200');
+  expect(totalInput.placeholder).toBe('Optional');
+
+  // Term counts are not monetary and stay visible/usable without masking.
+  fireEvent.change(termsInput, { target: { value: '12' } });
+  expect(termsInput.value).toBe('12');
 
   const preview = screen.getByTestId('installment-monthly-preview');
   expect(preview.textContent).toContain('Total preview: **** ÷ 12 terms ≈ ****/month');
   expect(preview.textContent).not.toContain('₱');
-  expect((screen.getByLabelText('Total Amount (₱)') as HTMLInputElement).value).toBe('1200');
-  expect((screen.getByLabelText('Total Terms') as HTMLInputElement).value).toBe('12');
+
+  fireEvent.blur(totalInput);
+  expect(totalInput.value).toBe('');
+  expect(totalInput.placeholder).toBe('****');
+
+  fireEvent.focus(monthlyInput);
+  fireEvent.change(monthlyInput, { target: { value: '100' } });
+  fireEvent.blur(monthlyInput);
+  expect(monthlyInput.value).toBe('');
+  expect(monthlyInput.placeholder).toBe('****');
+
+  fireEvent.click(screen.getByRole('button', { name: 'Add Bill' }));
 });

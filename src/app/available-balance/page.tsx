@@ -29,6 +29,7 @@ import { isLiabilityAccount } from '@/lib/account-types';
 import { toDisplayLiabilityBalance } from '@/lib/passbook';
 import { Header } from '@/components/layout/Header';
 import { CashDenominationInput } from '@/components/available-balance/CashDenominationInput';
+import { useMaskUntilFocus } from '@/hooks/useMaskUntilFocus';
 
 type BalanceSnapshotMap = Awaited<ReturnType<typeof getBalanceSnapshots>>;
 
@@ -968,6 +969,7 @@ export default function AvailableBalancePage() {
                                               : `Current balance for ${row.accountName}`
                                           }
                                           allowNegative={isLiability}
+                                          hideAmounts={hideAmounts}
                                         />
                                       )}
                                       <button
@@ -990,6 +992,7 @@ export default function AvailableBalancePage() {
                                     {cashIsSubSplit && (
                                       <SubSplitEditor
                                         subSplits={cashEntry!.subSplits!}
+                                        hideAmounts={hideAmounts}
                                         onSubSplitChange={(subId, field, val) =>
                                           handleSubSplitChange(row.accountId, subId, field, val, isLiability)
                                         }
@@ -1045,6 +1048,7 @@ export default function AvailableBalancePage() {
                                           : `Current balance for ${row.accountName}`
                                       }
                                       allowNegative={isLiability}
+                                      hideAmounts={hideAmounts}
                                     />
                                   )}
                                   <button
@@ -1072,6 +1076,7 @@ export default function AvailableBalancePage() {
                                 {ncIsSubSplit && (
                                   <SubSplitEditor
                                     subSplits={ncEntry!.subSplits!}
+                                    hideAmounts={hideAmounts}
                                     onSubSplitChange={(subId, field, val) =>
                                       handleSubSplitChange(row.accountId, subId, field, val, isLiability)
                                     }
@@ -1265,6 +1270,7 @@ export default function AvailableBalancePage() {
                                     : `Current balance for ${row.accountName}`
                                 }
                                 allowNegative={isLiability}
+                                hideAmounts={hideAmounts}
                               />
                             );
                           })()}
@@ -1306,6 +1312,7 @@ export default function AvailableBalancePage() {
                         <div className="mt-1.5">
                           <SubSplitEditor
                             subSplits={currentBalances[row.accountId]!.subSplits!}
+                            hideAmounts={hideAmounts}
                             onSubSplitChange={(subId, field, val) =>
                               handleSubSplitChange(row.accountId, subId, field, val, isLiability)
                             }
@@ -1480,23 +1487,30 @@ function CurrencyInput({
   ariaLabel,
   placeholder = '0.00',
   allowNegative = false,
+  hideAmounts = false,
 }: {
   value: string | null;
   onChange: (v: string) => void;
   ariaLabel: string;
   placeholder?: string;
   allowNegative?: boolean;
+  hideAmounts?: boolean;
 }) {
+  const mask = useMaskUntilFocus(hideAmounts);
   return (
     <div className="flex items-center rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] transition-colors focus-within:border-[var(--accent-primary)] focus-within:ring-2 focus-within:ring-[var(--accent-ring)]">
-      <span className="pl-3 text-sm text-[var(--ink-muted)]">₱</span>
+      {!mask.masked && (
+        <span className="pl-3 text-sm text-[var(--ink-muted)]">₱</span>
+      )}
       <input
         type="text"
         inputMode="decimal"
         autoComplete="off"
-        placeholder={placeholder}
-        value={value ?? ''}
+        placeholder={mask.masked ? '****' : placeholder}
+        value={mask.masked ? '' : value ?? ''}
         onChange={(e) => onChange(e.target.value)}
+        onFocus={mask.handleFocus}
+        onBlur={mask.handleBlur}
         aria-label={ariaLabel}
         data-allow-negative={allowNegative ? 'true' : undefined}
         className="min-h-11 w-28 bg-transparent px-2 py-1.5 text-right text-sm text-[var(--ink-primary)] outline-none placeholder:text-[var(--ink-muted)] sm:w-32 lg:min-h-9"
@@ -1532,11 +1546,13 @@ function LoadingSkeleton() {
 
 function SubSplitEditor({
   subSplits,
+  hideAmounts = false,
   onSubSplitChange,
   onAddSubSplit,
   onRemoveSubSplit,
 }: {
   subSplits: { id: string; label: string; amount: number }[];
+  hideAmounts?: boolean;
   onSubSplitChange: (subId: string, field: 'label' | 'amount', value: string) => void;
   onAddSubSplit: () => void;
   onRemoveSubSplit: (subId: string) => void;
@@ -1544,39 +1560,13 @@ function SubSplitEditor({
   return (
     <div className="mt-2 space-y-1.5">
       {subSplits.map((ss) => (
-        <div key={ss.id} className="flex items-center justify-end gap-2">
-          <input
-            type="text"
-            placeholder="Label"
-            aria-label="Sub-split label"
-            value={ss.label}
-            onChange={(e) => onSubSplitChange(ss.id, 'label', e.target.value)}
-            className="min-h-11 w-20 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2 py-1 text-xs text-[var(--ink-primary)] outline-none transition-colors focus:border-[var(--accent-primary)] focus:ring-2 focus:ring-[var(--accent-ring)] lg:min-h-9"
-          />
-          <div className="flex items-center rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] transition-colors focus-within:border-[var(--accent-primary)] focus-within:ring-2 focus-within:ring-[var(--accent-ring)]">
-            <span className="pl-2 text-xs text-[var(--ink-muted)]">₱</span>
-            <input
-              type="number"
-              step="any"
-              min="0"
-              placeholder="0.00"
-              aria-label="Sub-split amount"
-              value={ss.amount || ''}
-              onChange={(e) => onSubSplitChange(ss.id, 'amount', e.target.value)}
-              className="min-h-11 w-16 bg-transparent px-1.5 py-1 text-right text-xs text-[var(--ink-primary)] outline-none lg:min-h-9"
-            />
-          </div>
-          <button
-            type="button"
-            onClick={() => onRemoveSubSplit(ss.id)}
-            className="flex h-11 w-11 items-center justify-center rounded text-[var(--ink-muted)] transition-colors hover:bg-[var(--semantic-danger-soft)] hover:text-[var(--semantic-danger)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:h-9 lg:w-9"
-            aria-label="Remove sub-split"
-          >
-            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" className="h-3.5 w-3.5">
-              <path d="M6.28 5.22a.75.75 0 00-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 101.06 1.06L10 11.06l3.72 3.72a.75.75 0 101.06-1.06L11.06 10l3.72-3.72a.75.75 0 00-1.06-1.06L10 8.94 6.28 5.22z" />
-            </svg>
-          </button>
-        </div>
+        <SubSplitRow
+          key={ss.id}
+          subSplit={ss}
+          hideAmounts={hideAmounts}
+          onSubSplitChange={onSubSplitChange}
+          onRemoveSubSplit={onRemoveSubSplit}
+        />
       ))}
       <div className="flex justify-end">
         <button
@@ -1587,6 +1577,60 @@ function SubSplitEditor({
           + Add sub-split
         </button>
       </div>
+    </div>
+  );
+}
+
+function SubSplitRow({
+  subSplit,
+  hideAmounts,
+  onSubSplitChange,
+  onRemoveSubSplit,
+}: {
+  subSplit: { id: string; label: string; amount: number };
+  hideAmounts: boolean;
+  onSubSplitChange: (subId: string, field: 'label' | 'amount', value: string) => void;
+  onRemoveSubSplit: (subId: string) => void;
+}) {
+  const amountMask = useMaskUntilFocus(hideAmounts);
+  const ss = subSplit;
+  return (
+    <div className="flex items-center justify-end gap-2">
+      <input
+        type="text"
+        placeholder="Label"
+        aria-label="Sub-split label"
+        value={ss.label}
+        onChange={(e) => onSubSplitChange(ss.id, 'label', e.target.value)}
+        className="min-h-11 w-20 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2 py-1 text-xs text-[var(--ink-primary)] outline-none transition-colors focus:border-[var(--accent-primary)] focus:ring-2 focus:ring-[var(--accent-ring)] lg:min-h-9"
+      />
+      <div className="flex items-center rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] transition-colors focus-within:border-[var(--accent-primary)] focus-within:ring-2 focus-within:ring-[var(--accent-ring)]">
+        {!amountMask.masked && (
+          <span className="pl-2 text-xs text-[var(--ink-muted)]">₱</span>
+        )}
+        <input
+          type="number"
+          step="any"
+          min="0"
+          placeholder={amountMask.masked ? '****' : '0.00'}
+          aria-label="Sub-split amount"
+          value={amountMask.masked ? '' : ss.amount || ''}
+          onChange={(e) => onSubSplitChange(ss.id, 'amount', e.target.value)}
+          onFocus={amountMask.handleFocus}
+          onBlur={amountMask.handleBlur}
+          className="min-h-11 w-16 bg-transparent px-1.5 py-1 text-right text-xs text-[var(--ink-primary)] outline-none lg:min-h-9"
+        />
+      </div>
+      <button
+        type="button"
+        onClick={() => onRemoveSubSplit(ss.id)}
+        className="flex h-11 w-11 items-center justify-center rounded text-[var(--ink-muted)] transition-colors hover:bg-[var(--semantic-danger-soft)] hover:text-[var(--semantic-danger)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:h-9 lg:w-9"
+        aria-label="Remove sub-split"
+      >
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true" className="h-3.5 w-3.5">
+          <path d="M6.28 5.22a.75.75 0 00-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 101.06 1.06L10 11.06l3.72 3.72a.75.75 0 101.06-1.06L11.06 10l3.72-3.72a.75.75 0 00-1.06-1.06L10 8.94 6.28 5.22z" />
+        </svg>
+      </button>
     </div>
   );
 }

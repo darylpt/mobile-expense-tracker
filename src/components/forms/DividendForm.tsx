@@ -15,10 +15,11 @@ type DivInput = Omit<Dividend, 'id' | 'createdAt' | 'updatedAt'>;
 
 interface DividendFormProps {
   stocks: Stock[];
+  hideAmounts?: boolean;
   onSubmit: (d: DivInput) => Promise<void>;
 }
 
-export function DividendForm({ stocks, onSubmit }: DividendFormProps) {
+export function DividendForm({ stocks, hideAmounts = false, onSubmit }: DividendFormProps) {
   const [stockId, setStockId] = useState('');
   const [qty, setQty] = useState('');
   const [rate, setRate] = useState('');
@@ -122,6 +123,7 @@ export function DividendForm({ stocks, onSubmit }: DividendFormProps) {
           value={rate}
           onChange={(e) => setRate(e.target.value)}
           leading={<span>₱</span>}
+          masked={hideAmounts}
           required
         />
 
@@ -153,6 +155,7 @@ export function DividendForm({ stocks, onSubmit }: DividendFormProps) {
           value={fee}
           onChange={(e) => setFee(e.target.value)}
           leading={<span>₱</span>}
+          masked={hideAmounts}
         />
 
         {/* Yield */}

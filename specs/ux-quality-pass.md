@@ -31,7 +31,7 @@ documentation.
 
 ## 2. Work packages
 
-### W1 — `hideAmounts` masking contract (DD-002, DD-008)
+### W1 — `hideAmounts` masking contract (DD-002, DD-008; editable-input masking generalized in v0.36.0 DD-115)
 
 `hideAmounts` must mask every displayed monetary amount with `****` on every surface, with
 `.tabular-money` retained, labels preserved, and no clipboard/DOM leak. Apply:
@@ -41,8 +41,9 @@ documentation.
      `OrphanReviewSection` (or thread as props).
    - Mask desktop and mobile account Starting Balance values (including liability
      `Credit:` / `Owed:` labels — e.g. `Credit: ****`, `Owed: ****`), Missing Account Review
-     `In`/`Out` totals and per-transaction amounts. Keep edit forms usable; do not mask input
-     controls inside account/category edit forms unless they are display-only.
+     `In`/`Out` totals and per-transaction amounts. Keep edit forms usable; pass-1
+     left monetary edit inputs raw, later generalized by v0.36.0 DD-115 mask-until-focus
+     for monetary inputs in account/category edit forms (non-monetary fields stay visible).
 2. **CSV import preview (`src/components/forms/CsvImportPreview.tsx` + its caller in Settings):**
    - Accept/read `hideAmounts` and mask display amounts in Summary Total, opening carry-over
      balances, any preview totals/rows. Row counts/names remain visible.

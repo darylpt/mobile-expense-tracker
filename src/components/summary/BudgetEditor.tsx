@@ -161,7 +161,7 @@ export function BudgetEditor({
   const [rowErrors, setRowErrors] = useState<Record<string, string>>({});
   const [saveError, setSaveError] = useState<string | null>(null);
   const [isSaving, setIsSaving] = useState(false);
-  const [focusedCategory, setFocusedCategory] = useState<string | null>(null);
+  const [maskResetKey, setMaskResetKey] = useState(0);
   const [baselineOverrides, setBaselineOverrides] = useState<Record<string, number>>({});
   const pendingFocusRef = useRef<string | null>(null);
   const dirtyRef = useRef<Record<BudgetEditorScope, Set<string>>>({
@@ -256,12 +256,6 @@ export function BudgetEditor({
     });
   }, [rows, resolutions]);
   /* eslint-enable react-hooks/set-state-in-effect */
-
-  useEffect(() => {
-    if (!hideAmounts) return;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- mask currently focused input when hidden mode turns on
-    setFocusedCategory(null);
-  }, [hideAmounts]);
 
   // Focus heading on normal open, or the target category input from Set budget.
   useEffect(() => {
@@ -406,7 +400,9 @@ export function BudgetEditor({
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
     if (isSaving) return;
-    setFocusedCategory(null);
+    // Saving dismisses any active reveal so hidden-mode inputs mask again on
+    // validation errors / partial-failure retries.
+    setMaskResetKey((key) => key + 1);
     setSaveError(null);
 
     const errors: Record<string, string> = {};
@@ -570,7 +566,6 @@ export function BudgetEditor({
                     : 'not-set';
               const slug = row.category.replace(/[^a-zA-Z0-9_-]+/g, '-') || 'category';
               const inputId = `budget-target-${index}-${slug}`;
-              const hiddenUnfocused = hideAmounts && focusedCategory !== row.category;
               return (
                 <div
                   key={row.category}
@@ -609,19 +604,13 @@ export function BudgetEditor({
                       step="0.01"
                       min={0}
                       inputMode="decimal"
-                      placeholder={hiddenUnfocused ? '****' : '0.00'}
+                      placeholder="0.00"
                       aria-label={`${row.category} budget target`}
-                      leading={
-                        hiddenUnfocused ? undefined : <span>₱</span>
-                      }
+                      leading={<span>₱</span>}
+                      masked={hideAmounts}
+                      maskResetKey={maskResetKey}
                       className="tabular-money scroll-mb-[calc(54px+env(safe-area-inset-bottom)+8rem)]"
-                      value={hiddenUnfocused ? '' : drafts[row.category] ?? ''}
-                      onFocus={() => setFocusedCategory(row.category)}
-                      onBlur={() =>
-                        setFocusedCategory((prev) =>
-                          prev === row.category ? null : prev
-                        )
-                      }
+                      value={drafts[row.category] ?? ''}
                       onChange={(event) =>
                         handleDraftChange(row.category, event.target.value)
                       }

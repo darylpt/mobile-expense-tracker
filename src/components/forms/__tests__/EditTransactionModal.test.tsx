@@ -96,7 +96,7 @@ function Harness({ initialTx }: { initialTx: Transaction }) {
 }
 
 describe('EditTransactionModal hideAmounts previews', () => {
-  test('masks the transfer fee preview while keeping amount/fee inputs editable', () => {
+  test('masks the transfer fee preview and unfocused monetary inputs; focus reveals raw drafts for editing', () => {
     render(
       <EditTransactionModal
         transaction={{
@@ -114,8 +114,28 @@ describe('EditTransactionModal hideAmounts previews', () => {
       'Total deducted from BPI: **** · GCash receives: **** · Fee expense: ****',
     );
     expect(preview.textContent).not.toContain('₱');
-    expect((screen.getByLabelText('Amount') as HTMLInputElement).value).toBe('500');
-    expect((screen.getByTestId('input-transfer-fee') as HTMLInputElement).value).toBe('15');
+
+    const amountInput = screen.getByLabelText('Amount') as HTMLInputElement;
+    const feeInput = screen.getByTestId('input-transfer-fee') as HTMLInputElement;
+    expect(amountInput.value).toBe('');
+    expect(amountInput.placeholder).toBe('****');
+    expect(feeInput.value).toBe('');
+    expect(feeInput.placeholder).toBe('****');
+
+    fireEvent.focus(amountInput);
+    expect(amountInput.value).toBe('500');
+    expect(amountInput.placeholder).toBe('0.00');
+    fireEvent.blur(amountInput);
+    expect(amountInput.value).toBe('');
+    expect(amountInput.placeholder).toBe('****');
+
+    fireEvent.focus(feeInput);
+    expect(feeInput.value).toBe('15');
+    fireEvent.change(feeInput, { target: { value: '25' } });
+    expect(feeInput.value).toBe('25');
+    fireEvent.blur(feeInput);
+    expect(feeInput.value).toBe('');
+    expect(feeInput.placeholder).toBe('****');
   });
 });
 

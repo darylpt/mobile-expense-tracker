@@ -195,12 +195,18 @@ test('R1/R8: legacy /payout masks every display-only amount and exposes accessib
   await expect(output).toContainText('****');
   await expectNoCurrency(output);
 
-  // Inputs stay raw/editable.
+  // Monetary total masks while unfocused; focus reveals the raw draft for
+  // editing and blur re-masks. Percentage inputs stay visible.
+  await expect(totalInput).toHaveValue('');
+  await expect(totalInput).toHaveAttribute('placeholder', '****');
+  await totalInput.focus();
   await expect(totalInput).toHaveValue('1000');
+  await totalInput.blur();
+  await expect(totalInput).toHaveValue('');
   await expect(savingsPct).toHaveValue('50');
 });
 
-test('R2: computed form previews mask under hideAmounts while raw inputs stay editable', async ({
+test('R2: computed form previews mask under hideAmounts while unfocused monetary inputs mask until focus', async ({
   page,
 }) => {
   test.setTimeout(120_000);
@@ -248,7 +254,13 @@ test('R2: computed form previews mask under hideAmounts while raw inputs stay ed
     'Total preview: **** ÷ 12 terms ≈ ****/month',
   );
   await expect(installmentPreview).not.toContainText('₱');
-  await expect(page.getByLabel('Total Amount (₱)')).toHaveValue('1200');
+  const installmentTotal = page.getByLabel('Total Amount (₱)');
+  await expect(installmentTotal).toHaveValue('');
+  await expect(installmentTotal).toHaveAttribute('placeholder', '****');
+  await installmentTotal.focus();
+  await expect(installmentTotal).toHaveValue('1200');
+  await installmentTotal.blur();
+  await expect(installmentTotal).toHaveValue('');
   await page.getByRole('button', { name: 'Close' }).click();
 
   // Stocks computed total preview.
@@ -262,7 +274,14 @@ test('R2: computed form previews mask under hideAmounts while raw inputs stay ed
   await expect(stockTotal).toContainText('****');
   await expect(stockTotal).not.toContainText('₱');
   await expect(page.getByLabel('Shares')).toHaveValue('10');
-  await expect(page.getByLabel('Price per Share')).toHaveValue('100');
+  const stockPrice = page.getByLabel('Price per Share');
+  await expect(stockPrice).toHaveValue('');
+  await expect(stockPrice).toHaveAttribute('placeholder', '****');
+  await stockPrice.focus();
+  await expect(stockPrice).toHaveValue('100');
+  await stockPrice.blur();
+  await expect(stockPrice).toHaveValue('');
+  await expect(page.getByLabel('Fees')).toHaveValue('');
 
   // QuickAdd keypad evaluation + transfer fee preview.
   await page.goto('/transactions?month=all');
@@ -275,15 +294,26 @@ test('R2: computed form previews mask under hideAmounts while raw inputs stay ed
   await expect(dialog.getByTestId('amount-evaluated-preview')).toHaveText('= ****');
   await expect(amountInput).toHaveValue('100+50');
   await dialog.getByRole('group', { name: 'From Account' }).getByRole('button', { name: 'BPI Checking' }).click();
+  await expect(amountInput).toHaveValue('');
+  await expect(amountInput).toHaveAttribute('placeholder', '****');
   await dialog.getByRole('group', { name: 'To Account' }).getByRole('button', { name: 'Cash Wallet' }).click();
   await dialog.getByTestId('toggle-transfer-fee').click();
-  await dialog.getByTestId('input-transfer-fee').fill('15');
+  const quickFeeInput = dialog.getByTestId('input-transfer-fee');
+  await expect(quickFeeInput).toHaveValue('');
+  await expect(quickFeeInput).toHaveAttribute('placeholder', '****');
+  await quickFeeInput.fill('15');
+  await expect(quickFeeInput).toHaveValue('15');
   const quickFeePreview = dialog.getByTestId('transfer-fee-preview');
   await expect(quickFeePreview).toContainText(
     'Total deducted from BPI Checking: **** · Cash Wallet receives: **** · Fee expense: ****',
   );
   await expect(quickFeePreview).not.toContainText('₱');
-  await expect(dialog.getByTestId('input-transfer-fee')).toHaveValue('15');
+  // Focusing another field blurs the fee input and re-masks it while keeping
+  // the raw draft for save/preview.
+  await amountInput.focus();
+  await expect(quickFeeInput).toHaveValue('');
+  await amountInput.blur();
+  await expect(amountInput).toHaveValue('');
   await dialog.getByRole('button', { name: 'Close' }).click();
 
   // Edit modal transfer fee preview.
@@ -294,8 +324,20 @@ test('R2: computed form previews mask under hideAmounts while raw inputs stay ed
     'Total deducted from BPI Checking: **** · Cash Wallet receives: **** · Fee expense: ****',
   );
   await expect(editFeePreview).not.toContainText('₱');
-  await expect(editDialog.getByLabel('Amount', { exact: true })).toHaveValue('500');
-  await expect(editDialog.getByTestId('input-transfer-fee')).toHaveValue('15');
+  const editAmount = editDialog.getByLabel('Amount', { exact: true });
+  const editFee = editDialog.getByTestId('input-transfer-fee');
+  await expect(editAmount).toHaveValue('');
+  await expect(editAmount).toHaveAttribute('placeholder', '****');
+  await editAmount.focus();
+  await expect(editAmount).toHaveValue('500');
+  await editAmount.blur();
+  await expect(editAmount).toHaveValue('');
+  await expect(editFee).toHaveValue('');
+  await expect(editFee).toHaveAttribute('placeholder', '****');
+  await editFee.focus();
+  await expect(editFee).toHaveValue('15');
+  await editFee.blur();
+  await expect(editFee).toHaveValue('');
   await editDialog.getByRole('button', { name: 'Close' }).click();
 });
 

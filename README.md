@@ -167,8 +167,9 @@ chips use the same pattern.
 
 Holdings table/cards, transaction log, dividend log, Manage Tickers, Portfolio
 summary card, price refresh, and Copy Summary text export. All display amounts
-respect the hide-amounts toggle (including Copy Summary clipboard output); edit
-forms stay editable.
+respect the hide-amounts toggle (including Copy Summary clipboard output), and
+unfocused monetary inputs show `****` until focused while non-monetary fields
+stay visible (DD-115); edit forms stay editable.
 
 ### `/transactions` — Transaction List
 
@@ -221,8 +222,10 @@ and choose a replacement account. See the [CSV import contract](specs/csv-import
 for replacement scope and repair safeguards. **App Lock:** enable/disable a
 local PIN-based privacy lock, change PIN; the PIN is hashed with PBKDF2 and
 stored only in localStorage. **Sign out** is visible when authenticated. Hidden
-amounts mask displayed account balances, review/preview amounts, and ticker
-prices while edit inputs remain usable.
+amounts persist as a device-local viewing preference (DD-114) and mask displayed
+account balances, review/preview amounts, ticker prices, and unfocused monetary
+inputs (`****` until focus; non-monetary fields stay visible, DD-115) while edit
+forms remain usable.
 
 ---
 

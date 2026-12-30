@@ -298,6 +298,60 @@ do not renumber or delete entries (mark them `Superseded`).
 - **Clarifies:** DD-002/DD-008 masking contract (no supersession).
 - **Source:** `specs/ux-quality-pass.md` W1.6.
 
+### DD-114 — `hideAmounts` persists as a device-local viewing preference
+- **Status:** Accepted (2026-12-30, v0.36.0)
+- **Scope:** `TransactionContext` `hideAmounts` state/toggle (global viewing preference)
+- **Decision:** Persist the viewing preference only in device-local `localStorage`
+  under `expense_tracker_hide_amounts_v1` (`'true'` / `'false'`; default visible
+  `false` on first use). Initial state stays `false` for SSR/hydration parity and
+  the stored value restores after mount via an isomorphic layout effect before
+  paint. Missing, corrupt, or storage-unavailable reads safely fall back to
+  `false`; storage reads/writes are wrapped in `try/catch`; toggling persists the
+  next boolean and still works in memory if storage writes fail. The preference
+  survives reloads, route and month changes, and auth/scope transitions because
+  it is device-level. It is never sent to Supabase, stored in IndexedDB, tied to
+  per-user records, or allowed to alter scope/data fences.
+- **Rationale:** A privacy viewing preference resetting on every reload forced
+  users to re-hide amounts constantly; device-local storage keeps the preference
+  useful without creating a synced privacy setting or data-model change.
+- **Source:** `specs/ux-decisions-pass.md` §2; `src/context/TransactionContext.tsx`,
+  `src/lib/constants.ts`.
+
+### DD-115 — Mask-until-focus for all editable monetary inputs
+- **Status:** Accepted (2026-12-30, v0.36.0)
+- **Scope:** Every editable monetary input across the app while `hideAmounts` is on
+- **Decision:** Generalize DD-113 through one shared mechanism (`Input` opt-in
+  `masked` mode, shared `MaskedInput` wrapper for raw `<input>` elements, and the
+  shared `useMaskUntilFocus` hook). When `hideAmounts` is on, an unfocused
+  monetary input renders an empty value with a `****` placeholder and hides its
+  currency prefix, exposing no raw draft in DOM value/attributes/aria/title.
+  Focus reveals the raw draft for editing; blur re-masks; toggling `hideAmounts`
+  on while focused clears the reveal; disabled/read-only inputs still mask while
+  unfocused. Parent state, validation, calculations, and save payloads continue
+  using raw drafts (never `****`/empty). Native `required` constraint validation
+  is suppressed while masked while `aria-required` is preserved so custom
+  validation sees the raw draft; `type`, `min/max/step`, `inputMode`, labels,
+  aria names, and focus rings are preserved. Applied app-wide: QuickAdd amount
+  and transfer fee; `TransactionFormFields` / `EditTransactionModal` amount and
+  fee; shared `BudgetEditor`; `ReconcileDrawer` current balance; Available
+  Balance current balance and sub-split amounts; `InstallmentBillModal` total and
+  monthly amounts; `StockTransactionForm` amount/price/fees; `DividendForm` and
+  `DividendLog` rate/fee; `TransactionLog` price/fees; Settings
+  `AccountFormFields` starting balance/owed and credit limit; legacy `/payout`
+  total and amount-mode row values; Templates editor default/fee amounts; and
+  `PayoutPlanEditorModal` income/allocation amounts. Non-monetary fields stay
+  visible and usable: names, dates, share quantities/qty/shares received, terms
+  and day counts, payout/savings percentages, custom ratios, cash denomination
+  counts/static labels, checkboxes, and selects. `ManageTickers` has no editable
+  price input (its display price is already masked).
+- **Rationale:** Prefilled/retained amounts in editable monetary fields leaked
+  private figures while hidden; generalizing the tested DD-113 behavior closes
+  the leak consistently without changing calculations or save semantics.
+- **Clarifies:** DD-002/DD-008/DD-113 masking contract; generalizes DD-113 to
+  all monetary inputs (no supersession of earlier decisions).
+- **Source:** `specs/ux-decisions-pass.md` §3; `src/hooks/useMaskUntilFocus.ts`,
+  `src/components/common/Input.tsx`, `src/components/common/MaskedInput.tsx`.
+
 ---
 
 ## Superseded decisions (history retained)
@@ -317,3 +371,4 @@ do not renumber or delete entries (mark them `Superseded`).
 | 2026-12-30 | Design Checker budget UX review | DD-001–DD-009, DD-101–DD-111 | Yes: implicit budget scope, summary Difference, Plan editor focus/duplication, inactive defaults, capped progressbar | DD-101→DD-103, DD-102, DD-104→DD-105, DD-106→DD-108, DD-109; old DD-011–DD-013 marked superseded |
 | 2026-12-30 | UX quality pass (Builder) | DD-001–DD-009, DD-101–DD-111 | None: clarified both-scope save/partial retry and unfocused BudgetEditor masking without reversing accepted decisions | DD-112, DD-113 (no supersession; DD-001–DD-111 remain Accepted) |
 | 2026-12-30 | UX quality pass 2 (Builder) | DD-001–DD-009, DD-101–DD-113 | None: residual `hideAmounts` displays, focus restoration, ARIA IDREF/semantics, touch targets, wrap/labels enforce existing Accepted decisions | No new DD or supersession (DD-001–DD-113 remain Accepted) |
+| 2026-12-30 | UX decisions pass (Builder) | DD-001–DD-009, DD-101–DD-113 | None: device-local `hideAmounts` persistence and app-wide mask-until-focus monetary inputs clarify/extend the masking contract without reversing accepted decisions | DD-114, DD-115 (DD-113 generalized; no supersession; DD-001–DD-113 remain Accepted) |

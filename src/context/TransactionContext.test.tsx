@@ -5,6 +5,7 @@ import { TransactionProvider, useTransactionContext } from './TransactionContext
 import { backgroundSync } from '@/lib/sync';
 import { getAllTransactions } from '@/lib/idb';
 import { publishAuthIdentity } from '@/lib/auth-scope';
+import { HIDE_AMOUNTS_STORAGE_KEY } from '@/lib/constants';
 
 let mockTransactions: Transaction[];
 let mockAccounts: Account[];
@@ -567,4 +568,132 @@ test('a stale same-generation read rejection cannot publish an error after a new
       get: () => true,
     });
   }
+});
+
+function HideAmountsProbe() {
+  const { hideAmounts, toggleHideAmounts } = useTransactionContext();
+  return (
+    <div>
+      <div data-testid="hide-amounts">{String(hideAmounts)}</div>
+      <button type="button" onClick={toggleHideAmounts}>
+        Toggle hide
+      </button>
+    </div>
+  );
+}
+
+describe('hideAmounts device-local preference (DD-114)', () => {
+  test('defaults false when missing and toggle persists true/false across remounts', async () => {
+    const first = render(
+      <TransactionProvider>
+        <HideAmountsProbe />
+      </TransactionProvider>,
+    );
+    await act(async () => {});
+    expect(screen.getByTestId('hide-amounts').textContent).toBe('false');
+
+    act(() => {
+      screen.getByRole('button', { name: 'Toggle hide' }).click();
+    });
+    expect(screen.getByTestId('hide-amounts').textContent).toBe('true');
+    expect(localStorage.getItem(HIDE_AMOUNTS_STORAGE_KEY)).toBe('true');
+
+    first.unmount();
+    render(
+      <TransactionProvider>
+        <HideAmountsProbe />
+      </TransactionProvider>,
+    );
+    await act(async () => {});
+    expect(screen.getByTestId('hide-amounts').textContent).toBe('true');
+
+    act(() => {
+      screen.getByRole('button', { name: 'Toggle hide' }).click();
+    });
+    expect(screen.getByTestId('hide-amounts').textContent).toBe('false');
+    expect(localStorage.getItem(HIDE_AMOUNTS_STORAGE_KEY)).toBe('false');
+    cleanup();
+
+    render(
+      <TransactionProvider>
+        <HideAmountsProbe />
+      </TransactionProvider>,
+    );
+    await act(async () => {});
+    expect(screen.getByTestId('hide-amounts').textContent).toBe('false');
+  });
+
+  test.each(['1', 'true ', 'TRUE', 'yes', '', 'null'])(
+    'restores visible mode for corrupt stored value %j',
+    async (stored) => {
+      localStorage.setItem(HIDE_AMOUNTS_STORAGE_KEY, stored);
+      render(
+        <TransactionProvider>
+          <HideAmountsProbe />
+        </TransactionProvider>,
+      );
+      await act(async () => {});
+      expect(screen.getByTestId('hide-amounts').textContent).toBe('false');
+    },
+  );
+
+  test('falls back false safely when storage reads throw', async () => {
+    const getItemSpy = jest
+      .spyOn(Storage.prototype, 'getItem')
+      .mockImplementation(() => {
+        throw new Error('blocked');
+      });
+    try {
+      render(
+        <TransactionProvider>
+          <HideAmountsProbe />
+        </TransactionProvider>,
+      );
+      await act(async () => {});
+      expect(screen.getByTestId('hide-amounts').textContent).toBe('false');
+    } finally {
+      getItemSpy.mockRestore();
+    }
+  });
+
+  test('keeps in-memory toggling working when storage writes throw and only writes device-local key', async () => {
+    render(
+      <TransactionProvider>
+        <HideAmountsProbe />
+      </TransactionProvider>,
+    );
+    await act(async () => {});
+    const setItemSpy = jest
+      .spyOn(Storage.prototype, 'setItem')
+      .mockImplementation(() => {
+        throw new Error('quota');
+      });
+    try {
+      act(() => {
+        screen.getByRole('button', { name: 'Toggle hide' }).click();
+      });
+      expect(screen.getByTestId('hide-amounts').textContent).toBe('true');
+    } finally {
+      setItemSpy.mockRestore();
+    }
+
+    localStorage.removeItem(HIDE_AMOUNTS_STORAGE_KEY);
+    const realSetItem = Storage.prototype.setItem;
+    const setCalls: string[] = [];
+    const setSpy = jest
+      .spyOn(Storage.prototype, 'setItem')
+      .mockImplementation(function (this: Storage, key: string, value: string) {
+        setCalls.push(key);
+        realSetItem.call(this, key, value);
+      });
+    try {
+      act(() => {
+        screen.getByRole('button', { name: 'Toggle hide' }).click();
+      });
+      expect(setCalls).toEqual([HIDE_AMOUNTS_STORAGE_KEY]);
+      expect(localStorage.getItem(HIDE_AMOUNTS_STORAGE_KEY)).toBe('false');
+    } finally {
+      setSpy.mockRestore();
+    }
+  });
 });

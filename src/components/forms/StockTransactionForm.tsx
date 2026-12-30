@@ -186,7 +186,7 @@ export function StockTransactionForm({ stocks, hideAmounts = false, onSubmit }: 
         {/* Shares / Amount */}
         {byAmount ? (
           <Input label="Amount" type="number" step="0.01" min="0" placeholder="0.00" value={amount}
-            onChange={(e) => setAmount(e.target.value)} leading={<span>₱</span>} required />
+            onChange={(e) => setAmount(e.target.value)} leading={<span>₱</span>} masked={hideAmounts} required />
         ) : (
           <Input label="Shares" type="number" step="any" min="0" placeholder="e.g. 100" value={shares}
             onChange={(e) => setShares(e.target.value)} required />
@@ -202,6 +202,7 @@ export function StockTransactionForm({ stocks, hideAmounts = false, onSubmit }: 
           value={pricePerShare}
           onChange={(e) => setPricePerShare(e.target.value)}
           leading={<span>₱</span>}
+          masked={hideAmounts}
           required
         />
 
@@ -221,6 +222,7 @@ export function StockTransactionForm({ stocks, hideAmounts = false, onSubmit }: 
           value={fees}
           onChange={(e) => setFees(e.target.value)}
           leading={<span>₱</span>}
+          masked={hideAmounts}
         />
       </div>
 

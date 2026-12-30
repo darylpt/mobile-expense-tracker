@@ -163,6 +163,7 @@ export function DividendLog({ dividends, stocks, hideAmounts = false, onDelete, 
                       onChange={(e) => setEditForm({ ...editForm, rate: e.target.value })}
                       aria-label="Rate"
                       leading={<span>₱</span>}
+                      masked={hideAmounts}
                     />
                   </td>
                   <td className="px-2 py-2">
@@ -203,6 +204,7 @@ export function DividendLog({ dividends, stocks, hideAmounts = false, onDelete, 
                       onChange={(e) => setEditForm({ ...editForm, fee: e.target.value })}
                       aria-label="Fee"
                       leading={<span>₱</span>}
+                      masked={hideAmounts}
                     />
                   </td>
                   <td className="px-2 py-2 text-right tabular-money text-[var(--ink-muted)]">
@@ -357,6 +359,7 @@ export function DividendLog({ dividends, stocks, hideAmounts = false, onDelete, 
                 onChange={(e) => setEditForm({ ...editForm, rate: e.target.value })}
                 label="Rate per Share"
                 leading={<span>₱</span>}
+                masked={hideAmounts}
               />
               <Input
                 type="date"
@@ -378,6 +381,7 @@ export function DividendLog({ dividends, stocks, hideAmounts = false, onDelete, 
                 onChange={(e) => setEditForm({ ...editForm, fee: e.target.value })}
                 label="Fee (Tax)"
                 leading={<span>₱</span>}
+                masked={hideAmounts}
               />
               <Input
                 type="number"

@@ -155,6 +155,11 @@ Theme preference is stored under `localStorage['expense_tracker_theme_v1']`
 (Appearance) or via `page.evaluate` followed by a reload. System dark mode uses
 `colorScheme: 'dark'` / `page.emulateMedia({ colorScheme: 'dark' })`.
 
+The device-local hide-amounts preference is stored under
+`localStorage['expense_tracker_hide_amounts_v1']` (`'true'` / `'false'`, default
+visible). It persists across reloads/routes as a device-level viewing preference
+and is never stored in IndexedDB or synced (DD-114).
+
 ## 4. Viewport, theme and motion matrix
 
 Exercise each route that the seed populates (`/`, `/transactions`, `/accounts`,
@@ -187,8 +192,13 @@ For every matrix cell and opened surface:
   input from `Set budget`), restores focus to `Edit Budgets` on Cancel/Save, has
   no focus trap, and keeps its compact sticky footer above the mobile `BottomNav`
   and safe-area inset without covering helper copy, first input, or the last
-  row at 320×640 and 390×844. Under `hideAmounts`, unfocused target inputs are
-  masked (`****` placeholder) and reveal the draft on focus.
+  row at 320×640 and 390×844. Under `hideAmounts`, every unfocused editable
+  monetary input across forms and dialogs (QuickAdd, Edit, BudgetEditor,
+  Reconcile/Available Balance, Installment/PayoutPlan/Template modals, Settings
+  accounts, Stocks, legacy `/payout`) is masked (empty value with `****`
+  placeholder, no raw amount or currency prefix); focus reveals the raw draft,
+  blur re-masks, and non-monetary counts/dates/shares/terms/percentages stay
+  visible (DD-115).
 - **No mid-number wrap or truncation:** currency/date/running-balance values
   keep `.tabular-money` and never break mid-figure (`white-space: nowrap`), get
   ellipsized, or clip at 320/390px; labels may wrap instead.

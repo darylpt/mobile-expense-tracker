@@ -345,4 +345,41 @@ describe('ReconcileDrawer liability presentation and persistence', () => {
     );
   });
 
+  test('masks the current balance input under hideAmounts, reveals on focus, re-masks on blur, and saves raw values', async () => {
+    mockUseTransactionContext.mockReturnValue({
+      transactions: [],
+      accounts: [CARD],
+      isScopeVerified: true,
+      hideAmounts: true,
+      addTransaction: jest.fn().mockResolvedValue(undefined),
+      refreshTransactions: jest.fn().mockResolvedValue(undefined),
+    });
+    mockGetBalanceSnapshots.mockResolvedValue({
+      'card-1': { value: -1500, updatedAt: 1_700_000_000_000 },
+    });
+    render(<ReconcileDrawer account={CARD} />);
+    const input = (await screen.findByLabelText(
+      'Current owed for BPI Card',
+    )) as HTMLInputElement;
+    await waitFor(() => expect(input.value).toBe(''));
+    expect(input.placeholder).toBe('****');
+
+    fireEvent.focus(input);
+    expect(input.value).toBe('1500');
+    expect(input.placeholder).toBe('Enter owed');
+    fireEvent.change(input, { target: { value: '5000' } });
+    expect(input.value).toBe('5000');
+    fireEvent.blur(input);
+    expect(input.value).toBe('');
+    expect(input.placeholder).toBe('****');
+    await waitFor(() =>
+      expect(mockUpsertBalanceSnapshot).toHaveBeenCalledWith(
+        'card-1',
+        expect.objectContaining({ value: -5000 }),
+      ),
+    );
+    // Reference to suppress unused in-memory old snapshot assertion if any.
+    expect(screen.getByLabelText('Reconciliation date for BPI Card')).toBeTruthy();
+  });
+
 });

@@ -21,6 +21,7 @@ import { validateInstallmentBill } from '@/lib/payout-plan';
 import { getToday } from '@/lib/utils';
 import type { Account, InstallmentBill } from '@/types';
 import { useDialogBehavior } from '@/hooks/useDialogBehavior';
+import { MaskedInput } from '@/components/common/MaskedInput';
 
 export interface InstallmentBillModalProps {
   open: boolean;
@@ -389,7 +390,8 @@ export function InstallmentBillModal({
               <label htmlFor="installment-bill-monthly" className={labelClass}>
                 Monthly Bill (₱)
               </label>
-              <input
+              <MaskedInput
+                masked={hideAmounts}
                 id="installment-bill-monthly"
                 type="number"
                 min={0}
@@ -406,7 +408,8 @@ export function InstallmentBillModal({
               <label htmlFor="installment-bill-total-amount" className={labelClass}>
                 Total Amount (₱)
               </label>
-              <input
+              <MaskedInput
+                masked={hideAmounts}
                 id="installment-bill-total-amount"
                 type="number"
                 min={0}

@@ -638,7 +638,7 @@ function StocksContent() {
                 </Button>
               </div>
               {showDivForm && (
-                <DividendForm stocks={stocks} onSubmit={handleAddDiv} />
+                <DividendForm stocks={stocks} hideAmounts={hideAmounts} onSubmit={handleAddDiv} />
               )}
               <DividendLog
                 dividends={dividends}

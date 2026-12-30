@@ -34,13 +34,20 @@ afterEach(() => {
   mockHideAmounts = false;
 });
 
-test('hideAmounts masks summary, output rows, sub-splits and mobile totals while inputs stay editable', () => {
+test('hideAmounts masks summary, output rows, sub-splits and unfocused monetary inputs while percentages stay visible', () => {
   mockHideAmounts = true;
   render(<PayoutPage />);
 
   const totalInput = screen.getByLabelText('Total Amount') as HTMLInputElement;
+  expect(totalInput.value).toBe('');
+  expect(totalInput.placeholder).toBe('****');
+  fireEvent.focus(totalInput);
+  expect(totalInput.placeholder).toBe('0.00');
   fireEvent.change(totalInput, { target: { value: '1000' } });
   expect(totalInput.value).toBe('1000');
+  fireEvent.blur(totalInput);
+  expect(totalInput.value).toBe('');
+  expect(totalInput.placeholder).toBe('****');
 
   // Row labels derive from the current row name/index (no off-by-one Person N).
   expect(screen.getByLabelText('Savings name')).toBeTruthy();
@@ -48,6 +55,7 @@ test('hideAmounts masks summary, output rows, sub-splits and mobile totals while
   expect(screen.queryByLabelText('Person 2 name')).toBeTruthy(); // index 2 -> Person 2
   expect(screen.queryByLabelText('Person 5 name')).toBeNull();
 
+  // Percentage inputs are non-monetary and stay visible/usable.
   const savingsPct = screen.getByLabelText('Savings percentage') as HTMLInputElement;
   expect(savingsPct.value).toBe('');
   fireEvent.change(savingsPct, { target: { value: '50' } });
@@ -65,6 +73,18 @@ test('hideAmounts masks summary, output rows, sub-splits and mobile totals while
   fireEvent.click(amountButton);
   expect(amountButton.getAttribute('aria-pressed')).toBe('true');
   expect(percentButton.getAttribute('aria-pressed')).toBe('false');
+
+  // Amount-mode row inputs are monetary and masked until focus.
+  const rowAmount = screen.getByLabelText('Savings amount') as HTMLInputElement;
+  expect(rowAmount.value).toBe('');
+  expect(rowAmount.placeholder).toBe('****');
+  fireEvent.focus(rowAmount);
+  expect(rowAmount.value).toBe('50');
+  fireEvent.change(rowAmount, { target: { value: '1000' } });
+  expect(rowAmount.value).toBe('1000');
+  fireEvent.blur(rowAmount);
+  expect(rowAmount.value).toBe('');
+  expect(rowAmount.placeholder).toBe('****');
   fireEvent.click(percentButton);
 
   const toggle = screen.getByRole('button', {
@@ -87,9 +107,10 @@ test('hideAmounts masks summary, output rows, sub-splits and mobile totals while
   expect(screen.queryByText('₱1,000.00')).toBeNull();
   expect(screen.getAllByText('****').length).toBeGreaterThan(1);
 
-  // Editable inputs remain raw even while hidden.
-  expect((screen.getByLabelText('Total Amount') as HTMLInputElement).value).toBe('1000');
-  expect((screen.getByLabelText('Savings percentage') as HTMLInputElement).value).toBe('50');
+  // Editable percentage fields remain raw (the row draft is shared across
+  // modes); the monetary total field is masked while unfocused.
+  expect((screen.getByLabelText('Total Amount') as HTMLInputElement).value).toBe('');
+  expect((screen.getByLabelText('Savings percentage') as HTMLInputElement).value).toBe('1000');
 });
 
 test('allocation mismatch warning masks currency amounts while keeping the diagnostic text', () => {

@@ -1584,7 +1584,7 @@ describe('QuickAddSheet templates and due confirmation', () => {
     await waitFor(() => expect(mockAddTransaction).toHaveBeenCalledTimes(1));
   });
 
-  test('masks transfer fee preview and inline keypad evaluation under hideAmounts while amount input stays editable', () => {
+  test('masks transfer fee preview and inline keypad evaluation under hideAmounts and masks unfocused amount/fee inputs until focus', () => {
     mockHideAmounts = true;
     render(
       <QuickAddProvider>
@@ -1605,14 +1605,27 @@ describe('QuickAddSheet templates and due confirmation', () => {
     expect(evaluated.textContent).toBe('= ****');
 
     const amountInput = screen.getByLabelText('Amount') as HTMLInputElement;
+    // Initial focus moved into the sheet amount input: raw draft is revealed
+    // for editing while focused.
+    expect(amountInput).toBe(document.activeElement);
     expect(amountInput.value).toBe('100+50');
     fireEvent.change(amountInput, { target: { value: '500' } });
     expect(amountInput.value).toBe('500');
+    fireEvent.blur(amountInput);
+    expect(amountInput.value).toBe('');
+    expect(amountInput.placeholder).toBe('****');
 
     fireEvent.click(screen.getByTestId('toggle-transfer-fee'));
     const feeInput = screen.getByTestId('input-transfer-fee') as HTMLInputElement;
+    expect(feeInput.value).toBe('');
+    expect(feeInput.placeholder).toBe('****');
+    fireEvent.focus(feeInput);
+    expect(feeInput.placeholder).toBe('15');
     fireEvent.change(feeInput, { target: { value: '15' } });
     expect(feeInput.value).toBe('15');
+    fireEvent.blur(feeInput);
+    expect(feeInput.value).toBe('');
+    expect(feeInput.placeholder).toBe('****');
     const preview = screen.getByTestId('transfer-fee-preview');
     expect(preview.textContent).toBe(
       'Total deducted from BPI: **** · GCash receives: **** · Fee expense: ****',

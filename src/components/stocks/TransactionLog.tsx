@@ -151,6 +151,7 @@ export function TransactionLog({ transactions, stocks, hideAmounts = false, onDe
                       onChange={(e) => setEditForm({ ...editForm, pricePerShare: e.target.value })}
                       aria-label="Price per share"
                       leading={<span>₱</span>}
+                      masked={hideAmounts}
                     />
                   </td>
                   <td className="px-4 py-2 text-right tabular-money text-[var(--ink-primary)]">
@@ -272,6 +273,7 @@ export function TransactionLog({ transactions, stocks, hideAmounts = false, onDe
                 onChange={(e) => setEditForm({ ...editForm, pricePerShare: e.target.value })}
                 label="Price per Share"
                 leading={<span>₱</span>}
+                masked={hideAmounts}
               />
               <Input
                 type="number"
@@ -281,6 +283,7 @@ export function TransactionLog({ transactions, stocks, hideAmounts = false, onDe
                 onChange={(e) => setEditForm({ ...editForm, fees: e.target.value })}
                 label="Fees"
                 leading={<span>₱</span>}
+                masked={hideAmounts}
               />
               <div className="text-sm text-[var(--ink-secondary)]">
                 Total: <span className="font-semibold tabular-money text-[var(--ink-primary)]">

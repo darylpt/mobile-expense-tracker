@@ -6,7 +6,7 @@
 
 'use client';
 
-import React, { createContext, useContext, useState, useEffect, useCallback, useMemo, useRef, type ReactNode } from 'react';
+import React, { createContext, useContext, useState, useEffect, useLayoutEffect, useCallback, useMemo, useRef, type ReactNode } from 'react';
 import type { Transaction, Account, Category, MonthYear } from '@/types';
 import {
   getAllTransactions,
@@ -26,11 +26,37 @@ import {
   type AuthScope,
 } from '@/lib/auth-scope';
 import { getCurrentMonthYear, formatCurrency } from '@/lib/utils';
-import { LAST_USER_STORAGE_KEY } from '@/lib/constants';
+import { HIDE_AMOUNTS_STORAGE_KEY, LAST_USER_STORAGE_KEY } from '@/lib/constants';
 import { useAuth } from '@/context/AuthContext';
 
 /** localStorage key to track which user's data is cached locally */
 const LAST_USER_KEY = LAST_USER_STORAGE_KEY;
+
+const useIsomorphicLayoutEffect =
+  typeof window !== 'undefined' ? useLayoutEffect : useEffect;
+
+/**
+ * Device-local hideAmounts preference helpers (DD-114). Storage is best-effort:
+ * missing, corrupt, or unavailable storage safely falls back to visible amounts
+ * (`false`) and only the literal `'true'` restores hidden mode.
+ */
+function readHideAmountsPreference(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.localStorage.getItem(HIDE_AMOUNTS_STORAGE_KEY) === 'true';
+  } catch {
+    return false;
+  }
+}
+
+function writeHideAmountsPreference(hidden: boolean): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(HIDE_AMOUNTS_STORAGE_KEY, hidden ? 'true' : 'false');
+  } catch {
+    /* storage unavailable (private mode / quota) — keep in-memory state */
+  }
+}
 
 type AuthStateName = 'disabled' | 'loading' | 'authenticated' | 'unauthenticated';
 
@@ -175,8 +201,20 @@ export function TransactionProvider({ children }: TransactionProviderProps) {
   const [verifiedAuth, setVerifiedAuth] = useState<RenderedAuth | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [monthYear, setMonthYear] = useState<MonthYear>(getCurrentMonthYear());
+  // Device-local viewing preference: start visible for SSR/hydration parity,
+  // then restore the stored value after mount before paint (no hydration
+  // mismatch). Never synced to Supabase or stored in IndexedDB.
   const [hideAmounts, setHideAmounts] = useState(false);
-  const toggleHideAmounts = useCallback(() => setHideAmounts((h) => !h), []);
+  useIsomorphicLayoutEffect(() => {
+    if (readHideAmountsPreference()) {
+      setHideAmounts(true);
+    }
+  }, []);
+  const toggleHideAmounts = useCallback(() => {
+    const next = !hideAmounts;
+    writeHideAmountsPreference(next);
+    setHideAmounts(next);
+  }, [hideAmounts]);
 
   // Identity rendered by this provider. Callbacks capture this object at
   // creation time and compare it with the latest render before reading or

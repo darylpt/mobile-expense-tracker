@@ -736,9 +736,11 @@ function AccountTypeSelect({
 function AccountFormFields({
   values,
   onPatch,
+  hideAmounts = false,
 }: {
   values: Record<string, string>;
   onPatch: (patch: Record<string, string>) => void;
+  hideAmounts?: boolean;
 }) {
   const archivedHelpId = React.useId();
   const fieldIdBase = React.useId();
@@ -777,6 +779,7 @@ function AccountFormFields({
         placeholder={liability ? '0.00' : undefined}
         aria-label={liability ? 'Starting Amount Owed (₱)' : 'Starting balance'}
         leading={<span>₱</span>}
+        masked={hideAmounts}
       />
       {!liability && !custodial && (
         <label className="flex min-h-11 items-center gap-2 self-end text-sm text-[var(--ink-secondary)] transition-colors hover:text-[var(--ink-primary)] lg:min-h-9">
@@ -814,6 +817,7 @@ function AccountFormFields({
             placeholder="Optional"
             aria-label="Credit Limit (₱)"
             leading={<span>₱</span>}
+            masked={hideAmounts}
           />
           <Input
             id={`${fieldIdBase}-statement-day`}
@@ -1058,7 +1062,7 @@ function AccountsSection({
               return editingId === account.id ? (
                 <tr key={account.id} className="border-b border-[var(--border-hairline)]">
                   <td colSpan={4} className="py-3">
-                    <AccountFormFields values={editValues} onPatch={patchEditValues} />
+                    <AccountFormFields values={editValues} onPatch={patchEditValues} hideAmounts={hideAmounts} />
                     <div className="mt-3 flex justify-end gap-1">
                       <Button variant="ghost" size="sm" onClick={handleSaveEdit}>Save</Button>
                       <Button variant="ghost" size="sm" onClick={cancelEdit}>Cancel</Button>
@@ -1139,7 +1143,7 @@ function AccountsSection({
             {addMode && (
               <tr className="border-b border-[var(--border-hairline)]">
                 <td colSpan={4} className="py-3">
-                  <AccountFormFields values={editValues} onPatch={patchEditValues} />
+                  <AccountFormFields values={editValues} onPatch={patchEditValues} hideAmounts={hideAmounts} />
                   <div className="mt-3 flex justify-end gap-1">
                     <Button variant="ghost" size="sm" onClick={handleSaveAdd}>Save</Button>
                     <Button variant="ghost" size="sm" onClick={cancelAdd}>Cancel</Button>
@@ -1175,7 +1179,7 @@ function AccountsSection({
 
           return editingId === account.id ? (
             <div key={account.id} className="rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-subtle)] p-3">
-              <AccountFormFields values={editValues} onPatch={patchEditValues} />
+              <AccountFormFields values={editValues} onPatch={patchEditValues} hideAmounts={hideAmounts} />
               <div className="mt-2 flex justify-end gap-2">
                 <Button variant="primary" size="sm" onClick={handleSaveEdit}>Save</Button>
                 <Button variant="ghost" size="sm" onClick={cancelEdit}>Cancel</Button>
@@ -1254,7 +1258,7 @@ function AccountsSection({
         })}
         {addMode && (
           <div className="rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-subtle)] p-3">
-            <AccountFormFields values={editValues} onPatch={patchEditValues} />
+            <AccountFormFields values={editValues} onPatch={patchEditValues} hideAmounts={hideAmounts} />
             <div className="mt-2 flex justify-end gap-2">
               <Button variant="primary" size="sm" onClick={handleSaveAdd}>Save</Button>
               <Button variant="ghost" size="sm" onClick={cancelAdd}>Cancel</Button>

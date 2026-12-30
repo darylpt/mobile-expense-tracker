@@ -344,4 +344,53 @@ describe('AvailableBalancePage liability and cash-wallet presentation', () => {
     expect(nextInputs.every((el) => el.placeholder === 'Enter owed')).toBe(true);
   });
 
+  test('masks current balance and sub-split amount inputs under hideAmounts with focus reveal and raw save', async () => {
+    mockUseTransactionContext.mockReturnValue({
+      transactions: [],
+      accounts: [CARD],
+      isLoading: false,
+      isScopeVerified: true,
+      hideAmounts: true,
+      addTransaction: jest.fn().mockResolvedValue(undefined),
+      refreshTransactions: jest.fn().mockResolvedValue(undefined),
+    });
+    mockGetBalanceSnapshots.mockResolvedValue({
+      'card-1': { value: -1500, updatedAt: 1_700_000_000_000 },
+    });
+    render(<AvailableBalancePage />);
+    const inputs = (await screen.findAllByLabelText(
+      'Current owed for BPI Card',
+    )) as HTMLInputElement[];
+    expect(inputs.length).toBeGreaterThan(0);
+    await waitFor(() => expect(inputs[0].value).toBe(''));
+    expect(inputs[0].placeholder).toBe('****');
+
+    fireEvent.focus(inputs[0]);
+    expect(inputs[0].value).toBe('1500');
+    fireEvent.change(inputs[0], { target: { value: '5000' } });
+    expect(inputs[0].value).toBe('5000');
+    fireEvent.blur(inputs[0]);
+    expect(inputs[0].value).toBe('');
+    await waitFor(() =>
+      expect(mockUpsertBalanceSnapshot).toHaveBeenCalledWith(
+        'card-1',
+        expect.objectContaining({ value: -5000 }),
+      ),
+    );
+
+    // Sub-split amount inputs mask while unfocused; labels stay visible.
+    fireEvent.click(screen.getAllByLabelText('Enable sub-split')[0]);
+    fireEvent.click(screen.getAllByRole('button', { name: '+ Add sub-split' })[0]);
+    const subAmount = screen.getAllByLabelText('Sub-split amount')[0] as HTMLInputElement;
+    expect(subAmount.value).toBe('');
+    expect(subAmount.placeholder).toBe('****');
+    expect((screen.getAllByLabelText('Sub-split label')[0] as HTMLInputElement).placeholder).toBe('Label');
+    fireEvent.focus(subAmount);
+    expect(subAmount.placeholder).toBe('0.00');
+    fireEvent.change(subAmount, { target: { value: '250' } });
+    expect(subAmount.value).toBe('250');
+    fireEvent.blur(subAmount);
+    expect(subAmount.value).toBe('');
+  });
+
 });

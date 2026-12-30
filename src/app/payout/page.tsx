@@ -267,6 +267,7 @@ export default function PayoutPage() {
                   setHasInteracted(true);
                   setTotalAmount(parseFloat(e.target.value) || 0);
                 }}
+                masked={hideAmounts}
                 className="min-h-11 lg:min-h-9"
               />
             </section>
@@ -347,6 +348,7 @@ export default function PayoutPage() {
                             placeholder="0"
                             value={split.value || ''}
                             onChange={(e) => handlePersonChange(split.id, 'value', e.target.value)}
+                            masked={hideAmounts && splitMode === 'amount'}
                             className="w-full min-w-0"
                             {...(splitMode === 'percentage'
                               ? { trailing: <span>%</span> }

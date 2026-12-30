@@ -531,6 +531,60 @@ describe('TemplatesSection', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 
+  test('masks template default/fee amount inputs under hideAmounts with focus reveal and saves raw drafts', async () => {
+    mockHideAmounts = true;
+    const { onAdd } = renderSection({ templates: [] });
+    fireEvent.click(screen.getByTestId('btn-new-template'));
+    const dialog = screen.getByRole('dialog');
+    fireEvent.change(screen.getByTestId('template-name-input'), {
+      target: { value: 'Masked Coffee' },
+    });
+    const amountInput = screen.getByTestId('template-amount-input') as HTMLInputElement;
+    expect(amountInput.value).toBe('');
+    expect(amountInput.placeholder).toBe('****');
+    fireEvent.focus(amountInput);
+    expect(amountInput.placeholder).toBe('Optional');
+    fireEvent.change(amountInput, { target: { value: '180' } });
+    expect(amountInput.value).toBe('180');
+    fireEvent.blur(amountInput);
+    expect(amountInput.value).toBe('');
+    expect(amountInput.placeholder).toBe('****');
+
+    fireEvent.change(screen.getByTestId('template-category-select'), {
+      target: { value: 'Food & Dining' },
+    });
+    fireEvent.change(screen.getByTestId('template-from-account-select'), {
+      target: { value: 'acc-gcash' },
+    });
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Transfer' }));
+    fireEvent.click(screen.getByTestId('template-fee-toggle'));
+    const feeInput = screen.getByTestId('template-fee-amount-input') as HTMLInputElement;
+    expect(feeInput.value).toBe('');
+    expect(feeInput.placeholder).toBe('****');
+    fireEvent.focus(feeInput);
+    fireEvent.change(feeInput, { target: { value: '15' } });
+    fireEvent.blur(feeInput);
+    expect(feeInput.value).toBe('');
+
+    fireEvent.change(screen.getByTestId('template-category-select'), {
+      target: { value: 'Bank Transfer' },
+    });
+    fireEvent.change(screen.getByTestId('template-from-account-select'), {
+      target: { value: 'acc-bank' },
+    });
+    fireEvent.change(screen.getByTestId('template-to-account-select'), {
+      target: { value: 'acc-gcash' },
+    });
+    fireEvent.click(screen.getByTestId('btn-save-template-modal'));
+    await waitFor(() => expect(onAdd).toHaveBeenCalledTimes(1));
+    expect(onAdd.mock.calls[0][0]).toMatchObject({
+      name: 'Masked Coffee',
+      amount: 180,
+      feeAmount: 15,
+    });
+  });
+
   test('masks amounts and fee figures with hideAmounts and disables controls when locked', () => {
     mockHideAmounts = true;
     mockIsScopeVerified = false;

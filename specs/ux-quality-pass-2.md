@@ -15,7 +15,7 @@ touch targets/roles DD-003, dialog/focus DD-007, `.tabular-money` no-wrap, ARIA 
 clear usability/accessibility bugs. No product decision or contract change is needed.
 
 **Out of scope / parked (require user approval, do NOT change):**
-- Persisting `hideAmounts` across reload (currently session state; UX/privacy preference decision).
+- Persisting `hideAmounts` across reload (currently session state; handled separately in v0.36.0 DD-114).
 - Masking editable user inputs (`QuickAdd` amount, `EditTransactionModal` amount, BudgetEditor
   focused input per DD-113, Reconcile inputs, form fields) — only read-only computed previews
   are masked in this pass.
@@ -35,7 +35,7 @@ Mask every read-only displayed amount; keep editable form inputs usable as befor
    - Mask summary `Total`, allocation-mismatch warning copy, output table rows/totals,
      sub-split displays, mobile cards/totals (lines ~106, 456, 470, 533, 547, 561, 580, 591, 606)
      via `formatSignedPhp(..., { hideAmounts })` or equivalent masked formatter.
-   - Keep numeric inputs raw/editable. Fix `/payout` labels/state in W3/L1 below while here.
+   - Keep numeric inputs raw/editable in v0.35.2 (superseded by v0.36.0 DD-115 mask-until-focus for monetary inputs; percentages stay visible). Fix `/payout` labels/state in W3/L1 below while here.
 2. **Computed read-only previews in forms (no raw amount leaks when hidden):**
    - `InstallmentBillModal.tsx` (~429,433): `Total preview: ₱… ÷ N terms ≈ ₱…/month` — pass
      `hideAmounts` from `InstallmentBillsPanel`/Plan page; mask displayed amounts, keep term
@@ -173,8 +173,8 @@ Mask every read-only displayed amount; keep editable form inputs usable as befor
 
 | ID | Check | Pass condition |
 | --- | --- | --- |
-| R1 | Legacy `/payout` masking | With `hideAmounts` on, all display-only payout amounts (total, warning, outputs/sub-splits/mobile) show `****` with no `₱` leak; inputs stay editable. Unit + E2E. |
-| R2 | Computed form previews masking | Installment total/monthly preview, Stock total preview, transfer-fee previews (QuickAdd + Edit), and QuickAdd keypad evaluation are masked under `hideAmounts`; raw inputs remain editable. Unit + E2E. |
+| R1 | Legacy `/payout` masking | With `hideAmounts` on, all display-only payout amounts (total, warning, outputs/sub-splits/mobile) show `****` with no `₱` leak; inputs stay editable (v0.36.0 DD-115 masks unfocused monetary inputs; percentages stay visible). Unit + E2E. |
+| R2 | Computed form previews masking | Installment total/monthly preview, Stock total preview, transfer-fee previews (QuickAdd + Edit), and QuickAdd keypad evaluation are masked under `hideAmounts`; raw inputs remain editable (v0.36.0 DD-115 masks unfocused monetary inputs; non-monetary quantities stay visible). Unit + E2E. |
 | R3 | CSV masking + names | Parse-error masking redacts only amount payloads (column counts/dates intact); preview uses account names, never raw UUIDs; tests for all error shapes + preview names. |
 | R4 | Dialog/inline focus | Ledger row-menu Edit/Delete returns focus to `Transaction actions` on Escape/Cancel/close; Available Balance/Reconcile/Installment inline confirms focus Cancel first and restore originating trigger; `+ Add Ticker` focuses input on open and restores button on cancel/save. Unit/E2E. |
 | R5 | ARIA IDREFs | Every rendered `[aria-controls]` resolves to an existing element in active/inactive states across Plan/Accounts tabs, Due toggle, QuickAdd, passbook expand, Ledger/Payout menus; automated checks. |
@@ -243,9 +243,10 @@ suites needed because no schema/sync/migration/writer change.
 
 **Implementation summary (all plan items W1–W5 / R1–R12 implemented):**
 - **W1/R1–R3:** Legacy `/payout` masks summary/warning/output/sub-split/mobile displays via
-  a masked formatter while inputs stay raw; `InstallmentBillModal` accepts/threads
+  a masked formatter while inputs stay raw in v0.35.2 (v0.36.0 DD-115 adds mask-until-focus for monetary inputs); `InstallmentBillModal` accepts/threads
   `hideAmounts` from `InstallmentBillsPanel`, `StockTransactionForm` from `/stocks`,
-  QuickAdd/TransactionFormFields transfer-fee previews + QuickAdd keypad evaluation mask,
+  QuickAdd/TransactionFormFields transfer-fee previews + QuickAdd keypad evaluation mask
+  (v0.36.0 DD-115 masks unfocused monetary inputs too),
   and `EditTransactionModal` threads `hideAmounts` from `TransactionList`. `CsvImportPreview`
   masks only amount payloads (`Invalid amount` quoted value; numeric/currency tokens inside
   the quoted column-error source line) and resolves account names from the parsed account

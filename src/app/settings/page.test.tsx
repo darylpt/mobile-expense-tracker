@@ -1332,14 +1332,21 @@ it('masks account starting balances under hideAmounts while keeping account name
   expect(container.textContent).not.toContain('12,345');
   expect(container.textContent).not.toContain('14,250');
 
-  // Edit form inputs remain usable and show raw editable values.
+  // Edit form inputs stay usable: masked while unfocused, raw draft revealed on focus.
   const assetRow = within(table)
     .getByText('BPI Checking')
     .closest('tr') as HTMLElement;
   fireEvent.click(within(assetRow).getByRole('button', { name: 'Edit' }));
   const editRow = within(table).getByRole('button', { name: 'Save' }).closest('tr') as HTMLElement;
   const startingInput = within(editRow).getByLabelText(/Starting/i) as HTMLInputElement;
+  expect(startingInput.value).toBe('');
+  expect(startingInput.placeholder).toBe('****');
+  fireEvent.focus(startingInput);
   expect(startingInput.value).toBe('12345');
+  fireEvent.blur(startingInput);
+  expect(startingInput.value).toBe('');
+  // Non-monetary fields stay visible/usable.
+  expect((within(editRow).getByLabelText('Account name') as HTMLInputElement).value).toBe('BPI Checking');
 });
 
 it('masks Missing Account Review totals and transaction amounts under hideAmounts', async () => {

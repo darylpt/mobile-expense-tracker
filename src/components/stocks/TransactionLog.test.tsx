@@ -29,7 +29,7 @@ const TX: StockTransaction = {
 };
 
 describe('TransactionLog hideAmounts', () => {
-  test('masks displayed price/total/fee values while keeping edit inputs usable', () => {
+  test('masks displayed price/total/fee values and unfocused monetary edit inputs while shares stay visible', () => {
     const { container } = render(
       <TransactionLog
         transactions={[TX]}
@@ -48,6 +48,15 @@ describe('TransactionLog hideAmounts', () => {
     const priceInputs = screen.getAllByLabelText('Price per share') as HTMLInputElement[];
     expect(priceInputs.length).toBeGreaterThan(0);
     expect(priceInputs[0].type).toBe('number');
+    expect(priceInputs[0].value).toBe('');
+    expect(priceInputs[0].placeholder).toBe('****');
+    // Shares quantity stays visible.
+    expect((screen.getAllByLabelText('Shares')[0] as HTMLInputElement).value).toBe('10');
+
+    fireEvent.focus(priceInputs[0]);
     expect(priceInputs[0].value).toBe('100');
+    fireEvent.blur(priceInputs[0]);
+    expect(priceInputs[0].value).toBe('');
+    expect(priceInputs[0].placeholder).toBe('****');
   });
 });
