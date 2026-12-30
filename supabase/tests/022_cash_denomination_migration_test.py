@@ -82,6 +82,13 @@ def main():
                   ('02200000-0000-4000-8000-000000000303', '{NO_CASH_USER}', '2026-12-29', 100, 5);
             ''')
 
+            # Simulate hosted Supabase default privileges: explicit anon EXECUTE
+            # on existing functions must be revoked by migration 022.
+            psql('''
+                grant execute on function public.apply_managed_write(bigint,text,text,uuid,jsonb) to anon;
+                grant execute on function public.replace_user_dataset(uuid,bigint,jsonb,jsonb,jsonb,jsonb,jsonb,jsonb) to anon;
+            ''')
+
             migration = ROOT / 'supabase/migrations/022_cash_denomination_account_scope.sql'
             psql(file=migration)
             backfill = psql('''

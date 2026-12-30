@@ -22,6 +22,8 @@
 --        - replace_user_dataset recordset includes account_id and preserves
 --          an existing row's account_id when an older snapshot omits it
 --      Old-client payloads without account_id remain valid.
+--      Grants explicitly revoke PUBLIC and anon EXECUTE (hosted Supabase
+--      default privileges can grant distinct explicit anon EXECUTE).
 --   5. Does not change expense_integration functions or any other table.
 -- ============================================================
 
@@ -777,5 +779,21 @@ REVOKE ALL ON FUNCTION public.replace_user_dataset(
 GRANT EXECUTE ON FUNCTION public.replace_user_dataset(
   UUID, BIGINT, JSONB, JSONB, JSONB, JSONB, JSONB, JSONB
 ) TO authenticated;
+
+-- Hosted Supabase default privileges can grant EXECUTE explicitly to anon.
+-- Revoke it from anon as well as PUBLIC (role exists in hosted and bootstrap
+-- environments; guard for minimal local roles).
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'anon') THEN
+    REVOKE ALL ON FUNCTION public.apply_managed_write(
+      BIGINT, TEXT, TEXT, UUID, JSONB
+    ) FROM anon;
+    REVOKE ALL ON FUNCTION public.replace_user_dataset(
+      UUID, BIGINT, JSONB, JSONB, JSONB, JSONB, JSONB, JSONB
+    ) FROM anon;
+  END IF;
+END
+$$;
 
 NOTIFY pgrst, 'reload schema';
