@@ -57,16 +57,15 @@ test.describe('Phase 1 Precision Passbook revamp', () => {
     await expect(page.getByRole('button', { name: 'Edit Budgets' })).toBeVisible();
     await page.getByRole('button', { name: 'Edit Budgets' }).click();
     await expect(page.getByRole('heading', { name: 'Budget Targets' })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'This month' })).toHaveAttribute('aria-pressed', 'true');
 
-    const budgetInput = page
-      .getByRole('heading', { name: 'Budget Targets' })
-      .locator('xpath=..')
-      .locator('input[type="number"]')
-      .first();
+    const budgetInput = page.getByLabel('Food budget target');
     await budgetInput.fill('2500');
     await page.getByRole('button', { name: 'Save Budgets' }).click();
 
-    // Planned and actual visible on mobile
+    // Planned and spent visible on mobile after saving.
+    await expect(page.getByRole('status').filter({ hasText: /Saved 1 budget target/ })).toBeVisible();
+    await expect(page.getByRole('region', { name: 'Monthly Budget' })).toBeVisible();
     await expect(page.getByText('₱2,500.00').first()).toBeVisible();
 
     // Navigate to previous month (empty): budget must not overwrite other months & no NaN%

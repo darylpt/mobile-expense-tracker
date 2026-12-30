@@ -13,11 +13,11 @@ Use the checked-in `playwright.config.ts` and the `test:e2e` package script. Ins
 
 If Next.js reports a missing React Client Manifest module from a nested checkout, rerun in a fresh standalone scratch copy of the app with its lockfile and installed dependencies, but without `.next`, `.env*`, or personal exports. Leave the regular checkout and its cache untouched. Report that the standalone copy was used; success there does not establish that the nested dev server works.
 
-Set the two public Supabase variables to empty strings for local-only runs, overriding any `.env.local` values. Use fresh Playwright contexts with synthetic fixtures; never attach to a signed-in browser, import a personal backup, or point this recipe at a deployed app. The pilot's fixture waits for `No data yet` before seeding; the budget editor must then become visible. A listening port alone is not readiness. A login page is a setup failure, not a reason to sign in.
+Set the two public Supabase variables to empty strings for local-only runs, overriding any `.env.local` values. Use fresh Playwright contexts with synthetic fixtures; never attach to a signed-in browser, import a personal backup, or point this recipe at a deployed app. The pilot's fixture waits for `No data yet` before seeding; the Monthly Budget watchlist's `Edit Budgets` button must then become visible. A listening port alone is not readiness. A login page is a setup failure, not a reason to sign in.
 
 ## Drive and retain evidence
 
-Pilot: [budget target persistence](../../../e2e/budget-target-persistence.spec.ts). The existing test seeds a disposable ledger, opens **Edit Budgets**, sets a target to `5000`, saves, reloads, and reopens the editor to assert the saved value. The fixture seeds only the setup; the test writes and reads the target through the UI.
+Pilot: [budget target persistence](../../../e2e/budget-target-persistence.spec.ts). The test seeds a disposable ledger, opens **Edit Budgets** on the shared `BudgetEditor` (which replaces the `Monthly Budget` watchlist in place), asserts the `Budget Targets` heading is visible/focused and the default `This month` scope is active, sets the `Food budget target` input to `5000`, saves, asserts the polite saved status and restored `Edit Budgets` focus, reloads, and reopens the editor to assert the saved value. The fixture seeds only the setup; the test writes and reads the target through the UI. Broader v0.35.0 budget coverage (scope parity, source badges, Copy last month, Monthly default, Set budget focus, summary/row/ARIA, pacing, hideAmounts, inactive defaults, sticky footer, wide Plan, and 320/390/768/1280 overflow) lives in [`e2e/budget-ux.spec.ts`](../../../e2e/budget-ux.spec.ts).
 
 ```bash
 set -o pipefail

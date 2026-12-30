@@ -28,8 +28,9 @@ import {
   getPreviousMonthYear,
   getNextMonthYear,
 } from '@/lib/utils';
-import { Button } from '@/components/common/Button';
 import { OverviewHero } from './OverviewHero';
+import { BudgetEditor } from './BudgetEditor';
+import type { BudgetEditorScope, BudgetSaveChange, BudgetSaveOutcome } from './BudgetEditor';
 import { BudgetWatchlist } from './BudgetWatchlist';
 import { AccountsSnapshot } from './AccountsSnapshot';
 import { RecentTransactionsStrip } from './RecentTransactionsStrip';
@@ -85,10 +86,11 @@ export function MonthlySummaryCard() {
     monthYear.year === currentCalendarMonth.year &&
     monthYear.month === currentCalendarMonth.month;
   const [editingBudgets, setEditingBudgets] = useState(false);
-  const [budgetEdits, setBudgetEdits] = useState<Record<string, string>>({});
+  const [editorFocusCategory, setEditorFocusCategory] = useState<string | null>(null);
+  const [budgetStatusMsg, setBudgetStatusMsg] = useState<string | null>(null);
   const editBudgetsButtonRef = useRef<HTMLButtonElement>(null);
-  const budgetEditorHeadingRef = useRef<HTMLHeadingElement>(null);
   const restoreEditBudgetsFocusRef = useRef(false);
+  const editorSessionRef = useRef(0);
   const [migrationState, setMigrationState] = useState<{
     scopeKey: string;
     notice: string | null;
@@ -196,6 +198,8 @@ export function MonthlySummaryCard() {
     };
     setBudgetState(activeBudgetState);
     if (editingBudgets) setEditingBudgets(false);
+    if (editorFocusCategory !== null) setEditorFocusCategory(null);
+    if (budgetStatusMsg !== null) setBudgetStatusMsg(null);
   }
 
   const scopeToken = activeBudgetState.token;
@@ -216,6 +220,10 @@ export function MonthlySummaryCard() {
     const m = monthYear.month + 1;
     return `${monthYear.year}-${String(m).padStart(2, '0')}`;
   }, [monthYear]);
+  const monthStrRef = useRef(monthStr);
+  useLayoutEffect(() => {
+    monthStrRef.current = monthStr;
+  }, [monthStr]);
 
   // Fetch budget targets from IndexedDB only when auth scope is verified
   useEffect(() => {
@@ -258,13 +266,10 @@ export function MonthlySummaryCard() {
     [ctx.transactions, ctx.accounts, monthYear]
   );
 
-  // Move focus into the inline editor on open (it replaces BudgetWatchlist),
-  // and restore focus to the Edit Budgets button after Cancel/Save.
+  // Restore focus to the Edit Budgets button after Cancel/Save closes the
+  // shared editor (the editor itself focuses the heading or target input).
   useEffect(() => {
-    if (editingBudgets) {
-      budgetEditorHeadingRef.current?.focus();
-      return;
-    }
+    if (editingBudgets) return;
     if (restoreEditBudgetsFocusRef.current) {
       restoreEditBudgetsFocusRef.current = false;
       editBudgetsButtonRef.current?.focus();
@@ -273,59 +278,112 @@ export function MonthlySummaryCard() {
 
   // ── Editor handlers ─────────────────────────────────────────
 
-  const handleEditBudgets = () => {
+  const closeEditor = (restoreFocus: boolean) => {
+    restoreEditBudgetsFocusRef.current = restoreFocus;
+    setEditingBudgets(false);
+    setEditorFocusCategory(null);
+  };
+
+  const openEditor = (focusCategory: string | null) => {
     if (!canReadLocalData) return;
-    const cats = getCategoriesByType('expense');
-    if (cats.length === 0) return;
-    const plannedByCategory = new Map(
-      budgetSummary.rows.map((row) => [row.category, row.planned])
-    );
-    const edits: Record<string, string> = {};
-    for (const c of cats) {
-      edits[c.name] = String(plannedByCategory.get(c.name) ?? 0);
-    }
+    if (getCategoriesByType('expense').length === 0) return;
+    editorSessionRef.current += 1;
+    setBudgetStatusMsg(null);
     restoreEditBudgetsFocusRef.current = false;
-    setBudgetEdits(edits);
+    setEditorFocusCategory(focusCategory);
     setEditingBudgets(true);
   };
 
-  const handleSaveBudgets = async () => {
-    if (!canReadLocalData || getAuthGeneration() !== authGeneration) return;
+  const handleEditBudgets = () => {
+    openEditor(null);
+  };
+
+  const handleSetBudget = (category: string) => {
+    openEditor(category);
+  };
+
+  const handleSaveBudgets = async (
+    scope: BudgetEditorScope,
+    changes: BudgetSaveChange[]
+  ): Promise<BudgetSaveOutcome> => {
+    if (!canReadLocalData || getAuthGeneration() !== authGeneration) {
+      return { ok: false, message: 'Local data is locked to another account.' };
+    }
     const token = scopeToken;
     const generation = authGeneration;
-    for (const [cat, val] of Object.entries(budgetEdits)) {
-      if (getAuthGeneration() !== generation || scopeTokenRef.current !== token) return;
-      const parsed = parseFloat(val);
-      const amount =
-        Number.isFinite(parsed) && parsed >= 0 ? fromCentavos(toCentavos(parsed)) : 0;
-      await setBudgetTarget(cat, amount, monthStr);
+    const session = editorSessionRef.current;
+    const startedMonthStr = monthStr;
+    const isStaleEditor = () =>
+      session !== editorSessionRef.current ||
+      startedMonthStr !== monthStrRef.current;
+    if (changes.length === 0) {
+      if (!isStaleEditor()) {
+        closeEditor(true);
+        setBudgetStatusMsg('No budget changes to save.');
+      }
+      return { ok: true, message: 'No budget changes to save.' };
     }
-    if (getAuthGeneration() !== generation || scopeTokenRef.current !== token) return;
-    restoreEditBudgetsFocusRef.current = true;
-    setEditingBudgets(false);
-    setBudgetVersion((v) => v + 1); // trigger re-fetch
+    try {
+      for (const change of changes) {
+        if (getAuthGeneration() !== generation || scopeTokenRef.current !== token) {
+          return { ok: false, message: 'Account changed while saving. Please reload.' };
+        }
+        if (scope === 'month') {
+          await setBudgetTarget(change.category, change.amount, startedMonthStr);
+        } else {
+          await setBudgetTarget(change.category, change.amount);
+        }
+      }
+      if (getAuthGeneration() !== generation || scopeTokenRef.current !== token) {
+        return { ok: false, message: 'Account changed while saving. Please reload.' };
+      }
+      const message =
+        scope === 'month'
+          ? `Saved ${changes.length} budget target${changes.length === 1 ? '' : 's'} for ${monthLabel}.`
+          : `Saved ${changes.length} monthly default target${changes.length === 1 ? '' : 's'}.`;
+      if (!isStaleEditor()) {
+        closeEditor(true);
+        setBudgetStatusMsg(message);
+      }
+      setBudgetVersion((v) => v + 1);
+      return { ok: true, message };
+    } catch {
+      if (getAuthGeneration() !== generation || scopeTokenRef.current !== token) {
+        return { ok: false, message: 'Account changed while saving. Please reload.' };
+      }
+      return { ok: false, message: 'Failed to save budget targets. Please try again.' };
+    }
   };
 
   const handleCancelBudgets = () => {
-    restoreEditBudgetsFocusRef.current = true;
-    setEditingBudgets(false);
+    setBudgetStatusMsg(null);
+    closeEditor(true);
   };
 
   const handlePrevMonth = () => {
+    editorSessionRef.current += 1;
     restoreEditBudgetsFocusRef.current = false;
     setEditingBudgets(false);
+    setEditorFocusCategory(null);
+    setBudgetStatusMsg(null);
     setMonthYear(getPreviousMonthYear(monthYear));
   };
 
   const handleNextMonth = () => {
+    editorSessionRef.current += 1;
     restoreEditBudgetsFocusRef.current = false;
     setEditingBudgets(false);
+    setEditorFocusCategory(null);
+    setBudgetStatusMsg(null);
     setMonthYear(getNextMonthYear(monthYear));
   };
 
   const handleSelectTrendMonth = (nextMonthYear: MonthYear) => {
+    editorSessionRef.current += 1;
     restoreEditBudgetsFocusRef.current = false;
     setEditingBudgets(false);
+    setEditorFocusCategory(null);
+    setBudgetStatusMsg(null);
     setMonthYear(nextMonthYear);
   };
 
@@ -365,54 +423,6 @@ export function MonthlySummaryCard() {
   }
   const transferVolume = fromCentavos(transferCentavos);
 
-  const budgetEditor = (
-    <div className="surface-card border-hairline rounded-xl border p-4 shadow-xs sm:p-6">
-      <h2
-        ref={budgetEditorHeadingRef}
-        tabIndex={-1}
-        className="mb-1 text-base font-semibold ink-primary focus:outline-none"
-      >
-        Budget Targets
-      </h2>
-      <p className="mb-4 text-xs ink-muted">
-        Monthly targets for {monthLabel}
-      </p>
-      <div className="space-y-3">
-        {Object.entries(budgetEdits).map(([cat, value]) => (
-          <div key={cat} className="flex items-center gap-4">
-            <span className="w-36 shrink-0 truncate text-sm font-medium ink-secondary">
-              {cat}
-            </span>
-            <div className="relative max-w-48 flex-1">
-              <span className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-sm ink-muted">
-                ₱
-              </span>
-              <input
-                type="number"
-                step="0.01"
-                min="0"
-                aria-label={`${cat} budget target`}
-                value={value}
-                onChange={(e) =>
-                  setBudgetEdits({ ...budgetEdits, [cat]: e.target.value })
-                }
-                className="tabular-money surface-card border-hairline ink-primary min-h-11 w-full rounded-lg border py-1.5 pl-8 pr-3 text-sm transition-colors focus-visible:border-[var(--accent-ring)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:min-h-9"
-              />
-            </div>
-          </div>
-        ))}
-      </div>
-      <div className="mt-4 flex justify-end gap-2">
-        <Button variant="ghost" size="sm" onClick={handleCancelBudgets}>
-          Cancel
-        </Button>
-        <Button variant="primary" size="sm" onClick={handleSaveBudgets}>
-          Save Budgets
-        </Button>
-      </div>
-    </div>
-  );
-
   return (
     <div className="space-y-6">
       {migrationBanner}
@@ -441,8 +451,28 @@ export function MonthlySummaryCard() {
       */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-12 lg:items-start">
         <div className="flex min-w-0 flex-col gap-6 lg:col-span-7">
+          {budgetStatusMsg && !editingBudgets && (
+            <p
+              role="status"
+              aria-live="polite"
+              data-testid="budget-save-status"
+              className="rounded-lg border border-[var(--semantic-positive)]/30 bg-semantic-positive-soft px-3 py-2 text-sm text-semantic-positive"
+            >
+              {budgetStatusMsg}
+            </p>
+          )}
           {editingBudgets ? (
-            budgetEditor
+            <BudgetEditor
+              rows={budgetSummary.rows}
+              categories={categories}
+              budgetTargets={rawBudgetTargets}
+              monthStr={monthStr}
+              monthLabel={monthLabel}
+              hideAmounts={hideAmounts}
+              initialFocusCategory={editorFocusCategory}
+              onCancel={handleCancelBudgets}
+              onSave={handleSaveBudgets}
+            />
           ) : (
             <BudgetWatchlist
               rows={budgetSummary.rows}
@@ -450,8 +480,9 @@ export function MonthlySummaryCard() {
               totalSpent={budgetSummary.totalSpent}
               totalDifference={budgetSummary.totalDifference}
               hideAmounts={hideAmounts}
-              monthLabel={monthLabel}
+              monthStr={monthStr}
               onEditBudgets={handleEditBudgets}
+              onSetBudget={handleSetBudget}
               editButtonRef={editBudgetsButtonRef}
               showHealthSummary
               prioritizeAlerts

@@ -7,6 +7,8 @@
 
 ## Purpose
 
+> **v0.35.0 Budget UX addendum:** The budget summary/row presentation changed in [`budget-ux-improvements.md`](./budget-ux-improvements.md) (DD-101–DD-108) and supersedes the v0.32.0 BudgetWatchlist notes about the signed `Difference` summary, mobile Difference alignment, capped progressbar ARIA, and `/plan` `showAllByDefault`. Tokens-only color, `.tabular-money`, AA no-opacity, ≥44px below `lg` / compact desktop, `hideAmounts` masking, reduced motion, and focus/restore guarantees below remain in force.
+>
 > **v0.31.0 Overview follow-up:** [`overview-redesign.md`](./overview-redesign.md) supersedes the Overview-specific layout details in M1 (wide accounts table replaced by compact `AccountsSnapshot`, unified Expense-first Breakdown on all viewports, compact `BalanceSheetSummary`). The accessibility, neutral liability, empty-state, skip-link, and focus/touch guarantees below remain in force.
 
 Close the blockers, highs, mediums, and low findings from the 2026-12-27 Design Checker audit of the Expense Tracker PWA across desktop/tablet/mobile and Light/Twilight/System themes. The revamp is presentation, interaction, accessibility, and documentation work only: it does not change the IndexedDB schema (v19), sync/outbox/scope fencing, auth flow, static export, or PWA theme boot storage key.

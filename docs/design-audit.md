@@ -5,6 +5,23 @@ Expense Tracker static export. It is local-only: no `.env.local` values are
 read, no Supabase/Phisix connection is made, and the seed script aborts any
 non-loopback network request.
 
+## 0. Mandatory preflight (design governance)
+
+Before launching the harness or proposing visual changes:
+
+1. Read [DESIGN.md](../DESIGN.md) and [DESIGN_DECISIONS.md](../DESIGN_DECISIONS.md)
+   first, then the feature spec(s) for each route under review (for example
+   [budget-ux-improvements.md](../specs/budget-ux-improvements.md) for `/` and
+   `/plan?tab=budgets`).
+2. List every active `Accepted` decision relevant to the surface and check for
+   conflicts before reporting findings. If a finding conflicts with an
+   `Accepted` decision, do not recommend a silent reversal: cite the decision ID
+   and propose a superseding entry with rationale; only an explicit supersession
+   in `DESIGN_DECISIONS.md` unblocks the change.
+3. Begin the Design Checker report with the decision IDs consulted and any
+   supersession recommendations, then findings, then a PASS/FAIL/BLOCKED
+   verdict.
+
 ## 1. Prerequisites, build and serve a blank-env static export
 
 Install dependencies and the Playwright Chromium browser once:
@@ -51,8 +68,11 @@ The seed script waits for the app's `No data yet` empty state, writes IDB v21
 (18-store) records relative to the current and previous month (plus a next-month payout
 cycle), reloads and verifies the Overview renders `Net Cash Flow` plus the
 conditional Due & Payday card, verifies `/settings?section=templates`, the
-seeded `/plan?tab=payout` and `/plan?tab=bills` states (including the Show
-Completed / Inactive toggle), returns to Overview, then closes the context. The
+seeded `/plan?tab=budgets` state (Monthly Budget, unbudgeted `Set budget`,
+collapsed inactive toggle, and editor `Override`/`Default`/`Not set` badges +
+`Copy last month`), the seeded `/plan?tab=payout` and `/plan?tab=bills` states
+(including the Show Completed / Inactive toggle), returns to Overview, then
+closes the context. The
 fixture covers:
 
 - Active asset accounts (BPI Checking, GCash Wallet, Cash Wallet, Emergency
@@ -65,9 +85,15 @@ fixture covers:
 - Current-month and previous-month transactions including income, expenses,
   a contra-expense refund, an atomic transfer fee, a credit-card payment, and
   a reconciliation adjustment.
-- Current/previous month `budgetTargets` with over (Food & Dining), near limit
-  (Groceries), on-track (Utilities, Transport, Bank Fees), and unbudgeted
-  spending (Health), plus an inactive unbudgeted category (Entertainment).
+- Seven budget targets mix global defaults (`month: null`: Food & Dining 3000,
+  Groceries 4500, Utilities 2500, Transport 2000, Bank Fees 100) with month
+  overrides (current-month Groceries 5000 keeps the near-limit 90% state;
+  previous-month Food & Dining 2800 demonstrates Copy last month). Current
+  effective plans preserve over (Food & Dining), near limit (Groceries),
+  on-track (Utilities, Transport, Bank Fees), unbudgeted spending (Health), and
+  inactive unbudgeted (Entertainment) states, and exercise the editor's
+  Default/Override/Not set source badges, Copy last month, and unbudgeted
+  Set budget action.
 - Two `payoutPlans` cycles: a current-month cycle with multiple income sources,
   account-grouped allocations (checked/unchecked, fractional labels, due days,
   transfer-checklist rows, and a live-linked installment weekly sinking share),
@@ -147,11 +173,16 @@ For every matrix cell and opened surface:
   (and the same for `document.body`); open mobile menus/sheets too.
 - **AA contrast:** normal text ≥ 4.5:1, large text and UI controls ≥ 3:1 in both
   Light and Twilight; semantic status text must not rely on color alone.
-- **Opened editors/dialogs in viewport and focus-managed:** inline budget/payout
-  editors, `QuickAddSheet`, `EditTransactionModal`, `ConfirmDialog`, and
-  `ReconcileDrawer` must open fully within the viewport with an internal scroll
-  surface, initial focus inside, Tab/Shift+Tab trap, Escape behavior, focus
-  restore, and body scroll lock.
+- **Opened editors/dialogs in viewport and focus-managed:** modal dialogs and
+  sheets (`QuickAddSheet`, `EditTransactionModal`, `ConfirmDialog`,
+  `ReconcileDrawer`, payout/installment modals) must open fully within the
+  viewport with an internal scroll surface, initial focus inside, Tab/Shift+Tab
+  trap, Escape behavior, focus restore, and body scroll lock. The inline
+  `BudgetEditor` on `/` and `/plan?tab=budgets` replaces the `Monthly Budget`
+  watchlist in place, focuses the `Budget Targets` heading (or the category
+  input from `Set budget`), restores focus to `Edit Budgets` on Cancel/Save, has
+  no focus trap, and keeps its sticky footer above the mobile `BottomNav` and
+  safe-area inset without covering inputs at 320×640 and 390×844.
 - **No mid-number wrap or truncation:** currency/date/running-balance values
   keep `.tabular-money` and never break mid-figure (`white-space: nowrap`), get
   ellipsized, or clip at 320/390px; labels may wrap instead.

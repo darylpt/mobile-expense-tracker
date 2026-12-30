@@ -1,5 +1,5 @@
 import React from 'react';
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MonthlySummaryCard } from './MonthlySummaryCard';
 import { BudgetWatchlist } from './BudgetWatchlist';
 import { CategoryBreakdown } from './CategoryBreakdown';
@@ -106,7 +106,9 @@ jest.mock('@/lib/idb', () => ({
   DuplicateOccurrenceError: class DuplicateOccurrenceError extends Error {},
   getAllBudgetTargets: () => mockGetAllBudgetTargets(),
   setBudgetTarget: (cat: string, amount: number, month?: string) =>
-    mockSetBudgetTarget(cat, amount, month),
+    month === undefined
+      ? mockSetBudgetTarget(cat, amount)
+      : mockSetBudgetTarget(cat, amount, month),
   getAllOccurrenceResolutions: async () => [],
   skipOccurrence: jest.fn(),
   restoreOccurrence: jest.fn(),
@@ -331,7 +333,7 @@ beforeEach(() => {
 });
 
 describe('BudgetWatchlist', () => {
-  test('renders planned, actual, and signed difference without hidden mobile classes', () => {
+  test('renders Monthly Budget summary, exception line, simplified budgeted rows, and collapsed inactive categories', () => {
     const rows: BudgetProgressRow[] = [
       {
         category: 'Food',
@@ -368,12 +370,14 @@ describe('BudgetWatchlist', () => {
         totalPlanned={3000}
         totalSpent={3350}
         totalDifference={-350}
-        monthLabel="December 2026"
       />
     );
 
-    const section = screen.getByRole('region', { name: 'Budget Watchlist' });
+    const section = screen.getByRole('region', { name: 'Monthly Budget' });
     expect(section).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'Monthly Budget' })).toBeTruthy();
+    expect(screen.queryByText('Budget Watchlist')).toBeNull();
+    expect(screen.queryByText('December 2026')).toBeNull();
 
     // Must never be hidden on mobile viewports
     let node: HTMLElement | null = section;
@@ -385,35 +389,67 @@ describe('BudgetWatchlist', () => {
     // Plan-compatible default behavior: no Overview health summary.
     expect(screen.queryByTestId('budget-health-summary')).toBeNull();
 
-    // Header totals with exact signed difference; values must not truncate.
-    const plannedTotal = screen.getByText('₱3,000.00');
-    expect(plannedTotal).toBeTruthy();
-    expect(plannedTotal.className).not.toContain('truncate');
-    const actualTotal = screen.getByText('₱3,350.00');
-    expect(actualTotal).toBeTruthy();
-    expect(actualTotal.className).not.toContain('truncate');
-    const diffTotal = screen.getByText('-₱350.00');
-    expect(diffTotal).toBeTruthy();
-    const diffBlock = screen.getByText('Difference').parentElement as HTMLElement;
-    expect(diffBlock.className).toContain('sm:text-right');
-    expect(diffBlock.className.split(' ')).not.toContain('text-right');
-    expect(diffTotal.className).not.toContain('truncate');
+    // Summary labels are Planned / Spent / Over with magnitude under the last label.
+    expect(screen.getByTestId('budget-summary-planned-label').textContent).toBe('Planned');
+    expect(screen.getByTestId('budget-summary-spent-label').textContent).toBe('Spent');
+    expect(screen.getByTestId('budget-summary-net-label').textContent).toBe('Over');
+    expect(screen.getByTestId('budget-summary-planned').textContent).toBe('₱3,000.00');
+    expect(screen.getByTestId('budget-summary-spent').textContent).toBe('₱3,350.00');
+    const netValue = screen.getByTestId('budget-summary-net-value');
+    expect(netValue.textContent).toBe('₱350.00');
+    expect(netValue.className).toContain('text-semantic-danger');
+    expect(netValue.className).toContain('whitespace-nowrap');
+    expect(netValue.className).not.toContain('truncate');
+    // Compact mobile row (label left / value right), column layout at sm+.
+    const plannedCell = screen.getByTestId('budget-summary-planned-label').parentElement!;
+    expect(plannedCell.className).toContain('justify-between');
+    expect(plannedCell.className).toContain('sm:block');
+    expect(screen.getByTestId('budget-exception-line').textContent).toBe(
+      '1 category over budget'
+    );
 
-    // Category names wrap instead of truncating, and top lines can wrap.
+    // Budgeted row: category + badge, spent of planned, bar, status/percent, outcome.
+    const foodRow = screen.getByTestId('budget-row-Food');
     const foodLabel = screen.getByText('Food');
     expect(foodLabel.className).not.toContain('truncate');
+    expect(foodLabel.className).toContain('break-words');
     expect(foodLabel.parentElement?.className).toContain('flex-wrap');
-
-    // Over-budget row displays negative difference with '-' sign and clamped 100% width
-    expect(screen.getByText('-₱500.00')).toBeTruthy();
+    expect(within(foodRow).getByTestId('budget-row-spent-planned').textContent).toBe(
+      '₱2,500.00 of ₱2,000.00'
+    );
+    expect(within(foodRow).getByText('Over')).toBeTruthy();
+    expect(within(foodRow).getByTestId('budget-row-meta').textContent).toBe(
+      'Over · 125% used'
+    );
+    expect(within(foodRow).getByTestId('budget-row-outcome').textContent).toBe(
+      '₱500.00 over'
+    );
+    expect(within(foodRow).queryByText('-₱500.00')).toBeNull();
     const foodBar = screen.getByRole('progressbar', { name: 'Food budget usage' });
     expect((foodBar.firstElementChild as HTMLElement).style.width).toBe('100%');
+    expect(foodBar.getAttribute('aria-valuemin')).toBe('0');
+    expect(foodBar.getAttribute('aria-valuemax')).toBe('125');
+    expect(foodBar.getAttribute('aria-valuenow')).toBe('125');
+    expect(foodBar.getAttribute('aria-valuetext')).toBe(
+      '125% used, ₱500.00 over budget'
+    );
+    expect(foodBar.parentElement).toBe(foodRow);
 
-    // Warning row displays 85% width
+    const utilitiesRow = screen.getByTestId('budget-row-Utilities');
+    expect(within(utilitiesRow).getByText('Near limit')).toBeTruthy();
+    expect(within(utilitiesRow).getByTestId('budget-row-meta').textContent).toBe(
+      'Near limit · 85% used'
+    );
+    const utilitiesOutcome = within(utilitiesRow).getByTestId('budget-row-outcome');
+    expect(utilitiesOutcome.textContent).toBe('₱150.00 left');
+    expect(utilitiesOutcome.className).toContain('text-semantic-warning');
     const utilitiesBar = screen.getByRole('progressbar', { name: 'Utilities budget usage' });
     expect((utilitiesBar.firstElementChild as HTMLElement).style.width).toBe('85%');
+    expect(utilitiesBar.getAttribute('aria-valuemax')).toBe('100');
+    expect(utilitiesBar.getAttribute('aria-valuenow')).toBe('85');
+    expect(utilitiesBar.getAttribute('aria-valuetext')).toBe('85% used');
 
-    // Inactive ₱0 unbudgeted category collapsed behind toggle
+    // Inactive unbudgeted category collapsed behind toggle (default on both routes).
     expect(screen.queryByText('Travel')).toBeNull();
     const toggle = screen.getByRole('button', { name: 'Show 1 inactive category' });
     expect(toggle.className).toContain('focus-visible:ring-2');
@@ -423,14 +459,19 @@ describe('BudgetWatchlist', () => {
     expect(travelLabel).toBeTruthy();
     expect(travelLabel.className).not.toContain('opacity');
     expect(travelLabel.className).toContain('ink-secondary');
-    let travelRow: HTMLElement | null = travelLabel;
-    while (travelRow && travelRow.textContent?.includes('Travel')) {
-      expect(travelRow.className).not.toMatch(/opacity-(45|55)/);
-      travelRow = travelRow.parentElement;
+    const travelRow = screen.getByTestId('budget-row-Travel');
+    expect(within(travelRow).queryByRole('progressbar')).toBeNull();
+    expect(within(travelRow).getByText('No budget set')).toBeTruthy();
+    expect(within(travelRow).queryByRole('button', { name: 'Set budget' })).toBeNull();
+    expect(screen.queryByText('No target set')).toBeNull();
+    let travelNode: HTMLElement | null = travelLabel;
+    while (travelNode && travelNode.textContent?.includes('Travel')) {
+      expect(travelNode.className).not.toMatch(/opacity-(45|55)/);
+      travelNode = travelNode.parentElement;
     }
   });
 
-  test('renders 0% progress bar width (never NaN%) on empty months', () => {
+  test('renders 0% progress bar width (never NaN%) on budgeted empty rows and no progressbar for unbudgeted rows', () => {
     const emptyRows: BudgetProgressRow[] = [
       {
         category: 'Food',
@@ -458,20 +499,130 @@ describe('BudgetWatchlist', () => {
         totalPlanned={1000}
         totalSpent={0}
         totalDifference={1000}
-        showAllByDefault
       />
     );
 
     const bars = screen.getAllByRole('progressbar');
-    expect(bars.length).toBe(2);
-    for (const bar of bars) {
-      const fill = bar.firstElementChild as HTMLElement;
-      expect(fill.style.width).toBe('0%');
-      expect(fill.style.width).not.toContain('NaN');
-    }
+    expect(bars.length).toBe(1);
+    const fill = bars[0].firstElementChild as HTMLElement;
+    expect(fill.style.width).toBe('0%');
+    expect(fill.style.width).not.toContain('NaN');
+
+    // No exceptions: Left is positive and no exception line renders.
+    expect(screen.getByTestId('budget-summary-net-label').textContent).toBe('Left');
+    expect(screen.getByTestId('budget-summary-net-value').className).toContain(
+      'text-semantic-positive'
+    );
+    expect(screen.queryByTestId('budget-exception-line')).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show 1 inactive category' }));
+    const inactiveRow = screen.getByTestId('budget-row-Food');
+    expect(within(inactiveRow).queryByRole('progressbar')).toBeNull();
+    expect(within(inactiveRow).getByText('No budget set')).toBeTruthy();
   });
 
-  test('renders health counts, alerts-first row order, and a single Edit Budgets button when Overview props are enabled', () => {
+  test('shows neutral Left with exception variants for over-budget and unbudgeted spending', () => {
+    const overRow: BudgetProgressRow = {
+      category: 'Food',
+      planned: 1000,
+      spent: 1200,
+      difference: -200,
+      percentUsed: 120,
+      status: 'over',
+      hasActivity: true,
+    };
+    const okRow: BudgetProgressRow = {
+      category: 'Utilities',
+      planned: 3000,
+      spent: 500,
+      difference: 2500,
+      percentUsed: 16.7,
+      status: 'ok',
+      hasActivity: true,
+    };
+    const unbudgetedRow: BudgetProgressRow = {
+      category: 'Groceries',
+      planned: 0,
+      spent: 300,
+      difference: -300,
+      percentUsed: 0,
+      status: 'unbudgeted',
+      hasActivity: true,
+    };
+
+    const { rerender } = render(
+      <BudgetWatchlist
+        rows={[overRow, okRow, unbudgetedRow]}
+        totalPlanned={4000}
+        totalSpent={2000}
+        totalDifference={2000}
+        onSetBudget={jest.fn()}
+      />
+    );
+    expect(screen.getByTestId('budget-summary-net-label').textContent).toBe('Left');
+    const netValue = screen.getByTestId('budget-summary-net-value');
+    expect(netValue.textContent).toBe('₱2,000.00');
+    expect(netValue.className).not.toContain('text-semantic-positive');
+    expect(screen.getByTestId('budget-exception-line').textContent).toBe(
+      '₱300.00 unbudgeted · 1 category over budget'
+    );
+
+    // Unbudgeted row: no progressbar, one-tap Set budget, no signed difference/target text.
+    const unbudgetedRowEl = screen.getByTestId('budget-row-Groceries');
+    expect(within(unbudgetedRowEl).queryByRole('progressbar')).toBeNull();
+    expect(within(unbudgetedRowEl).getByTestId('budget-row-spent').textContent).toBe('₱300.00 spent');
+    expect(within(unbudgetedRowEl).getByText('No budget set')).toBeTruthy();
+    expect(within(unbudgetedRowEl).getByRole('button', { name: 'Set budget for Groceries' })).toBeTruthy();
+    expect(within(unbudgetedRowEl).queryByText('-₱300.00')).toBeNull();
+    expect(within(unbudgetedRowEl).queryByText('No target set')).toBeNull();
+
+    // Only unbudgeted exception variant.
+    rerender(
+      <BudgetWatchlist
+        rows={[okRow, unbudgetedRow]}
+        totalPlanned={3000}
+        totalSpent={800}
+        totalDifference={2200}
+      />
+    );
+    expect(screen.getByTestId('budget-exception-line').textContent).toBe(
+      'Includes ₱300.00 unbudgeted spending'
+    );
+    expect(screen.getByTestId('budget-summary-net-value').className).not.toContain(
+      'text-semantic-positive'
+    );
+
+    // Only over exception variant.
+    rerender(
+      <BudgetWatchlist
+        rows={[overRow, okRow]}
+        totalPlanned={4000}
+        totalSpent={1700}
+        totalDifference={2300}
+      />
+    );
+    expect(screen.getByTestId('budget-exception-line').textContent).toBe(
+      '1 category over budget'
+    );
+
+    // hideAmounts masks exception line amounts.
+    rerender(
+      <BudgetWatchlist
+        rows={[overRow, okRow, unbudgetedRow]}
+        totalPlanned={4000}
+        totalSpent={2000}
+        totalDifference={2000}
+        hideAmounts
+      />
+    );
+    expect(screen.getByTestId('budget-exception-line').textContent).toBe(
+      '**** unbudgeted · 1 category over budget'
+    );
+    expect(screen.getByTestId('budget-summary-net-value').textContent).toBe('****');
+    expect(screen.getByTestId('budget-row-Groceries').textContent).toContain('**** spent');
+  });
+
+  test('renders health counts, alert-first row order, and a single Edit Budgets button when Overview props are enabled', () => {
     const rows: BudgetProgressRow[] = [
       {
         category: 'Groceries',
@@ -510,6 +661,7 @@ describe('BudgetWatchlist', () => {
         hasActivity: true,
       },
     ];
+    const onSetBudget = jest.fn();
 
     render(
       <BudgetWatchlist
@@ -520,6 +672,7 @@ describe('BudgetWatchlist', () => {
         showHealthSummary
         prioritizeAlerts
         onEditBudgets={jest.fn()}
+        onSetBudget={onSetBudget}
       />
     );
 
@@ -530,14 +683,16 @@ describe('BudgetWatchlist', () => {
     expect(screen.getByTestId('budget-health-ok').textContent).toBe('1 on track');
 
     const order = screen
-      .getAllByRole('progressbar')
-      .map((bar) => bar.getAttribute('aria-label'));
-    expect(order).toEqual([
-      'Food budget usage',
-      'Utilities budget usage',
-      'Travel budget usage',
-      'Groceries budget usage',
-    ]);
+      .getAllByTestId(/^budget-row-/)
+      .filter((el) => el.hasAttribute('data-budget-category'))
+      .map((el) => el.getAttribute('data-budget-category'));
+    expect(order).toEqual(['Food', 'Utilities', 'Travel', 'Groceries']);
+
+    // Unbudgeted spending has no progressbar and exposes Set budget.
+    const travelRow = screen.getByTestId('budget-row-Travel');
+    expect(within(travelRow).queryByRole('progressbar')).toBeNull();
+    fireEvent.click(within(travelRow).getByRole('button', { name: 'Set budget for Travel' }));
+    expect(onSetBudget).toHaveBeenCalledWith('Travel');
 
     expect(screen.getAllByRole('button', { name: 'Edit Budgets' })).toHaveLength(1);
   });
@@ -584,9 +739,11 @@ describe('BudgetWatchlist', () => {
     expect(screen.queryByTestId('budget-health-summary')).toBeNull();
     expect(
       screen
-        .getAllByRole('progressbar')
-        .map((bar) => bar.getAttribute('aria-label'))
-    ).toEqual(['Groceries budget usage', 'Food budget usage']);
+        .getAllByTestId(/^budget-row-/)
+        .filter((el) => el.hasAttribute('data-budget-category'))
+        .map((el) => el.getAttribute('data-budget-category'))
+    ).toEqual(['Groceries', 'Food']);
+    expect(screen.getByRole('button', { name: 'Show 1 inactive category' })).toBeTruthy();
 
     rerender(
       <BudgetWatchlist
@@ -596,12 +753,139 @@ describe('BudgetWatchlist', () => {
         totalDifference={0}
         showHealthSummary
         prioritizeAlerts
-        showAllByDefault
       />
     );
     expect(screen.getByTestId('budget-health-empty').textContent).toBe(
       'No budgets or spending yet for this month.'
     );
+    expect(screen.getByRole('button', { name: 'Show 1 inactive category' })).toBeTruthy();
+  });
+
+  test('shows At limit at 100%, Near limit below 100%, and current-month pacing only with masking', () => {
+    const rows: BudgetProgressRow[] = [
+      {
+        category: 'Utilities',
+        planned: 500,
+        spent: 500,
+        difference: 0,
+        percentUsed: 100,
+        status: 'warn',
+        hasActivity: true,
+      },
+      {
+        category: 'Groceries',
+        planned: 1000,
+        spent: 850,
+        difference: 150,
+        percentUsed: 85,
+        status: 'warn',
+        hasActivity: true,
+      },
+      {
+        category: 'Food',
+        planned: 1000,
+        spent: 400,
+        difference: 600,
+        percentUsed: 40,
+        status: 'ok',
+        hasActivity: true,
+      },
+    ];
+
+    const { rerender } = render(
+      <BudgetWatchlist
+        rows={rows}
+        totalPlanned={2500}
+        totalSpent={1750}
+        totalDifference={750}
+        monthStr="2026-12"
+        todayIso="2026-12-10"
+      />
+    );
+
+    const utilitiesRow = screen.getByTestId('budget-row-Utilities');
+    expect(within(utilitiesRow).getByText('At limit')).toBeTruthy();
+    expect(within(utilitiesRow).getByTestId('budget-row-meta').textContent).toBe(
+      'At limit · 100% used'
+    );
+    expect(within(utilitiesRow).getByTestId('budget-row-outcome').textContent).toBe(
+      '₱0.00 left'
+    );
+    const groceriesRow = screen.getByTestId('budget-row-Groceries');
+    expect(within(groceriesRow).getByText('Near limit')).toBeTruthy();
+    const foodRow = screen.getByTestId('budget-row-Food');
+    expect(within(foodRow).getByTestId('budget-row-meta').textContent).toContain(
+      '· ₱27.27/day left for 22 days'
+    );
+
+    // hideAmounts masks row context, summary, outcome, and pacing amounts.
+    rerender(
+      <BudgetWatchlist
+        rows={rows}
+        totalPlanned={2500}
+        totalSpent={1750}
+        totalDifference={750}
+        monthStr="2026-12"
+        todayIso="2026-12-10"
+        hideAmounts
+      />
+    );
+    expect(screen.getByTestId('budget-row-Food').textContent).toContain(
+      '****/day left for 22 days'
+    );
+    expect(screen.getByTestId('budget-row-Food').textContent).not.toContain('₱');
+    expect(screen.getByTestId('budget-summary-planned').textContent).toBe('****');
+
+    // Past and future months omit pacing.
+    rerender(
+      <BudgetWatchlist
+        rows={rows}
+        totalPlanned={2500}
+        totalSpent={1750}
+        totalDifference={750}
+        monthStr="2026-11"
+        todayIso="2026-12-10"
+      />
+    );
+    expect(screen.getByTestId('budget-row-Food').textContent).not.toContain('/day left');
+    rerender(
+      <BudgetWatchlist
+        rows={rows}
+        totalPlanned={2500}
+        totalSpent={1750}
+        totalDifference={750}
+        monthStr="2027-01"
+        todayIso="2026-12-10"
+      />
+    );
+    expect(screen.getByTestId('budget-row-Food').textContent).not.toContain('/day left');
+  });
+
+  test('refund-only zero-target rows use the neutral no-budget treatment without pacing', () => {
+    render(
+      <BudgetWatchlist
+        rows={[
+          {
+            category: 'Food',
+            planned: 0,
+            spent: -100,
+            difference: 100,
+            percentUsed: 0,
+            status: 'ok',
+            hasActivity: true,
+          },
+        ]}
+        totalPlanned={0}
+        totalSpent={-100}
+        totalDifference={100}
+        monthStr="2026-12"
+        todayIso="2026-12-10"
+      />
+    );
+    const row = screen.getByTestId('budget-row-Food');
+    expect(within(row).queryByRole('progressbar')).toBeNull();
+    expect(within(row).getByText('No budget set')).toBeTruthy();
+    expect(row.textContent).not.toContain('/day left');
   });
 });
 
@@ -631,17 +915,20 @@ describe('MonthlySummaryCard', () => {
     expect(screen.queryAllByText('Transactions').filter((el) => el.tagName === 'P')).toHaveLength(0);
 
     // BudgetWatchlist is mounted without hidden class
-    const watchlist = screen.getByRole('region', { name: 'Budget Watchlist' });
+    const watchlist = screen.getByRole('region', { name: 'Monthly Budget' });
     let node: HTMLElement | null = watchlist;
     while (node && node !== container.parentElement) {
       expect(node.className).not.toMatch(/\bhidden\b/);
       node = node.parentElement;
     }
 
-    // Over-budget difference for Food (2000 planned - 2500 spent = -500) preserves '-' sign
+    // Over-budget Food row (2000 planned - 2500 spent = 500 over) uses plain-language outcome.
     await waitFor(() => {
-      expect(screen.getAllByText('-₱500.00').length).toBeGreaterThanOrEqual(1);
+      expect(screen.getByTestId('budget-row-Food').textContent).toContain('₱500.00 over');
     });
+    expect(
+      screen.getByRole('progressbar', { name: 'Food budget usage' }).getAttribute('aria-valuetext')
+    ).toBe('125% used, ₱500.00 over budget');
 
     // Account links point to static passbook detail route with query param
     const cashLink = screen.getByRole('link', { name: 'Cash' });
@@ -1052,10 +1339,10 @@ describe('MonthlySummaryCard', () => {
     const budgetHeading = screen.getByRole('heading', { name: 'Budget Targets' });
     expect(budgetHeading.getAttribute('tabindex')).toBe('-1');
     expect(document.activeElement).toBe(budgetHeading);
-    expect(budgetHeading.parentElement?.querySelector('input[type="number"]')).toBeTruthy();
+    expect(screen.getByLabelText('Food budget target')).toBeTruthy();
     // Editor replaces BudgetWatchlist in-place in the left/top slot.
-    expect(screen.queryByRole('region', { name: 'Budget Watchlist' })).toBeNull();
-    expect(budgetHeading.parentElement?.parentElement?.className).toContain('lg:col-span-7');
+    expect(screen.queryByRole('region', { name: 'Monthly Budget' })).toBeNull();
+    expect(screen.getByTestId('budget-editor').parentElement?.className).toContain('lg:col-span-7');
     const hero = screen.getByRole('region', { name: 'Monthly overview' });
     const accounts = screen.getByRole('region', { name: 'Accounts' });
     expect(hero.compareDocumentPosition(budgetHeading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -1072,8 +1359,10 @@ describe('MonthlySummaryCard', () => {
     await waitFor(() => {
       expect(mockSetBudgetTarget).toHaveBeenCalledWith('Food', 3500, '2026-12');
       expect(mockSetBudgetTarget).toHaveBeenCalledWith('Utilities', 1200, '2026-12');
-      expect(mockSetBudgetTarget).toHaveBeenCalledWith('Travel', 0, '2026-12');
     });
+    // Only changed rows are saved; unchanged/blank Travel is not written.
+    expect(mockSetBudgetTarget).toHaveBeenCalledTimes(2);
+    expect(mockSetBudgetTarget).not.toHaveBeenCalledWith('Travel', 0, '2026-12');
 
     // Ensure no call omitted monthStr (which would overwrite global defaults)
     for (const call of mockSetBudgetTarget.mock.calls) {
@@ -1083,8 +1372,108 @@ describe('MonthlySummaryCard', () => {
     await waitFor(() => {
       expect(screen.queryByRole('heading', { name: 'Budget Targets' })).toBeNull();
     });
-    expect(screen.getByRole('region', { name: 'Budget Watchlist' })).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'Monthly Budget' })).toBeTruthy();
+    expect(screen.getByTestId('budget-save-status').textContent).toBe(
+      'Saved 2 budget targets for December 2026.'
+    );
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Edit Budgets' }));
+  });
+
+  test('saving Monthly default scope writes global targets without a month argument', async () => {
+    setupMocks({
+      monthYear: { year: 2026, month: 11 },
+      budgetTargets: [
+        {
+          id: 'bt-global-food',
+          category: 'Food',
+          month: null,
+          amount: 2000,
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      ],
+    });
+    render(<MonthlySummaryCard />);
+    await waitFor(() => expect(mockGetAllBudgetTargets).toHaveBeenCalled());
+
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Budgets' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Monthly default' }));
+    expect((screen.getByLabelText('Food budget target') as HTMLInputElement).value).toBe('2000');
+    fireEvent.change(screen.getByLabelText('Food budget target'), { target: { value: '2500' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Budgets' }));
+
+    await waitFor(() => {
+      expect(mockSetBudgetTarget).toHaveBeenCalledWith('Food', 2500);
+    });
+    expect(mockSetBudgetTarget.mock.calls).toEqual([['Food', 2500]]);
+    await waitFor(() => {
+      expect(screen.getByTestId('budget-save-status').textContent).toBe(
+        'Saved 1 monthly default target.'
+      );
+    });
+  });
+
+  test('Set budget opens the shared editor focused on that category input', async () => {
+    setupMocks({
+      monthTransactions: [
+        {
+          id: 'tx-food',
+          amount: 2500,
+          date: '2026-12-10',
+          type: 'expense',
+          category: 'Food',
+          fromAccount: 'cash',
+          toAccount: null,
+          createdAt: 2,
+          updatedAt: 2,
+        },
+        {
+          id: 'tx-util',
+          amount: 120,
+          date: '2026-12-11',
+          type: 'expense',
+          category: 'Utilities',
+          fromAccount: 'cash',
+          toAccount: null,
+          createdAt: 3,
+          updatedAt: 3,
+        },
+      ],
+      allTransactions: [
+        {
+          id: 'tx-food',
+          amount: 2500,
+          date: '2026-12-10',
+          type: 'expense',
+          category: 'Food',
+          fromAccount: 'cash',
+          toAccount: null,
+          createdAt: 2,
+          updatedAt: 2,
+        },
+        {
+          id: 'tx-util',
+          amount: 120,
+          date: '2026-12-11',
+          type: 'expense',
+          category: 'Utilities',
+          fromAccount: 'cash',
+          toAccount: null,
+          createdAt: 3,
+          updatedAt: 3,
+        },
+      ],
+    });
+    render(<MonthlySummaryCard />);
+    await waitFor(() => expect(mockGetAllBudgetTargets).toHaveBeenCalled());
+
+    const utilitiesRow = screen.getByTestId('budget-row-Utilities');
+    expect(within(utilitiesRow).queryByRole('progressbar')).toBeNull();
+    fireEvent.click(within(utilitiesRow).getByRole('button', { name: 'Set budget for Utilities' }));
+
+    expect(screen.queryByRole('region', { name: 'Monthly Budget' })).toBeNull();
+    const utilitiesInput = screen.getByLabelText('Utilities budget target');
+    expect(document.activeElement).toBe(utilitiesInput);
   });
 
   test('budget editor Cancel closes the editor and restores Edit Budgets focus', async () => {
@@ -1101,6 +1490,56 @@ describe('MonthlySummaryCard', () => {
     expect(editButton).toBeTruthy();
     expect(document.activeElement).toBe(editButton);
     expect(mockSetBudgetTarget).not.toHaveBeenCalled();
+  });
+
+
+  test('month navigation during an in-flight save does not close a newly opened month editor or show stale status', async () => {
+    setupMocks({
+      monthYear: { year: 2026, month: 11 },
+      budgetTargets: [
+        {
+          id: 'bt-food',
+          category: 'Food',
+          month: '2026-12',
+          amount: 2000,
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      ],
+    });
+    let resolveSave: (() => void) | undefined;
+    const savePromise = new Promise<void>((resolve) => {
+      resolveSave = resolve;
+    });
+    mockSetBudgetTarget.mockImplementation(() => savePromise);
+
+    const { rerender } = render(<MonthlySummaryCard />);
+    await waitFor(() => expect(mockGetAllBudgetTargets).toHaveBeenCalled());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Edit Budgets' })).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Budgets' }));
+    fireEvent.change(screen.getByLabelText('Food budget target'), { target: { value: '3500' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Budgets' }));
+    await waitFor(() => expect(mockSetBudgetTarget).toHaveBeenCalled());
+
+    // User navigates to January and opens the editor there while December save is pending.
+    fireEvent.click(screen.getByRole('button', { name: 'Next month' }));
+    setupMocks({
+      monthYear: { year: 2027, month: 0 },
+      budgetTargets: [],
+    });
+    mockSetBudgetTarget.mockImplementation(() => savePromise);
+    rerender(<MonthlySummaryCard />);
+    await waitFor(() => expect(mockGetAllBudgetTargets).toHaveBeenCalled());
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Budgets' }));
+    expect(screen.getByRole('heading', { name: 'Budget Targets' })).toBeTruthy();
+
+    await act(async () => {
+      resolveSave?.();
+      await Promise.resolve();
+    });
+    await waitFor(() => expect(mockSetBudgetTarget).toHaveBeenCalledTimes(1));
+    expect(screen.getByRole('heading', { name: 'Budget Targets' })).toBeTruthy();
+    expect(screen.queryByTestId('budget-save-status')).toBeNull();
   });
 
   test('renders 0% bar widths on an empty month with no NaN widths', async () => {
@@ -1128,7 +1567,16 @@ describe('MonthlySummaryCard', () => {
         expenseCount: 0,
         transferCount: 0,
       },
-      budgetTargets: [],
+      budgetTargets: [
+        {
+          id: 'bt-food-jan',
+          category: 'Food',
+          month: '2026-01',
+          amount: 100,
+          createdAt: 1,
+          updatedAt: 1,
+        },
+      ],
     });
 
     render(<MonthlySummaryCard />);
@@ -1140,16 +1588,18 @@ describe('MonthlySummaryCard', () => {
     // No prior-month spending context for January 2026 (prior is December 2025).
     expect(screen.queryByTestId('overview-prior-month-context')).toBeNull();
 
-    // Expand inactive categories so every progress bar is rendered
-    fireEvent.click(screen.getByRole('button', { name: /Show 3 inactive categories/ }));
-
     const bars = screen.getAllByRole('progressbar');
-    expect(bars.length).toBe(3);
-    for (const bar of bars) {
-      const fill = bar.firstElementChild as HTMLElement;
-      expect(fill.style.width).toBe('0%');
-      expect(fill.style.width).not.toContain('NaN');
-    }
+    expect(bars.length).toBe(1);
+    const fill = bars[0].firstElementChild as HTMLElement;
+    expect(fill.style.width).toBe('0%');
+    expect(fill.style.width).not.toContain('NaN');
+
+    // Expand inactive categories: they have no budget target and no progressbar.
+    fireEvent.click(screen.getByRole('button', { name: /Show 2 inactive categories/ }));
+    expect(screen.getByTestId('budget-row-Utilities')).toBeTruthy();
+    expect(screen.getByTestId('budget-row-Travel')).toBeTruthy();
+    expect(screen.getAllByRole('progressbar')).toHaveLength(1);
+    expect(screen.getByTestId('budget-row-Utilities').textContent).toContain('No budget set');
   });
 
   test('renders Balance Sheet KPIs, rolls ups, internal transfer footnote, and no saved-this-month memo', async () => {
@@ -1231,7 +1681,7 @@ describe('MonthlySummaryCard', () => {
     await waitFor(() => expect(mockGetAllBudgetTargets).toHaveBeenCalled());
 
     const hero = screen.getByRole('region', { name: 'Monthly overview' });
-    const budget = screen.getByRole('region', { name: 'Budget Watchlist' });
+    const budget = screen.getByRole('region', { name: 'Monthly Budget' });
     const trend = screen.getByTestId('cash-flow-trend-chart');
     const accounts = screen.getByRole('region', { name: 'Accounts' });
     const recent = screen.getByRole('region', { name: 'Recent Transactions' });
@@ -1493,7 +1943,7 @@ describe('MonthlySummaryCard', () => {
     expect(settingsLink.getAttribute('href')).toBe('/settings');
     expect(screen.queryByRole('heading', { name: 'Breakdown' })).toBeNull();
     expect(screen.queryByRole('region', { name: 'Recent Transactions' })).toBeNull();
-    expect(screen.queryByRole('region', { name: 'Budget Watchlist' })).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Monthly Budget' })).toBeNull();
     expect(screen.queryByRole('region', { name: 'Balance Sheet' })).toBeNull();
   });
 
@@ -1841,7 +2291,7 @@ describe('MonthlySummaryCard Due & Payday placement', () => {
     render(<MonthlySummaryCard />);
     const dueCard = await screen.findByTestId('due-suggestions-card');
     const hero = screen.getByRole('region', { name: 'Monthly overview' });
-    const budget = await screen.findByRole('region', { name: 'Budget Watchlist' });
+    const budget = await screen.findByRole('region', { name: 'Monthly Budget' });
     expect(hero.compareDocumentPosition(dueCard) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(dueCard.compareDocumentPosition(budget) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
@@ -1861,7 +2311,7 @@ describe('MonthlySummaryCard Due & Payday placement', () => {
       moveTemplateTo: jest.fn(),
     });
     render(<MonthlySummaryCard />);
-    await screen.findByRole('region', { name: 'Budget Watchlist' });
+    await screen.findByRole('region', { name: 'Monthly Budget' });
     expect(screen.queryByTestId('due-suggestions-card')).toBeNull();
   });
 

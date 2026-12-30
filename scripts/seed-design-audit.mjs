@@ -11,10 +11,11 @@
 // The script never reads .env* files and aborts every non-loopback network
 // request. It opens the app once to reach the empty state, seeds IndexedDB
 // v21 records (18 stores; including accounts, categories, transactions,
-// budgetTargets, payoutPlans, installmentBills, transactionTemplates, and
-// occurrenceResolutions) relative to the current month (plus 6 Quick Add
-// templates and occurrence resolutions), verifies the app renders
-// them (including /plan payout and bills states), and closes the context.
+// global-default + month-override budgetTargets, payoutPlans, installmentBills,
+// transactionTemplates, and occurrenceResolutions) relative to the current
+// month (plus 6 Quick Add templates and occurrence resolutions), verifies the
+// app renders them (including /plan budgets, payout, and bills states), and
+// closes the context.
 // --reset removes the selected profile directory first; without it the profile
 // is reused and its app stores are deterministically replaced.
 
@@ -570,13 +571,22 @@ export function buildSeedData(reference = new Date()) {
       updatedAt: timestamp,
     });
   };
-  for (const month of [previousMonthKey, currentMonthKey]) {
-    addBudgetTarget(month, 'food', 3000);
-    addBudgetTarget(month, 'groceries', month === currentMonthKey ? 5000 : 4500);
-    addBudgetTarget(month, 'utilities', 2500);
-    addBudgetTarget(month, 'transport', 2000);
-    addBudgetTarget(month, 'bankFees', 100);
+  // Global defaults apply to every month unless overridden. Current-month
+  // effective plans keep the seeded states: Food over, Groceries near limit
+  // (90%), Utilities/Transport/Bank Fees on track, Health unbudgeted spending.
+  for (const [categoryKey, amount] of [
+    ['food', 3000],
+    ['groceries', 4500],
+    ['utilities', 2500],
+    ['transport', 2000],
+    ['bankFees', 100],
+  ]) {
+    addBudgetTarget(null, categoryKey, amount);
   }
+  // One current-month override (Groceries 5000 keeps the 90% near-limit state)
+  // and one previous-month override (Food 2800 demonstrates Copy last month).
+  addBudgetTarget(currentMonthKey, 'groceries', 5000);
+  addBudgetTarget(previousMonthKey, 'food', 2800);
 
   const payoutPlans = [
     {
@@ -923,6 +933,8 @@ export function buildSeedData(reference = new Date()) {
       cardOwedAccountId: accountIds.cardOwed,
       templateCount: transactionTemplates.length,
       occurrenceResolutionCount: occurrenceResolutions.length,
+      globalBudgetTargetCount: budgetTargets.filter((item) => item.month === null).length,
+      monthOverrideBudgetCount: budgetTargets.filter((item) => item.month !== null).length,
     },
   };
 }
@@ -1152,6 +1164,38 @@ async function run() {
       );
     }
 
+    // Verify the seeded /plan?tab=budgets states: Monthly Budget, source
+    // badges, Copy last month, unbudgeted Set budget, and collapsed inactive.
+    await page.goto(new URL('/plan?tab=budgets', options.url).href, {
+      waitUntil: 'domcontentloaded',
+    });
+    await page.getByRole('region', { name: 'Monthly Budget' }).waitFor({ timeout: 20_000 });
+    await page
+      .locator('[data-testid="budget-row-Health"]')
+      .getByRole('button', { name: 'Set budget' })
+      .waitFor({ timeout: 20_000 });
+    await page.getByRole('button', { name: 'Show 1 inactive category' }).waitFor({ timeout: 20_000 });
+    await page.getByRole('button', { name: 'Edit Budgets' }).click();
+    await page.getByRole('heading', { name: 'Budget Targets' }).waitFor({ timeout: 20_000 });
+    for (const [category, expected] of [
+      ['Groceries', 'Override'],
+      ['Food & Dining', 'Default'],
+      ['Health', 'Not set'],
+    ]) {
+      const badge = page.locator(`[data-testid="budget-source-${category}"]`);
+      await badge.waitFor({ timeout: 20_000 });
+      const text = (await badge.innerText()).trim();
+      if (text !== expected) {
+        throw new SeedCliError(
+          `Expected ${category} budget source badge "${expected}", got: ${text}`,
+          1,
+        );
+      }
+    }
+    await page.getByRole('button', { name: 'Copy last month' }).waitFor({ timeout: 20_000 });
+    await page.getByRole('button', { name: 'Cancel' }).click();
+    await page.getByRole('region', { name: 'Monthly Budget' }).waitFor({ timeout: 20_000 });
+
     // Verify the seeded /plan payout and bills states render, including the
     // contextual due pills, Show Completed / Inactive toggle, and inactive/completed bill styling.
     await page.goto(new URL('/plan?tab=payout', options.url).href, {
@@ -1194,7 +1238,7 @@ async function run() {
     console.log(`URL: ${options.url}`);
     console.log(`Profile: ${options.profile}`);
     console.log(
-      `Seeded: ${counts.accounts} accounts (${seedData.meta.archivedCount} archived, ${seedData.meta.liabilityCount} liabilities), ${counts.categories} categories, ${counts.transactions} transactions, ${counts.budgetTargets} budget targets (${seedData.meta.previousMonthKey}, ${seedData.meta.currentMonthKey}), ${counts.payoutPlans} payout plans, ${counts.installmentBills} installment bills (${seedData.meta.activeInstallmentBillCount} active, ${seedData.meta.inactiveInstallmentBillCount} inactive/completed), ${counts.transactionTemplates} templates, ${counts.occurrenceResolutions} occurrence resolutions`,
+      `Seeded: ${counts.accounts} accounts (${seedData.meta.archivedCount} archived, ${seedData.meta.liabilityCount} liabilities), ${counts.categories} categories, ${counts.transactions} transactions, ${counts.budgetTargets} budget targets (${seedData.meta.globalBudgetTargetCount} global defaults, ${seedData.meta.monthOverrideBudgetCount} month overrides for ${seedData.meta.previousMonthKey}/${seedData.meta.currentMonthKey}), ${counts.payoutPlans} payout plans, ${counts.installmentBills} installment bills (${seedData.meta.activeInstallmentBillCount} active, ${seedData.meta.inactiveInstallmentBillCount} inactive/completed), ${counts.transactionTemplates} templates, ${counts.occurrenceResolutions} occurrence resolutions`,
     );
     console.log(`Blocked non-local requests: ${blockedRequests.length}`);
     console.log('Design Checker launch hint:');

@@ -70,10 +70,21 @@ export interface SeedOccurrenceResolution {
   updatedAt: number;
 }
 
+export interface SeedBudgetTarget {
+  id: string;
+  category: string;
+  categoryId?: string | null;
+  month: string | null;
+  amount: number;
+  createdAt?: number;
+  updatedAt?: number;
+}
+
 export interface SeedData {
   accounts: SeedAccount[];
   categories: SeedCategory[];
   transactions: SeedTransaction[];
+  budgetTargets?: SeedBudgetTarget[];
   transactionTemplates?: SeedTransactionTemplate[];
   occurrenceResolutions?: SeedOccurrenceResolution[];
 }
@@ -160,6 +171,9 @@ export async function seedIndexedDB(page: Page, data: SeedData): Promise<void> {
     if (seedData.occurrenceResolutions && seedData.occurrenceResolutions.length > 0) {
       stores.push('occurrenceResolutions');
     }
+    if (seedData.budgetTargets && seedData.budgetTargets.length > 0) {
+      stores.push('budgetTargets');
+    }
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(stores, 'readwrite');
       for (const a of seedData.accounts) {
@@ -202,6 +216,17 @@ export async function seedIndexedDB(page: Page, data: SeedData): Promise<void> {
         const store = tx.objectStore('occurrenceResolutions');
         for (const resolution of seedData.occurrenceResolutions) {
           store.put(resolution);
+        }
+      }
+      if (seedData.budgetTargets && seedData.budgetTargets.length > 0) {
+        const store = tx.objectStore('budgetTargets');
+        for (const target of seedData.budgetTargets) {
+          store.put({
+            categoryId: null,
+            createdAt: now,
+            updatedAt: now,
+            ...target,
+          });
         }
       }
       tx.oncomplete = () => {

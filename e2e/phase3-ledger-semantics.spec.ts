@@ -170,7 +170,7 @@ async function expectLabeledAmount(page: Page, label: RegExp, amount: string): P
     .toBe(true);
 }
 
-/** Row root of a Budget Watchlist category, anchored by its progress bar. */
+/** Row root of a Monthly Budget category, anchored by its progress bar. */
 function budgetRow(page: Page, category: string) {
   return page.getByRole('progressbar', { name: `${category} budget usage` }).locator('xpath=..');
 }
@@ -263,9 +263,10 @@ for (const viewport of VIEWPORTS) {
     await expectLabeledAmount(page, /^Expenses$/, '₱800.00');
     await expectLabeledAmount(page, /^Income$/, '₱0.00');
     const diningRow = budgetRow(page, 'Dining');
-    await expect(diningRow.getByText('₱800.00', { exact: true })).toBeVisible();
-    await expect(diningRow.getByText('₱1,200.00', { exact: true })).toHaveCount(0);
-    await expect(diningRow).toContainText('₱2,000.00');
+    await expect(diningRow.getByTestId('budget-row-spent-planned')).toHaveText(
+      '₱800.00 of ₱2,000.00'
+    );
+    await expect(diningRow.getByTestId('budget-row-outcome')).toHaveText('₱1,200.00 left');
     await expect(overviewAccountRow(page, 'BPI Checking')).toContainText('₱19,200.00');
 
     // — Transfer 1000 BPI Checking -> GCash with + Fee 15 under Bank Fees —
@@ -503,8 +504,10 @@ test('Journey 3 (desktop): category rename propagates to transactions and budget
   const renamedBudgetBar = page.getByRole('progressbar', { name: 'Eating Out budget usage' });
   await expect(renamedBudgetBar).toBeVisible();
   const renamedBudgetRow = renamedBudgetBar.locator('xpath=..');
-  await expect(renamedBudgetRow.getByText('₱1,200.00', { exact: true })).toBeVisible();
-  await expect(renamedBudgetRow).toContainText('₱2,000.00');
+  await expect(renamedBudgetRow.getByTestId('budget-row-spent-planned')).toHaveText(
+    '₱1,200.00 of ₱2,000.00'
+  );
+  await expect(renamedBudgetRow.getByTestId('budget-row-outcome')).toHaveText('₱800.00 left');
   await expect(page.getByRole('progressbar', { name: 'Dining budget usage' })).toHaveCount(0);
   await expectLabeledAmount(page, /^Expenses$/, '₱1,200.00');
 });
