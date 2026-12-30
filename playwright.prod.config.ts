@@ -10,7 +10,7 @@ const PORT = 4173;
 
 export default defineConfig({
   testDir: './e2e',
-  testMatch: /(?:transaction-filter-persistence|account-archive-hide)\.spec\.ts/,
+  testMatch: /(?:transaction-filter-persistence|account-archive-hide|templates-due-suggestions)\.spec\.ts/,
   timeout: 30_000,
   expect: { timeout: 10_000 },
   fullyParallel: false,

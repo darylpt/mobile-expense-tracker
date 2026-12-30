@@ -235,12 +235,13 @@ Still open:
   against Supabase. Same-user sign-out → sign-in recovery is covered by
   unit/scope tests and has not been exercised in a live browser against
   Supabase. Hosted migration state is operator-managed and is not proven by
-  local tests. Migration `020_lockdown_non_managed_writes.sql` is local and
-  reviewable only; deploy the `v0.33.0` client first, then apply `020` through
-  the operator runbook (never against frozen staging or personal databases from
-  this repo's local test harness).
+  local tests. Personal production has `020_lockdown_non_managed_writes.sql`
+  applied (operator-verified 2026-12-29 after `v0.33.0` client rollout);
+  migration `021_templates_and_occurrence_resolutions.sql` is local/reviewable
+  and must be applied before deploying the `v0.34.0` client through the operator
+  runbook (never against frozen staging from this repo's local test harness).
 
-Closed by the outbox, revision and v0.33.0 hardening slices:
+Closed by the outbox, revision and v0.33.0/v0.34.0 hardening slices:
 
 - **Direct PostgREST DML bypass is closed.** Migration `020` drops the direct
   INSERT/UPDATE/DELETE policies on `stocks`, `stock_transactions`, `dividends`,
@@ -248,15 +249,20 @@ Closed by the outbox, revision and v0.33.0 hardening slices:
   DML/TRUNCATE/REFERENCES/TRIGGER grants from `authenticated` on those six
   tables and `sync_operation_receipts`, keeps `SELECT` for `authenticated`
   under existing RLS, and keeps `EXECUTE` on `apply_revision_write` for
-  `authenticated` only. `v0.33.0` removes all silent client direct-DML fallback
-  for those stores; `PGRST202`, `42501`/HTTP 403, unsupported-store errors, or
-  remote rows lacking numeric revisions block as `upgrade` with the payload
-  retained.
-- **Local deletes are archived atomically and recoverable.** Every `delete*`
-  API (all 11, including stock cascades and bulk by-date cash denominations)
-  writes a `local-delete` snapshot in the same IndexedDB transaction as the
-  removal and queue enqueue; acknowledged deletes clean the snapshot in the
-  cleanup transaction. Blocked deletes offer Restore item (cloud copy online /
+  `authenticated` only. Migration `021` adds `transaction_templates` and
+  `occurrence_resolutions` with the same RLS/CHECK/revision/LWW protections,
+  extends `apply_revision_write` with the two-store whitelist/defaults, and
+  grants `authenticated` SELECT-only access with RPC-only writes. `v0.33.0`
+  removes all silent client direct-DML fallback for the six v0.33 stores and
+  `v0.34.0` extends that protocol to the two new stores; `PGRST202`,
+  `42501`/HTTP 403, unsupported-store errors, or remote rows lacking numeric
+  revisions block as `upgrade` with the payload retained.
+- **Local deletes are archived atomically and recoverable.** Every delete/restore
+  API (including v0.34.0 `deleteTransactionTemplate` and `restoreOccurrence`,
+  plus stock cascades and bulk by-date cash denominations) writes a
+  `local-delete` snapshot via `enqueueLocalDeleteInTx` in the same IndexedDB
+  transaction as the removal and queue enqueue; acknowledged deletes clean the
+  snapshot in the cleanup transaction. Blocked deletes offer Restore item (cloud copy online /
   local snapshot offline / new UUID copy if the remote row is tombstoned) and
   confirmed Delete from cloud. Pull-removed rows remain recoverable through
   Recently removed by sync (new UUID copy, parent guards, confirmed dismiss).
@@ -291,11 +297,11 @@ Closed by the outbox, revision and v0.33.0 hardening slices:
 - Non-managed writes are acknowledged only after the RPC response or a verified
   read-only backfill; server metadata is excluded from the payload and
   comparison, and every record keeps the server revision it last saw.
-- `resyncAll()` no longer clears the queue; it iterates all 12 stores in
+- `resyncAll()` no longer clears the queue; it iterates all 14 stores in
   dependency order and enqueues only records with no queued entry, so paused,
   blocked and delete payloads survive a rebuild.
 - Sync completion is reported honestly: `last_sync_time` is written by
-  `backgroundSync()` only when all 12 pulls succeed, the queue is empty, and
+  `backgroundSync()` only when all 14 pulls succeed, the queue is empty, and
   the dataset replacement marker is `applied` at the active generation.
 
 ## 9. Regression coverage
@@ -303,9 +309,9 @@ Closed by the outbox, revision and v0.33.0 hardening slices:
 - `src/lib/auth-scope.test.ts` — generation publication, exact scope capture, invalidation
 - `src/context/AuthContext.test.tsx` — identity generations, filter-mirror clearing, sign-out recovery
 - `src/context/TransactionContext.test.tsx` — startup barrier, stale read/error/loading publication fences, sync lifecycle
-- `src/hooks/useAccounts.scope.test.tsx`, `useCategories.scope.test.tsx`, `useStocks.scope.test.tsx` — render-time bucket reset, cached-callback inertness, admission-time write gates
+- `src/hooks/useAccounts.scope.test.tsx`, `useCategories.scope.test.tsx`, `useStocks.scope.test.tsx`, `useTemplates.scope.test.tsx`, `useOccurrenceResolutions.scope.test.tsx` — render-time bucket reset, cached-callback inertness, admission-time write gates
 - `src/app/available-balance/page.scope.test.tsx`, `page.provider-scope.test.tsx` — balance and denomination reads/writes under verified, revoked, and transitioning scopes
 - `src/app/stocks/page.scope.test.tsx` and `src/lib/stock-prices.test.ts` — the live scope predicate reaching every price write
 - `src/components/auth/AuthGuard.test.tsx` — public login paths, failure-closed rendering, PIN precedence
-- `src/lib/outbox-safety.test.ts`, `src/lib/sync.test.ts`, `src/lib/sync-hardening.test.ts`, `src/lib/idb.test.ts` — owner stamps, pause/blocked/manual/upgrade states, no direct DML fallback, missing-revision state machine, pull preservation, deletion archive/restore/dismiss, revision RPC replay/conflict/fingerprint/manual reconciliation, frozen retry revisions and same-cycle chaining, explicit per-item/bulk resolve/discard, honest `last_sync_time`, and `resyncAll()` 12-store queue preservation
+- `src/lib/outbox-safety.test.ts`, `src/lib/sync.test.ts`, `src/lib/sync-hardening.test.ts`, `src/lib/idb.test.ts` — owner stamps, pause/blocked/manual/upgrade states, no direct DML fallback, missing-revision state machine, pull preservation, deletion archive/restore/dismiss, revision RPC replay/conflict/fingerprint/manual reconciliation, frozen retry revisions and same-cycle chaining, explicit per-item/bulk resolve/discard, honest `last_sync_time`, and `resyncAll()` 14-store queue preservation
 - `src/components/settings/CloudSyncSection.test.tsx`, `src/components/layout/__tests__/GlobalErrorBanner.test.tsx`, `e2e/sync-ux-hardening.spec.ts` — unified UI states, itemized decisions/masking/focus/ARIA, recovery disclosure, deterministic Design Checker fixtures for all 10 UX states

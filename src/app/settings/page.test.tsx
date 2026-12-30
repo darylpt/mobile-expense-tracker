@@ -4,7 +4,7 @@ import SettingsPage from './page';
 import { CsvImportPreview } from '@/components/forms/CsvImportPreview';
 import type { DatasetReplacementMarker } from '@/lib/dataset-replacement';
 import type { ParsedCsv } from '@/lib/csv-import';
-import type { Account, Category, Transaction } from '@/types';
+import type { Account, Category, Transaction, TransactionTemplate } from '@/types';
 import { THEME_STORAGE_KEY } from '@/lib/theme';
 
 let mockMarker: DatasetReplacementMarker | null;
@@ -56,6 +56,22 @@ const mockAddCategory = jest.fn(
 const mockUpdateCategory = jest.fn(async () => {});
 const mockDeleteCategory = jest.fn(async () => {});
 const mockMoveCategoryTo = jest.fn(async () => {});
+let mockTemplates: TransactionTemplate[] = [];
+const mockAddTemplate = jest.fn(async (input: Partial<TransactionTemplate>) => {
+  const created = {
+    ...input,
+    id: `tpl-${mockTemplates.length + 1}`,
+    sortOrder: mockTemplates.length * 1000,
+    createdAt: 1,
+    updatedAt: 1,
+  } as TransactionTemplate;
+  mockTemplates = [...mockTemplates, created];
+  return created;
+});
+const mockUpdateTemplate = jest.fn(async () => mockTemplates[0]);
+const mockDeleteTemplate = jest.fn(async () => {});
+const mockMoveTemplateTo = jest.fn(async () => {});
+const mockRefreshTemplates = jest.fn(async () => {});
 
 jest.mock('@/context/AuthContext', () => ({
   useAuth: () => ({
@@ -95,6 +111,18 @@ jest.mock('@/hooks/useCategories', () => ({
 }));
 jest.mock('@/hooks/useStocks', () => ({
   useStocks: () => ({ stocks: mockRecords, isLoading: false }),
+}));
+jest.mock('@/hooks/useTemplates', () => ({
+  useTemplates: () => ({
+    templates: mockTemplates,
+    isLoading: false,
+    error: null,
+    refreshTemplates: mockRefreshTemplates,
+    addTemplate: mockAddTemplate,
+    updateTemplate: mockUpdateTemplate,
+    deleteTemplate: mockDeleteTemplate,
+    moveTemplateTo: mockMoveTemplateTo,
+  }),
 }));
 jest.mock('next/navigation', () => ({
   useRouter: () => ({
@@ -181,6 +209,7 @@ beforeEach(() => {
   mockAccounts = [];
   mockCategories = [];
   mockTransactions = [];
+  mockTemplates = [];
   mockAutoBackup = null;
   mockIsScopeVerified = true;
   mockAuthState = 'authenticated';
@@ -196,6 +225,11 @@ beforeEach(() => {
   mockUpdateCategory.mockClear();
   mockDeleteCategory.mockClear();
   mockMoveCategoryTo.mockClear();
+  mockAddTemplate.mockClear();
+  mockUpdateTemplate.mockClear();
+  mockDeleteTemplate.mockClear();
+  mockMoveTemplateTo.mockClear();
+  mockRefreshTemplates.mockClear();
   mockMarker = {
     userId: 'user-1', generation: 2, snapshotId: 'snapshot', status: 'applied', snapshot: null,
     remoteGeneration: null, attempts: 0, lastError: null, updatedAt: 1,
@@ -893,6 +927,77 @@ it('surfaces rename confirmation feedback and refreshes transactions/categories'
     await screen.findByText('Renamed category and updated linked transactions & budgets.')
   ).toBeTruthy();
   await waitFor(() => expect(mockRefresh).toHaveBeenCalled());
+  expect(mockRefreshTemplates).toHaveBeenCalledTimes(1);
+});
+
+it('refreshes templates after a same-SPA category rename so Templates editor shows the new category', async () => {
+  mockAccounts = [
+    {
+      id: 'acct-1',
+      name: 'Wallet',
+      startingBalance: 0,
+      accountClass: 'asset',
+      accountType: 'cash',
+      includeInSpendableTotal: true,
+      createdAt: 1,
+      updatedAt: 1,
+    } as Account,
+  ];
+  mockCategories = [
+    { id: 'cat-food', name: 'Food', type: 'expense', createdAt: 1, updatedAt: 1 },
+    { id: 'cat-util', name: 'Utilities', type: 'expense', createdAt: 1, updatedAt: 1 },
+  ];
+  mockTemplates = [
+    {
+      id: 'tpl-1',
+      name: 'Meal Template',
+      type: 'expense',
+      entryKind: 'standard',
+      amount: 100,
+      category: 'Food',
+      categoryId: 'cat-food',
+      fromAccount: 'acct-1',
+      toAccount: null,
+      description: '',
+      feeAmount: 0,
+      feeCategory: null,
+      feeCategoryId: null,
+      schedule: null,
+      sortOrder: 0,
+      createdAt: 1,
+      updatedAt: 1,
+    },
+  ];
+  (mockUpdateCategory as jest.Mock).mockImplementationOnce(
+    async (updates: Partial<Category> & Pick<Category, 'id'>) => {
+      mockCategories = mockCategories.map((category) =>
+        category.id === updates.id ? { ...category, ...updates } : category,
+      );
+      mockTemplates = mockTemplates.map((template) =>
+        template.categoryId === updates.id
+          ? { ...template, category: updates.name ?? template.category }
+          : template,
+      );
+    },
+  );
+
+  render(<SettingsPage />);
+  fireEvent.click(screen.getByRole('button', { name: 'Categories' }));
+  const expenseGroup = screen.getByRole('heading', { name: 'Expense' }).parentElement!;
+  fireEvent.click(within(expenseGroup).getAllByRole('button', { name: 'Edit' })[0]);
+  fireEvent.change(within(expenseGroup).getAllByLabelText('Category name')[0], {
+    target: { value: 'Dining' },
+  });
+  fireEvent.click(within(expenseGroup).getAllByRole('button', { name: 'Save' })[0]);
+  await waitFor(() => expect(mockRefreshTemplates).toHaveBeenCalledTimes(1));
+
+  fireEvent.click(screen.getByRole('button', { name: 'Templates' }));
+  expect(screen.getByRole('heading', { name: 'Templates' })).toBeTruthy();
+  fireEvent.click(screen.getAllByRole('button', { name: 'Edit' })[0]);
+  const categorySelect = screen.getByTestId(
+    'template-category-select',
+  ) as HTMLSelectElement;
+  expect(categorySelect.value).toBe('Dining');
 });
 
 
@@ -1122,4 +1227,42 @@ it('keeps the accounts desktop table at lg+ and uses stacked cards below lg', ()
         el.className.includes('space-y-2') && el.className.includes('lg:hidden'),
     ),
   ).toBe(true);
+});
+
+it('deep-links ?section=templates and renders the Templates section with template rows', () => {
+  mockSearchParams = new URLSearchParams('section=templates');
+  mockTemplates = [
+    {
+      id: 'tpl-1',
+      name: 'Internet Bill',
+      type: 'expense',
+      entryKind: 'standard',
+      amount: 1699,
+      category: 'Utilities',
+      categoryId: 'cat-util',
+      fromAccount: 'acct-1',
+      toAccount: null,
+      description: '',
+      feeAmount: 0,
+      feeCategory: null,
+      feeCategoryId: null,
+      schedule: null,
+      sortOrder: 0,
+      createdAt: 1,
+      updatedAt: 1,
+    },
+  ];
+  render(<SettingsPage />);
+  expect(screen.getByRole('heading', { name: 'Templates' })).toBeTruthy();
+  expect(screen.getByTestId('templates-section').textContent).toContain('Internet Bill');
+  fireEvent.click(screen.getByRole('button', { name: 'Accounts' }));
+  expect(mockReplace).toHaveBeenCalledWith('/settings?section=accounts', { scroll: false });
+});
+
+it('pushes ?section=templates from the mobile hub Quick Add Templates entry', () => {
+  mockSearchParams = new URLSearchParams();
+  render(<SettingsPage />);
+  fireEvent.click(screen.getByRole('button', { name: 'Quick Add Templates' }));
+  expect(mockPush).toHaveBeenCalledWith('/settings?section=templates');
+  expect(screen.getByRole('heading', { name: 'Templates' })).toBeTruthy();
 });

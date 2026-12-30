@@ -7,12 +7,15 @@
 'use client';
 
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import { useAuth } from '@/context/AuthContext';
 import { useTransactionContext } from '@/context/TransactionContext';
-import { useQuickAdd, type QuickAddPrefill } from '@/context/QuickAddContext';
+import { useQuickAdd, type QuickAddPrefill, type QuickAddSuggestionContext } from '@/context/QuickAddContext';
 import { useTransactions } from '@/hooks/useTransactions';
 import { useAccounts } from '@/hooks/useAccounts';
 import { useCategories } from '@/hooks/useCategories';
+import { useTemplates } from '@/hooks/useTemplates';
+import { useOccurrenceResolutions } from '@/hooks/useOccurrenceResolutions';
 import { useDialogBehavior } from '@/hooks/useDialogBehavior';
 import { NumericKeypad, evaluateAmountExpression } from './NumericKeypad';
 import {
@@ -25,13 +28,25 @@ import {
 } from './TransactionFormFields';
 import { formatCurrency, getToday } from '@/lib/utils';
 import { DEFAULT_TRANSFER_FEE_CATEGORY } from '@/lib/constants';
-import { fromCentavos, toCentavos } from '@/lib/money';
+import { formatSignedPhp, fromCentavos, toCentavos } from '@/lib/money';
 import {
   getAccountPickerAccounts,
   isLiabilityAccount,
   resolveActiveAccountId,
 } from '@/lib/account-types';
-import type { Account, Category, TransactionEntryKind, TransactionType } from '@/types';
+import {
+  templateToQuickAddForm,
+  validateTransactionTemplate,
+} from '@/lib/templates';
+import { DuplicateOccurrenceError } from '@/lib/idb';
+import type {
+  Account,
+  Category,
+  TemplateEntryKind,
+  TransactionEntryKind,
+  TransactionTemplate,
+  TransactionType,
+} from '@/types';
 
 const ARCHIVED_ACCOUNT_ERROR =
   'One or more selected accounts are archived or unavailable. Choose an active account.';
@@ -65,7 +80,7 @@ const TYPE_OPTIONS: {
     activeClass:
       'bg-[var(--accent-primary)] text-white shadow-xs',
     submitClass:
-      'bg-[var(--accent-primary)] text-white hover:bg-[var(--accent-primary-hover)] focus:ring-[var(--accent-ring)]',
+      'bg-[var(--accent-primary)] text-white hover:bg-[var(--accent-primary-hover)] focus-visible:ring-[var(--accent-ring)]',
   },
   {
     value: 'income',
@@ -74,7 +89,7 @@ const TYPE_OPTIONS: {
     activeClass:
       'bg-[var(--accent-primary)] text-white shadow-xs',
     submitClass:
-      'bg-[var(--accent-primary)] text-white hover:bg-[var(--accent-primary-hover)] focus:ring-[var(--accent-ring)]',
+      'bg-[var(--accent-primary)] text-white hover:bg-[var(--accent-primary-hover)] focus-visible:ring-[var(--accent-ring)]',
   },
   {
     value: 'transaction',
@@ -83,7 +98,7 @@ const TYPE_OPTIONS: {
     activeClass:
       'bg-[var(--accent-primary)] text-white shadow-xs',
     submitClass:
-      'bg-[var(--accent-primary)] text-white hover:bg-[var(--accent-primary-hover)] focus:ring-[var(--accent-ring)]',
+      'bg-[var(--accent-primary)] text-white hover:bg-[var(--accent-primary-hover)] focus-visible:ring-[var(--accent-ring)]',
   },
 ];
 
@@ -101,6 +116,29 @@ function createInitialFormState(): FormState {
     feeCategory: DEFAULT_TRANSFER_FEE_CATEGORY,
     feeEnabled: 'false',
   };
+}
+
+function formatDueShortDate(isoDate: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate);
+  if (!match) return isoDate;
+  const date = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
+  if (Number.isNaN(date.getTime())) return isoDate;
+  return date.toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    timeZone: 'UTC',
+  });
+}
+
+function resolveCategoryIdByName(
+  categories: readonly Category[],
+  name: string,
+  type: TransactionType,
+): string | null {
+  const trimmed = name.trim();
+  if (!trimmed) return null;
+  const matches = categories.filter((c) => c.type === type && c.name === trimmed);
+  return matches.length === 1 ? matches[0].id : null;
 }
 
 function applyPrefill(
@@ -206,10 +244,12 @@ function applyPrefill(
 function ChipStrip({
   label,
   selectedKey = null,
+  testId,
   children,
 }: {
   label: string;
   selectedKey?: string | null;
+  testId?: string;
   children: React.ReactNode;
 }): React.JSX.Element {
   const wrapperRef = useRef<HTMLDivElement>(null);
@@ -274,6 +314,7 @@ function ChipStrip({
         ref={trackRef}
         role="group"
         aria-label={label}
+        data-testid={testId}
         className="flex max-w-full snap-x snap-proximity gap-2 overflow-x-auto overscroll-x-contain pb-1"
       >
         {children}
@@ -301,10 +342,17 @@ function ChipStrip({
 export function QuickAddSheet(): React.JSX.Element | null {
   const { isOpen, prefill, closeQuickAdd } = useQuickAdd();
   const { state: authState, user, authGeneration = 0 } = useAuth();
-  const { isScopeVerified } = useTransactionContext();
+  const { isScopeVerified, refreshTransactions, hideAmounts } = useTransactionContext();
   const { addTransaction, isLoading: isTxLoading } = useTransactions();
   const { accounts, isLoading: accountsLoading } = useAccounts();
-  const { categories, getCategoriesByType } = useCategories();
+  const { categories, getCategoriesByType, refreshCategories } = useCategories();
+  const {
+    templates,
+    isLoading: templatesLoading,
+    addTemplate,
+    refreshTemplates,
+  } = useTemplates();
+  const { addConfirmedDueTransaction } = useOccurrenceResolutions();
 
   const scopeKey = `${authState}\u0000${user?.id ?? ''}\u0000${authGeneration}\u0000${
     isScopeVerified ? 'verified' : 'locked'
@@ -314,9 +362,22 @@ export function QuickAddSheet(): React.JSX.Element | null {
   const [error, setError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [showKeypad, setShowKeypad] = useState(true);
+  const [selectedTemplateId, setSelectedTemplateId] = useState<string | null>(null);
+  const [activeSuggestion, setActiveSuggestion] = useState<QuickAddSuggestionContext | null>(null);
+  const [statusAnnouncement, setStatusAnnouncement] = useState('');
+  const [showAllTemplates, setShowAllTemplates] = useState(false);
+  const [templateSearch, setTemplateSearch] = useState('');
+  const [saveTemplateOpen, setSaveTemplateOpen] = useState(false);
+  const [templateName, setTemplateName] = useState('');
+  const [templateIncludeAmount, setTemplateIncludeAmount] = useState(true);
+  const [templateError, setTemplateError] = useState<string | null>(null);
+  const [isSavingTemplate, setIsSavingTemplate] = useState(false);
   const submittingRef = useRef(false);
+  const savingTemplateRef = useRef(false);
   const dialogRef = useRef<HTMLDivElement>(null);
   const amountInputRef = useRef<HTMLInputElement>(null);
+  const templateNameInputRef = useRef<HTMLInputElement>(null);
+  const saveTemplateButtonRef = useRef<HTMLButtonElement>(null);
 
   // Reset sticky form state and close sheet on auth/scope transitions
   const [prevScopeKey, setPrevScopeKey] = useState(scopeKey);
@@ -324,12 +385,27 @@ export function QuickAddSheet(): React.JSX.Element | null {
     setPrevScopeKey(scopeKey);
     setForm(createInitialFormState());
     setError(null);
+    setSelectedTemplateId(null);
+    setActiveSuggestion(null);
+    setStatusAnnouncement('');
+    setShowAllTemplates(false);
+    setTemplateSearch('');
+    setSaveTemplateOpen(false);
+    setTemplateName('');
+    setTemplateIncludeAmount(true);
+    setTemplateError(null);
   }
   useEffect(() => {
     if (isOpen && !isScopeVerified) {
       closeQuickAdd();
     }
   }, [isOpen, isScopeVerified, scopeKey, closeQuickAdd]);
+
+  useEffect(() => {
+    if (!isOpen || !isScopeVerified) return;
+    void refreshCategories?.();
+    void refreshTemplates?.();
+  }, [isOpen, isScopeVerified, refreshCategories, refreshTemplates]);
 
   // Sync open / prefill transitions during render (avoids setState-in-effect)
   const [prevOpen, setPrevOpen] = useState(false);
@@ -340,6 +416,18 @@ export function QuickAddSheet(): React.JSX.Element | null {
   const [prevAccountsSignature, setPrevAccountsSignature] =
     useState(accountsSignature);
   const [prevAccountsLoading, setPrevAccountsLoading] = useState(accountsLoading);
+  const templatesSignature = templates
+    .map((template) =>
+      `${template.id}:${template.categoryId ?? ''}:${template.category}`,
+    )
+    .join('|');
+  const categoriesSignature = categories
+    .map((category) => `${category.id}:${category.name}:${category.type}`)
+    .join('|');
+  const [prevTemplatesSignature, setPrevTemplatesSignature] =
+    useState(templatesSignature);
+  const [prevCategoriesSignature, setPrevCategoriesSignature] =
+    useState(categoriesSignature);
 
   const openingOrPrefillChanged =
     isOpen && (!prevOpen || prefill !== prevPrefill);
@@ -347,11 +435,33 @@ export function QuickAddSheet(): React.JSX.Element | null {
     isOpen &&
     (prevAccountsSignature !== accountsSignature ||
       prevAccountsLoading !== accountsLoading);
+  const referencesChangedWhileOpen =
+    isOpen &&
+    (prevTemplatesSignature !== templatesSignature ||
+      prevCategoriesSignature !== categoriesSignature);
 
-  if (openingOrPrefillChanged || accountsChangedWhileOpen) {
+  if (
+    openingOrPrefillChanged ||
+    accountsChangedWhileOpen ||
+    referencesChangedWhileOpen
+  ) {
     let nextForm = form;
+    let nextAlert: string | null = null;
     if (openingOrPrefillChanged) {
       nextForm = applyPrefill(form, prefill, getCategoriesByType);
+      const prefillTemplate =
+        prefill?.templateId !== undefined
+          ? templates.find((tpl) => tpl.id === prefill.templateId)
+          : undefined;
+      if (prefillTemplate && !accountsLoading) {
+        const templateResult = templateToQuickAddForm(
+          prefillTemplate,
+          getToday(),
+          accounts,
+          categories,
+        );
+        nextAlert = templateResult.alertMessage;
+      }
     }
     let accountCleared = false;
     if (!accountsLoading) {
@@ -360,21 +470,105 @@ export function QuickAddSheet(): React.JSX.Element | null {
       accountCleared = sanitized.cleared;
     }
 
+    // A category rename refreshes the categories/template buckets after the
+    // sheet is open; remap a selected template's category by stable ID before
+    // deciding its previous label is missing.
+    let categoryRemapped = false;
+    if (
+      !openingOrPrefillChanged &&
+      referencesChangedWhileOpen &&
+      selectedTemplateId
+    ) {
+      const valid = categories.filter((c) => c.type === nextForm.type);
+      if (
+        nextForm.category &&
+        !valid.some((c) => c.name === nextForm.category)
+      ) {
+        const selectedTemplate = templates.find(
+          (template) => template.id === selectedTemplateId,
+        );
+        const refreshed = selectedTemplate
+          ? valid.find((c) => c.id === selectedTemplate.categoryId) ??
+            valid.find((c) => c.name === selectedTemplate.category)
+          : undefined;
+        if (refreshed) {
+          nextForm = { ...nextForm, category: refreshed.name };
+          categoryRemapped = true;
+        }
+      }
+    }
+
+    // Clear categories that no longer exist for the selected type.
+    const validCategories = categories.filter((c) => c.type === nextForm.type);
+    let categoryCleared = false;
+    if (
+      nextForm.category &&
+      !validCategories.some((c) => c.name === nextForm.category)
+    ) {
+      nextForm = { ...nextForm, category: '' };
+      categoryCleared = true;
+    }
+
+    if (!nextAlert && prefill?.suggestionContext && !accountCleared) {
+      const nextEntryKind = normalizeEntryKind(nextForm.entryKind);
+      const needsFrom =
+        (nextForm.type === 'expense' && nextEntryKind !== 'refund') ||
+        nextForm.type === 'transaction';
+      const needsTo =
+        nextForm.type === 'income' ||
+        nextForm.type === 'transaction' ||
+        (nextForm.type === 'expense' && nextEntryKind === 'refund');
+      if ((needsFrom && !nextForm.fromAccount) || (needsTo && !nextForm.toAccount)) {
+        nextAlert = ARCHIVED_ACCOUNT_ERROR;
+      }
+    }
+
     if (openingOrPrefillChanged) {
       setPrevOpen(true);
       setPrevPrefill(prefill);
       setShowKeypad(true);
       setForm(nextForm);
-      setError(accountCleared ? ARCHIVED_ACCOUNT_ERROR : null);
-    } else if (accountCleared) {
+      setSelectedTemplateId(prefill?.templateId ?? null);
+      setActiveSuggestion(prefill?.suggestionContext ?? null);
+      setShowAllTemplates(false);
+      setTemplateSearch('');
+      setSaveTemplateOpen(false);
+      setTemplateName('');
+      setTemplateIncludeAmount(true);
+      setTemplateError(null);
+      setStatusAnnouncement('');
+      const combinedAlert = accountCleared
+        ? ARCHIVED_ACCOUNT_ERROR
+        : categoryCleared
+          ? 'This category was removed. Choose a category below.'
+          : nextAlert;
+      setError(combinedAlert);
+    } else if (accountCleared || categoryCleared) {
       setForm(nextForm);
-      setError(ARCHIVED_ACCOUNT_ERROR);
+      setError(
+        accountCleared
+          ? ARCHIVED_ACCOUNT_ERROR
+          : 'This category was removed. Choose a category below.',
+      );
+    } else if (categoryRemapped) {
+      setForm(nextForm);
     }
     setPrevAccountsSignature(accountsSignature);
     setPrevAccountsLoading(accountsLoading);
+    setPrevTemplatesSignature(templatesSignature);
+    setPrevCategoriesSignature(categoriesSignature);
   } else if (!isOpen && prevOpen) {
     setPrevOpen(false);
     setPrevPrefill(null);
+    setSelectedTemplateId(null);
+    setActiveSuggestion(null);
+    setShowAllTemplates(false);
+    setTemplateSearch('');
+    setSaveTemplateOpen(false);
+    setTemplateName('');
+    setTemplateIncludeAmount(true);
+    setTemplateError(null);
+    setStatusAnnouncement('');
   }
 
   useDialogBehavior(dialogRef, {
@@ -387,6 +581,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
   const handleTypeChange = useCallback(
     (nextType: TransactionType) => {
       setError(null);
+      setSelectedTemplateId(null);
       setForm((prev) => {
         if (prev.type === nextType) return prev;
         const cats = getCategoriesByType(nextType);
@@ -408,6 +603,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
 
   const handleToggleRefund = useCallback(() => {
     setError(null);
+    setSelectedTemplateId(null);
     setForm((prev) => {
       const nextIsRefund = !(
         prev.type === 'expense' && normalizeEntryKind(prev.entryKind) === 'refund'
@@ -433,6 +629,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
 
   const handleToggleFee = useCallback(() => {
     setError(null);
+    setSelectedTemplateId(null);
     setForm((prev) => {
       const enabled = prev.feeEnabled === 'true';
       if (enabled) {
@@ -454,6 +651,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
   const handleCategorySelect = useCallback(
     (categoryName: string) => {
       setError(null);
+      setSelectedTemplateId(null);
       setForm((prev) => ({
         ...prev,
         category: categoryName,
@@ -465,6 +663,130 @@ export function QuickAddSheet(): React.JSX.Element | null {
     },
     []
   );
+
+  const handleTemplateSelect = useCallback(
+    (template: TransactionTemplate) => {
+      const result = templateToQuickAddForm(template, getToday(), accounts, categories);
+      setForm(result.form);
+      setSelectedTemplateId(template.id);
+      setActiveSuggestion(null);
+      setError(result.alertMessage);
+      setTemplateError(null);
+      if (template.amount === null) {
+        setTimeout(() => amountInputRef.current?.focus(), 0);
+      }
+    },
+    [accounts, categories],
+  );
+
+  const handleDetachSuggestion = useCallback(() => {
+    setActiveSuggestion(null);
+    setStatusAnnouncement('Detached from due item.');
+  }, []);
+
+  const handleToggleSaveTemplate = useCallback(() => {
+    if (saveTemplateOpen) {
+      setSaveTemplateOpen(false);
+      setTemplateName('');
+      setTemplateIncludeAmount(true);
+      setTemplateError(null);
+      return;
+    }
+    const evaluated = evaluateAmountExpression(form.amount);
+    setTemplateName(form.description.trim() || form.category || '');
+    setTemplateIncludeAmount(evaluated.value !== null && evaluated.value > 0);
+    setTemplateError(null);
+    setSaveTemplateOpen(true);
+    setTimeout(() => templateNameInputRef.current?.focus(), 0);
+  }, [form.amount, form.category, form.description, saveTemplateOpen]);
+
+  const handleCancelSaveTemplate = useCallback(() => {
+    setSaveTemplateOpen(false);
+    setTemplateName('');
+    setTemplateIncludeAmount(true);
+    setTemplateError(null);
+    saveTemplateButtonRef.current?.focus();
+  }, []);
+
+  const handleSaveTemplate = async () => {
+    if (savingTemplateRef.current || isSavingTemplate) return;
+    setTemplateError(null);
+    const evaluated = evaluateAmountExpression(form.amount);
+    const entryKind: TemplateEntryKind =
+      form.type === 'expense' && normalizeEntryKind(form.entryKind) === 'refund'
+        ? 'refund'
+        : 'standard';
+    const isRefund = entryKind === 'refund';
+    const isStandardTransfer =
+      form.type === 'transaction' && entryKind === 'standard';
+    const feeEnabled = isStandardTransfer && form.feeEnabled === 'true';
+    const parsedFee = feeEnabled ? parseFloat(form.feeAmount ?? '') : 0;
+    const feeAmount = Number.isFinite(parsedFee) && parsedFee > 0 ? parsedFee : 0;
+    const feeCategory =
+      feeAmount > 0
+        ? form.feeCategory?.trim() || DEFAULT_TRANSFER_FEE_CATEGORY
+        : null;
+    const feeCategoryId =
+      feeCategory !== null
+        ? resolveCategoryIdByName(categories, feeCategory, 'expense')
+        : null;
+    const amount =
+      templateIncludeAmount && evaluated.value !== null && evaluated.value > 0
+        ? evaluated.value
+        : null;
+    const draft = {
+      name: templateName.trim(),
+      type: form.type,
+      entryKind,
+      amount,
+      category: form.category,
+      categoryId: resolveCategoryIdByName(categories, form.category, form.type),
+      fromAccount:
+        form.type === 'income' || isRefund
+          ? null
+          : form.fromAccount || null,
+      toAccount:
+        form.type === 'expense' && !isRefund
+          ? null
+          : form.toAccount || null,
+      description: form.description.trim(),
+      feeAmount,
+      feeCategory,
+      feeCategoryId,
+      schedule: null,
+    };
+
+    const validationError = validateTransactionTemplate(draft, templates);
+    if (validationError) {
+      setTemplateError(validationError);
+      if (validationError.toLowerCase().includes('name')) {
+        templateNameInputRef.current?.focus();
+      } else {
+        amountInputRef.current?.focus();
+      }
+      return;
+    }
+
+    savingTemplateRef.current = true;
+    setIsSavingTemplate(true);
+    try {
+      const created = await addTemplate(draft);
+      setSelectedTemplateId(created.id);
+      setSaveTemplateOpen(false);
+      setTemplateName('');
+      setTemplateIncludeAmount(true);
+      setTemplateError(null);
+      setStatusAnnouncement(`Saved template “${created.name}”.`);
+      saveTemplateButtonRef.current?.focus();
+    } catch (err) {
+      setTemplateError(
+        err instanceof Error ? err.message : 'Failed to save template.',
+      );
+    } finally {
+      savingTemplateRef.current = false;
+      setIsSavingTemplate(false);
+    }
+  };
 
   const submitForm = async () => {
     if (submittingRef.current || isSubmitting || isTxLoading || accountsLoading) {
@@ -515,23 +837,57 @@ export function QuickAddSheet(): React.JSX.Element | null {
         ? sanitizedForm.feeCategory?.trim() || DEFAULT_TRANSFER_FEE_CATEGORY
         : null;
 
+    const txFields = {
+      amount: evaluated.value!,
+      date: sanitizedForm.date,
+      type: sanitizedForm.type,
+      entryKind: isRefund ? ('refund' as const) : ('standard' as const),
+      category: sanitizedForm.category,
+      fromAccount:
+        isRefund || sanitizedForm.type === 'income'
+          ? null
+          : sanitizedForm.fromAccount || null,
+      toAccount: sanitizedForm.toAccount || null,
+      feeAmount: isRefund ? 0 : feeAmountNum,
+      feeCategory: isRefund ? null : feeCategory,
+      description: sanitizedForm.description.trim() || undefined,
+    };
+
     submittingRef.current = true;
     setIsSubmitting(true);
     try {
-      await addTransaction({
-        amount: evaluated.value!,
-        date: sanitizedForm.date,
-        type: sanitizedForm.type,
-        entryKind: isRefund ? 'refund' : 'standard',
-        category: sanitizedForm.category,
-        fromAccount: isRefund || sanitizedForm.type === 'income'
-          ? null
-          : sanitizedForm.fromAccount || null,
-        toAccount: sanitizedForm.toAccount || null,
-        feeAmount: isRefund ? 0 : feeAmountNum,
-        feeCategory: isRefund ? null : feeCategory,
-        description: sanitizedForm.description.trim() || undefined,
-      });
+      if (activeSuggestion !== null) {
+        const categoryId = resolveCategoryIdByName(
+          categories,
+          sanitizedForm.category,
+          sanitizedForm.type,
+        );
+        const feeCategoryId =
+          !isRefund && feeCategory !== null
+            ? resolveCategoryIdByName(categories, feeCategory, 'expense')
+            : null;
+        const confirmedTx: Parameters<typeof addConfirmedDueTransaction>[0] = {
+          ...txFields,
+          categoryId,
+          feeCategoryId,
+        };
+        if (confirmedTx.description === undefined) delete confirmedTx.description;
+        const announcement = `Logged “${activeSuggestion.title}” and marked due item done.`;
+        await addConfirmedDueTransaction(
+          confirmedTx,
+          {
+            occurrenceKey: activeSuggestion.occurrenceKey,
+            sourceKind: activeSuggestion.sourceKind,
+            sourceId: activeSuggestion.sourceId,
+            dueDate: activeSuggestion.dueDate,
+          },
+          announcement,
+        );
+        await refreshTransactions();
+        setStatusAnnouncement(announcement);
+      } else {
+        await addTransaction(txFields);
+      }
 
       // Clear amount, note, and transfer fee while keeping type, category, and accounts sticky
       setForm((prev) => {
@@ -551,12 +907,24 @@ export function QuickAddSheet(): React.JSX.Element | null {
           feeCategory: prev.feeCategory?.trim() || DEFAULT_TRANSFER_FEE_CATEGORY,
         };
       });
+      setSelectedTemplateId(null);
+      setActiveSuggestion(null);
+      setSaveTemplateOpen(false);
+      setTemplateName('');
+      setTemplateIncludeAmount(true);
+      setTemplateError(null);
+      setShowAllTemplates(false);
+      setTemplateSearch('');
       setError(null);
       closeQuickAdd();
     } catch (err) {
-      const message =
-        err instanceof Error ? err.message : 'Failed to add transaction';
-      setError(message);
+      if (err instanceof DuplicateOccurrenceError) {
+        setError(err.message);
+      } else {
+        const message =
+          err instanceof Error ? err.message : 'Failed to add transaction';
+        setError(message);
+      }
     } finally {
       submittingRef.current = false;
       setIsSubmitting(false);
@@ -614,13 +982,17 @@ export function QuickAddSheet(): React.JSX.Element | null {
     amountNum > 0 &&
     Number.isFinite(feeAmountNum) &&
     feeAmountNum >= 0;
+  const trimmedTemplateSearch = templateSearch.trim().toLowerCase();
+  const filteredTemplatePicker = trimmedTemplateSearch
+    ? templates.filter((tpl) => tpl.name.toLowerCase().includes(trimmedTemplateSearch))
+    : templates;
   const fromAccountName =
     accounts.find((acc) => acc.id === form.fromAccount)?.name ?? 'From Account';
   const toAccountName =
     accounts.find((acc) => acc.id === form.toAccount)?.name ?? 'To Account';
 
   const chipBase =
-    'inline-flex min-h-11 shrink-0 snap-start items-center rounded-full px-3.5 py-2 text-sm font-medium transition focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)] lg:min-h-9';
+    'inline-flex min-h-11 shrink-0 snap-start items-center rounded-full px-3.5 py-2 text-sm font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:min-h-9';
   const chipSelected =
     'bg-[var(--accent-primary)] text-white shadow-xs';
   const chipUnselected =
@@ -642,6 +1014,9 @@ export function QuickAddSheet(): React.JSX.Element | null {
         tabIndex={-1}
         className="fixed inset-x-0 bottom-0 z-50 flex max-h-[90dvh] flex-col overflow-hidden rounded-t-2xl bg-[var(--surface-card)] shadow-2xl focus:outline-none md:inset-auto md:top-1/2 md:left-1/2 md:w-full md:max-w-lg md:-translate-x-1/2 md:-translate-y-1/2 md:rounded-2xl"
       >
+        <div role="status" aria-live="polite" aria-atomic="true" className="sr-only">
+          {statusAnnouncement}
+        </div>
         {/* Fixed header: drag handle, title/close, type tabs */}
         <div className="shrink-0 px-5 pt-4 md:px-6 md:pt-5">
           <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-[var(--border-hairline)] md:hidden" />
@@ -671,7 +1046,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
           <div
             role="group"
             aria-label="Transaction type"
-            className="mt-3 grid grid-cols-3 gap-1 rounded-xl bg-[var(--surface-subtle)] p-1"
+            className="mt-3 grid grid-cols-3 gap-2 rounded-xl bg-[var(--surface-subtle)] p-1"
           >
             {TYPE_OPTIONS.map((opt) => {
               const isSelected = form.type === opt.value;
@@ -681,7 +1056,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
                   type="button"
                   aria-pressed={isSelected}
                   onClick={() => handleTypeChange(opt.value)}
-                  className={`min-h-11 rounded-lg py-2 text-sm font-medium transition focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)] lg:min-h-9 ${
+                  className={`min-h-11 rounded-lg py-2 text-sm font-medium transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:min-h-9 ${
                     isSelected
                       ? opt.activeClass
                       : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
@@ -700,6 +1075,158 @@ export function QuickAddSheet(): React.JSX.Element | null {
             className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-5 py-4 md:px-6"
           >
 
+          {activeSuggestion !== null && (
+            <div
+              data-testid="quick-add-due-banner"
+              className="rounded-xl border border-[var(--border-hairline)] bg-[var(--accent-soft)] px-3.5 py-2.5"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <p className="min-w-0 flex-1 break-words text-xs font-medium text-[var(--accent-text)]">
+                  Confirming due item: {activeSuggestion.title} (Due{' '}
+                  {formatDueShortDate(activeSuggestion.dueDate)}) — review and tap
+                  Save to record.
+                  {activeSuggestion.sourceKind !== 'template' && (
+                    <span className="mt-1 block font-normal text-[var(--ink-secondary)]">
+                      This records the ledger entry only — update Plan checkmarks or
+                      installment terms separately if needed.
+                    </span>
+                  )}
+                </p>
+                <button
+                  type="button"
+                  data-testid="quick-add-due-detach"
+                  onClick={handleDetachSuggestion}
+                  className="inline-flex min-h-11 shrink-0 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-2.5 py-1 text-xs font-semibold text-[var(--ink-secondary)] transition-colors hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:min-h-9"
+                >
+                  Detach
+                </button>
+              </div>
+            </div>
+          )}
+
+          {!templatesLoading && templates.length > 0 && (
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-medium text-[var(--ink-muted)]">
+                  Templates
+                </span>
+                <Link
+                  href="/settings?section=templates"
+                  onClick={closeQuickAdd}
+                  className="inline-flex min-h-11 items-center justify-center rounded-md px-2 text-xs font-semibold text-[var(--accent-text)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:min-h-9"
+                >
+                  Manage
+                </Link>
+              </div>
+              <ChipStrip
+                label="Quick Add Templates"
+                testId="quick-add-templates-strip"
+                selectedKey={selectedTemplateId}
+              >
+                {templates.slice(0, 8).map((tpl) => {
+                  const selected = selectedTemplateId === tpl.id;
+                  const amountLabel =
+                    tpl.amount !== null
+                      ? formatSignedPhp(tpl.amount, { hideAmounts })
+                      : null;
+                  return (
+                    <button
+                      key={tpl.id}
+                      type="button"
+                      data-testid={`template-chip-${tpl.id}`}
+                      data-chip-selected={selected ? 'true' : 'false'}
+                      aria-pressed={selected}
+                      aria-label={
+                        amountLabel !== null ? `${tpl.name} · ${amountLabel}` : tpl.name
+                      }
+                      onClick={() => handleTemplateSelect(tpl)}
+                      className={`${chipBase} ${selected ? chipSelected : chipUnselected} max-w-[240px]`}
+                    >
+                      <span className="max-w-[220px] truncate">{tpl.name}</span>
+                      {amountLabel !== null && (
+                        <span className="tabular-money ml-1 shrink-0 text-xs font-normal">
+                          · {amountLabel}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+                {templates.length > 8 && (
+                  <button
+                    type="button"
+                    data-testid="template-chip-all"
+                    aria-expanded={showAllTemplates}
+                    aria-controls="quick-add-template-picker"
+                    onClick={() => {
+                      setShowAllTemplates((prev) => {
+                        const next = !prev;
+                        if (next) {
+                          setTimeout(
+                            () =>
+                              document
+                                .getElementById('quick-add-template-search')
+                                ?.focus(),
+                            0,
+                          );
+                        }
+                        return next;
+                      });
+                    }}
+                    className={`${chipBase} ${showAllTemplates ? chipSelected : chipUnselected}`}
+                  >
+                    All ({templates.length})
+                  </button>
+                )}
+              </ChipStrip>
+              {templates.length > 8 && showAllTemplates && (
+                <div
+                  id="quick-add-template-picker"
+                  className="space-y-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)]/60 p-2.5"
+                >
+                  <input
+                    id="quick-add-template-search"
+                    type="search"
+                    aria-label="Filter templates"
+                    placeholder="Search templates…"
+                    value={templateSearch}
+                    onChange={(e) => setTemplateSearch(e.target.value)}
+                    className="min-h-11 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-2 text-sm text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus-visible:border-[var(--accent-ring)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:min-h-9"
+                  />
+                  <div className="max-h-52 space-y-1.5 overflow-y-auto overscroll-contain">
+                    {filteredTemplatePicker.length === 0 ? (
+                      <p className="px-1 py-2 text-xs text-[var(--ink-muted)]">
+                        No templates match your search.
+                      </p>
+                    ) : (
+                      filteredTemplatePicker.map((tpl) => {
+                        const amountLabel =
+                          tpl.amount !== null
+                            ? formatSignedPhp(tpl.amount, { hideAmounts })
+                            : 'Variable';
+                        return (
+                          <button
+                            key={tpl.id}
+                            type="button"
+                            data-testid={`template-picker-item-${tpl.id}`}
+                            onClick={() => handleTemplateSelect(tpl)}
+                            className="flex min-h-11 w-full items-center justify-between gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-2 text-left text-sm text-[var(--ink-primary)] transition-colors hover:bg-[var(--surface-subtle)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:min-h-9"
+                          >
+                            <span className="min-w-0 break-words font-medium">
+                              {tpl.name}
+                            </span>
+                            <span className="tabular-money shrink-0 whitespace-nowrap text-xs text-[var(--ink-secondary)]">
+                              {amountLabel}
+                            </span>
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Refund / Reimbursement toggle (expense only) */}
           {form.type === 'expense' && (
             <div className="space-y-1.5">
@@ -709,7 +1236,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
                   data-testid="toggle-refund-mode"
                   aria-pressed={isRefund}
                   onClick={handleToggleRefund}
-                  className={`inline-flex min-h-11 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)]/40 lg:min-h-9 ${
+                  className={`inline-flex min-h-11 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]/40 lg:min-h-9 ${
                     isRefund
                       ? 'bg-semantic-positive-soft text-semantic-positive ring-1 ring-inset ring-[var(--semantic-positive)]/30'
                       : 'bg-[var(--surface-subtle)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
@@ -746,9 +1273,10 @@ export function QuickAddSheet(): React.JSX.Element | null {
                 value={form.amount}
                 onChange={(e) => {
                   setError(null);
+                  setSelectedTemplateId(null);
                   setForm((prev) => ({ ...prev, amount: e.target.value }));
                 }}
-                className="w-full bg-transparent font-mono text-3xl font-semibold tabular-nums text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:outline-none"
+                className="min-h-11 w-full bg-transparent font-mono text-3xl font-semibold tabular-nums text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:outline-none lg:min-h-0"
               />
               <button
                 type="button"
@@ -777,6 +1305,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
                 value={form.amount}
                 onChange={(next) => {
                   setError(null);
+                  setSelectedTemplateId(null);
                   setForm((prev) => ({ ...prev, amount: next }));
                 }}
                 onDone={() => setShowKeypad(false)}
@@ -804,6 +1333,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
                         data-chip-selected={selected ? 'true' : 'false'}
                         onClick={() => {
                           setError(null);
+                          setSelectedTemplateId(null);
                           setForm((prev) => ({ ...prev, fromAccount: acc.id }));
                         }}
                         className={`${chipBase} ${selected ? chipSelected : chipUnselected}`}
@@ -841,6 +1371,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
                         data-chip-selected={selected ? 'true' : 'false'}
                         onClick={() => {
                           setError(null);
+                          setSelectedTemplateId(null);
                           setForm((prev) => ({ ...prev, toAccount: acc.id }));
                         }}
                         className={`${chipBase} ${selected ? chipSelected : chipUnselected}`}
@@ -863,7 +1394,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
                   data-testid="toggle-transfer-fee"
                   aria-pressed={feeEnabled}
                   onClick={handleToggleFee}
-                  className={`inline-flex min-h-11 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)]/40 lg:min-h-9 ${
+                  className={`inline-flex min-h-11 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]/40 lg:min-h-9 ${
                     feeEnabled
                       ? 'bg-[var(--accent-soft)] text-[var(--accent-text)] ring-1 ring-inset ring-[var(--accent-ring)]/30'
                       : 'bg-[var(--surface-card)] text-[var(--ink-secondary)] ring-1 ring-inset ring-[var(--border-hairline)] hover:text-[var(--ink-primary)]'
@@ -897,6 +1428,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
                         value={form.feeAmount ?? ''}
                         onChange={(e) => {
                           setError(null);
+                          setSelectedTemplateId(null);
                           setForm((prev) => ({
                             ...prev,
                             feeAmount: e.target.value,
@@ -904,14 +1436,15 @@ export function QuickAddSheet(): React.JSX.Element | null {
                         }}
                         className="min-h-11 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-2 text-sm tabular-money text-[var(--ink-primary)] focus-visible:border-[var(--accent-ring)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:min-h-9"
                       />
-                      <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                      <div className="mt-1.5 flex flex-wrap items-center gap-2">
                         <button
                           type="button"
                           onClick={() => {
                             setError(null);
+                            setSelectedTemplateId(null);
                             setForm((prev) => ({ ...prev, feeAmount: '15' }));
                           }}
-                          className="inline-flex min-h-11 items-center rounded-full bg-[var(--surface-card)] px-2.5 py-0.5 text-xs font-medium text-[var(--ink-secondary)] ring-1 ring-inset ring-[var(--border-hairline)] hover:text-[var(--ink-primary)] lg:min-h-9"
+                          className="inline-flex min-h-11 items-center rounded-full bg-[var(--surface-card)] px-2.5 py-0.5 text-xs font-medium text-[var(--ink-secondary)] ring-1 ring-inset ring-[var(--border-hairline)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:min-h-9"
                         >
                           ₱15 <span className="text-xs text-[var(--ink-muted)]">InstaPay</span>
                         </button>
@@ -919,9 +1452,10 @@ export function QuickAddSheet(): React.JSX.Element | null {
                           type="button"
                           onClick={() => {
                             setError(null);
+                            setSelectedTemplateId(null);
                             setForm((prev) => ({ ...prev, feeAmount: '25' }));
                           }}
-                          className="inline-flex min-h-11 items-center rounded-full bg-[var(--surface-card)] px-2.5 py-0.5 text-xs font-medium text-[var(--ink-secondary)] ring-1 ring-inset ring-[var(--border-hairline)] hover:text-[var(--ink-primary)] lg:min-h-9"
+                          className="inline-flex min-h-11 items-center rounded-full bg-[var(--surface-card)] px-2.5 py-0.5 text-xs font-medium text-[var(--ink-secondary)] ring-1 ring-inset ring-[var(--border-hairline)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:min-h-9"
                         >
                           ₱25
                         </button>
@@ -942,6 +1476,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
                         value={feeCategoryValue}
                         onChange={(e) => {
                           setError(null);
+                          setSelectedTemplateId(null);
                           setForm((prev) => ({
                             ...prev,
                             feeCategory: e.target.value,
@@ -1019,6 +1554,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
                 value={form.date}
                 onChange={(e) => {
                   setError(null);
+                  setSelectedTemplateId(null);
                   setForm((prev) => ({ ...prev, date: e.target.value }));
                 }}
                 className="min-h-11 w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-2 text-sm text-[var(--ink-primary)] focus-visible:border-[var(--accent-ring)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:min-h-9"
@@ -1037,12 +1573,100 @@ export function QuickAddSheet(): React.JSX.Element | null {
                 type="text"
                 placeholder="Add a note (optional)"
                 value={form.description}
-                onChange={(e) =>
-                  setForm((prev) => ({ ...prev, description: e.target.value }))
-                }
+                onChange={(e) => {
+                  setSelectedTemplateId(null);
+                  setForm((prev) => ({ ...prev, description: e.target.value }));
+                }}
                 className="min-h-11 w-full rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-2 text-sm text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus-visible:border-[var(--accent-ring)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:min-h-9"
               />
             </div>
+          </div>
+
+          <div className="space-y-2">
+            <button
+              ref={saveTemplateButtonRef}
+              type="button"
+              data-testid="btn-open-save-template"
+              aria-expanded={saveTemplateOpen}
+              aria-controls="quick-add-save-template-panel"
+              disabled={isSubmitting}
+              onClick={handleToggleSaveTemplate}
+              className="inline-flex min-h-11 items-center justify-center rounded-lg px-2.5 py-1.5 text-xs font-semibold text-[var(--accent-text)] transition-colors hover:bg-[var(--surface-subtle)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:bg-[var(--surface-disabled)] disabled:text-[var(--ink-disabled)] lg:min-h-9"
+            >
+              Save as template
+            </button>
+            {saveTemplateOpen && (
+              <div
+                id="quick-add-save-template-panel"
+                data-testid="quick-add-save-template-panel"
+                className="space-y-3 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)]/60 p-3"
+              >
+                <div>
+                  <label
+                    htmlFor="quick-add-template-name"
+                    className="mb-1 block text-xs font-medium text-[var(--ink-muted)]"
+                  >
+                    Template Name
+                  </label>
+                  <input
+                    ref={templateNameInputRef}
+                    id="quick-add-template-name"
+                    type="text"
+                    maxLength={40}
+                    placeholder="e.g. Morning Coffee…"
+                    value={templateName}
+                    onChange={(e) => {
+                      setTemplateError(null);
+                      setTemplateName(e.target.value);
+                    }}
+                    className="min-h-11 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-2 text-sm text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus-visible:border-[var(--accent-ring)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:min-h-9"
+                  />
+                </div>
+                <label className="flex min-h-11 items-start gap-2 text-xs text-[var(--ink-secondary)]">
+                  <input
+                    type="checkbox"
+                    checked={templateIncludeAmount}
+                    onChange={(e) => setTemplateIncludeAmount(e.target.checked)}
+                    className="mt-0.5 h-5 w-5 shrink-0 rounded border-[var(--border-hairline)] accent-[var(--accent-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
+                  />
+                  <span>
+                    Include current amount
+                    <span className="mt-0.5 block text-[var(--ink-muted)]">
+                      Leave unchecked to enter a fresh amount each time.
+                    </span>
+                  </span>
+                </label>
+                {templateError && (
+                  <div
+                    role="alert"
+                    className="rounded-lg bg-semantic-danger-soft px-3 py-2 text-xs text-semantic-danger"
+                  >
+                    {templateError}
+                  </div>
+                )}
+                <div className="flex flex-wrap items-center justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={handleCancelSaveTemplate}
+                    disabled={isSavingTemplate}
+                    className="inline-flex min-h-11 items-center justify-center rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-1.5 text-xs font-semibold text-[var(--ink-secondary)] transition-colors hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:bg-[var(--surface-disabled)] disabled:text-[var(--ink-disabled)] lg:min-h-9"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="btn-confirm-save-template"
+                    disabled={isSavingTemplate}
+                    onClick={() => {
+                      void handleSaveTemplate();
+                    }}
+                    className="inline-flex min-h-11 items-center justify-center rounded-lg bg-[var(--accent-primary)] px-3 py-1.5 text-xs font-semibold text-white transition-colors enabled:hover:bg-[var(--accent-primary-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] disabled:cursor-not-allowed disabled:bg-[var(--surface-disabled)] disabled:text-[var(--ink-disabled)] lg:min-h-9"
+                  >
+                    {isSavingTemplate ? 'Saving…' : 'Save Template'}
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           </div>
@@ -1064,7 +1688,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
             <button
               type="submit"
               disabled={isSubmitting || isTxLoading || Boolean(accountsLoading)}
-              className={`min-h-11 w-full rounded-xl py-3 text-sm font-semibold transition focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-offset-[var(--surface-card)] disabled:cursor-not-allowed disabled:bg-[var(--surface-disabled)] disabled:text-[var(--ink-disabled)] ${activeTypeConfig.submitClass}`}
+              className={`min-h-11 w-full rounded-xl py-3 text-sm font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--surface-card)] disabled:cursor-not-allowed disabled:bg-[var(--surface-disabled)] disabled:text-[var(--ink-disabled)] ${activeTypeConfig.submitClass}`}
             >
               {isSubmitting ? 'Saving…' : activeTypeConfig.submitLabel}
             </button>

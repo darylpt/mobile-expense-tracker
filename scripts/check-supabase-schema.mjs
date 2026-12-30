@@ -50,6 +50,8 @@ await checkTable('accounts', 'accounts', '001_schema.sql');
 await checkTable('dataset generations', 'dataset_generations', '007_dataset_generation.sql');
 await checkTable('payout plans', 'payout_plans', '017_payout_plans_and_installments.sql');
 await checkTable('installment bills', 'installment_bills', '017_payout_plans_and_installments.sql');
+await checkTable('transaction templates', 'transaction_templates', '021_templates_and_occurrence_resolutions.sql');
+await checkTable('occurrence resolutions', 'occurrence_resolutions', '021_templates_and_occurrence_resolutions.sql');
 
 await checkRpc(
   'managed write',

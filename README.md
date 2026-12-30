@@ -23,7 +23,7 @@ When Supabase is configured, changes sync across devices automatically.
 
 Everything is `'use client'` — no server components, API routes, or server actions.
 
-The separate [Expense Integration pilot](specs/expense-integration.md) runs on loopback against disposable PostgreSQL. A hardened WSL local-only writer profile keeps that loopback listener and connects only outbound to the separate synthetic Supabase staging database with pinned verified TLS and a project-reference check; `P3` synthetic staging passed `HS-01`–`HS-07`. The hosted synthetic staging `HS-09` writer was deployed on Host 1 on 2026-12-23 using the `deploy/` package (non-root systemd unit, loopback upstream, restricted-path Nginx TLS proxy, protected environment and production runtime packaging), passed hosted HTTPS route, auth-isolation, replay/conflict, stale-generation, foreign-resource, concurrency and path-boundary checks, and has a repeatable `npm run verify:hosted-writer` check; a 2026-12-24 simulated-Telegram bot path over the hosted writer passed confirm/duplicate/restart recovery. Live staging-bot HTTPS delivery and PWA re-sync remain follow-up checks. A scoped data-only restore drill into a new socket-only disposable local PostgreSQL cluster is shipped, and the synthetic `P3` run verified encrypted R2 backup/restore plus operation-key replay (`HS-07`); production recovery remains a separate gate. Household Assistant docs record the Host 1 single-household personal cutover passed `G1`–`G12` on 2026-12-26, and the personal PWA is live at `v0.32.0` (verified 2026-12-29); authenticated live sync and Host 1 bot smoke remain operator follow-ups (not verified here). It does not change the PWA's static deployment or use the portfolio server.
+The separate [Expense Integration pilot](specs/expense-integration.md) runs on loopback against disposable PostgreSQL. A hardened WSL local-only writer profile keeps that loopback listener and connects only outbound to the separate synthetic Supabase staging database with pinned verified TLS and a project-reference check; `P3` synthetic staging passed `HS-01`–`HS-07`. The hosted synthetic staging `HS-09` writer was deployed on Host 1 on 2026-12-23 using the `deploy/` package (non-root systemd unit, loopback upstream, restricted-path Nginx TLS proxy, protected environment and production runtime packaging), passed hosted HTTPS route, auth-isolation, replay/conflict, stale-generation, foreign-resource, concurrency and path-boundary checks, and has a repeatable `npm run verify:hosted-writer` check; a 2026-12-24 simulated-Telegram bot path over the hosted writer passed confirm/duplicate/restart recovery. Live staging-bot HTTPS delivery and PWA re-sync remain follow-up checks. A scoped data-only restore drill into a new socket-only disposable local PostgreSQL cluster is shipped, and the synthetic `P3` run verified encrypted R2 backup/restore plus operation-key replay (`HS-07`); production recovery remains a separate gate. Household Assistant docs record the Host 1 single-household personal cutover passed `G1`–`G12` on 2026-12-26, and the personal PWA is live at `v0.33.0` (PR #22/#23/#24 merged 2026-12-29; verified public origin + `/manifest.json`); operator applied `020_lockdown_non_managed_writes.sql` on 2026-12-29 with SELECT-only grants verified, and migration `021_templates_and_occurrence_resolutions.sql` is local/reviewable pending rollout. Authenticated live sync and Host 1 bot smoke remain operator follow-ups (not verified here). It does not change the PWA's static deployment or use the portfolio server.
 
 ---
 
@@ -105,6 +105,7 @@ Decision-first Overview orchestrated by `MonthlySummaryCard`:
   compact divided metric strip (`Income`, `Expenses`, `Transfers`, `Saved`
   `this month`). When the previous month has transactions, a spending context
   line compares against it (masked when amounts are hidden).
+- **Due & Payday (conditional, v0.34.0):** derived suggestions from scheduled templates, payout paydays, and liability billing cycles in a 14-day lookback / 7-day lookahead window; explicit `Review & Log` opens prefilled QuickAdd, `Skip` is reversible, and no ledger writes happen silently.
 - **Budget Watchlist:** Overview-only health summary pills (over, near limit,
   unbudgeted, on track) and alert-first ordering, plus Planned/Actual/Difference
   totals, per-category progress bars, inactive-category toggle, and the single
@@ -114,6 +115,7 @@ Decision-first Overview orchestrated by `MonthlySummaryCard`:
   Inflow, and Outflow, account link, liability type/owed/credit badge, rollups,
   `_orphaned` row with orphan review link, `TOTAL` footer, and internal-transfer
   footnote. Archived accounts remain visible.
+- **Cash Flow Trend:** paired trailing six-month Income/Expense bars with month selection and sr-only table.
 - **Recent Transactions:** latest five selected-month transactions with refund,
   reconciliation adjustment, and transfer-fee semantics, or an empty-month
   `Add a transaction` CTA.
@@ -123,11 +125,7 @@ Decision-first Overview orchestrated by `MonthlySummaryCard`:
 - **Breakdown:** one unified Expense → Income → Transfers grouped
   category/account view with Category/Account tabs on every viewport.
 
-Desktop (`lg+`) uses a full-width Hero, a top two-column pair (Budget/editor
-left; Recent Transactions + Balance Sheet right), a full-width Accounts
-Snapshot below that pair, and a full-width Breakdown below. Mobile/tablet stack
-in the same DOM order: Hero → Budget Watchlist (or inline Budget Targets editor)
-→ Accounts Snapshot → Recent Transactions → Balance Sheet → Breakdown. The
+Current locked DOM order: **Hero → Due & Payday (conditional) → Budget Watchlist/editor → Cash Flow Trend → Recent Transactions → Balance Sheet → Accounts Snapshot → Category Breakdown**. Desktop (`lg+`) uses a full-width Hero, the conditional Due & Payday card, a top two-column pair (Budget/editor + Trend left; Recent + Balance right), and full-width Accounts Snapshot + Breakdown below. Mobile/tablet stack in the same DOM order. The
 empty state shows `No data yet` setup guidance with an `Open Settings` link. All
 amounts respect the header hide-amounts toggle. See the
 [overview redesign spec](specs/overview-redesign.md).
@@ -159,7 +157,10 @@ does **not** create ledger transactions.
 
 **Accounts:** inline add/edit/delete with delete-blocked-if-in-use checks,
 drag-and-drop reordering. **Categories:** grouped by type (Income/Expense/Transfer),
-same CRUD + reorder. Same-name categories allowed across types.
+same CRUD + reorder. Same-name categories allowed across types. **Templates:**
+`?section=templates` manages QuickAdd templates (name, type/entry kind, optional
+amount, category/accounts/fee/note, optional cadence/schedule, reorder, delete
+with confirmation, broken-reference warnings, read-only scope lock).
 **Tab Visibility:** toggle Balances/Payout/Stocks tabs on/off.
 **App Lock:** enable/disable a local PIN-based privacy lock, change PIN.
 PIN is hashed with PBKDF2 and stored only in localStorage.
@@ -203,7 +204,7 @@ Data on mobile). Choose Import from Google Sheets for a CSV export.
    NEXT_PUBLIC_SUPABASE_ANON_KEY=your-anon-key
    ```
 3. Run the migrations in `supabase/migrations/` via Supabase Dashboard →
-   SQL Editor (run every file in order: 001 through 020)
+   SQL Editor (run every file in order: 001 through 021)
    > **Cutover warning:** migration `007_dataset_generation.sql` revokes direct
    > INSERT/UPDATE/DELETE on the six CSV-managed tables (`accounts`,
    > `categories`, `transactions`, `cash_denominations`, `payouts`,
@@ -331,7 +332,7 @@ ledger is gone. **Export regularly.**
 
 From **Settings → Backup & Restore**:
 
-- **Export All (JSON)** — downloads all 6 stores as a single `.json` file.
+- **Export All (JSON)** — downloads all 18 stores (14 financial/planning + 4 safety stores) as a single `.json` file.
 - **Export Transactions (CSV)** — downloads transactions only for spreadsheet
   analysis.
 - **Import from file…** — select a previously exported `.json` file to

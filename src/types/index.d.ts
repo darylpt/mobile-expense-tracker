@@ -310,3 +310,61 @@ export interface InstallmentBill {
   createdAt: number;
   updatedAt: number;
 }
+
+// ============================================================
+// Quick Add Templates + Due / Payday Suggestions (v0.34.0, IDB v21)
+// ============================================================
+
+export type TemplateEntryKind = 'standard' | 'refund';
+export type TemplateCadence = 'monthly' | 'semi_monthly' | 'weekly' | 'biweekly';
+export type SemiMonthlyMode = '15_and_last' | '1_and_15';
+
+export interface TemplateSchedule {
+  cadence: TemplateCadence;
+  /** 1..31 when cadence === 'monthly' and !isLastDay; null otherwise. */
+  dayOfMonth?: number | null;
+  /** True for explicit 'Last day of month' when cadence === 'monthly'. */
+  isLastDay?: boolean;
+  /** Required when cadence === 'semi_monthly' (defaults to '15_and_last'). */
+  semiMonthlyDays?: SemiMonthlyMode | null;
+  /** YYYY-MM-DD anchor (step origin for weekly/biweekly; lower bound occDate >= anchorDate for all cadences). */
+  anchorDate: string;
+  active: boolean;
+}
+
+export interface TransactionTemplate {
+  id: string;
+  name: string;
+  type: TransactionType;
+  entryKind: TemplateEntryKind;
+  /** Optional default amount (> 0, centavo-quantized); null = variable amount. */
+  amount: number | null;
+  category: string;
+  categoryId: string | null;
+  fromAccount: string | null;
+  toAccount: string | null;
+  description: string;
+  feeAmount: number;
+  feeCategory: string | null;
+  feeCategoryId: string | null;
+  schedule: TemplateSchedule | null;
+  sortOrder: number;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type DueSourceKind = 'template' | 'payout_payday' | 'liability_bill';
+export type OccurrenceResolutionStatus = 'logged' | 'skipped';
+
+export interface OccurrenceResolution {
+  id: string; // UUID v4 PK
+  occurrenceKey: string;
+  sourceKind: DueSourceKind;
+  sourceId: string; // template.id | payoutPlan.id | account.id
+  dueDate: string; // YYYY-MM-DD
+  status: OccurrenceResolutionStatus;
+  transactionId: string | null; // non-null iff status === 'logged'
+  resolvedAt: number; // epoch ms
+  createdAt: number;
+  updatedAt: number;
+}

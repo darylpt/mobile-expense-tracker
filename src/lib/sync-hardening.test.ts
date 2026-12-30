@@ -525,6 +525,31 @@ describe('sync hardening — last_sync_time gating and payload defaults', () => 
       id: 'd1', stockId: 's1', exDate: '2026-01-01', type: 'cash', amount: 1,
     });
     expect(dividend).toMatchObject({ qty: 0, rate: 0, fee: 0, date: '2026-01-01' });
+
+    const template = preparePayloadForRemote({
+      id: 'tpl1', name: 'Internet Bill', type: 'expense', entryKind: 'standard',
+      category: 'Utilities',
+    });
+    expect(template).toMatchObject({
+      entry_kind: 'standard', description: '', fee_amount: 0, sort_order: 0,
+    });
+    expect(typeof template.created_at).toBe('string');
+    expect(typeof template.updated_at).toBe('string');
+
+    const occurrence = preparePayloadForRemote({
+      id: 'occ1', occurrenceKey: 'template:tpl1:2026-03-15', sourceKind: 'template',
+      sourceId: 'tpl1', dueDate: '2026-03-15', status: 'skipped',
+    });
+    expect(occurrence).toMatchObject({
+      occurrence_key: 'template:tpl1:2026-03-15',
+      source_kind: 'template',
+      source_id: 'tpl1',
+      due_date: '2026-03-15',
+      status: 'skipped',
+    });
+    expect(typeof occurrence.resolved_at).toBe('string');
+    expect(typeof occurrence.created_at).toBe('string');
+    expect(typeof occurrence.updated_at).toBe('string');
   });
 });
 

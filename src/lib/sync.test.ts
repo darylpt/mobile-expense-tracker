@@ -30,6 +30,11 @@ import {
   type DatasetReplacementMarker,
   type DatasetSnapshot,
 } from './dataset-replacement';
+import {
+  describeSyncRecord,
+  extractComparableFields,
+  storeLabel,
+} from './sync-presentation';
 
 const USER = 'user-1';
 
@@ -2074,5 +2079,443 @@ describe('Phase 3 ledger semantics sync', () => {
       categoryId: null,
       feeCategoryId: null,
     });
+  });
+});
+
+describe('templates and occurrence resolutions sync', () => {
+  const TEMPLATE_ID = 'c9000000-0000-4000-8000-000000000001';
+  const RESOLUTION_ID = 'd9000000-0000-4000-8000-000000000001';
+  const DELETE_TEMPLATE_ID = 'c9000000-0000-4000-8000-000000000002';
+
+  const templateRecord = {
+    id: TEMPLATE_ID,
+    name: 'Internet Bill',
+    type: 'expense',
+    entryKind: 'standard',
+    amount: 1699,
+    category: 'Utilities',
+    categoryId: 'cat-util',
+    fromAccount: 'acct-checking',
+    toAccount: null,
+    description: 'Monthly',
+    feeAmount: 0,
+    feeCategory: null,
+    feeCategoryId: null,
+    schedule: {
+      cadence: 'monthly',
+      dayOfMonth: 15,
+      isLastDay: false,
+      semiMonthlyDays: null,
+      anchorDate: '2026-01-01',
+      active: true,
+    },
+    sortOrder: 1000,
+    createdAt: 1000,
+    updatedAt: 2000,
+  };
+
+  const resolutionRecord = {
+    id: RESOLUTION_ID,
+    occurrenceKey: `template:${TEMPLATE_ID}:2026-03-15`,
+    sourceKind: 'template',
+    sourceId: TEMPLATE_ID,
+    dueDate: '2026-03-15',
+    status: 'logged',
+    transactionId: 'tx-due-1',
+    resolvedAt: 3000,
+    createdAt: 4000,
+    updatedAt: 5000,
+  };
+
+  it('maps template and occurrence resolution fields to snake_case with timestamp and default handling', () => {
+    const remoteTemplate = preparePayloadForRemote(templateRecord);
+    expect(remoteTemplate).toMatchObject({
+      id: TEMPLATE_ID,
+      name: 'Internet Bill',
+      type: 'expense',
+      entry_kind: 'standard',
+      amount: 1699,
+      category: 'Utilities',
+      category_id: 'cat-util',
+      from_account: 'acct-checking',
+      to_account: null,
+      description: 'Monthly',
+      fee_amount: 0,
+      fee_category: null,
+      fee_category_id: null,
+      schedule: templateRecord.schedule,
+      sort_order: 1000,
+      created_at: iso(1000),
+      updated_at: iso(2000),
+    });
+    expect(remoteTemplate.entryKind).toBeUndefined();
+    expect(remoteTemplate.fromAccount).toBeUndefined();
+
+    const defaults = preparePayloadForRemote({
+      id: 'tpl-min',
+      name: 'Coffee',
+      type: 'expense',
+      entryKind: 'standard',
+      category: 'Food',
+    });
+    expect(defaults).toMatchObject({
+      entry_kind: 'standard',
+      description: '',
+      fee_amount: 0,
+      sort_order: 0,
+    });
+    expect(typeof defaults.created_at).toBe('string');
+    expect(typeof defaults.updated_at).toBe('string');
+
+    const remoteResolution = preparePayloadForRemote(resolutionRecord);
+    expect(remoteResolution).toMatchObject({
+      id: RESOLUTION_ID,
+      occurrence_key: resolutionRecord.occurrenceKey,
+      source_kind: 'template',
+      source_id: TEMPLATE_ID,
+      due_date: '2026-03-15',
+      status: 'logged',
+      transaction_id: 'tx-due-1',
+      resolved_at: iso(3000),
+      created_at: iso(4000),
+      updated_at: iso(5000),
+    });
+    expect(remoteResolution.occurrenceKey).toBeUndefined();
+    expect(remoteResolution.resolvedAt).toBeUndefined();
+
+    const resolutionDefaults = preparePayloadForRemote({
+      id: 'occ-min',
+      occurrenceKey: 'manual:key',
+      sourceKind: 'template',
+      sourceId: TEMPLATE_ID,
+      dueDate: '2026-03-15',
+      status: 'skipped',
+      transactionId: null,
+    });
+    expect(typeof resolutionDefaults.resolved_at).toBe('string');
+    expect(typeof resolutionDefaults.created_at).toBe('string');
+    expect(typeof resolutionDefaults.updated_at).toBe('string');
+  });
+
+  it('pullStore converts snake_case template and occurrence rows back to camelCase', async () => {
+    state.pulls.transaction_templates = [
+      {
+        id: TEMPLATE_ID,
+        user_id: USER,
+        name: 'Internet Bill',
+        type: 'expense',
+        entry_kind: 'standard',
+        amount: 1699,
+        category: 'Utilities',
+        category_id: 'cat-util',
+        from_account: 'acct-checking',
+        to_account: null,
+        description: 'Monthly',
+        fee_amount: 0,
+        fee_category: null,
+        fee_category_id: null,
+        schedule: templateRecord.schedule,
+        sort_order: 1000,
+        created_at: iso(1000),
+        updated_at: iso(5000),
+        deleted_at: null,
+        revision: 2,
+      },
+    ];
+    state.pulls.occurrence_resolutions = [
+      {
+        id: RESOLUTION_ID,
+        user_id: USER,
+        occurrence_key: resolutionRecord.occurrenceKey,
+        source_kind: 'template',
+        source_id: TEMPLATE_ID,
+        due_date: '2026-03-15',
+        status: 'logged',
+        transaction_id: 'tx-due-1',
+        resolved_at: iso(3000),
+        created_at: iso(4000),
+        updated_at: iso(5000),
+        deleted_at: null,
+        revision: 3,
+      },
+    ];
+
+    await pullStore(STORES.TRANSACTION_TEMPLATES, USER, 1);
+    await pullStore(STORES.OCCURRENCE_RESOLUTIONS, USER, 1);
+
+    const db = await getDB();
+    const savedTemplate = await db.get(STORES.TRANSACTION_TEMPLATES, TEMPLATE_ID);
+    expect(savedTemplate).toMatchObject({
+      id: TEMPLATE_ID,
+      name: 'Internet Bill',
+      entryKind: 'standard',
+      amount: 1699,
+      categoryId: 'cat-util',
+      fromAccount: 'acct-checking',
+      toAccount: null,
+      feeAmount: 0,
+      schedule: templateRecord.schedule,
+      sortOrder: 1000,
+      createdAt: 1000,
+      updatedAt: 5000,
+    });
+    expect(savedTemplate).not.toHaveProperty('entry_kind');
+    expect(savedTemplate).not.toHaveProperty('from_account');
+
+    const savedResolution = await db.get(STORES.OCCURRENCE_RESOLUTIONS, RESOLUTION_ID);
+    expect(savedResolution).toMatchObject({
+      id: RESOLUTION_ID,
+      occurrenceKey: resolutionRecord.occurrenceKey,
+      sourceKind: 'template',
+      sourceId: TEMPLATE_ID,
+      dueDate: '2026-03-15',
+      status: 'logged',
+      transactionId: 'tx-due-1',
+      resolvedAt: 3000,
+      createdAt: 4000,
+      updatedAt: 5000,
+    });
+    expect(savedResolution).not.toHaveProperty('occurrence_key');
+    expect(savedResolution).not.toHaveProperty('resolved_at');
+  });
+
+  it('routes template and occurrence resolution writes and deletes through apply_revision_write', async () => {
+    await putDatasetReplacementMarker(
+      marker({ status: 'applied', generation: 1, snapshot: null }),
+    );
+    state.remoteGeneration = 1;
+    state.revisionRpcEnabled = true;
+    let revision = 1;
+    state.rpc = () => ({
+      data: { status: 'applied', revision: revision++ },
+      error: null,
+    });
+
+    const db = await getDB();
+    await db.put(STORES.SYNC_QUEUE, {
+      id: 'queue-template-create',
+      storeName: STORES.TRANSACTION_TEMPLATES,
+      recordId: TEMPLATE_ID,
+      operation: 'create',
+      payload: templateRecord,
+      timestamp: 1,
+      retryCount: 0,
+      ownerId: USER,
+      state: 'pending',
+    });
+    await db.put(STORES.SYNC_QUEUE, {
+      id: 'queue-occurrence-create',
+      storeName: STORES.OCCURRENCE_RESOLUTIONS,
+      recordId: RESOLUTION_ID,
+      operation: 'create',
+      payload: resolutionRecord,
+      timestamp: 2,
+      retryCount: 0,
+      ownerId: USER,
+      state: 'pending',
+    });
+    await db.put(STORES.SYNC_QUEUE, {
+      id: 'queue-template-delete',
+      storeName: STORES.TRANSACTION_TEMPLATES,
+      recordId: DELETE_TEMPLATE_ID,
+      operation: 'delete',
+      payload: null,
+      timestamp: 3,
+      retryCount: 0,
+      ownerId: USER,
+      state: 'pending',
+      expectedRevision: 2,
+    });
+
+    await processSyncQueue(1);
+
+    expect(await getSyncQueueCount()).toBe(0);
+    expect(state.upserts).toHaveLength(0);
+    const revisionCalls = state.rpcCalls.filter(
+      (call) => call.name === 'apply_revision_write',
+    );
+    expect(revisionCalls).toHaveLength(3);
+
+    const templateCreate = revisionCalls.find(
+      (call) => call.params.p_store === 'transaction_templates' && call.params.p_operation === 'create',
+    );
+    expect(templateCreate?.params).toMatchObject({
+      p_store: 'transaction_templates',
+      p_operation: 'create',
+      p_record_id: TEMPLATE_ID,
+      p_expected_revision: 0,
+      p_operation_id: 'queue-template-create',
+    });
+    expect(templateCreate?.params.p_record).toMatchObject({
+      id: TEMPLATE_ID,
+      user_id: USER,
+      entry_kind: 'standard',
+      category_id: 'cat-util',
+      from_account: 'acct-checking',
+      fee_amount: 0,
+      sort_order: 1000,
+      created_at: iso(1000),
+      updated_at: iso(2000),
+    });
+
+    const occurrenceCreate = revisionCalls.find(
+      (call) => call.params.p_store === 'occurrence_resolutions',
+    );
+    expect(occurrenceCreate?.params).toMatchObject({
+      p_store: 'occurrence_resolutions',
+      p_operation: 'create',
+      p_record_id: RESOLUTION_ID,
+      p_expected_revision: 0,
+      p_operation_id: 'queue-occurrence-create',
+    });
+    expect(occurrenceCreate?.params.p_record).toMatchObject({
+      id: RESOLUTION_ID,
+      user_id: USER,
+      occurrence_key: resolutionRecord.occurrenceKey,
+      source_kind: 'template',
+      source_id: TEMPLATE_ID,
+      due_date: '2026-03-15',
+      status: 'logged',
+      transaction_id: 'tx-due-1',
+      resolved_at: iso(3000),
+    });
+
+    const templateDelete = revisionCalls.find(
+      (call) => call.params.p_operation === 'delete',
+    );
+    expect(templateDelete?.params).toMatchObject({
+      p_store: 'transaction_templates',
+      p_operation: 'delete',
+      p_record_id: DELETE_TEMPLATE_ID,
+      p_expected_revision: 2,
+      p_record: null,
+      p_operation_id: 'queue-template-delete',
+    });
+
+    expect(await db.get(STORES.SYNC_META, `transactionTemplates:${TEMPLATE_ID}`)).toMatchObject({
+      revision: 1,
+    });
+    expect(
+      await db.get(STORES.SYNC_META, `occurrenceResolutions:${RESOLUTION_ID}`),
+    ).toMatchObject({ revision: 2 });
+  });
+
+  it('blocks new-store writes as upgrade-required when the server does not serve the store', async () => {
+    await putDatasetReplacementMarker(
+      marker({ status: 'applied', generation: 1, snapshot: null }),
+    );
+    state.remoteGeneration = 1;
+    state.revisionRpcEnabled = true;
+    state.rpc = () => ({
+      data: null,
+      error: { message: 'apply_revision_write does not serve store transaction_templates' },
+    });
+
+    const db = await getDB();
+    await db.put(STORES.SYNC_QUEUE, {
+      id: 'queue-template-missing-store',
+      storeName: STORES.TRANSACTION_TEMPLATES,
+      recordId: TEMPLATE_ID,
+      operation: 'create',
+      payload: templateRecord,
+      timestamp: 1,
+      retryCount: 0,
+      ownerId: USER,
+      state: 'pending',
+    });
+
+    await processSyncQueue(1);
+
+    const entry = await db.get(STORES.SYNC_QUEUE, 'queue-template-missing-store');
+    expect(entry).toMatchObject({
+      state: 'blocked',
+      blockReason: 'upgrade',
+      operation: 'create',
+      recordId: TEMPLATE_ID,
+    });
+    expect(entry?.payload).toEqual(templateRecord);
+  });
+
+  it('formats and masks template and occurrence resolution sync presentation records', () => {
+    expect(storeLabel('transactionTemplates')).toBe('Quick Add Template');
+    expect(storeLabel('occurrenceResolutions')).toBe('Due Item Status');
+
+    const visible = describeSyncRecord('transactionTemplates', {
+      name: 'Internet Bill',
+      category: 'Utilities',
+      amount: 1699,
+    });
+    expect(visible).toBe('Quick Add Template · Internet Bill · Utilities · ₱1,699.00');
+    const masked = describeSyncRecord(
+      'transactionTemplates',
+      { name: 'Internet Bill', category: 'Utilities', amount: 1699 },
+      true,
+    );
+    expect(masked).toContain('****');
+    expect(masked).not.toMatch(/₱\s?\d/);
+    expect(
+      describeSyncRecord('transactionTemplates', {
+        name: 'Morning Coffee',
+        category: 'Food',
+        amount: null,
+      }),
+    ).toContain('Variable');
+
+    const resolution = describeSyncRecord('occurrenceResolutions', {
+      occurrenceKey: 'template:secret:2026-03-15',
+      sourceId: 'secret-source-uuid',
+      status: 'logged',
+      dueDate: '2026-03-15',
+    });
+    expect(resolution).toBe('Due Item Status · Logged · 2026-03-15');
+    expect(resolution).not.toContain('secret');
+    expect(
+      describeSyncRecord('occurrenceResolutions', {
+        occurrenceKey: 'template:secret:2026-03-15',
+        sourceId: 'secret-source-uuid',
+        status: 'skipped',
+        dueDate: '2026-03-16',
+      }),
+    ).toBe('Due Item Status · Skipped · 2026-03-16');
+
+    const comparableTemplate = extractComparableFields(
+      'transactionTemplates',
+      {
+        name: 'Internet Bill',
+        type: 'transaction',
+        entryKind: 'standard',
+        category: 'Utilities',
+        amount: 5000,
+        feeAmount: 15,
+        feeCategory: 'Bank Fees',
+      },
+      true,
+    );
+    expect(comparableTemplate).toEqual(
+      expect.arrayContaining([
+        { label: 'Name', value: 'Internet Bill', money: false },
+        { label: 'Category', value: 'Utilities', money: false },
+        { label: 'Amount', value: '****', money: true },
+        { label: 'Fee amount', value: '****', money: true },
+      ]),
+    );
+    expect(JSON.stringify(comparableTemplate)).not.toMatch(/₱\s?\d/);
+    const unmaskedFee = extractComparableFields(
+      'transactionTemplates',
+      { name: 'Top Up', type: 'transaction', category: 'Bank Fees', amount: 5000, feeAmount: 15 },
+      false,
+    ).find((field) => field.label === 'Fee amount');
+    expect(unmaskedFee?.money).toBe(true);
+    expect(unmaskedFee?.value).toContain('15');
+    const comparableResolution = extractComparableFields('occurrenceResolutions', {
+      occurrenceKey: 'template:secret:2026-03-15',
+      sourceId: 'secret-source-uuid',
+      status: 'logged',
+      dueDate: '2026-03-15',
+    });
+    expect(comparableResolution).toEqual([
+      { label: 'Status', value: 'Logged', money: false },
+      { label: 'Due date', value: '2026-03-15', money: false },
+    ]);
   });
 });

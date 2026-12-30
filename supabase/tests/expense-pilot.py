@@ -1998,6 +1998,447 @@ def verify_migration_018(ledger):
     print('Migration 018 HTTP verification passed: category_id persistence, refund/fee/adjustment summary, negative net spending, ledger fields and invalid-fee refusal.')
 
 
+def verify_templates_and_occurrence_resolutions(ledger):
+    """Migration 021: templates + occurrence resolutions schema, RLS, RPC, checks."""
+    u1, u2 = fixture_id(5000), fixture_id(5100)
+    acct_id = fixture_id(5200)
+
+    def q(value):
+        return "'" + value.replace("'", "''") + "'"
+
+    def sql_json(value):
+        return q(json.dumps(value)) + '::jsonb'
+
+    def run_psql(statement, user=PG_OWNER, expect_ok=True):
+        result = subprocess.run(
+            [str(ledger.bin / 'psql'), *ledger.psql_args(user)],
+            input=statement, text=True, env=ledger.env,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+        if expect_ok:
+            assert result.returncode == 0, (statement, result.stderr)
+        return result
+
+    def as_user_result(user, statement):
+        return run_psql(
+            f"set request.jwt.claim.sub = {q(user)};\n"
+            "set role authenticated;\n"
+            f"{statement}\n"
+            "reset role;",
+            expect_ok=False,
+        )
+
+    def as_user(user, statement):
+        result = as_user_result(user, statement)
+        assert result.returncode == 0, (statement, result.stderr)
+        return result.stdout.strip()
+
+    def expect_sql_error(statement, expected_substr):
+        result = run_psql(statement, expect_ok=False)
+        assert result.returncode != 0, f'Expected SQL error ({expected_substr}) but succeeded:\n{statement}'
+        assert expected_substr in result.stderr, (expected_substr, result.stderr)
+
+    def revision_statement(store, operation, record_id, expected, record, operation_id):
+        record_sql = 'NULL' if record is None else sql_json(record)
+        return (
+            f"select public.apply_revision_write({q(store)}, {q(operation)}, "
+            f"{q(str(record_id))}, {expected}, {record_sql}, {q(str(operation_id))});"
+        )
+
+    def call_revision(user, store, operation, record_id, expected, record, operation_id):
+        statement = revision_statement(store, operation, record_id, expected, record, operation_id)
+        output = as_user(user, statement)
+        return json.loads(output.splitlines()[-1])
+
+    # 1. Tables, RLS flags, triggers and indexes exist.
+    assert ledger.sql(
+        "select count(*) from information_schema.tables "
+        "where table_schema = 'public' and table_name in "
+        "('transaction_templates', 'occurrence_resolutions');"
+    ) == '2'
+    for table, triggers in (
+        ('transaction_templates',
+         'transaction_templates_bump_revision,trg_transaction_templates_lww'),
+        ('occurrence_resolutions',
+         'occurrence_resolutions_bump_revision,trg_occurrence_resolutions_lww'),
+    ):
+        assert ledger.sql(
+            f"select relrowsecurity from pg_class where oid = 'public.{table}'::regclass;"
+        ) == 't'
+        assert ledger.sql(
+            "select string_agg(tgname, ',' order by tgname) from pg_trigger "
+            f"where tgrelid = 'public.{table}'::regclass and not tgisinternal;"
+        ) == triggers
+        assert ledger.sql(
+            "select count(*) from pg_indexes "
+            f"where schemaname = 'public' and tablename = '{table}';"
+        ) not in ('0', '')
+
+    # 2. Grants: authenticated owns SELECT only on both new tables; API login
+    #    roles and anon have no access; apply_revision_write stays authenticated.
+    signature = 'public.apply_revision_write(text,text,text,bigint,jsonb,text)'
+    assert ledger.sql(f"select has_function_privilege('authenticated', '{signature}', 'EXECUTE');") == 't'
+    for role in ('public', 'anon', 'service_role', 'expense_integration_login', 'expense_pilot_writer'):
+        assert ledger.sql(f"select has_function_privilege('{role}', '{signature}', 'EXECUTE');") == 'f', role
+    for table in ('transaction_templates', 'occurrence_resolutions'):
+        assert ledger.sql(
+            f"select has_table_privilege('authenticated', 'public.{table}', 'SELECT');"
+        ) == 't'
+        for privilege in ('INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER'):
+            assert ledger.sql(
+                f"select has_table_privilege('authenticated', 'public.{table}', '{privilege}');"
+            ) == 'f', (table, privilege)
+            for role in ('public', 'anon', 'service_role', 'expense_integration_login', 'expense_pilot_writer'):
+                assert ledger.sql(
+                    f"select has_table_privilege('{role}', 'public.{table}', '{privilege}');"
+                ) == 'f', (role, table, privilege)
+        for role in ('public', 'anon', 'service_role', 'expense_integration_login', 'expense_pilot_writer'):
+            assert ledger.sql(
+                f"select has_table_privilege('{role}', 'public.{table}', 'SELECT');"
+            ) == 'f', (role, table, 'SELECT')
+        denied = run_psql(
+            f"select count(*) from public.{table};",
+            user='expense_integration_login',
+            expect_ok=False,
+        )
+        assert denied.returncode != 0 and 'permission denied' in denied.stderr, denied.stderr
+
+    ledger.sql(f"insert into auth.users (id) values ('{u1}'), ('{u2}');")
+
+    # 3. RLS isolation and cross-user protection for both tables.
+    tpl_u1, tpl_u2 = str(uuid4()), str(uuid4())
+    occ_u1, occ_u2 = str(uuid4()), str(uuid4())
+    ledger.sql(f'''
+        insert into public.transaction_templates
+          (id, user_id, name, type, entry_kind, amount, category, from_account, fee_amount, schedule)
+        values
+          ('{tpl_u1}', '{u1}', 'User One Template', 'expense', 'standard', 100, 'Food', '{acct_id}', 0, NULL),
+          ('{tpl_u2}', '{u2}', 'User Two Template', 'expense', 'standard', 200, 'Food', '{acct_id}', 0, NULL);
+        insert into public.occurrence_resolutions
+          (id, user_id, occurrence_key, source_kind, source_id, due_date, status, transaction_id)
+        values
+          ('{occ_u1}', '{u1}', 'template:{tpl_u1}:2026-03-15', 'template', '{tpl_u1}', '2026-03-15', 'skipped', NULL),
+          ('{occ_u2}', '{u2}', 'template:{tpl_u2}:2026-03-15', 'template', '{tpl_u2}', '2026-03-15', 'logged', '{str(uuid4())}');
+    ''')
+    assert as_user(u1, 'select count(*) from public.transaction_templates;') == '1'
+    assert as_user(u1, 'select count(*) from public.occurrence_resolutions;') == '1'
+    assert as_user(u1, f"select count(*) from public.transaction_templates where user_id = '{u2}';") == '0'
+    assert as_user(u1, f"select count(*) from public.occurrence_resolutions where user_id = '{u2}';") == '0'
+    assert as_user(u1, f"select name from public.transaction_templates where id = '{tpl_u2}';") == ''
+    assert as_user(u1, f"select occurrence_key from public.occurrence_resolutions where id = '{occ_u2}';") == ''
+
+    # Direct authenticated DML is denied on both new tables.
+    for table, insert_sql in (
+        ('transaction_templates',
+         "insert into public.transaction_templates "
+         "(id, user_id, name, type, category) values "
+         f"('{uuid4()}', '{u2}', 'Forged', 'expense', 'Food');"),
+        ('occurrence_resolutions',
+         "insert into public.occurrence_resolutions "
+         "(id, user_id, occurrence_key, source_kind, source_id, due_date, status) values "
+         f"('{uuid4()}', '{u2}', 'direct', 'template', '{tpl_u1}', '2026-03-15', 'skipped');"),
+    ):
+        for statement in (
+            insert_sql,
+            f"update public.{table} set user_id = user_id where id = '{tpl_u1}';",
+            f"delete from public.{table} where id = '{tpl_u1}';",
+        ):
+            denied = as_user_result(u1, statement)
+            assert denied.returncode != 0 and 'permission denied' in denied.stderr, (table, denied.stderr)
+
+    # 4. CHECK constraints for transaction_templates.
+    def tpl_insert(**overrides):
+        values = {
+            'id': q(str(uuid4())),
+            'user_id': q(u1),
+            'name': q('Internet Bill'),
+            'type': q('expense'),
+            'entry_kind': q('standard'),
+            'amount': '1699',
+            'category': q('Utilities'),
+            'category_id': 'NULL',
+            'from_account': q(acct_id),
+            'to_account': 'NULL',
+            'description': q(''),
+            'fee_amount': '0',
+            'fee_category': 'NULL',
+            'fee_category_id': 'NULL',
+            'schedule': 'NULL',
+            'sort_order': '0',
+        }
+        values.update(overrides)
+        return (
+            "insert into public.transaction_templates ("
+            + ', '.join(values)
+            + ') values ('
+            + ', '.join(values.values())
+            + ');'
+        )
+
+    to_acct = fixture_id(5201)
+    for overrides, constraint in (
+        ({'name': "'   '"}, 'transaction_templates_name_check'),
+        ({'name': q('x' * 41)}, 'transaction_templates_name_check'),
+        ({'description': q('x' * 161)}, 'transaction_templates_description_check'),
+        ({'category': "'   '"}, 'transaction_templates_category_check'),
+        ({'category': q('x' * 65)}, 'transaction_templates_category_check'),
+        ({'type': q('transfer')}, 'transaction_templates_type_check'),
+        ({'entry_kind': q('reconciliation_adjustment')}, 'transaction_templates_entry_kind_check'),
+        ({'entry_kind': q('refund'), 'type': q('income'), 'from_account': 'NULL', 'to_account': q(acct_id)}, 'transaction_templates_refund_check'),
+        ({'entry_kind': q('refund'), 'from_account': q(acct_id)}, 'transaction_templates_refund_check'),
+        ({'amount': '0'}, 'transaction_templates_amount_check'),
+        ({'amount': '-1'}, 'transaction_templates_amount_check'),
+        ({'amount': '10000000000000'}, 'transaction_templates_amount_check'),
+        ({'fee_amount': '-1'}, 'transaction_templates_fee_amount_check'),
+        ({'fee_amount': '10000000000000'}, 'transaction_templates_fee_amount_check'),
+        ({'type': q('expense'), 'fee_amount': '15'}, 'transaction_templates_fee_logic_check'),
+        ({'type': q('expense'), 'fee_category': q('Bank Fees')}, 'transaction_templates_fee_logic_check'),
+        ({'type': q('expense'), 'fee_category_id': q(str(uuid4()))}, 'transaction_templates_fee_logic_check'),
+        ({'type': q('income'), 'to_account': 'NULL', 'from_account': 'NULL'}, 'transaction_templates_income_accounts_check'),
+        ({'type': q('income'), 'from_account': q(acct_id), 'to_account': q(to_acct)}, 'transaction_templates_income_accounts_check'),
+        ({'from_account': 'NULL'}, 'transaction_templates_expense_accounts_check'),
+        ({'to_account': q(to_acct)}, 'transaction_templates_expense_accounts_check'),
+        ({'type': q('transaction'), 'to_account': 'NULL'}, 'transaction_templates_transfer_accounts_check'),
+        ({'type': q('transaction'), 'from_account': 'NULL', 'to_account': q(to_acct)}, 'transaction_templates_transfer_accounts_check'),
+        ({'entry_kind': q('refund'), 'from_account': 'NULL', 'to_account': 'NULL'}, 'transaction_templates_refund_destination_check'),
+        ({'type': q('transaction'), 'to_account': q(acct_id)}, 'transaction_templates_self_transfer_check'),
+        ({'schedule': q(json.dumps('not-an-object')) + '::jsonb'}, 'transaction_templates_schedule_check'),
+        ({'schedule': q('[]') + '::jsonb'}, 'transaction_templates_schedule_check'),
+    ):
+        expect_sql_error(tpl_insert(**overrides), constraint)
+
+    # Refund with a transfer fee is rejected by the overlapping refund/fee constraints.
+    refund_fee = run_psql(
+        tpl_insert(
+            entry_kind=q('refund'),
+            from_account='NULL',
+            to_account=q(acct_id),
+            fee_amount='15',
+        ),
+        expect_ok=False,
+    )
+    assert refund_fee.returncode != 0 and (
+        'transaction_templates_refund_check' in refund_fee.stderr
+        or 'transaction_templates_fee_logic_check' in refund_fee.stderr
+    ), refund_fee.stderr
+
+    # Valid standard transfer with fee + JSONB schedule object succeeds.
+    valid_schedule = {
+        'cadence': 'monthly', 'dayOfMonth': 15, 'isLastDay': False,
+        'semiMonthlyDays': None, 'anchorDate': '2026-01-01', 'active': True,
+    }
+    owner_tpl = str(uuid4())
+    ledger.sql(
+        tpl_insert(
+            id=q(owner_tpl),
+            type=q('transaction'),
+            entry_kind=q('standard'),
+            to_account=q(to_acct),
+            fee_amount='15',
+            fee_category=q('Bank Fees'),
+            schedule=sql_json(valid_schedule),
+        )
+    )
+
+    # 5. CHECK constraints for occurrence_resolutions.
+    def occurrence_insert(**overrides):
+        values = {
+            'id': q(str(uuid4())),
+            'user_id': q(u1),
+            'occurrence_key': q(f'template:{tpl_u1}:2026-03-15'),
+            'source_kind': q('template'),
+            'source_id': q(tpl_u1),
+            'due_date': q('2026-03-15'),
+            'status': q('skipped'),
+            'transaction_id': 'NULL',
+        }
+        values.update(overrides)
+        return (
+            "insert into public.occurrence_resolutions ("
+            + ', '.join(values)
+            + ') values ('
+            + ', '.join(values.values())
+            + ');'
+        )
+
+    for overrides, constraint in (
+        ({'occurrence_key': "'   '"}, 'occurrence_resolutions_key_check'),
+        ({'occurrence_key': q('x' * 161)}, 'occurrence_resolutions_key_check'),
+        ({'source_kind': q('manual')}, 'occurrence_resolutions_source_kind_check'),
+        ({'status': q('snoozed')}, 'occurrence_resolutions_status_check'),
+        ({'status': q('logged'), 'transaction_id': 'NULL'}, 'occurrence_resolutions_transaction_check'),
+        ({'status': q('skipped'), 'transaction_id': q(str(uuid4()))}, 'occurrence_resolutions_transaction_check'),
+    ):
+        expect_sql_error(occurrence_insert(**overrides), constraint)
+    ledger.sql(occurrence_insert(
+        id=q(str(uuid4())),
+        occurrence_key=q(f'template:{tpl_u1}:2026-03-15'),
+        status=q('logged'),
+        transaction_id=q(str(uuid4())),
+    ))
+
+    # 6. apply_revision_write create defaults + JSONB schedule update for
+    #    transaction_templates, plus replay/mismatch/conflict/delete.
+    rpc_tpl_id = str(uuid4())
+    rpc_tpl_op = str(uuid4())
+    rpc_tpl_create = {
+        'name': 'RPC Template',
+        'type': 'expense',
+        'category': 'Utilities',
+        'from_account': acct_id,
+        'schedule': valid_schedule,
+        'user_id': u2,   # must be overridden to auth.uid()
+        'revision': 99,  # server-owned create revision must be 1
+        'deleted_at': '2026-01-01T00:00:00Z',  # server-owned create must be NULL
+    }
+    created = call_revision(u1, 'transaction_templates', 'create', rpc_tpl_id, 0, rpc_tpl_create, rpc_tpl_op)
+    assert created == {'status': 'applied', 'revision': 1}, created
+    assert ledger.sql(
+        "select user_id || '|' || entry_kind || '|' || description || '|' || fee_amount || "
+        "'|' || sort_order || '|' || (schedule->>'cadence') || '|' || jsonb_typeof(schedule) || "
+        "'|' || (deleted_at is null) || '|' || revision "
+        f"from public.transaction_templates where id = '{rpc_tpl_id}';"
+    ) == f'{u1}|standard||0|0|monthly|object|true|1'
+
+    replayed = call_revision(u1, 'transaction_templates', 'create', rpc_tpl_id, 0, rpc_tpl_create, rpc_tpl_op)
+    assert replayed['status'] == 'replayed' and replayed['revision'] == 1, replayed
+    mismatched = call_revision(
+        u1, 'transaction_templates', 'create', rpc_tpl_id, 0,
+        dict(rpc_tpl_create, name='Tampered'), rpc_tpl_op,
+    )
+    assert (mismatched['status'], mismatched['reason']) == ('manual_reconciliation', 'request_mismatch'), mismatched
+    duplicate = call_revision(
+        u1, 'transaction_templates', 'create', rpc_tpl_id, 0,
+        dict(rpc_tpl_create, name='Duplicate'), str(uuid4()),
+    )
+    assert duplicate == {'status': 'conflict', 'revision': 1}, duplicate
+    assert ledger.sql(f"select name from public.transaction_templates where id = '{rpc_tpl_id}';") == 'RPC Template'
+
+    template_update = {
+        'name': 'RPC Template Updated',
+        'type': 'expense',
+        'entry_kind': 'standard',
+        'amount': 1799,
+        'category': 'Utilities',
+        'category_id': None,
+        'from_account': acct_id,
+        'to_account': None,
+        'description': 'Updated note',
+        'fee_amount': 0,
+        'fee_category': None,
+        'fee_category_id': None,
+        'schedule': dict(valid_schedule, dayOfMonth=20, active=False),
+        'sort_order': 2000,
+    }
+    updated = call_revision(u1, 'transaction_templates', 'update', rpc_tpl_id, 1, template_update, str(uuid4()))
+    assert updated == {'status': 'applied', 'revision': 2}, updated
+    assert ledger.sql(
+        "select name || '|' || amount || '|' || sort_order || '|' || (schedule->>'dayOfMonth') || "
+        "'|' || (schedule->>'active') || '|' || jsonb_typeof(schedule) || '|' || revision "
+        f"from public.transaction_templates where id = '{rpc_tpl_id}';"
+    ) == 'RPC Template Updated|1799|2000|20|false|object|2'
+
+    stale = call_revision(
+        u1, 'transaction_templates', 'update', rpc_tpl_id, 1,
+        dict(template_update, name='Stale'), str(uuid4()),
+    )
+    assert stale == {'status': 'conflict', 'revision': 2}, stale
+
+    bad_schedule = run_psql(
+        f"set request.jwt.claim.sub = {q(u1)};\n"
+        "set role authenticated;\n"
+        f"{revision_statement('transaction_templates', 'update', rpc_tpl_id, 2, dict(template_update, schedule='not-an-object'), str(uuid4()))}\n"
+        "reset role;",
+        expect_ok=False,
+    )
+    assert bad_schedule.returncode != 0 and 'transaction_templates_schedule_check' in bad_schedule.stderr, bad_schedule.stderr
+    assert ledger.sql(
+        f"select (schedule->>'dayOfMonth') || '|' || revision from public.transaction_templates where id = '{rpc_tpl_id}';"
+    ) == '20|2'
+
+    deleted = call_revision(u1, 'transaction_templates', 'delete', rpc_tpl_id, 2, None, str(uuid4()))
+    assert deleted == {'status': 'applied', 'revision': 3}, deleted
+    assert ledger.sql(f"select deleted_at is not null from public.transaction_templates where id = '{rpc_tpl_id}';") == 't'
+    revive = call_revision(
+        u1, 'transaction_templates', 'update', rpc_tpl_id, 3,
+        dict(template_update, name='Revived'), str(uuid4()),
+    )
+    assert revive == {'status': 'conflict', 'revision': 3}, revive
+
+    # 7. apply_revision_write create/replay/update/delete/cross-user for
+    #    occurrence_resolutions.
+    rpc_occ_id = str(uuid4())
+    rpc_occ_op = str(uuid4())
+    occurrence_key = f'template:{rpc_tpl_id}:2026-03-16'
+    rpc_occ_create = {
+        'occurrence_key': occurrence_key,
+        'source_kind': 'template',
+        'source_id': rpc_tpl_id,
+        'due_date': '2026-03-16',
+        'status': 'skipped',
+        'transaction_id': None,
+        'user_id': u2,   # must be overridden
+        'revision': 99,  # server-owned
+        'deleted_at': '2026-01-01T00:00:00Z',
+    }
+    occ_created = call_revision(u1, 'occurrence_resolutions', 'create', rpc_occ_id, 0, rpc_occ_create, rpc_occ_op)
+    assert occ_created == {'status': 'applied', 'revision': 1}, occ_created
+    assert ledger.sql(
+        "select user_id || '|' || status || '|' || coalesce(transaction_id::text, 'NULL') || "
+        "'|' || (resolved_at is not null) || '|' || (deleted_at is null) || '|' || revision "
+        f"from public.occurrence_resolutions where id = '{rpc_occ_id}';"
+    ) == f'{u1}|skipped|NULL|true|true|1'
+    occ_replayed = call_revision(u1, 'occurrence_resolutions', 'create', rpc_occ_id, 0, rpc_occ_create, rpc_occ_op)
+    assert occ_replayed['status'] == 'replayed' and occ_replayed['revision'] == 1, occ_replayed
+
+    tx_link = str(uuid4())
+    occ_update = {
+        'occurrence_key': occurrence_key,
+        'source_kind': 'template',
+        'source_id': rpc_tpl_id,
+        'due_date': '2026-03-16',
+        'status': 'logged',
+        'transaction_id': tx_link,
+        'resolved_at': '2026-01-01T00:00:00Z',
+    }
+    occ_updated = call_revision(u1, 'occurrence_resolutions', 'update', rpc_occ_id, 1, occ_update, str(uuid4()))
+    assert occ_updated == {'status': 'applied', 'revision': 2}, occ_updated
+    assert ledger.sql(
+        "select status || '|' || transaction_id::text || '|' || revision "
+        f"from public.occurrence_resolutions where id = '{rpc_occ_id}';"
+    ) == f'logged|{tx_link}|2'
+
+    bad_occ = run_psql(
+        f"set request.jwt.claim.sub = {q(u1)};\n"
+        "set role authenticated;\n"
+        f"{revision_statement('occurrence_resolutions', 'update', rpc_occ_id, 2, dict(occ_update, transaction_id=None), str(uuid4()))}\n"
+        "reset role;",
+        expect_ok=False,
+    )
+    assert bad_occ.returncode != 0 and 'occurrence_resolutions_transaction_check' in bad_occ.stderr, bad_occ.stderr
+    assert ledger.sql(
+        f"select status || '|' || revision from public.occurrence_resolutions where id = '{rpc_occ_id}';"
+    ) == 'logged|2'
+
+    occ_deleted = call_revision(u1, 'occurrence_resolutions', 'delete', rpc_occ_id, 2, None, str(uuid4()))
+    assert occ_deleted == {'status': 'applied', 'revision': 3}, occ_deleted
+    assert ledger.sql(f"select deleted_at is not null from public.occurrence_resolutions where id = '{rpc_occ_id}';") == 't'
+
+    # Cross-user RPC update cannot reach another principal's rows.
+    cross_tpl = call_revision(
+        u2, 'transaction_templates', 'update', rpc_tpl_id, 3,
+        dict(template_update, name='Cross'), str(uuid4()),
+    )
+    assert cross_tpl == {'status': 'conflict', 'revision': None}, cross_tpl
+    cross_occ = call_revision(
+        u2, 'occurrence_resolutions', 'update', rpc_occ_id, 3,
+        dict(occ_update, status='skipped', transaction_id=None), str(uuid4()),
+    )
+    assert cross_occ == {'status': 'conflict', 'revision': None}, cross_occ
+
+    print('Migration 021 verification passed: templates and occurrence resolutions tables, RLS, CHECKs, JSONB schedule updates, revision RPC defaults/replay/conflict, SELECT-only grants, and direct DML lockdown.')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--port', type=int, default=43188)
@@ -2014,6 +2455,7 @@ def main():
                 verify_transactions(ledger)
                 verify_typed_accounts(ledger)
                 verify_payout_plans_and_installments(ledger)
+                verify_templates_and_occurrence_resolutions(ledger)
                 verify_migration_018(ledger)
                 for sql_file in ('010_expense_integration_test.sql',
                                  '015_integration_ledger_test.sql',

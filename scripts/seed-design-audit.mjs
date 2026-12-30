@@ -10,8 +10,10 @@
 //
 // The script never reads .env* files and aborts every non-loopback network
 // request. It opens the app once to reach the empty state, seeds IndexedDB
-// v20 records (accounts, categories, transactions, budgetTargets, payoutPlans,
-// installmentBills) relative to the current month, verifies the app renders
+// v21 records (18 stores; including accounts, categories, transactions,
+// budgetTargets, payoutPlans, installmentBills, transactionTemplates, and
+// occurrenceResolutions) relative to the current month (plus 6 Quick Add
+// templates and occurrence resolutions), verifies the app renders
 // them (including /plan payout and bills states), and closes the context.
 // --reset removes the selected profile directory first; without it the profile
 // is reused and its app stores are deterministically replaced.
@@ -132,6 +134,15 @@ function dateForMonthOffset(reference, monthOffset, day) {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 }
 
+function isoDateForOffset(reference, dayOffset) {
+  const date = new Date(
+    reference.getFullYear(),
+    reference.getMonth(),
+    reference.getDate() + dayOffset,
+  );
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
 function monthKeyForOffset(reference, monthOffset) {
   const date = new Date(reference.getFullYear(), reference.getMonth() + monthOffset, 1);
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}`;
@@ -141,7 +152,7 @@ function seedUuid(number) {
   return `7e57da7a-0000-4000-8000-${String(number).padStart(12, '0')}`;
 }
 
-/** Deterministic synthetic data matching the current IDB v20 schema for a given month. */
+/** Deterministic synthetic data matching the current IDB v21 schema (18 stores) for a given month. */
 export function buildSeedData(reference = new Date()) {
   const baseTimestamp = new Date(reference.getFullYear(), reference.getMonth(), 1, 0, 0, 0, 0).getTime();
   const currentMonthKey = monthKeyForOffset(reference, 0);
@@ -234,7 +245,7 @@ export function buildSeedData(reference = new Date()) {
       includeInSpendableTotal: false,
       creditLimit: 50000,
       statementDay: 15,
-      paymentDueDay: 5,
+      paymentDueDay: Math.min(28, reference.getDate() + 3),
     }),
     account(accountIds.cardOverpaid, 'Overpaid Rewards Card', 8000, {
       startingBalance: 1250,
@@ -570,7 +581,7 @@ export function buildSeedData(reference = new Date()) {
   const payoutPlans = [
     {
       id: seedUuid(601),
-      payoutDate: dateForMonthOffset(reference, 0, 15),
+      payoutDate: isoDateForOffset(reference, -1),
       label: 'Current Payout',
       incomeSources: [
         { id: seedUuid(611), label: 'Salary', amount: 38000 },
@@ -714,6 +725,184 @@ export function buildSeedData(reference = new Date()) {
     },
   ];
 
+  // ── Quick Add templates + occurrence resolutions (IDB v21) ──
+  const todayIso = isoDateForOffset(reference, 0);
+  const upcomingIso = isoDateForOffset(reference, 3);
+  const currentMonthFirst = `${currentMonthKey}-01`;
+  const templateNumberBase = 800;
+  const addTemplate = ({
+    number,
+    name,
+    type,
+    entryKind = 'standard',
+    amount,
+    categoryKey,
+    categoryType = 'expense',
+    fromAccount = null,
+    toAccount = null,
+    description = '',
+    feeAmount = 0,
+    feeCategory = null,
+    feeCategoryKey = null,
+    schedule = null,
+  }) => {
+    const categoryId = categoryIds[categoryKey];
+    const resolvedCategoryName =
+      categoryNameById.get(categoryId) ??
+      categories.find((item) => item.type === categoryType && item.name === categoryKey)?.name ??
+      categoryKey;
+    const timestamp = baseTimestamp + templateNumberBase + number;
+    return {
+      id: seedUuid(templateNumberBase + number),
+      name,
+      type,
+      entryKind,
+      amount,
+      category: resolvedCategoryName,
+      categoryId,
+      fromAccount,
+      toAccount,
+      description,
+      feeAmount,
+      feeCategory,
+      feeCategoryId: feeCategoryKey ? categoryIds[feeCategoryKey] : null,
+      schedule,
+      sortOrder: number * 1000,
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    };
+  };
+
+  const transactionTemplates = [
+    addTemplate({
+      number: 1,
+      name: 'Morning Coffee',
+      type: 'expense',
+      amount: null,
+      categoryKey: 'food',
+      fromAccount: accountIds.gcash,
+      description: 'Daily coffee run',
+      schedule: {
+        cadence: 'monthly',
+        dayOfMonth: reference.getDate(),
+        isLastDay: false,
+        anchorDate: currentMonthFirst,
+        active: true,
+      },
+    }),
+    addTemplate({
+      number: 2,
+      name: 'Internet Bill',
+      type: 'expense',
+      amount: 1699,
+      categoryKey: 'utilities',
+      fromAccount: accountIds.checking,
+      description: 'Fiber internet monthly plan',
+      schedule: {
+        cadence: 'monthly',
+        dayOfMonth: reference.getDate(),
+        isLastDay: false,
+        anchorDate: currentMonthFirst,
+        active: true,
+      },
+    }),
+    addTemplate({
+      number: 3,
+      name: 'Salary Payday',
+      type: 'income',
+      amount: 35000,
+      categoryKey: 'salary',
+      categoryType: 'income',
+      toAccount: accountIds.checking,
+      description: 'Semi-monthly salary',
+      schedule: {
+        cadence: 'semi_monthly',
+        semiMonthlyDays: '15_and_last',
+        anchorDate: currentMonthFirst,
+        active: true,
+      },
+    }),
+    addTemplate({
+      number: 4,
+      name: 'GCash Top-Up',
+      type: 'transaction',
+      amount: 5000,
+      categoryKey: 'bankTransfer',
+      categoryType: 'transaction',
+      fromAccount: accountIds.checking,
+      toAccount: accountIds.gcash,
+      description: 'InstaPay wallet top-up',
+      feeAmount: 15,
+      feeCategory: 'Bank Fees',
+      feeCategoryKey: 'bankFees',
+      schedule: {
+        cadence: 'weekly',
+        anchorDate: upcomingIso,
+        active: true,
+      },
+    }),
+    addTemplate({
+      number: 5,
+      name: 'Work Meal Reimb.',
+      type: 'expense',
+      entryKind: 'refund',
+      amount: 800,
+      categoryKey: 'food',
+      toAccount: accountIds.gcash,
+      description: 'Client lunch reimbursement',
+      schedule: {
+        cadence: 'monthly',
+        dayOfMonth: reference.getDate(),
+        isLastDay: false,
+        anchorDate: currentMonthFirst,
+        active: true,
+      },
+    }),
+    addTemplate({
+      number: 6,
+      name: 'Archived Wallet Test',
+      type: 'expense',
+      amount: 450,
+      categoryKey: 'transport',
+      fromAccount: accountIds.archived,
+      description: 'Broken archived-account reference fixture',
+      schedule: {
+        cadence: 'monthly',
+        dayOfMonth: reference.getDate(),
+        isLastDay: false,
+        anchorDate: currentMonthFirst,
+        active: true,
+      },
+    }),
+  ];
+
+  const occurrenceResolutions = [
+    {
+      id: seedUuid(901),
+      occurrenceKey: `template:${transactionTemplates[0].id}:${todayIso}`,
+      sourceKind: 'template',
+      sourceId: transactionTemplates[0].id,
+      dueDate: todayIso,
+      status: 'skipped',
+      transactionId: null,
+      resolvedAt: baseTimestamp + 901,
+      createdAt: baseTimestamp + 901,
+      updatedAt: baseTimestamp + 901,
+    },
+    {
+      id: seedUuid(902),
+      occurrenceKey: `template:${transactionTemplates[4].id}:${todayIso}`,
+      sourceKind: 'template',
+      sourceId: transactionTemplates[4].id,
+      dueDate: todayIso,
+      status: 'logged',
+      transactionId: seedUuid(301),
+      resolvedAt: baseTimestamp + 902,
+      createdAt: baseTimestamp + 902,
+      updatedAt: baseTimestamp + 902,
+    },
+  ];
+
   return {
     accounts,
     categories,
@@ -721,6 +910,8 @@ export function buildSeedData(reference = new Date()) {
     budgetTargets,
     payoutPlans,
     installmentBills,
+    transactionTemplates,
+    occurrenceResolutions,
     meta: {
       currentMonthKey,
       previousMonthKey,
@@ -729,6 +920,9 @@ export function buildSeedData(reference = new Date()) {
       payoutPlanCount: payoutPlans.length,
       activeInstallmentBillCount: installmentBills.filter((item) => item.active).length,
       inactiveInstallmentBillCount: installmentBills.filter((item) => !item.active).length,
+      cardOwedAccountId: accountIds.cardOwed,
+      templateCount: transactionTemplates.length,
+      occurrenceResolutionCount: occurrenceResolutions.length,
     },
   };
 }
@@ -771,6 +965,8 @@ async function writeSeedData(page, data) {
         'budgetTargets',
         'payoutPlans',
         'installmentBills',
+        'transactionTemplates',
+        'occurrenceResolutions',
       ];
       for (const storeName of stores) {
         if (!db.objectStoreNames.contains(storeName)) {
@@ -785,12 +981,16 @@ async function writeSeedData(page, data) {
         const budgetTargets = tx.objectStore('budgetTargets');
         const payoutPlans = tx.objectStore('payoutPlans');
         const installmentBills = tx.objectStore('installmentBills');
+        const transactionTemplates = tx.objectStore('transactionTemplates');
+        const occurrenceResolutions = tx.objectStore('occurrenceResolutions');
         for (const record of seedData.accounts) accounts.put(record);
         for (const record of seedData.categories) categories.put(record);
         for (const record of seedData.transactions) transactions.put(record);
         for (const record of seedData.budgetTargets) budgetTargets.put(record);
         for (const record of seedData.payoutPlans) payoutPlans.put(record);
         for (const record of seedData.installmentBills) installmentBills.put(record);
+        for (const record of seedData.transactionTemplates) transactionTemplates.put(record);
+        for (const record of seedData.occurrenceResolutions) occurrenceResolutions.put(record);
         tx.oncomplete = () => resolveWrite();
         tx.onerror = () => rejectWrite(tx.error);
         tx.onabort = () => rejectWrite(tx.error ?? new Error('seed transaction aborted'));
@@ -807,6 +1007,8 @@ async function writeSeedData(page, data) {
             budgetTargets: requests[3].result,
             payoutPlans: requests[4].result,
             installmentBills: requests[5].result,
+            transactionTemplates: requests[6].result,
+            occurrenceResolutions: requests[7].result,
           });
         tx.onerror = () => rejectCounts(tx.error);
         tx.onabort = () => rejectCounts(tx.error ?? new Error('count transaction aborted'));
@@ -921,8 +1123,37 @@ async function run() {
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.getByText('Net Cash Flow', { exact: true }).first().waitFor({ timeout: 20_000 });
 
+    // Verify the Overview Due & Payday card renders seeded active + handled items.
+    await page.locator('[data-testid="due-suggestions-card"]').waitFor({ timeout: 20_000 });
+    const dueShowAll = page.locator('[data-testid="due-show-all-toggle"]');
+    if (await dueShowAll.count()) {
+      await dueShowAll.first().click();
+    }
+    await page.locator('[data-testid="due-handled-toggle"]').waitFor({ timeout: 20_000 });
+    const handledToggleText = await page.locator('[data-testid="due-handled-toggle"]').innerText();
+    if (!handledToggleText.includes('(2)')) {
+      throw new SeedCliError(
+        `Expected seeded Completed & Skipped (2), got: ${handledToggleText}`,
+        1,
+      );
+    }
+
+    // Verify /settings?section=templates renders all 6 seeded templates.
+    await page.goto(new URL('/settings?section=templates', options.url).href, {
+      waitUntil: 'domcontentloaded',
+    });
+    await page.getByRole('heading', { name: 'Templates', exact: true }).waitFor({ timeout: 20_000 });
+    const templateRows = page.locator('[data-testid^="template-row-"]');
+    await templateRows.first().waitFor({ timeout: 20_000 });
+    if ((await templateRows.count()) !== seedData.transactionTemplates.length) {
+      throw new SeedCliError(
+        `Expected ${seedData.transactionTemplates.length} template rows, got ${await templateRows.count()}`,
+        1,
+      );
+    }
+
     // Verify the seeded /plan payout and bills states render, including the
-    // Show Completed / Inactive toggle and inactive/completed bill styling.
+    // contextual due pills, Show Completed / Inactive toggle, and inactive/completed bill styling.
     await page.goto(new URL('/plan?tab=payout', options.url).href, {
       waitUntil: 'domcontentloaded',
     });
@@ -931,11 +1162,17 @@ async function run() {
         .locator(`[data-testid="payout-column-${plan.id}"]`)
         .waitFor({ timeout: 20_000 });
     }
+    await page
+      .locator(`[data-testid="payday-due-pill-${seedData.payoutPlans[0].id}"]`)
+      .waitFor({ timeout: 20_000 });
     await page.goto(new URL('/plan?tab=bills', options.url).href, {
       waitUntil: 'domcontentloaded',
     });
     await page
       .locator(`[data-testid="bill-row-${seedData.installmentBills[0].id}"]`)
+      .waitFor({ timeout: 20_000 });
+    await page
+      .locator(`[data-testid="bill-due-pill-${seedData.meta.cardOwedAccountId}"]`)
       .waitFor({ timeout: 20_000 });
     await page.locator('[data-testid="btn-toggle-inactive-bills"]').click();
     const inactiveRow = page.locator(
@@ -957,7 +1194,7 @@ async function run() {
     console.log(`URL: ${options.url}`);
     console.log(`Profile: ${options.profile}`);
     console.log(
-      `Seeded: ${counts.accounts} accounts (${seedData.meta.archivedCount} archived, ${seedData.meta.liabilityCount} liabilities), ${counts.categories} categories, ${counts.transactions} transactions, ${counts.budgetTargets} budget targets (${seedData.meta.previousMonthKey}, ${seedData.meta.currentMonthKey}), ${counts.payoutPlans} payout plans, ${counts.installmentBills} installment bills (${seedData.meta.activeInstallmentBillCount} active, ${seedData.meta.inactiveInstallmentBillCount} inactive/completed)`,
+      `Seeded: ${counts.accounts} accounts (${seedData.meta.archivedCount} archived, ${seedData.meta.liabilityCount} liabilities), ${counts.categories} categories, ${counts.transactions} transactions, ${counts.budgetTargets} budget targets (${seedData.meta.previousMonthKey}, ${seedData.meta.currentMonthKey}), ${counts.payoutPlans} payout plans, ${counts.installmentBills} installment bills (${seedData.meta.activeInstallmentBillCount} active, ${seedData.meta.inactiveInstallmentBillCount} inactive/completed), ${counts.transactionTemplates} templates, ${counts.occurrenceResolutions} occurrence resolutions`,
     );
     console.log(`Blocked non-local requests: ${blockedRequests.length}`);
     console.log('Design Checker launch hint:');

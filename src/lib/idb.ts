@@ -5,9 +5,11 @@
 // ============================================================
 
 import { openDB, type IDBPDatabase, type IDBPObjectStore } from 'idb';
-import type { Transaction, Account, Category, CashDenomination, Payout, PayoutPlan, InstallmentBill, BudgetTarget, Stock, StockTransaction, Dividend, BalanceSnapshot } from '@/types';
-import { DB_NAME, DB_VERSION, STORES, LAST_USER_STORAGE_KEY, SAVINGS_MIGRATION_NOTICE_KEY } from './constants';
+import type { Transaction, Account, Category, CashDenomination, Payout, PayoutPlan, InstallmentBill, BudgetTarget, Stock, StockTransaction, Dividend, BalanceSnapshot, TransactionTemplate, OccurrenceResolution, DueSourceKind } from '@/types';
+import { DB_NAME, DB_VERSION, STORES, LAST_USER_STORAGE_KEY, SAVINGS_MIGRATION_NOTICE_KEY, DEFAULT_TRANSFER_FEE_CATEGORY } from './constants';
 import { validateInstallmentBill, validatePayoutPlan } from './payout-plan';
+import { normalizeTransactionTemplate, validateTransactionTemplate } from './templates';
+import { normalizeOccurrenceResolution } from './due-suggestions';
 import {
   getAccountClassForType,
   getDefaultIncludeInSpendable,
@@ -242,6 +244,23 @@ export interface ExpenseTrackerDB {
       accountId: string;
     };
   };
+  [STORES.TRANSACTION_TEMPLATES]: {
+    key: string;
+    value: TransactionTemplate;
+    indexes: {
+      'by-sort-order': number;
+      'by-type': string;
+    };
+  };
+  [STORES.OCCURRENCE_RESOLUTIONS]: {
+    key: string;
+    value: OccurrenceResolution;
+    indexes: {
+      'by-occurrence-key': string;
+      'by-due-date': string;
+      'by-source': string;
+    };
+  };
 }
 
 /**
@@ -376,6 +395,27 @@ async function openHydratedDB(): Promise<IDBPDatabase<ExpenseTrackerDB>> {
           const billStore = db.createObjectStore(STORES.INSTALLMENT_BILLS, { keyPath: 'id' });
           billStore.createIndex('by-account', 'accountId', { unique: false });
           billStore.createIndex('by-billing-day', 'billingDay', { unique: false });
+        }
+      }
+
+      // ── New stores added in v21 (Quick Add templates + occurrence resolutions) ──
+      if (oldVersion < 21) {
+        if (!db.objectStoreNames.contains(STORES.TRANSACTION_TEMPLATES)) {
+          const templateStore = db.createObjectStore(STORES.TRANSACTION_TEMPLATES, {
+            keyPath: 'id',
+          });
+          templateStore.createIndex('by-sort-order', 'sortOrder', { unique: false });
+          templateStore.createIndex('by-type', 'type', { unique: false });
+        }
+        if (!db.objectStoreNames.contains(STORES.OCCURRENCE_RESOLUTIONS)) {
+          const resolutionStore = db.createObjectStore(STORES.OCCURRENCE_RESOLUTIONS, {
+            keyPath: 'id',
+          });
+          resolutionStore.createIndex('by-occurrence-key', 'occurrenceKey', {
+            unique: false,
+          });
+          resolutionStore.createIndex('by-due-date', 'dueDate', { unique: false });
+          resolutionStore.createIndex('by-source', 'sourceId', { unique: false });
         }
       }
 
@@ -1465,6 +1505,7 @@ export async function updateCategory(
       STORES.CATEGORIES,
       STORES.TRANSACTIONS,
       STORES.BUDGET_TARGETS,
+      STORES.TRANSACTION_TEMPLATES,
       STORES.SYNC_QUEUE,
     ],
     'readwrite'
@@ -1558,6 +1599,45 @@ export async function updateCategory(
           nextTarget
         );
       }
+    }
+
+    // Propagate the rename to saved Quick Add templates so their denormalized
+    // labels and stable UUID links stay in sync atomically.
+    const templateStore = idbTx.objectStore(STORES.TRANSACTION_TEMPLATES);
+    const templates = await templateStore.getAll();
+    for (const template of templates) {
+      const matchesCategory =
+        template.categoryId === categoryId ||
+        (!legacyOldNameAmbiguous &&
+          !template.categoryId &&
+          template.category === oldName &&
+          template.type === categoryType);
+      const matchesFeeCategory =
+        template.feeCategoryId === categoryId ||
+        (!legacyOldNameAmbiguous &&
+          categoryType === 'expense' &&
+          !template.feeCategoryId &&
+          (template.feeAmount ?? 0) > 0 &&
+          template.feeCategory === oldName);
+      if (!matchesCategory && !matchesFeeCategory) continue;
+      const nextTemplate: TransactionTemplate = {
+        ...template,
+        ...(matchesCategory
+          ? { category: newName, categoryId }
+          : {}),
+        ...(matchesFeeCategory
+          ? { feeCategory: newName, feeCategoryId: categoryId }
+          : {}),
+        updatedAt: bumpUpdatedAt(template.updatedAt),
+      };
+      await templateStore.put(nextTemplate);
+      enqueueSyncEntryInTx(
+        syncStore,
+        STORES.TRANSACTION_TEMPLATES,
+        nextTemplate.id,
+        'update',
+        nextTemplate
+      );
     }
   }
 
@@ -2033,6 +2113,668 @@ export async function deleteInstallmentBill(id: string): Promise<void> {
 }
 
 // ============================================================
+// Quick Add Transaction Template CRUD (IDB v21)
+// ============================================================
+
+function sortTemplates(list: TransactionTemplate[]): TransactionTemplate[] {
+  return [...list].sort((a, b) => {
+    const orderCmp = (a.sortOrder ?? 0) - (b.sortOrder ?? 0);
+    if (orderCmp !== 0) return orderCmp;
+    const nameCmp = a.name.localeCompare(b.name);
+    if (nameCmp !== 0) return nameCmp;
+    return String(a.id).localeCompare(String(b.id));
+  });
+}
+
+/** Get all saved transaction templates in sort order. */
+export async function getAllTransactionTemplates(): Promise<TransactionTemplate[]> {
+  const db = await getDB();
+  const templates = await db.getAll(STORES.TRANSACTION_TEMPLATES);
+  return sortTemplates(templates);
+}
+
+/** Add a template, resolving unambiguous category links and enqueueing sync. */
+export async function addTransactionTemplate(
+  input: Omit<TransactionTemplate, 'id' | 'createdAt' | 'updatedAt' | 'sortOrder'> & {
+    sortOrder?: number;
+  },
+): Promise<TransactionTemplate> {
+  const db = await getDB();
+  const [categories, existing] = await Promise.all([
+    db.getAll(STORES.CATEGORIES),
+    db.getAll(STORES.TRANSACTION_TEMPLATES),
+  ]);
+  const effectiveType =
+    input.entryKind === 'refund' ? 'expense' : input.type;
+  let categoryId = input.categoryId ?? null;
+  if (!categoryId && input.category) {
+    categoryId = resolveUnambiguousCategoryId(
+      categories,
+      input.category,
+      effectiveType,
+    );
+  }
+  let feeCategoryId = input.feeCategoryId ?? null;
+  if ((input.feeAmount ?? 0) > 0 && !feeCategoryId) {
+    feeCategoryId = resolveUnambiguousCategoryId(
+      categories,
+      input.feeCategory ?? DEFAULT_TRANSFER_FEE_CATEGORY,
+      'expense',
+    );
+  }
+  const maxOrder = existing.reduce(
+    (max, template) => Math.max(max, template.sortOrder ?? 0),
+    0,
+  );
+  const now = Date.now();
+  const id = generateId();
+  const candidate = {
+    ...input,
+    id,
+    categoryId,
+    feeCategoryId,
+    sortOrder: input.sortOrder ?? maxOrder + 1000,
+    createdAt: now,
+    updatedAt: now,
+  };
+  const validationError = validateTransactionTemplate(candidate, existing);
+  if (validationError) throw new Error(validationError);
+  const record = normalizeTransactionTemplate(candidate);
+
+  const idbTx = db.transaction(
+    [STORES.TRANSACTION_TEMPLATES, STORES.SYNC_QUEUE],
+    'readwrite',
+  );
+  await idbTx.objectStore(STORES.TRANSACTION_TEMPLATES).add(record);
+  enqueueSyncEntryInTx(
+    idbTx.objectStore(STORES.SYNC_QUEUE),
+    STORES.TRANSACTION_TEMPLATES,
+    record.id,
+    'create',
+    record,
+  );
+  await idbTx.done;
+  requestSync();
+  return record;
+}
+
+/** Update an existing template with validation and atomic sync enqueue. */
+export async function updateTransactionTemplate(
+  id: string,
+  updates: Partial<Omit<TransactionTemplate, 'id' | 'createdAt'>>,
+): Promise<TransactionTemplate> {
+  const db = await getDB();
+  const existing = await db.get(STORES.TRANSACTION_TEMPLATES, id);
+  if (!existing) {
+    throw new Error(`Transaction template with id "${id}" not found`);
+  }
+  const [categories, allTemplates] = await Promise.all([
+    db.getAll(STORES.CATEGORIES),
+    db.getAll(STORES.TRANSACTION_TEMPLATES),
+  ]);
+  const mergedRaw: TransactionTemplate = {
+    ...existing,
+    ...updates,
+    id: existing.id,
+    createdAt: existing.createdAt,
+  };
+  const effectiveType =
+    mergedRaw.entryKind === 'refund' ? 'expense' : mergedRaw.type;
+
+  let categoryId: string | null;
+  if (updates.categoryId !== undefined) {
+    categoryId = updates.categoryId;
+    if (!categoryId && updates.category !== undefined) {
+      categoryId = resolveUnambiguousCategoryId(
+        categories,
+        mergedRaw.category,
+        effectiveType,
+      );
+    }
+  } else if (updates.category !== undefined && updates.category !== existing.category) {
+    categoryId = resolveUnambiguousCategoryId(
+      categories,
+      mergedRaw.category,
+      effectiveType,
+    );
+  } else {
+    categoryId = existing.categoryId;
+  }
+
+  let feeCategoryId: string | null;
+  const nextFeeAmount = mergedRaw.feeAmount ?? 0;
+  if (updates.feeCategoryId !== undefined) {
+    feeCategoryId = updates.feeCategoryId;
+    if (nextFeeAmount > 0 && !feeCategoryId && updates.feeCategory !== undefined) {
+      feeCategoryId = resolveUnambiguousCategoryId(
+        categories,
+        updates.feeCategory ?? DEFAULT_TRANSFER_FEE_CATEGORY,
+        'expense',
+      );
+    }
+  } else if (
+    updates.feeCategory !== undefined &&
+    updates.feeCategory !== existing.feeCategory
+  ) {
+    feeCategoryId =
+      nextFeeAmount > 0
+        ? resolveUnambiguousCategoryId(
+            categories,
+            updates.feeCategory ?? DEFAULT_TRANSFER_FEE_CATEGORY,
+            'expense',
+          )
+        : existing.feeCategoryId;
+  } else {
+    feeCategoryId = existing.feeCategoryId;
+  }
+
+  const now = Date.now();
+  const candidate: TransactionTemplate = {
+    ...mergedRaw,
+    categoryId,
+    feeCategoryId,
+    updatedAt: Math.max(now, (existing.updatedAt ?? 0) + 1),
+  };
+  const validationError = validateTransactionTemplate(candidate, allTemplates);
+  if (validationError) throw new Error(validationError);
+  const updated = normalizeTransactionTemplate(candidate);
+
+  const idbTx = db.transaction(
+    [STORES.TRANSACTION_TEMPLATES, STORES.SYNC_QUEUE],
+    'readwrite',
+  );
+  await idbTx.objectStore(STORES.TRANSACTION_TEMPLATES).put(updated);
+  enqueueSyncEntryInTx(
+    idbTx.objectStore(STORES.SYNC_QUEUE),
+    STORES.TRANSACTION_TEMPLATES,
+    updated.id,
+    'update',
+    updated,
+  );
+  await idbTx.done;
+  requestSync();
+  return updated;
+}
+
+/** Delete a template and archive its deletion snapshot atomically. */
+export async function deleteTransactionTemplate(id: string): Promise<void> {
+  const db = await getDB();
+  const idbTx = db.transaction(
+    [STORES.TRANSACTION_TEMPLATES, STORES.SYNC_QUEUE, STORES.SYNC_DELETIONS],
+    'readwrite',
+  );
+  const store = idbTx.objectStore(STORES.TRANSACTION_TEMPLATES);
+  const existing = await store.get(id);
+  await store.delete(id);
+  enqueueLocalDeleteInTx(
+    idbTx.objectStore(STORES.SYNC_DELETIONS),
+    idbTx.objectStore(STORES.SYNC_QUEUE),
+    STORES.TRANSACTION_TEMPLATES,
+    id,
+    existing,
+  );
+  await idbTx.done;
+  requestSync();
+}
+
+/** Move a template to a target index and renormalize sortOrder values. */
+export async function moveTransactionTemplateTo(
+  id: string,
+  targetIndex: number,
+): Promise<void> {
+  const db = await getDB();
+  const all = await db.getAll(STORES.TRANSACTION_TEMPLATES);
+  const sorted = sortTemplates(all);
+  const fromIdx = sorted.findIndex((template) => template.id === id);
+  if (
+    fromIdx < 0 ||
+    targetIndex < 0 ||
+    targetIndex >= sorted.length ||
+    fromIdx === targetIndex
+  ) {
+    return;
+  }
+  const [item] = sorted.splice(fromIdx, 1);
+  sorted.splice(targetIndex, 0, item);
+  const now = Date.now();
+  const idbTx = db.transaction(
+    [STORES.TRANSACTION_TEMPLATES, STORES.SYNC_QUEUE],
+    'readwrite',
+  );
+  const store = idbTx.objectStore(STORES.TRANSACTION_TEMPLATES);
+  const syncStore = idbTx.objectStore(STORES.SYNC_QUEUE);
+  const updated = sorted.map((template, index) => ({
+    ...template,
+    sortOrder: index * 1000,
+    updatedAt: Math.max(now, (template.updatedAt ?? 0) + 1),
+  }));
+  await Promise.all(updated.map((template) => store.put(template)));
+  for (const template of updated) {
+    enqueueSyncEntryInTx(
+      syncStore,
+      STORES.TRANSACTION_TEMPLATES,
+      template.id,
+      'update',
+      template,
+    );
+  }
+  await idbTx.done;
+  requestSync();
+}
+
+// ============================================================
+// Occurrence Resolution CRUD & atomic confirmed-due logging (IDB v21)
+// ============================================================
+
+export class DuplicateOccurrenceError extends Error {
+  constructor(message = 'This occurrence was already logged. Detach to save as a separate transaction.') {
+    super(message);
+    this.name = 'DuplicateOccurrenceError';
+  }
+}
+
+export interface OccurrenceResolutionTarget {
+  occurrenceKey: string;
+  sourceKind: DueSourceKind;
+  sourceId: string;
+  dueDate: string;
+}
+
+/** Get all occurrence resolutions. */
+export async function getAllOccurrenceResolutions(): Promise<OccurrenceResolution[]> {
+  const db = await getDB();
+  return db.getAll(STORES.OCCURRENCE_RESOLUTIONS);
+}
+
+function compareResolutionPrecedence(
+  a: OccurrenceResolution,
+  b: OccurrenceResolution,
+): number {
+  if (a.status !== b.status) return a.status === 'logged' ? -1 : 1;
+  if (a.updatedAt !== b.updatedAt) return b.updatedAt - a.updatedAt;
+  return a.id.localeCompare(b.id);
+}
+
+/**
+ * Atomically persist a confirmed due transaction and its logged occurrence
+ * resolution. Refuses to create a second transaction for an already-logged
+ * occurrence with zero writes.
+ */
+export async function addConfirmedDueTransaction(
+  txInput: Omit<Transaction, 'id' | 'createdAt' | 'updatedAt'>,
+  resolutionInput: OccurrenceResolutionTarget,
+): Promise<{ transactionId: string; resolution: OccurrenceResolution }> {
+  validateTransaction(txInput);
+  const normalized = normalizeTransactionSemantics(txInput);
+  const db = await getDB();
+  const idbTx = db.transaction(
+    [
+      STORES.CATEGORIES,
+      STORES.TRANSACTIONS,
+      STORES.OCCURRENCE_RESOLUTIONS,
+      STORES.SYNC_QUEUE,
+      STORES.SYNC_DELETIONS,
+    ],
+    'readwrite',
+  );
+  try {
+    const categories = await idbTx.objectStore(STORES.CATEGORIES).getAll();
+    let categoryId = normalized.categoryId ?? null;
+    if (!categoryId) {
+      categoryId = resolveUnambiguousCategoryId(
+        categories,
+        normalized.category,
+        normalized.type,
+      );
+    }
+    let feeCategoryId = normalized.feeCategoryId ?? null;
+    if (normalized.feeAmount > 0 && !feeCategoryId && normalized.feeCategory) {
+      feeCategoryId = resolveUnambiguousCategoryId(
+        categories,
+        normalized.feeCategory,
+        'expense',
+      );
+    }
+
+    const occurrenceStore = idbTx.objectStore(STORES.OCCURRENCE_RESOLUTIONS);
+    const existingRows = await occurrenceStore
+      .index('by-occurrence-key')
+      .getAll(resolutionInput.occurrenceKey);
+    if (existingRows.some((row) => row.status === 'logged')) {
+      throw new DuplicateOccurrenceError(
+        'This occurrence was already logged. Detach to save as a separate transaction.',
+      );
+    }
+
+    const now = Date.now();
+    const newTx: Transaction = {
+      ...normalized,
+      categoryId,
+      feeCategoryId,
+      id: generateId(),
+      createdAt: now,
+      updatedAt: now,
+    };
+    const txStore = idbTx.objectStore(STORES.TRANSACTIONS);
+    const syncStore = idbTx.objectStore(STORES.SYNC_QUEUE);
+    const deletionStore = idbTx.objectStore(STORES.SYNC_DELETIONS);
+    await txStore.add(newTx);
+    enqueueSyncEntryInTx(
+      syncStore,
+      STORES.TRANSACTIONS,
+      newTx.id,
+      'create',
+      newTx,
+    );
+
+    const skippedRows = existingRows
+      .filter((row) => row.status === 'skipped')
+      .sort(compareResolutionPrecedence);
+    let resolution: OccurrenceResolution;
+    if (skippedRows.length > 0) {
+      const [winner, ...extras] = skippedRows;
+      resolution = {
+        ...winner,
+        status: 'logged',
+        transactionId: newTx.id,
+        resolvedAt: now,
+        updatedAt: Math.max(now, (winner.updatedAt ?? 0) + 1),
+      };
+      await occurrenceStore.put(resolution);
+      enqueueSyncEntryInTx(
+        syncStore,
+        STORES.OCCURRENCE_RESOLUTIONS,
+        resolution.id,
+        'update',
+        resolution,
+      );
+      for (const extra of extras) {
+        await occurrenceStore.delete(extra.id);
+        enqueueLocalDeleteInTx(
+          deletionStore,
+          syncStore,
+          STORES.OCCURRENCE_RESOLUTIONS,
+          extra.id,
+          extra,
+        );
+      }
+    } else {
+      resolution = {
+        id: generateId(),
+        occurrenceKey: resolutionInput.occurrenceKey,
+        sourceKind: resolutionInput.sourceKind,
+        sourceId: resolutionInput.sourceId,
+        dueDate: resolutionInput.dueDate,
+        status: 'logged',
+        transactionId: newTx.id,
+        resolvedAt: now,
+        createdAt: now,
+        updatedAt: now,
+      };
+      await occurrenceStore.add(resolution);
+      enqueueSyncEntryInTx(
+        syncStore,
+        STORES.OCCURRENCE_RESOLUTIONS,
+        resolution.id,
+        'create',
+        resolution,
+      );
+    }
+
+    await idbTx.done;
+    requestSync();
+    return { transactionId: newTx.id, resolution };
+  } catch (error) {
+    try {
+      idbTx.abort();
+    } catch {
+      // Transaction may already be finished/aborted.
+    }
+    await idbTx.done.catch(() => undefined);
+    throw error;
+  }
+}
+
+/**
+ * Mark one occurrence as skipped. Throws when it is already logged.
+ */
+export async function skipOccurrence(
+  input: OccurrenceResolutionTarget,
+): Promise<OccurrenceResolution> {
+  const db = await getDB();
+  const idbTx = db.transaction(
+    [STORES.OCCURRENCE_RESOLUTIONS, STORES.SYNC_QUEUE, STORES.SYNC_DELETIONS],
+    'readwrite',
+  );
+  try {
+    const occurrenceStore = idbTx.objectStore(STORES.OCCURRENCE_RESOLUTIONS);
+    const existingRows = await occurrenceStore
+      .index('by-occurrence-key')
+      .getAll(input.occurrenceKey);
+    if (existingRows.some((row) => row.status === 'logged')) {
+      throw new DuplicateOccurrenceError('This occurrence was already logged.');
+    }
+    const syncStore = idbTx.objectStore(STORES.SYNC_QUEUE);
+    const deletionStore = idbTx.objectStore(STORES.SYNC_DELETIONS);
+    const now = Date.now();
+    const skippedRows = existingRows
+      .filter((row) => row.status === 'skipped')
+      .sort(compareResolutionPrecedence);
+    let resolution: OccurrenceResolution;
+    if (skippedRows.length > 0) {
+      const [winner, ...extras] = skippedRows;
+      resolution = {
+        ...winner,
+        occurrenceKey: input.occurrenceKey,
+        sourceKind: input.sourceKind,
+        sourceId: input.sourceId,
+        dueDate: input.dueDate,
+        status: 'skipped',
+        transactionId: null,
+        resolvedAt: now,
+        updatedAt: Math.max(now, (winner.updatedAt ?? 0) + 1),
+      };
+      await occurrenceStore.put(resolution);
+      enqueueSyncEntryInTx(
+        syncStore,
+        STORES.OCCURRENCE_RESOLUTIONS,
+        resolution.id,
+        'update',
+        resolution,
+      );
+      for (const extra of extras) {
+        await occurrenceStore.delete(extra.id);
+        enqueueLocalDeleteInTx(
+          deletionStore,
+          syncStore,
+          STORES.OCCURRENCE_RESOLUTIONS,
+          extra.id,
+          extra,
+        );
+      }
+    } else {
+      resolution = {
+        id: generateId(),
+        occurrenceKey: input.occurrenceKey,
+        sourceKind: input.sourceKind,
+        sourceId: input.sourceId,
+        dueDate: input.dueDate,
+        status: 'skipped',
+        transactionId: null,
+        resolvedAt: now,
+        createdAt: now,
+        updatedAt: now,
+      };
+      await occurrenceStore.add(resolution);
+      enqueueSyncEntryInTx(
+        syncStore,
+        STORES.OCCURRENCE_RESOLUTIONS,
+        resolution.id,
+        'create',
+        resolution,
+      );
+    }
+    await idbTx.done;
+    requestSync();
+    return resolution;
+  } catch (error) {
+    try {
+      idbTx.abort();
+    } catch {
+      // Transaction may already be finished/aborted.
+    }
+    await idbTx.done.catch(() => undefined);
+    throw error;
+  }
+}
+
+/**
+ * Link an existing ledger transaction to an occurrence as logged without
+ * creating a new transaction.
+ */
+export async function markOccurrenceAlreadyLogged(
+  input: OccurrenceResolutionTarget & { transactionId: string },
+): Promise<OccurrenceResolution> {
+  const db = await getDB();
+  const idbTx = db.transaction(
+    [
+      STORES.TRANSACTIONS,
+      STORES.OCCURRENCE_RESOLUTIONS,
+      STORES.SYNC_QUEUE,
+      STORES.SYNC_DELETIONS,
+    ],
+    'readwrite',
+  );
+  try {
+    const linkedTx = await idbTx
+      .objectStore(STORES.TRANSACTIONS)
+      .get(input.transactionId);
+    if (!linkedTx) {
+      throw new Error(`Transaction with id "${input.transactionId}" not found`);
+    }
+    const occurrenceStore = idbTx.objectStore(STORES.OCCURRENCE_RESOLUTIONS);
+    const existingRows = await occurrenceStore
+      .index('by-occurrence-key')
+      .getAll(input.occurrenceKey);
+    const loggedRows = existingRows.filter((row) => row.status === 'logged');
+    if (loggedRows.length > 0) {
+      if (loggedRows.some((row) => row.transactionId !== input.transactionId)) {
+        throw new DuplicateOccurrenceError(
+          'This occurrence was already logged to a different transaction.',
+        );
+      }
+      const winner = [...loggedRows].sort(compareResolutionPrecedence)[0];
+      idbTx.abort();
+      await idbTx.done.catch(() => undefined);
+      return winner;
+    }
+
+    const syncStore = idbTx.objectStore(STORES.SYNC_QUEUE);
+    const deletionStore = idbTx.objectStore(STORES.SYNC_DELETIONS);
+    const now = Date.now();
+    const skippedRows = existingRows
+      .filter((row) => row.status === 'skipped')
+      .sort(compareResolutionPrecedence);
+    let resolution: OccurrenceResolution;
+    if (skippedRows.length > 0) {
+      const [winner, ...extras] = skippedRows;
+      resolution = {
+        ...winner,
+        occurrenceKey: input.occurrenceKey,
+        sourceKind: input.sourceKind,
+        sourceId: input.sourceId,
+        dueDate: input.dueDate,
+        status: 'logged',
+        transactionId: input.transactionId,
+        resolvedAt: now,
+        updatedAt: Math.max(now, (winner.updatedAt ?? 0) + 1),
+      };
+      await occurrenceStore.put(resolution);
+      enqueueSyncEntryInTx(
+        syncStore,
+        STORES.OCCURRENCE_RESOLUTIONS,
+        resolution.id,
+        'update',
+        resolution,
+      );
+      for (const extra of extras) {
+        await occurrenceStore.delete(extra.id);
+        enqueueLocalDeleteInTx(
+          deletionStore,
+          syncStore,
+          STORES.OCCURRENCE_RESOLUTIONS,
+          extra.id,
+          extra,
+        );
+      }
+    } else {
+      resolution = {
+        id: generateId(),
+        occurrenceKey: input.occurrenceKey,
+        sourceKind: input.sourceKind,
+        sourceId: input.sourceId,
+        dueDate: input.dueDate,
+        status: 'logged',
+        transactionId: input.transactionId,
+        resolvedAt: now,
+        createdAt: now,
+        updatedAt: now,
+      };
+      await occurrenceStore.add(resolution);
+      enqueueSyncEntryInTx(
+        syncStore,
+        STORES.OCCURRENCE_RESOLUTIONS,
+        resolution.id,
+        'create',
+        resolution,
+      );
+    }
+    await idbTx.done;
+    requestSync();
+    return resolution;
+  } catch (error) {
+    try {
+      idbTx.abort();
+    } catch {
+      // Transaction may already be finished/aborted.
+    }
+    await idbTx.done.catch(() => undefined);
+    throw error;
+  }
+}
+
+/**
+ * Delete every resolution row for one occurrenceKey so the item becomes
+ * active again. Returns the number of rows removed.
+ */
+export async function restoreOccurrence(occurrenceKey: string): Promise<number> {
+  const db = await getDB();
+  const idbTx = db.transaction(
+    [STORES.OCCURRENCE_RESOLUTIONS, STORES.SYNC_QUEUE, STORES.SYNC_DELETIONS],
+    'readwrite',
+  );
+  const occurrenceStore = idbTx.objectStore(STORES.OCCURRENCE_RESOLUTIONS);
+  const syncStore = idbTx.objectStore(STORES.SYNC_QUEUE);
+  const deletionStore = idbTx.objectStore(STORES.SYNC_DELETIONS);
+  const rows = await occurrenceStore
+    .index('by-occurrence-key')
+    .getAll(occurrenceKey);
+  for (const row of rows) {
+    await occurrenceStore.delete(row.id);
+    enqueueLocalDeleteInTx(
+      deletionStore,
+      syncStore,
+      STORES.OCCURRENCE_RESOLUTIONS,
+      row.id,
+      row,
+    );
+  }
+  await idbTx.done;
+  if (rows.length > 0) requestSync();
+  return rows.length;
+}
+
+// ============================================================
 // Budget Target CRUD
 // ============================================================
 
@@ -2451,6 +3193,7 @@ const REENQUEUE_ORDER = [
   STORES.PAYOUT_PLANS,
   STORES.INSTALLMENT_BILLS,
   STORES.CATEGORIES,
+  STORES.TRANSACTION_TEMPLATES,
   STORES.CASH_DENOMINATIONS,
   STORES.PAYOUTS,
   STORES.BUDGET_TARGETS,
@@ -2459,6 +3202,7 @@ const REENQUEUE_ORDER = [
   STORES.STOCK_TRANSACTIONS,
   STORES.DIVIDENDS,
   STORES.TRANSACTIONS,
+  STORES.OCCURRENCE_RESOLUTIONS,
 ] as const;
 
 /** Map any supported file to records keyed by store name. */
@@ -2468,6 +3212,13 @@ export function normalizeBackup(input: BackupData | LegacyBackupV1): Record<stri
     // v16/v17 backups predate these stores; restoring them resets them to empty.
     if (!Array.isArray(data[STORES.PAYOUT_PLANS])) data[STORES.PAYOUT_PLANS] = [];
     if (!Array.isArray(data[STORES.INSTALLMENT_BILLS])) data[STORES.INSTALLMENT_BILLS] = [];
+    // Pre-v21 backups predate templates and occurrence resolutions too.
+    if (!Array.isArray(data[STORES.TRANSACTION_TEMPLATES])) {
+      data[STORES.TRANSACTION_TEMPLATES] = [];
+    }
+    if (!Array.isArray(data[STORES.OCCURRENCE_RESOLUTIONS])) {
+      data[STORES.OCCURRENCE_RESOLUTIONS] = [];
+    }
     return data;
   }
   const data: Record<string, unknown[]> = {};
@@ -2518,6 +3269,33 @@ export async function importAllData(backup: BackupData | LegacyBackupV1): Promis
           categoryId: target.categoryId ?? null,
         };
       });
+    } else if (store === STORES.TRANSACTION_TEMPLATES) {
+      preparedData[store] = data[store].map((record, index) => {
+        const raw = record as Partial<TransactionTemplate> & { id?: unknown };
+        if (typeof raw.id !== 'string' || raw.id.trim() === '') {
+          throw new Error(
+            `Invalid transaction template "row ${index + 1}": template id must be a non-empty string`,
+          );
+        }
+        const template = normalizeTransactionTemplate(
+          raw as Partial<TransactionTemplate> & Pick<TransactionTemplate, 'id'>,
+        );
+        // Structural validation only: normalized-name uniqueness is enforced by
+        // local CRUD/UI, so restoring legitimate duplicate names from a backup
+        // or LWW merge stays possible.
+        const validationError = validateTransactionTemplate(template, []);
+        if (validationError) {
+          const label = template.name || template.id || `row ${index + 1}`;
+          throw new Error(`Invalid transaction template "${label}": ${validationError}`);
+        }
+        return template;
+      });
+    } else if (store === STORES.OCCURRENCE_RESOLUTIONS) {
+      preparedData[store] = data[store].map((record) =>
+        normalizeOccurrenceResolution(
+          record as Partial<OccurrenceResolution> & Pick<OccurrenceResolution, 'id'>,
+        ),
+      );
     } else {
       preparedData[store] = data[store];
     }
@@ -2707,6 +3485,8 @@ export async function ensureUuids(): Promise<void> {
       STORES.BALANCE_SNAPSHOTS,
       STORES.PAYOUT_PLANS,
       STORES.INSTALLMENT_BILLS,
+      STORES.TRANSACTION_TEMPLATES,
+      STORES.OCCURRENCE_RESOLUTIONS,
       STORES.SYNC_QUEUE,
       STORES.DATASET_MARKERS,
     ],
@@ -2732,6 +3512,12 @@ export async function ensureUuids(): Promise<void> {
     for (const category of categories) {
       if (!isUuid(category.id)) catMap.set(category.id, crypto.randomUUID());
     }
+    const remapOccurrenceKey = (key: string): string => {
+      const match = /^liability-cycle:([^:]+):(.+)$/.exec(key);
+      if (!match) return key;
+      const mapped = acctMap.get(match[1]);
+      return mapped ? `liability-cycle:${mapped}:${match[2]}` : key;
+    };
 
     if (acctMap.size === 0 && catMap.size === 0) {
       await tx.done;
@@ -2849,6 +3635,37 @@ export async function ensureUuids(): Promise<void> {
       }
     }
 
+    const templateStore = tx.objectStore(STORES.TRANSACTION_TEMPLATES);
+    for (const template of await templateStore.getAll()) {
+      const fromAccount = remapAccountRef(template.fromAccount, acctMap);
+      const toAccount = remapAccountRef(template.toAccount, acctMap);
+      const categoryId = remapCategoryRef(template.categoryId, catMap) ?? null;
+      const feeCategoryId = remapCategoryRef(template.feeCategoryId, catMap) ?? null;
+      if (
+        fromAccount !== template.fromAccount ||
+        toAccount !== template.toAccount ||
+        categoryId !== template.categoryId ||
+        feeCategoryId !== template.feeCategoryId
+      ) {
+        await templateStore.put({
+          ...template,
+          fromAccount,
+          toAccount,
+          categoryId,
+          feeCategoryId,
+        });
+      }
+    }
+
+    const occurrenceStore = tx.objectStore(STORES.OCCURRENCE_RESOLUTIONS);
+    for (const resolution of await occurrenceStore.getAll()) {
+      const sourceId = acctMap.get(resolution.sourceId) ?? resolution.sourceId;
+      const occurrenceKey = remapOccurrenceKey(resolution.occurrenceKey);
+      if (sourceId !== resolution.sourceId || occurrenceKey !== resolution.occurrenceKey) {
+        await occurrenceStore.put({ ...resolution, sourceId, occurrenceKey });
+      }
+    }
+
     const queueStore = tx.objectStore(STORES.SYNC_QUEUE);
     for (const entry of await queueStore.getAll()) {
       let changed = false;
@@ -2887,6 +3704,17 @@ export async function ensureUuids(): Promise<void> {
         if (typeof p.feeCategoryId === 'string' && catMap.has(p.feeCategoryId)) {
           p.feeCategoryId = catMap.get(p.feeCategoryId)!;
           changed = true;
+        }
+        if (typeof p.sourceId === 'string' && acctMap.has(p.sourceId)) {
+          p.sourceId = acctMap.get(p.sourceId)!;
+          changed = true;
+        }
+        if (typeof p.occurrenceKey === 'string') {
+          const nextKey = remapOccurrenceKey(p.occurrenceKey);
+          if (nextKey !== p.occurrenceKey) {
+            p.occurrenceKey = nextKey;
+            changed = true;
+          }
         }
         if (
           typeof p.transferChecklistAccountId === 'string' &&
@@ -2962,7 +3790,7 @@ export async function resyncAll(): Promise<{ enqueued: number; skipped: number }
     (await db.getAll(STORES.SYNC_QUEUE)).map((entry) => `${entry.storeName}:${entry.recordId}`),
   );
 
-  // Iterate the shared dependency order so every one of the 12 financial
+  // Iterate the shared dependency order so every one of the 14 financial
   // stores is covered and parents come before the records that reference them.
   const ordered: Array<[string, Array<{ id: string }>]> = [];
   for (const storeName of REENQUEUE_ORDER) {

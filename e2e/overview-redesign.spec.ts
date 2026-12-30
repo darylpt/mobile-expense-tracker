@@ -11,7 +11,15 @@
 // ============================================================
 
 import { test, expect, type Page } from '@playwright/test';
-import { seedIndexedDB, parseCurrency, type SeedAccount, type SeedCategory, type SeedTransaction } from './fixtures';
+import {
+  seedIndexedDB,
+  parseCurrency,
+  type SeedAccount,
+  type SeedCategory,
+  type SeedTransaction,
+  type SeedTransactionTemplate,
+  type SeedOccurrenceResolution,
+} from './fixtures';
 
 function currentMonthDate(day: number): string {
   const now = new Date();
@@ -57,6 +65,8 @@ interface OverviewSeed {
   categories: SeedCategory[];
   transactions: SeedTransaction[];
   budgetTargets?: OverviewBudgetTarget[];
+  transactionTemplates?: SeedTransactionTemplate[];
+  occurrenceResolutions?: SeedOccurrenceResolution[];
 }
 
 async function seedOverviewIndexedDB(page: Page, data: OverviewSeed): Promise<void> {
@@ -64,6 +74,8 @@ async function seedOverviewIndexedDB(page: Page, data: OverviewSeed): Promise<vo
     accounts: data.accounts,
     categories: data.categories,
     transactions: data.transactions,
+    transactionTemplates: data.transactionTemplates,
+    occurrenceResolutions: data.occurrenceResolutions,
   });
   if (data.budgetTargets && data.budgetTargets.length > 0) {
     await page.evaluate(async (targets) => {
@@ -214,6 +226,7 @@ test('Overview keeps locked section order and a unified Expense-first Breakdown 
     for (const locator of [hero, budget, trend, accounts, recent, balanceSheet, breakdown]) {
       await expect(locator).toBeVisible();
     }
+    await expect(page.getByTestId('due-suggestions-card')).toHaveCount(0);
     for (const group of ['Expenses', 'Income', 'Transfers'] as const) {
       await expect(breakdown.getByRole('region', { name: group })).toBeVisible();
     }
@@ -481,4 +494,108 @@ test('Overview shows next-to-previous month spending context and masks it with h
   const trendChart = page.getByTestId('cash-flow-trend-chart');
   await expect(trendChart).not.toContainText('₱');
   await expect(trendChart.getByTestId('cash-flow-selected-net')).toContainText('****');
+});
+
+test('Overview mounts a conditional Due & Payday card directly below Hero and above the grid only when items exist', async ({
+  page,
+}) => {
+  test.setTimeout(90_000);
+  const today = new Date();
+  const todayIso = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+  const firstOfMonth = `${todayIso.slice(0, 8)}01`;
+  const template: SeedTransactionTemplate = {
+    id: 'tpl-overview-due',
+    name: 'Overview Due Bill',
+    type: 'expense',
+    entryKind: 'standard',
+    amount: 1250,
+    category: 'Utilities',
+    categoryId: 'cat-utilities',
+    fromAccount: 'bank-a',
+    toAccount: null,
+    description: 'Seeded due template',
+    feeAmount: 0,
+    feeCategory: null,
+    feeCategoryId: null,
+    schedule: {
+      cadence: 'monthly',
+      dayOfMonth: Number(todayIso.slice(8, 10)),
+      isLastDay: false,
+      anchorDate: firstOfMonth,
+      active: true,
+    },
+    sortOrder: 0,
+  };
+  const handledResolution: SeedOccurrenceResolution = {
+    id: 'occ-overview-skip',
+    occurrenceKey: `template:${template.id}:${todayIso}`,
+    sourceKind: 'template',
+    sourceId: template.id,
+    dueDate: todayIso,
+    status: 'skipped',
+    transactionId: null,
+    resolvedAt: Date.now(),
+    createdAt: Date.now(),
+    updatedAt: Date.now(),
+  };
+
+  await seedOverviewIndexedDB(page, {
+    accounts: OVERVIEW_ACCOUNTS,
+    categories: OVERVIEW_CATEGORIES,
+    transactions: OVERVIEW_TRANSACTIONS,
+    budgetTargets: OVERVIEW_BUDGET_TARGETS,
+    transactionTemplates: [template],
+  });
+
+  // Seeded active due item renders the card between Hero and the dashboard grid.
+  const dueCard = page.getByTestId('due-suggestions-card');
+  await expect(dueCard).toBeVisible();
+  for (const viewport of [
+    { name: 'desktop', width: 1280, height: 900 },
+    { name: 'mobile', width: 390, height: 844 },
+  ] as const) {
+    await page.setViewportSize({ width: viewport.width, height: viewport.height });
+    await expect(dueCard).toBeVisible();
+    const hero = page.getByRole('region', { name: 'Monthly overview' });
+    const budget = page.getByRole('region', { name: 'Budget Watchlist' });
+    const [heroBox, dueBox, budgetBox] = await Promise.all([
+      hero.boundingBox(),
+      dueCard.boundingBox(),
+      budget.boundingBox(),
+    ]);
+    expect(heroBox && dueBox && budgetBox).toBeTruthy();
+    if (!heroBox || !dueBox || !budgetBox) continue;
+    expect(dueBox.y).toBeGreaterThanOrEqual(heroBox.y + heroBox.height - 2);
+    expect(budgetBox.y).toBeGreaterThan(dueBox.y + dueBox.height - 2);
+    expect(Math.abs(dueBox.x - heroBox.x)).toBeLessThanOrEqual(2);
+    expect(Math.abs(dueBox.width - heroBox.width)).toBeLessThanOrEqual(2);
+  }
+
+  // Handled-only state renders the calm caught-up card without a reload.
+  await page.evaluate(async (resolution) => {
+    const db = await new Promise<IDBDatabase>((resolve, reject) => {
+      const request = indexedDB.open('expense-tracker-db');
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction('occurrenceResolutions', 'readwrite');
+        tx.objectStore('occurrenceResolutions').put(resolution);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    } finally {
+      db.close();
+    }
+    window.dispatchEvent(new Event('sync-complete'));
+  }, handledResolution);
+  await expect(page.getByTestId('due-suggestions-card')).toBeVisible();
+  await expect(page.getByTestId('due-suggestions-heading')).toContainText(
+    'All due items handled (1)',
+    { timeout: 15_000 },
+  );
+  await expect(page.getByTestId('due-handled-toggle')).toContainText(
+    'Completed & Skipped (1)',
+  );
 });

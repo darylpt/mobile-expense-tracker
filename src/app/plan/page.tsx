@@ -29,6 +29,9 @@ import { useCategories } from '@/hooks/useCategories';
 import { useAccounts } from '@/hooks/useAccounts';
 import { usePayoutPlans } from '@/hooks/usePayoutPlans';
 import { useInstallmentBills } from '@/hooks/useInstallmentBills';
+import { useTemplates } from '@/hooks/useTemplates';
+import { useOccurrenceResolutions } from '@/hooks/useOccurrenceResolutions';
+import { deriveDueSuggestions, type DerivedDueSuggestion } from '@/lib/due-suggestions';
 import { getAllBudgetTargets, setBudgetTarget } from '@/lib/idb';
 import { getAuthGeneration } from '@/lib/auth-scope';
 import { buildBudgetProgress } from '@/lib/budgets';
@@ -37,6 +40,7 @@ import {
   formatMonthYear,
   getNextMonthYear,
   getPreviousMonthYear,
+  getToday,
 } from '@/lib/utils';
 import type { BudgetTarget } from '@/types';
 
@@ -595,7 +599,7 @@ function BudgetsTab() {
 // ============================================================
 
 function PayoutTab() {
-  const { isScopeVerified, hideAmounts } = useTransactionContext();
+  const { isScopeVerified, hideAmounts, transactions, categories } = useTransactionContext();
   const { accounts } = useAccounts();
   const {
     payoutPlans,
@@ -606,7 +610,33 @@ function PayoutTab() {
     deletePayoutPlan,
     clonePayoutPlan,
   } = usePayoutPlans();
-  const { summary: installmentSummary } = useInstallmentBills();
+  const { summary: installmentSummary, installmentBills } = useInstallmentBills();
+  const { templates } = useTemplates();
+  const { resolutions } = useOccurrenceResolutions();
+  const paydayDueItems = useMemo<DerivedDueSuggestion[]>(() => {
+    const derived = deriveDueSuggestions({
+      today: getToday(),
+      templates,
+      payoutPlans,
+      installmentBills,
+      accounts,
+      categories,
+      transactions,
+      resolutions,
+    });
+    return [
+      ...derived.active.filter((item) => item.sourceKind === 'payout_payday'),
+      ...derived.handled.filter((item) => item.sourceKind === 'payout_payday'),
+    ];
+  }, [
+    templates,
+    payoutPlans,
+    installmentBills,
+    accounts,
+    categories,
+    transactions,
+    resolutions,
+  ]);
 
   return (
     <div className="space-y-5">
@@ -622,6 +652,7 @@ function PayoutTab() {
         onUpdatePlan={updatePayoutPlan}
         onDeletePlan={deletePayoutPlan}
         onClonePlan={clonePayoutPlan}
+        paydayDueItems={paydayDueItems}
       />
 
       {/* ── Legacy standalone calculator link ── */}
@@ -651,7 +682,7 @@ function PayoutTab() {
 // ============================================================
 
 function BillsTab() {
-  const { isScopeVerified, hideAmounts } = useTransactionContext();
+  const { isScopeVerified, hideAmounts, transactions, categories } = useTransactionContext();
   const { accounts } = useAccounts();
   const {
     installmentBills,
@@ -663,6 +694,36 @@ function BillsTab() {
     deleteInstallmentBill,
     markTermPaid,
   } = useInstallmentBills();
+  const { payoutPlans } = usePayoutPlans();
+  const { templates } = useTemplates();
+  const { resolutions } = useOccurrenceResolutions();
+  const dueByAccountId = useMemo(() => {
+    const derived = deriveDueSuggestions({
+      today: getToday(),
+      templates,
+      payoutPlans,
+      installmentBills,
+      accounts,
+      categories,
+      transactions,
+      resolutions,
+    });
+    const map = new Map<string, DerivedDueSuggestion>();
+    for (const item of [...derived.active, ...derived.handled]) {
+      if (item.sourceKind === 'liability_bill') {
+        map.set(item.sourceId, item);
+      }
+    }
+    return map;
+  }, [
+    templates,
+    payoutPlans,
+    installmentBills,
+    accounts,
+    categories,
+    transactions,
+    resolutions,
+  ]);
 
   return (
     <InstallmentBillsPanel
@@ -677,6 +738,7 @@ function BillsTab() {
       onUpdateBill={updateInstallmentBill}
       onDeleteBill={deleteInstallmentBill}
       onMarkTermPaid={markTermPaid}
+      dueByAccountId={dueByAccountId}
     />
   );
 }

@@ -1,6 +1,8 @@
 import React from 'react';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { Account, InstallmentBill, PayoutPlan } from '@/types';
+import type { DerivedDueSuggestion } from '@/lib/due-suggestions';
+import { getToday } from '@/lib/utils';
 import { summarizeInstallmentBills } from '@/lib/payout-plan';
 import { PayoutPlanBoard } from './PayoutPlanBoard';
 
@@ -207,6 +209,7 @@ interface RenderBoardOptions {
   onUpdatePlan?: jest.Mock;
   onDeletePlan?: jest.Mock;
   onClonePlan?: jest.Mock;
+  paydayDueItems?: DerivedDueSuggestion[];
 }
 
 function renderBoard(options: RenderBoardOptions = {}) {
@@ -228,6 +231,7 @@ function renderBoard(options: RenderBoardOptions = {}) {
       onUpdatePlan={onUpdatePlan}
       onDeletePlan={onDeletePlan}
       onClonePlan={onClonePlan}
+      paydayDueItems={options.paydayDueItems}
     />,
   );
 
@@ -930,5 +934,138 @@ describe('PayoutPlanBoard', () => {
     await waitFor(() =>
       expect(within(header).queryByTestId('payout-status-pill')).toBeNull(),
     );
+  });
+});
+
+describe('PayoutPlanBoard contextual payday due cues', () => {
+  function makeDue(overrides: Partial<DerivedDueSuggestion> = {}): DerivedDueSuggestion {
+    return {
+      occurrenceKey: `payout-payday:p1:${getToday()}`,
+      sourceKind: 'payout_payday',
+      sourceId: 'p1',
+      title: 'Dec 15 Payout',
+      dueDate: getToday(),
+      urgency: 'today',
+      daysFromToday: 0,
+      expectedAmount: 30000,
+      type: 'income',
+      entryKind: 'standard',
+      categoryName: 'Salary',
+      fromAccountId: null,
+      toAccountId: 'gotyme',
+      subtitle: 'Salary · GoTyme',
+      referenceWarning: null,
+      prefill: {
+        type: 'income',
+        amount: '30000',
+        date: getToday(),
+        toAccount: 'gotyme',
+        description: 'Dec 15 Payout',
+        suggestionContext: {
+          occurrenceKey: `payout-payday:p1:${getToday()}`,
+          sourceKind: 'payout_payday',
+          sourceId: 'p1',
+          title: 'Dec 15 Payout',
+          dueDate: getToday(),
+          expectedAmount: 30000,
+        },
+      },
+      possibleMatch: null,
+      resolution: null,
+      linkedTransactionExists: false,
+      ...overrides,
+    };
+  }
+
+  it('shows a due pill and Log Payday trigger opening Quick Add prefilled with today date', () => {
+    const due = makeDue();
+    renderBoard({ plans: [makePlan()], paydayDueItems: [due] });
+    const col = within(screen.getByTestId('payout-column-p1'));
+    expect(col.getByTestId('payday-due-pill-p1').textContent).toBe('Due today');
+    const logButton = col.getByTestId('btn-log-payday-p1') as HTMLButtonElement;
+    expect(logButton.className).toContain('min-h-11');
+    expect(logButton.className).toContain('lg:min-h-9');
+    fireEvent.click(logButton);
+    expect(mockOpenQuickAdd).toHaveBeenCalledTimes(1);
+    expect(mockOpenQuickAdd).toHaveBeenCalledWith(
+      expect.objectContaining({ date: getToday(), type: 'income' }),
+    );
+  });
+
+  it('shows logged status without a Log Payday trigger and disables action when read-only', () => {
+    const logged = makeDue({
+      resolution: {
+        id: 'occ-1',
+        occurrenceKey: `payout-payday:p1:${getToday()}`,
+        sourceKind: 'payout_payday',
+        sourceId: 'p1',
+        dueDate: getToday(),
+        status: 'logged',
+        transactionId: 'tx-1',
+        resolvedAt: 1,
+        createdAt: 1,
+        updatedAt: 1,
+      },
+      linkedTransactionExists: true,
+    });
+    const { rerender } = renderBoard({ plans: [makePlan()], paydayDueItems: [logged] });
+    const col = within(screen.getByTestId('payout-column-p1'));
+    const loggedPill = col.getByTestId('payday-due-pill-p1');
+    expect(loggedPill.textContent).toBe('Payday logged');
+    expect(loggedPill.className).toContain('bg-semantic-positive-soft');
+    expect(loggedPill.className).toContain('text-semantic-positive');
+    expect(col.queryByTestId('btn-log-payday-p1')).toBeNull();
+
+    const skipped = makeDue({
+      resolution: {
+        id: 'occ-skip',
+        occurrenceKey: `payout-payday:p1:${getToday()}`,
+        sourceKind: 'payout_payday',
+        sourceId: 'p1',
+        dueDate: getToday(),
+        status: 'skipped',
+        transactionId: null,
+        resolvedAt: 1,
+        createdAt: 1,
+        updatedAt: 1,
+      },
+      linkedTransactionExists: false,
+    });
+    rerender(
+      <PayoutPlanBoard
+        plans={[makePlan()]}
+        accounts={ACCOUNTS}
+        installmentSummary={INSTALLMENT_SUMMARY}
+        onAddPlan={jest.fn()}
+        onUpdatePlan={jest.fn()}
+        onDeletePlan={jest.fn()}
+        onClonePlan={jest.fn()}
+        paydayDueItems={[skipped]}
+      />,
+    );
+    const skippedPill = screen.getByTestId('payday-due-pill-p1');
+    expect(skippedPill.textContent).toBe('Payday skipped');
+    expect(skippedPill.className).toContain('bg-[var(--surface-subtle)]');
+    expect(skippedPill.className).toContain('text-[var(--ink-secondary)]');
+    expect(skippedPill.className).not.toContain('bg-semantic-positive-soft');
+    expect(skippedPill.className).not.toContain('text-semantic-positive');
+
+    rerender(
+      <PayoutPlanBoard
+        plans={[makePlan()]}
+        accounts={ACCOUNTS}
+        installmentSummary={INSTALLMENT_SUMMARY}
+        readOnly
+        onAddPlan={jest.fn()}
+        onUpdatePlan={jest.fn()}
+        onDeletePlan={jest.fn()}
+        onClonePlan={jest.fn()}
+        paydayDueItems={[makeDue()]}
+      />,
+    );
+    const readonlyButton = screen.getByTestId('btn-log-payday-p1') as HTMLButtonElement;
+    expect(readonlyButton.disabled).toBe(true);
+    expect(readonlyButton.className).toContain('disabled:bg-[var(--surface-disabled)]');
+    expect(readonlyButton.className).toContain('disabled:text-[var(--ink-disabled)]');
   });
 });

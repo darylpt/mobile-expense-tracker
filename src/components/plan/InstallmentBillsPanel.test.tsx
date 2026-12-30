@@ -9,7 +9,20 @@ import {
 } from '@testing-library/react';
 import type { Account, InstallmentBill } from '@/types';
 import { summarizeInstallmentBills } from '@/lib/payout-plan';
+import type { DerivedDueSuggestion } from '@/lib/due-suggestions';
+import { getToday } from '@/lib/utils';
 import { InstallmentBillsPanel } from './InstallmentBillsPanel';
+
+const mockOpenQuickAdd = jest.fn();
+
+jest.mock('@/context/QuickAddContext', () => ({
+  useQuickAdd: () => ({
+    openQuickAdd: mockOpenQuickAdd,
+    closeQuickAdd: jest.fn(),
+    isOpen: false,
+    prefill: null,
+  }),
+}));
 
 jest.mock('next/link', () => ({
   __esModule: true,
@@ -172,6 +185,10 @@ function renderPanel(
 }
 
 describe('InstallmentBillsPanel', () => {
+  beforeEach(() => {
+    mockOpenQuickAdd.mockClear();
+  });
+
   afterEach(() => {
     cleanup();
     document.body.style.overflow = '';
@@ -833,4 +850,159 @@ describe('InstallmentBillsPanel', () => {
       screen.getByTestId('account-weekly-sinking-acct-card').textContent,
     ).toContain('****');
   });
+
+  it('renders contextual bill due pill and Review & Log shortcut from dueByAccountId', () => {
+    const dueDate = getToday();
+    const occurrenceKey = `liability-cycle:${CARD_ACCOUNT.id}:${dueDate.slice(0, 7)}`;
+    const due: DerivedDueSuggestion = {
+      occurrenceKey,
+      sourceKind: 'liability_bill',
+      sourceId: CARD_ACCOUNT.id,
+      title: 'Credit Card Bill',
+      dueDate,
+      urgency: 'today',
+      daysFromToday: 0,
+      expectedAmount: 1900,
+      type: 'transaction',
+      entryKind: 'standard',
+      categoryName: '',
+      fromAccountId: null,
+      toAccountId: CARD_ACCOUNT.id,
+      subtitle: 'BPI Credit Card · Includes 1 active installment',
+      referenceWarning: null,
+      prefill: {
+        type: 'transaction',
+        amount: '1900',
+        date: dueDate,
+        toAccount: CARD_ACCOUNT.id,
+        description: 'Credit Card Bill',
+        suggestionContext: {
+          occurrenceKey,
+          sourceKind: 'liability_bill',
+          sourceId: CARD_ACCOUNT.id,
+          title: 'Credit Card Bill',
+          dueDate,
+          expectedAmount: 1900,
+        },
+      },
+      possibleMatch: null,
+      resolution: null,
+      linkedTransactionExists: false,
+    };
+    renderPanel({
+      accounts: [CARD_ACCOUNT],
+      bills: [PHONE_BILL],
+      dueByAccountId: new Map([[CARD_ACCOUNT.id, due]]),
+    });
+    const group = screen.getByTestId(`account-bills-group-${CARD_ACCOUNT.id}`);
+    expect(within(group).getByTestId(`bill-due-pill-${CARD_ACCOUNT.id}`).textContent).toBe(
+      'Due today',
+    );
+    const review = within(group).getByTestId(`btn-review-due-account-${CARD_ACCOUNT.id}`) as HTMLButtonElement;
+    expect(review.className).toContain('min-h-11');
+    expect(review.className).toContain('lg:min-h-9');
+    fireEvent.click(review);
+    expect(mockOpenQuickAdd).toHaveBeenCalledWith(
+      expect.objectContaining({ date: getToday(), type: 'transaction' }),
+    );
+  });
+
+  it('disables bill Review & Log when read-only and shows logged pill without a trigger', () => {
+    const dueDate = getToday();
+    const occurrenceKey = `liability-cycle:${CARD_ACCOUNT.id}:${dueDate.slice(0, 7)}`;
+    const baseDue: DerivedDueSuggestion = {
+      occurrenceKey,
+      sourceKind: 'liability_bill',
+      sourceId: CARD_ACCOUNT.id,
+      title: 'Credit Card Bill',
+      dueDate,
+      urgency: 'today',
+      daysFromToday: 0,
+      expectedAmount: 1900,
+      type: 'transaction',
+      entryKind: 'standard',
+      categoryName: '',
+      fromAccountId: null,
+      toAccountId: CARD_ACCOUNT.id,
+      subtitle: 'BPI Credit Card',
+      referenceWarning: null,
+      prefill: { type: 'transaction', date: dueDate, toAccount: CARD_ACCOUNT.id },
+      possibleMatch: null,
+      resolution: null,
+      linkedTransactionExists: false,
+    };
+    renderPanel({
+      accounts: [CARD_ACCOUNT],
+      bills: [PHONE_BILL],
+      readOnly: true,
+      dueByAccountId: new Map([[CARD_ACCOUNT.id, baseDue]]),
+    });
+    const review = screen.getByTestId(`btn-review-due-account-${CARD_ACCOUNT.id}`) as HTMLButtonElement;
+    expect(review.disabled).toBe(true);
+    expect(review.className).toContain('disabled:bg-[var(--surface-disabled)]');
+    cleanup();
+
+    renderPanel({
+      accounts: [CARD_ACCOUNT],
+      bills: [PHONE_BILL],
+      dueByAccountId: new Map([
+        [
+          CARD_ACCOUNT.id,
+          {
+            ...baseDue,
+            resolution: {
+              id: 'occ-1',
+              occurrenceKey,
+              sourceKind: 'liability_bill',
+              sourceId: CARD_ACCOUNT.id,
+              dueDate,
+              status: 'logged',
+              transactionId: 'tx-1',
+              resolvedAt: 1,
+              createdAt: 1,
+              updatedAt: 1,
+            },
+          },
+        ],
+      ]),
+    });
+    const loggedPill = screen.getByTestId(`bill-due-pill-${CARD_ACCOUNT.id}`);
+    expect(loggedPill.textContent).toBe('Logged');
+    expect(loggedPill.className).toContain('bg-semantic-positive-soft');
+    expect(loggedPill.className).toContain('text-semantic-positive');
+    expect(screen.queryByTestId(`btn-review-due-account-${CARD_ACCOUNT.id}`)).toBeNull();
+    cleanup();
+
+    renderPanel({
+      accounts: [CARD_ACCOUNT],
+      bills: [PHONE_BILL],
+      dueByAccountId: new Map([
+        [
+          CARD_ACCOUNT.id,
+          {
+            ...baseDue,
+            resolution: {
+              id: 'occ-skip',
+              occurrenceKey,
+              sourceKind: 'liability_bill',
+              sourceId: CARD_ACCOUNT.id,
+              dueDate,
+              status: 'skipped',
+              transactionId: null,
+              resolvedAt: 1,
+              createdAt: 1,
+              updatedAt: 1,
+            },
+          },
+        ],
+      ]),
+    });
+    const skippedPill = screen.getByTestId(`bill-due-pill-${CARD_ACCOUNT.id}`);
+    expect(skippedPill.textContent).toBe('Skipped');
+    expect(skippedPill.className).toContain('bg-[var(--surface-subtle)]');
+    expect(skippedPill.className).toContain('text-[var(--ink-secondary)]');
+    expect(skippedPill.className).not.toContain('bg-semantic-positive-soft');
+    expect(skippedPill.className).not.toContain('text-semantic-positive');
+  });
+
 });
