@@ -91,7 +91,7 @@ test.describe('Phase 1 Precision Passbook revamp', () => {
 
     const noteInput = dialog.getByPlaceholder(/note/i);
     await noteInput.fill('Afternoon coffee');
-    await dialog.getByRole('button', { name: /Save Outflow/i }).click();
+    await dialog.getByRole('button', { name: /Save Expense/i }).click();
     await expect(dialog).toBeHidden();
 
     // Reopen Quick Add -> note must be cleared, category/account still sticky

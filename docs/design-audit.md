@@ -66,6 +66,51 @@ Verify with isolated synthetic data where needed:
   with IndexedDB data, old cache cleanup, and no cross-origin/Supabase/API caching.
   See `e2e/offline-app-shell.spec.ts` (`playwright.prod.config.ts`).
 
+### v0.38.2 QuickAdd UX audit focus
+
+Consult DD-126 (with DD-002/003/007/008/009/115/116/118) and
+[`specs/quick-add-ux-pass.md`](../specs/quick-add-ux-pass.md). Verify at
+1280×900, 390×844, and 320×640 in Light and Twilight:
+
+- **Masking/prefix (DD-126):** with `hideAmounts` on, any open (empty or Repeat/template/due
+  prefill) opens masked (empty value, `****` placeholder, no `₱` prefix) with heading
+  focus; keypad typing reveals raw draft + `₱` only during active editing; Done (even
+  with zero prior keypad interactions), Hide pad, outside focus or pointer/touch
+  interaction on Date/Note/template controls (independent of blur), sheet close, and
+  hideAmounts toggle-on re-mask; inline preview stays `= ****`; fee/template masking
+  intact.
+- **Mobile first paint/keypad (DD-126):** default open without due banner/setup notice
+  (geometry fixture without templates) at 390×844 shows Amount + From + Category rails
+  without scrolling and sticky Save visible; 320×640 shows Amount + From fully and
+  Category heading/rail begins inside the body viewport; compact keypad collapsed by
+  default; opening keypad scrolls Amount+keypad fully into view/unclipped with no
+  horizontal overflow and no page/body scroll; focusing native Amount on compact/coarse
+  collapses the custom keypad; no Amount autofocus on compact/coarse; desktop 1280×900
+  preserves expanded keypad + Amount initial focus when `hideAmounts` is off. Due
+  banner/setup notice/templates can push content lower.
+- **Validation (DD-126):** submit blocks focus and scroll the invalid target inside the
+  body (amount/date/fee inputs, selected/first chip in Category/From/To, setup notice
+  when a rail is empty; same-account → To, both-accounts → From); footer error id
+  `quick-add-error`; `aria-invalid`/`aria-describedby` on errored inputs, only
+  `aria-describedby` on errored chip rail groups; programmatic focus targets show a
+  visible token ring; alert/status semantics and neutral guidance no-focus-steal
+  preserved.
+- **Disclosure/hierarchy (DD-126):** keypad toggle `aria-controls="quick-add-keypad"`
+  resolves only while open and disappears when collapsed (keypad unmounted); keypad
+  `Done` is neutral while footer Save is the only `--accent-primary` action; Done
+  moves focus inside the trap to the Keypad toggle; broken-template chips never widen
+  or horizontally pan the scroll body at 320/390/1280; ≥44px targets below `lg`,
+  compact desktop, tokens/AA, reduced motion, and zero overflow.
+
+### v0.39.0 QuickAdd deferred polish audit focus
+
+Consult DD-127–DD-130 (with DD-001–DD-003, DD-007–DD-009, DD-115/116/118/122/126) and [`specs/quick-add-polish-pass.md`](../specs/quick-add-polish-pass.md). Verify at 1280×900, 768×1024, 390×844, and 320×640 in Light and Twilight (seeded + 12-template/long-name + 12-account/12-category search stress + empty setup):
+
+- **Terminology (DD-127):** QuickAdd type tabs/submit use `Expense`/`Income`/`Transfer` + `Save Expense`/`Save Income`/`Save Transfer`; Settings Templates badges/options `Expense`/`Income`/`Transfer` and `Refund` handling; no user-visible `Outflow`/`Inflow` on entry surfaces while account-flow metrics/passbook remain `Inflow`/`Outflow`/`Payments`/`Charges`.
+- **Template picker/chips (DD-128):** `All (N)` picker item selection closes/unmounts/clears search/resets scroll/announces `Selected template “<name>”.`/focuses `All (N)` (fixed/variable compact) or Amount (variable desktop); compact open focuses picker panel (not search); first Escape collapses picker/restores `All (N)` and second closes sheet; chips stay single-line truncated (no wrapping/rail growth) with `title` matching masked `aria-label`; full names in picker/Settings.
+- **Rail search (DD-129):** Search trigger appears iff options ≥7, leading in rail, not selected, same chip height; inline panel filters case-insensitively excluding archived/type-mismatched categories, shows polite no-match copy, full-width 44px result rows with `aria-pressed`/selected check, one-open-at-a-time across template/from/to/category panels, ARIA IDREFs only while open, select closes/focuses selected chip, Escape hierarchy, type/refund reset, validation target ignores Search trigger; fixtures ≤6 keep unchanged geometry; zero overflow at 320/390/1280.
+- **Setup-notice links (DD-130):** exact copy/labels/hrefs/testid/list semantics/notice ring/validation fallback preserved; atomic wrapping link rows ≥44×44 below `lg`/compact `lg:min-h-9`, ≥8px list gap, no mid-label orphan at 320, no overflow, sticky Save intact.
+
 ## 1. Prerequisites, build and serve a blank-env static export
 
 Install dependencies and the Playwright Chromium browser once:
@@ -241,7 +286,15 @@ For every matrix cell and opened surface:
   accounts, Stocks, legacy `/payout`) is masked (empty value with `****`
   placeholder, no raw amount or currency prefix); focus reveals the raw draft,
   blur re-masks, and non-monetary counts/dates/shares/terms/percentages stay
-  visible (DD-115).
+  visible (DD-115). For QuickAdd specifically (DD-126): an actively edited Amount
+  (native focus or keypad interaction) reveals the raw draft and `₱` prefix and
+  re-masks on Done (zero-interaction included)/Hide pad/outside focus or pointer
+  interaction/close/hideAmounts toggle-on; the evaluated preview stays `= ****`;
+  compact `<md` or any `hideAmounts` open uses heading focus with keypad collapsed on
+  compact; Done moves focus to the Keypad toggle inside the trap; broken-template
+  chips do not widen the scroll body; validation failures focus/scroll the invalid
+  field/rail with visible focus ring and `quick-add-error` ARIA, while neutral
+  guidance never steals focus.
 - **No mid-number wrap or truncation:** currency/date/running-balance values
   keep `.tabular-money` and never break mid-figure (`white-space: nowrap`), get
   ellipsized, or clip at 320/390px; labels may wrap instead.

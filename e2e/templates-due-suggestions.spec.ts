@@ -1059,7 +1059,7 @@ test('G7: Review & Log requires explicit Save, writes atomically, updates handle
     'Confirming due item: Internet Bill',
   );
   await expect(dialog.getByLabel('Date', { exact: true })).toHaveValue(TODAY);
-  await dialog.getByRole('button', { name: 'Save Outflow', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Save Expense', exact: true }).click();
   await expect(dialog).toBeHidden();
   await expect(
     page.getByTestId(`due-suggestion-row-template:${FIXED_TEMPLATE.id}:${TODAY}`),
@@ -1181,7 +1181,7 @@ test('G8b: rapid double-submit on Save creates at most one transaction and one r
   const dialog = page.getByRole('dialog', { name: 'Quick Add Transaction' });
   const beforeDouble = await readDb(page);
   await dialog
-    .getByRole('button', { name: 'Save Outflow', exact: true })
+    .getByRole('button', { name: 'Save Expense', exact: true })
     .evaluate((button: HTMLButtonElement) => {
       button.click();
       button.click();
@@ -1296,7 +1296,7 @@ test('G11: local-only offline template save, due confirmation, and skip/undo per
     .getByTestId(`btn-review-due-template:${FIXED_TEMPLATE.id}:${TODAY}`)
     .click();
   const dialog = page.getByRole('dialog', { name: 'Quick Add Transaction' });
-  await dialog.getByRole('button', { name: 'Save Outflow', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Save Expense', exact: true }).click();
   await expect(dialog).toBeHidden();
   await expect(
     page.getByTestId(`due-suggestion-row-template:${FIXED_TEMPLATE.id}:${TODAY}`),
@@ -1381,7 +1381,16 @@ test('G12 stress: 12 templates (long name, large amount) at 320px with All picke
   await expect(dialog.getByTestId('template-picker-item-tpl-stress-12')).toBeVisible();
   await expect(dialog.getByTestId('template-picker-item-tpl-stress-1')).toHaveCount(0);
   await assertNoOverflow(page);
+  // First Escape collapses the picker and restores focus to All (N).
   await page.keyboard.press('Escape');
+  await expect(dialog.getByTestId('quick-add-template-picker')).toHaveCount(0);
+  await expect(allChip).toHaveAttribute('aria-expanded', 'false');
+  await expect(allChip).not.toHaveAttribute('aria-controls', /.*/);
+  await expect(allChip).toBeFocused();
+  await expect(dialog).toBeVisible();
+  // Second Escape closes the sheet.
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
 
   await page.goto('/settings?section=templates');
   const section = page.getByTestId('templates-section');

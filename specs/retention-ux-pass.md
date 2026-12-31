@@ -1,6 +1,6 @@
 # Retention & Discoverability UX Pass
 
-**Status:** Implemented locally at `v0.37.0` (2026-12-30) — Builder verified; Lead review/commit pending
+**Status:** Implemented locally at `v0.37.0` (2026-12-30) — Builder verified; Lead review/commit pending. Follow-up `v0.39.0` (DD-130) makes QuickAdd setup-notice links atomic 44px action rows with ≥8px gaps — see [`quick-add-polish-pass.md`](quick-add-polish-pass.md).
 **Target version:** `v0.37.0` (minor: retention/discoverability UX additions and defects; no schema/IDB version/migration/sync/writer/API change)
 **Base:** `5abb098` (`feat/ux-gap-pass-3`, v0.36.0) → worktree branch `feat/retention-pass`
 **Source:** Architect + Scout source scan + Design Checker full retention/nook audit (2026-12-30)
@@ -62,6 +62,7 @@ User explicitly asked for improvements/additions that make the app a better budg
    - Update `specs/quick-add-sticky-defaults.md` (scope-keyed persistence clarification) and tests: hydration, archived-account clear, scope isolation, no amount/description persistence, E2E reload keeps defaults while amounts/description clear.
 2. **Ledger `Repeat` action:**
    - Add `Repeat` to mobile Ledger row action menu and desktop row actions for non-reconciliation transactions; opens QuickAdd prefilled from that transaction (same type/entryKind, category/categoryId, from/to accounts, fee fields, description, amount; date reset to today). Reuse existing `QuickAddContext` prefill and archived/missing-reference guards (archived referenced accounts handled by existing QuickAdd safeguards/labels); no write until Save; omit or disable for `reconciliation_adjustment` rows. Ensure keyboard/focus restore semantics: menu closes, QuickAdd opens with focus; closing QuickAdd returns focus to row trigger where feasible. Tests `TransactionList.test.tsx`, QuickAdd tests, E2E repeat journey.
+   - **v0.38.2 clarification (DD-126):** when `hideAmounts` is on, any open (including a Repeat-prefilled non-empty amount) stays masked (empty value/`****` placeholder, no `₱` prefix) with heading focus inside the trap, and is revealed only by deliberate native focus or keypad interaction; Done with zero prior keypad interactions remasks and moves focus to the Keypad toggle; closing/reopening does not leak the previous amount. See [`quick-add-ux-pass.md`](quick-add-ux-pass.md).
 
 ### W4 — Reconciliation & cash usability defects (DD-120/121)
 

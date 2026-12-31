@@ -33,6 +33,7 @@ import {
 import {
   normalizeEntryKind,
   getFeeCategoryOptions,
+  getTransactionTypeLabel,
 } from '@/components/forms/TransactionFormFields';
 import type {
   Account,
@@ -75,9 +76,7 @@ function verifiedScopeMarker(
 
 function typeLabel(type: TransactionType, entryKind: TemplateEntryKind): string {
   if (type === 'expense' && entryKind === 'refund') return 'Refund';
-  if (type === 'expense') return 'Outflow';
-  if (type === 'income') return 'Inflow';
-  return 'Transfer';
+  return getTransactionTypeLabel(type);
 }
 
 const PRIMARY_BUTTON =
@@ -521,9 +520,9 @@ function TemplateEditorModal({
             >
               {(
                 [
-                  { value: 'expense', label: 'Outflow' },
-                  { value: 'income', label: 'Inflow' },
-                  { value: 'transaction', label: 'Transfer' },
+                  { value: 'expense', label: getTransactionTypeLabel('expense') },
+                  { value: 'income', label: getTransactionTypeLabel('income') },
+                  { value: 'transaction', label: getTransactionTypeLabel('transaction') },
                 ] as const
               ).map((option) => {
                 const selected = values.type === option.value;

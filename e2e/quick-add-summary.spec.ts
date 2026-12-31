@@ -76,10 +76,10 @@ async function addTransaction(
 
   const typeLabel =
     fields.type === 'income'
-      ? 'Inflow'
+      ? 'Income'
       : fields.type === 'transaction'
         ? 'Transfer'
-        : 'Outflow';
+        : 'Expense';
   await dialog
     .getByRole('group', { name: 'Transaction type' })
     .getByRole('button', { name: typeLabel, exact: true })
@@ -120,10 +120,10 @@ async function addTransaction(
 
   const submitLabel =
     fields.type === 'income'
-      ? 'Save Inflow'
+      ? 'Save Income'
       : fields.type === 'transaction'
         ? 'Save Transfer'
-        : 'Save Outflow';
+        : 'Save Expense';
   await dialog.getByRole('button', { name: submitLabel, exact: true }).click();
   await expect(dialog).toBeHidden();
 }
@@ -345,7 +345,7 @@ test.describe('Quick Add sticky mobile footer', () => {
     const dialog = page.getByRole('dialog', { name: 'Quick Add Transaction' });
     await expect(dialog).toBeVisible();
 
-    const submit = dialog.getByRole('button', { name: 'Save Outflow', exact: true });
+    const submit = dialog.getByRole('button', { name: 'Save Expense', exact: true });
     await expect(submit).toBeVisible();
     const box = await submit.boundingBox();
     expect(box).toBeTruthy();

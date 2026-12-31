@@ -184,7 +184,7 @@ test('R1: empty Overview getting-started checklist, deep links, QuickAdd setup n
   await expect(notice.getByRole('link', { name: 'Add an account in Settings' })).toHaveAttribute('href', /^\/settings\/?\?section=accounts$/);
   await expect(notice.getByRole('link', { name: 'Add categories in Settings' })).toHaveAttribute('href', /^\/settings\/?\?section=categories$/);
   await dialog.getByLabel('Amount', { exact: true }).fill('10');
-  await dialog.getByRole('button', { name: 'Save Outflow' }).click();
+  await dialog.getByRole('button', { name: 'Save Expense' }).click();
   await expect(dialog.getByRole('alert')).toContainText('Add one in Settings');
   await page.keyboard.press('Escape');
 
@@ -387,7 +387,7 @@ test('R5: sticky QuickAdd defaults persist per scope without sensitive fields', 
   await dialog.getByRole('group', { name: 'Category' }).getByRole('button', { name: 'Food' }).click();
   await dialog.getByLabel('Amount', { exact: true }).fill('77');
   await dialog.getByLabel('Note').fill('Secret lunch note');
-  await dialog.getByRole('button', { name: 'Save Outflow' }).click();
+  await dialog.getByRole('button', { name: 'Save Expense' }).click();
   await expect(dialog).toBeHidden();
   const stored = await page.evaluate(() => localStorage.getItem('expense_tracker_quick_add_defaults_v1'));
   expect(stored).toBeTruthy();

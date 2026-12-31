@@ -234,9 +234,9 @@ for (const viewport of VIEWPORTS) {
     await expect(refundDialog).toBeVisible();
 
     const refundTypeGroup = refundDialog.getByRole('group', { name: 'Transaction type' });
-    await refundTypeGroup.getByRole('button', { name: 'Outflow', exact: true }).click();
+    await refundTypeGroup.getByRole('button', { name: 'Expense', exact: true }).click();
     await expect(
-      refundTypeGroup.getByRole('button', { name: 'Outflow', exact: true })
+      refundTypeGroup.getByRole('button', { name: 'Expense', exact: true })
     ).toHaveAttribute('aria-pressed', 'true');
 
     const refundToggle = refundDialog.getByTestId('toggle-refund-mode');
@@ -256,7 +256,7 @@ for (const viewport of VIEWPORTS) {
       refundToGroup.getByRole('button', { name: 'BPI Checking', exact: true })
     ).toHaveAttribute('aria-pressed', 'true');
 
-    await refundDialog.getByRole('button', { name: 'Save Outflow', exact: true }).click();
+    await refundDialog.getByRole('button', { name: 'Save Expense', exact: true }).click();
     await expect(refundDialog).toBeHidden();
 
     // Overview: refund reduces Dining net spend and never inflates income.

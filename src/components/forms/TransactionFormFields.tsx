@@ -60,10 +60,21 @@ interface TransactionFormFieldsProps {
 // Constants & shared helpers
 // ============================================================
 
+export const TRANSACTION_TYPE_LABELS: Record<TransactionType, string> = {
+  expense: 'Expense',
+  income: 'Income',
+  transaction: 'Transfer',
+};
+
+/** Visible entry-surface transaction-type label (Expense / Income / Transfer). */
+export function getTransactionTypeLabel(type: TransactionType): string {
+  return TRANSACTION_TYPE_LABELS[type] ?? TRANSACTION_TYPE_LABELS.transaction;
+}
+
 const TYPE_OPTIONS = [
-  { value: 'expense', label: 'Expense' },
-  { value: 'income', label: 'Income' },
-  { value: 'transaction', label: 'Transfer' },
+  { value: 'expense', label: TRANSACTION_TYPE_LABELS.expense },
+  { value: 'income', label: TRANSACTION_TYPE_LABELS.income },
+  { value: 'transaction', label: TRANSACTION_TYPE_LABELS.transaction },
 ];
 
 export const REFUND_HELPER_HINT =
@@ -116,12 +127,32 @@ export function formatTransferFeePreview(params: {
 // Shared validation — used by QuickAddSheet and EditTransactionModal
 // ============================================================
 
-/** Returns an error string if the form is invalid, or null if OK. */
-export function validateTransactionForm(form: FormState): string | null {
+export type TransactionFormField =
+  | 'amount'
+  | 'date'
+  | 'category'
+  | 'fromAccount'
+  | 'toAccount'
+  | 'refundToAccount'
+  | 'feeAmount'
+  | 'bothAccounts'
+  | 'sameAccount';
+
+export interface TransactionFormValidationError {
+  message: string;
+  field: TransactionFormField;
+}
+
+/** Returns a structured field-aware error if the form is invalid, or null if OK. */
+export function validateTransactionFormWithField(
+  form: FormState
+): TransactionFormValidationError | null {
   const amountNum = parseFloat(form.amount);
-  if (isNaN(amountNum) || amountNum <= 0) return 'Please enter a valid positive amount.';
-  if (!form.date) return 'Please select a date.';
-  if (!form.category) return 'Please select a category.';
+  if (isNaN(amountNum) || amountNum <= 0) {
+    return { message: 'Please enter a valid positive amount.', field: 'amount' };
+  }
+  if (!form.date) return { message: 'Please select a date.', field: 'date' };
+  if (!form.category) return { message: 'Please select a category.', field: 'category' };
 
   const entryKind = normalizeEntryKind(form.entryKind);
 
@@ -132,29 +163,58 @@ export function validateTransactionForm(form: FormState): string | null {
   }
 
   if (form.type === 'income') {
-    if (!form.toAccount) return 'Please select a destination account (To Account).';
+    if (!form.toAccount) {
+      return {
+        message: 'Please select a destination account (To Account).',
+        field: 'toAccount',
+      };
+    }
   } else if (form.type === 'expense') {
     if (entryKind === 'refund') {
       if (!form.toAccount) {
-        return 'Please select a refund destination account (Refund To Account).';
+        return {
+          message: 'Please select a refund destination account (Refund To Account).',
+          field: 'refundToAccount',
+        };
       }
     } else if (!form.fromAccount) {
-      return 'Please select a source account (From Account).';
+      return {
+        message: 'Please select a source account (From Account).',
+        field: 'fromAccount',
+      };
     }
   } else if (form.type === 'transaction') {
-    if (!form.fromAccount || !form.toAccount) return 'Please select both From Account and To Account.';
-    if (form.fromAccount === form.toAccount) return 'From Account and To Account must be different.';
+    if (!form.fromAccount || !form.toAccount) {
+      return {
+        message: 'Please select both From Account and To Account.',
+        field: 'bothAccounts',
+      };
+    }
+    if (form.fromAccount === form.toAccount) {
+      return {
+        message: 'From Account and To Account must be different.',
+        field: 'sameAccount',
+      };
+    }
 
     if (form.feeEnabled === 'true') {
       const rawFee = (form.feeAmount ?? '').trim();
       const feeNum = rawFee === '' ? NaN : parseFloat(rawFee);
       if (!Number.isFinite(feeNum) || feeNum < 0) {
-        return 'Please enter a valid fee amount (0 or greater).';
+        return {
+          message: 'Please enter a valid fee amount (0 or greater).',
+          field: 'feeAmount',
+        };
       }
     }
   }
 
   return null;
+}
+
+/** Returns an error string if the form is invalid, or null if OK. */
+export function validateTransactionForm(form: FormState): string | null {
+  return validateTransactionFormWithField(form)?.message ?? null;
 }
 
 // ============================================================

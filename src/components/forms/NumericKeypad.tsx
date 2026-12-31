@@ -65,6 +65,8 @@ export interface NumericKeypadProps {
   value: string;
   onChange: (next: string) => void;
   onDone?: () => void;
+  /** Invoked at the start of any keypad key interaction (including Done/Equals). */
+  onInteraction?: () => void;
 }
 
 function getCurrentSegment(expr: string): string {
@@ -72,8 +74,14 @@ function getCurrentSegment(expr: string): string {
   return lastOpIndex === -1 ? expr : expr.slice(lastOpIndex + 1);
 }
 
-export function NumericKeypad({ value, onChange, onDone }: NumericKeypadProps): React.JSX.Element {
+export function NumericKeypad({
+  value,
+  onChange,
+  onDone,
+  onInteraction,
+}: NumericKeypadProps): React.JSX.Element {
   const handleDigit = (digit: string) => {
+    onInteraction?.();
     const segment = getCurrentSegment(value);
     if (segment === '0') {
       // Replace redundant leading zero in the active term
@@ -84,6 +92,7 @@ export function NumericKeypad({ value, onChange, onDone }: NumericKeypadProps): 
   };
 
   const handleDecimal = () => {
+    onInteraction?.();
     const segment = getCurrentSegment(value);
     if (segment.includes('.')) return;
     if (segment === '') {
@@ -94,6 +103,7 @@ export function NumericKeypad({ value, onChange, onDone }: NumericKeypadProps): 
   };
 
   const handleOperator = (op: '+' | '-') => {
+    onInteraction?.();
     if (!value) return;
     const trimmed = value.replace(/\s+/g, '');
     if (!trimmed) return;
@@ -111,11 +121,13 @@ export function NumericKeypad({ value, onChange, onDone }: NumericKeypadProps): 
   };
 
   const handleBackspace = () => {
+    onInteraction?.();
     if (!value) return;
     onChange(value.slice(0, -1));
   };
 
   const handleEquals = () => {
+    onInteraction?.();
     const result = evaluateAmountExpression(value);
     if (result.value !== null) {
       onChange(result.display);
@@ -123,6 +135,7 @@ export function NumericKeypad({ value, onChange, onDone }: NumericKeypadProps): 
   };
 
   const handleDone = () => {
+    onInteraction?.();
     const result = evaluateAmountExpression(value);
     if (result.hasOperator && result.value !== null) {
       onChange(result.display);
@@ -137,7 +150,7 @@ export function NumericKeypad({ value, onChange, onDone }: NumericKeypadProps): 
     'flex h-12 items-center justify-center rounded-xl bg-[var(--surface-subtle)] font-mono text-lg font-semibold tabular-nums ink-secondary transition active:scale-[0.97] hover:bg-[var(--border-hairline)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)]';
 
   const doneButtonClass =
-    'flex h-12 items-center justify-center rounded-xl bg-[var(--accent-primary)] font-sans text-sm font-semibold text-white transition active:scale-[0.97] hover:bg-[var(--accent-primary-hover)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)]';
+    'flex h-12 items-center justify-center rounded-xl bg-[var(--surface-subtle)] font-sans text-sm font-semibold text-[var(--ink-primary)] ring-1 ring-inset ring-[var(--border-hairline)] transition active:scale-[0.97] hover:bg-[var(--border-hairline)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)]';
 
   return (
     <div
