@@ -60,10 +60,21 @@ interface TransactionFormFieldsProps {
 // Constants & shared helpers
 // ============================================================
 
+export const TRANSACTION_TYPE_LABELS: Record<TransactionType, string> = {
+  expense: 'Expense',
+  income: 'Income',
+  transaction: 'Transfer',
+};
+
+/** Visible entry-surface transaction-type label (Expense / Income / Transfer). */
+export function getTransactionTypeLabel(type: TransactionType): string {
+  return TRANSACTION_TYPE_LABELS[type] ?? TRANSACTION_TYPE_LABELS.transaction;
+}
+
 const TYPE_OPTIONS = [
-  { value: 'expense', label: 'Expense' },
-  { value: 'income', label: 'Income' },
-  { value: 'transaction', label: 'Transfer' },
+  { value: 'expense', label: TRANSACTION_TYPE_LABELS.expense },
+  { value: 'income', label: TRANSACTION_TYPE_LABELS.income },
+  { value: 'transaction', label: TRANSACTION_TYPE_LABELS.transaction },
 ];
 
 export const REFUND_HELPER_HINT =

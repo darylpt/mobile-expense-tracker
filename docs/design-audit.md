@@ -102,6 +102,15 @@ Consult DD-126 (with DD-002/003/007/008/009/115/116/118) and
   or horizontally pan the scroll body at 320/390/1280; ≥44px targets below `lg`,
   compact desktop, tokens/AA, reduced motion, and zero overflow.
 
+### v0.39.0 QuickAdd deferred polish audit focus
+
+Consult DD-127–DD-130 (with DD-001–DD-003, DD-007–DD-009, DD-115/116/118/122/126) and [`specs/quick-add-polish-pass.md`](../specs/quick-add-polish-pass.md). Verify at 1280×900, 768×1024, 390×844, and 320×640 in Light and Twilight (seeded + 12-template/long-name + 12-account/12-category search stress + empty setup):
+
+- **Terminology (DD-127):** QuickAdd type tabs/submit use `Expense`/`Income`/`Transfer` + `Save Expense`/`Save Income`/`Save Transfer`; Settings Templates badges/options `Expense`/`Income`/`Transfer` and `Refund` handling; no user-visible `Outflow`/`Inflow` on entry surfaces while account-flow metrics/passbook remain `Inflow`/`Outflow`/`Payments`/`Charges`.
+- **Template picker/chips (DD-128):** `All (N)` picker item selection closes/unmounts/clears search/resets scroll/announces `Selected template “<name>”.`/focuses `All (N)` (fixed/variable compact) or Amount (variable desktop); compact open focuses picker panel (not search); first Escape collapses picker/restores `All (N)` and second closes sheet; chips stay single-line truncated (no wrapping/rail growth) with `title` matching masked `aria-label`; full names in picker/Settings.
+- **Rail search (DD-129):** Search trigger appears iff options ≥7, leading in rail, not selected, same chip height; inline panel filters case-insensitively excluding archived/type-mismatched categories, shows polite no-match copy, full-width 44px result rows with `aria-pressed`/selected check, one-open-at-a-time across template/from/to/category panels, ARIA IDREFs only while open, select closes/focuses selected chip, Escape hierarchy, type/refund reset, validation target ignores Search trigger; fixtures ≤6 keep unchanged geometry; zero overflow at 320/390/1280.
+- **Setup-notice links (DD-130):** exact copy/labels/hrefs/testid/list semantics/notice ring/validation fallback preserved; atomic wrapping link rows ≥44×44 below `lg`/compact `lg:min-h-9`, ≥8px list gap, no mid-label orphan at 320, no overflow, sticky Save intact.
+
 ## 1. Prerequisites, build and serve a blank-env static export
 
 Install dependencies and the Playwright Chromium browser once:

@@ -24,6 +24,7 @@ import {
   normalizeEntryKind,
   getFeeCategoryOptions,
   formatTransferFeePreview,
+  getTransactionTypeLabel,
   REFUND_HELPER_HINT,
   type FormState,
   type TransactionFormField,
@@ -59,6 +60,9 @@ const DESTINATION_ACCOUNT_GUIDANCE = 'Choose a destination account to continue.'
 export const QUICK_ADD_DEFAULTS_STORAGE_KEY = 'expense_tracker_quick_add_defaults_v1';
 export const QUICK_ADD_COMPACT_QUERY = '(max-width: 767px)';
 export const QUICK_ADD_COARSE_POINTER_QUERY = '(pointer: coarse)';
+export const QUICK_ADD_RAIL_SEARCH_THRESHOLD = 7;
+
+type QuickAddPanel = 'templates' | 'fromAccount' | 'toAccount' | 'category';
 
 function mediaQueryMatches(query: string): boolean {
   if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
@@ -313,8 +317,8 @@ const TYPE_OPTIONS: {
 }[] = [
   {
     value: 'expense',
-    label: 'Outflow',
-    submitLabel: 'Save Outflow',
+    label: getTransactionTypeLabel('expense'),
+    submitLabel: `Save ${getTransactionTypeLabel('expense')}`,
     activeClass:
       'bg-[var(--accent-primary)] text-white shadow-xs',
     submitClass:
@@ -322,8 +326,8 @@ const TYPE_OPTIONS: {
   },
   {
     value: 'income',
-    label: 'Inflow',
-    submitLabel: 'Save Inflow',
+    label: getTransactionTypeLabel('income'),
+    submitLabel: `Save ${getTransactionTypeLabel('income')}`,
     activeClass:
       'bg-[var(--accent-primary)] text-white shadow-xs',
     submitClass:
@@ -331,8 +335,8 @@ const TYPE_OPTIONS: {
   },
   {
     value: 'transaction',
-    label: 'Transfer',
-    submitLabel: 'Save Transfer',
+    label: getTransactionTypeLabel('transaction'),
+    submitLabel: `Save ${getTransactionTypeLabel('transaction')}`,
     activeClass:
       'bg-[var(--accent-primary)] text-white shadow-xs',
     submitClass:
@@ -595,6 +599,119 @@ function ChipStrip({
   );
 }
 
+interface RailSearchOption {
+  id: string;
+  key: string;
+  name: string;
+}
+
+function RailSearchPanel({
+  panelId,
+  testId,
+  label,
+  placeholder,
+  noMatchCopy,
+  query,
+  onQueryChange,
+  inputRef,
+  listRef,
+  options,
+  selectedKey,
+  itemTestIdPrefix,
+  onSelect,
+}: {
+  panelId: string;
+  testId: string;
+  label: string;
+  placeholder: string;
+  noMatchCopy: string;
+  query: string;
+  onQueryChange: (value: string) => void;
+  inputRef: React.RefObject<HTMLInputElement | null>;
+  listRef: React.RefObject<HTMLDivElement | null>;
+  options: readonly RailSearchOption[];
+  selectedKey: string;
+  itemTestIdPrefix: string;
+  onSelect: (option: RailSearchOption) => void;
+}): React.JSX.Element {
+  return (
+    <div
+      id={panelId}
+      data-testid={testId}
+      className="space-y-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)]/60 p-2.5"
+    >
+      <input
+        ref={inputRef}
+        type="search"
+        aria-label={label}
+        placeholder={placeholder}
+        value={query}
+        onChange={(e) => onQueryChange(e.target.value)}
+        className="min-h-11 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-2 text-sm text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus-visible:border-[var(--accent-ring)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:min-h-9"
+      />
+      <div
+        ref={listRef}
+        className="max-h-52 space-y-1.5 overflow-y-auto overscroll-contain"
+      >
+        {options.length === 0 ? (
+          <p role="status" className="px-1 py-2 text-xs text-[var(--ink-muted)]">
+            {noMatchCopy}
+          </p>
+        ) : (
+          options.map((option) => {
+            const selected = selectedKey === option.key;
+            return (
+              <button
+                key={option.id}
+                type="button"
+                data-testid={`${itemTestIdPrefix}${option.id}`}
+                aria-pressed={selected}
+                onClick={() => onSelect(option)}
+                className={`flex min-h-11 w-full items-center justify-between gap-2 break-words rounded-lg border px-3 py-2 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:min-h-9 ${
+                  selected
+                    ? 'border-[var(--accent-ring)] bg-[var(--accent-soft)] font-semibold text-[var(--accent-text)]'
+                    : 'border-[var(--border-hairline)] bg-[var(--surface-card)] text-[var(--ink-primary)] hover:bg-[var(--surface-subtle)]'
+                }`}
+              >
+                <span className="min-w-0 break-words">{option.name}</span>
+                {selected && (
+                  <svg
+                    aria-hidden="true"
+                    className="h-4 w-4 shrink-0"
+                    fill="none"
+                    viewBox="0 0 24 24"
+                    stroke="currentColor"
+                    strokeWidth={2}
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      d="M4.5 12.75l6 6 9-13.5"
+                    />
+                  </svg>
+                )}
+              </button>
+            );
+          })
+        )}
+      </div>
+    </div>
+  );
+}
+
+function composeTemplateLabel(
+  name: string,
+  amountLabel: string | null,
+  brokenWarnings: readonly string[],
+): string {
+  const base = amountLabel !== null ? `${name} · ${amountLabel}` : name;
+  return `${base}${
+    brokenWarnings.length > 0
+      ? ` · Needs template update: ${brokenWarnings.join(', ')}`
+      : ''
+  }`;
+}
+
 export function QuickAddSheet(): React.JSX.Element | null {
   const { isOpen, prefill, closeQuickAdd } = useQuickAdd();
   const { state: authState, user, authGeneration = 0 } = useAuth();
@@ -641,8 +758,11 @@ export function QuickAddSheet(): React.JSX.Element | null {
   const [activeSuggestion, setActiveSuggestion] = useState<QuickAddSuggestionContext | null>(null);
   const [statusAnnouncement, setStatusAnnouncement] = useState('');
   const [savedTemplateHint, setSavedTemplateHint] = useState<string | null>(null);
-  const [showAllTemplates, setShowAllTemplates] = useState(false);
+  const [activePanel, setActivePanel] = useState<QuickAddPanel | null>(null);
   const [templateSearch, setTemplateSearch] = useState('');
+  const [fromSearchQuery, setFromSearchQuery] = useState('');
+  const [toSearchQuery, setToSearchQuery] = useState('');
+  const [categorySearchQuery, setCategorySearchQuery] = useState('');
   const [saveTemplateOpen, setSaveTemplateOpen] = useState(false);
   const [templateName, setTemplateName] = useState('');
   const [templateIncludeAmount, setTemplateIncludeAmount] = useState(true);
@@ -664,6 +784,20 @@ export function QuickAddSheet(): React.JSX.Element | null {
   const categoryRailRef = useRef<HTMLDivElement>(null);
   const templateNameInputRef = useRef<HTMLInputElement>(null);
   const saveTemplateButtonRef = useRef<HTMLButtonElement>(null);
+  const templateAllTriggerRef = useRef<HTMLButtonElement>(null);
+  const templateSearchInputRef = useRef<HTMLInputElement>(null);
+  const templatePickerPanelRef = useRef<HTMLDivElement>(null);
+  const templatePickerListRef = useRef<HTMLDivElement>(null);
+  const fromSearchTriggerRef = useRef<HTMLButtonElement>(null);
+  const fromSearchInputRef = useRef<HTMLInputElement>(null);
+  const fromSearchListRef = useRef<HTMLDivElement>(null);
+  const toSearchTriggerRef = useRef<HTMLButtonElement>(null);
+  const toSearchInputRef = useRef<HTMLInputElement>(null);
+  const toSearchListRef = useRef<HTMLDivElement>(null);
+  const categorySearchTriggerRef = useRef<HTMLButtonElement>(null);
+  const categorySearchInputRef = useRef<HTMLInputElement>(null);
+  const categorySearchListRef = useRef<HTMLDivElement>(null);
+  const activePanelRef = useRef<QuickAddPanel | null>(null);
 
   const clearError = () => {
     setError(null);
@@ -676,6 +810,24 @@ export function QuickAddSheet(): React.JSX.Element | null {
     setError(message);
     setErrorField(field);
   };
+
+  const clearPanelQueries = useCallback(() => {
+    setTemplateSearch('');
+    setFromSearchQuery('');
+    setToSearchQuery('');
+    setCategorySearchQuery('');
+  }, []);
+
+  const closeAllPanels = useCallback(() => {
+    setActivePanel(null);
+    clearPanelQueries();
+  }, [clearPanelQueries]);
+
+  const resetTemplateListScroll = useCallback(() => {
+    if (templatePickerListRef.current) {
+      templatePickerListRef.current.scrollTop = 0;
+    }
+  }, []);
 
   // Toggling hideAmounts on clears any active amount reveal immediately.
   if (hideAmounts !== prevHideAmounts) {
@@ -697,8 +849,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
     setActiveSuggestion(null);
     setStatusAnnouncement('');
     setSavedTemplateHint(null);
-    setShowAllTemplates(false);
-    setTemplateSearch('');
+    closeAllPanels();
     setSaveTemplateOpen(false);
     setTemplateName('');
     setTemplateIncludeAmount(true);
@@ -914,8 +1065,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
       setForm(nextForm);
       setSelectedTemplateId(prefill?.templateId ?? null);
       setActiveSuggestion(prefill?.suggestionContext ?? null);
-      setShowAllTemplates(false);
-      setTemplateSearch('');
+      closeAllPanels();
       setSaveTemplateOpen(false);
       setTemplateName('');
       setTemplateIncludeAmount(true);
@@ -952,8 +1102,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
     setValidationFocusRequest(null);
     setSelectedTemplateId(null);
     setActiveSuggestion(null);
-    setShowAllTemplates(false);
-    setTemplateSearch('');
+    closeAllPanels();
     setSaveTemplateOpen(false);
     setTemplateName('');
     setTemplateIncludeAmount(true);
@@ -964,6 +1113,72 @@ export function QuickAddSheet(): React.JSX.Element | null {
 
   const compactOrCoarse = isCompactOrCoarsePointer();
   const shouldFocusAmountOnOpen = !compactOrCoarse && !hideAmounts;
+
+  const panelPickerAccountsCount = getAccountPickerAccounts(accounts).length;
+  const panelEntryKind = normalizeEntryKind(form.entryKind);
+  const panelIsRefund = form.type === 'expense' && panelEntryKind === 'refund';
+  const panelShowFrom =
+    (form.type === 'expense' && !panelIsRefund) || form.type === 'transaction';
+  const panelShowTo =
+    form.type === 'income' || form.type === 'transaction' || panelIsRefund;
+  const panelCategoryCount = categories.filter((c) => c.type === form.type).length;
+  const renderablePanel: QuickAddPanel | null =
+    activePanel === 'templates' && !templatesLoading && templates.length > 8
+      ? 'templates'
+      : activePanel === 'fromAccount' &&
+          panelShowFrom &&
+          panelPickerAccountsCount >= QUICK_ADD_RAIL_SEARCH_THRESHOLD
+        ? 'fromAccount'
+        : activePanel === 'toAccount' &&
+            panelShowTo &&
+            panelPickerAccountsCount >= QUICK_ADD_RAIL_SEARCH_THRESHOLD
+          ? 'toAccount'
+          : activePanel === 'category' &&
+              panelCategoryCount >= QUICK_ADD_RAIL_SEARCH_THRESHOLD
+            ? 'category'
+            : null;
+  if (isOpen && activePanel !== null && renderablePanel === null) {
+    setActivePanel(null);
+    clearPanelQueries();
+  }
+
+  useLayoutEffect(() => {
+    activePanelRef.current = renderablePanel;
+  }, [renderablePanel]);
+
+  // Escape hierarchy: an open picker/search panel collapses first (one-shot);
+  // the second Escape reaches useDialogBehavior and closes the sheet.
+  useEffect(() => {
+    if (!isOpen || typeof document === 'undefined') return;
+    const handleEscape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      const panel = activePanelRef.current;
+      if (!panel) return;
+      event.preventDefault();
+      event.stopPropagation();
+      event.stopImmediatePropagation();
+      setActivePanel(null);
+      setTemplateSearch('');
+      setFromSearchQuery('');
+      setToSearchQuery('');
+      setCategorySearchQuery('');
+      if (panel === 'templates') {
+        if (templatePickerListRef.current) templatePickerListRef.current.scrollTop = 0;
+        focusWithoutScroll(templateAllTriggerRef.current);
+      } else if (panel === 'fromAccount') {
+        if (fromSearchListRef.current) fromSearchListRef.current.scrollTop = 0;
+        focusWithoutScroll(fromSearchTriggerRef.current);
+      } else if (panel === 'toAccount') {
+        if (toSearchListRef.current) toSearchListRef.current.scrollTop = 0;
+        focusWithoutScroll(toSearchTriggerRef.current);
+      } else if (panel === 'category') {
+        if (categorySearchListRef.current) categorySearchListRef.current.scrollTop = 0;
+        focusWithoutScroll(categorySearchTriggerRef.current);
+      }
+    };
+    document.addEventListener('keydown', handleEscape, true);
+    return () => document.removeEventListener('keydown', handleEscape, true);
+  }, [isOpen]);
 
   useDialogBehavior(dialogRef, {
     isOpen,
@@ -1044,7 +1259,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
         if (rail) {
           const selected = rail.querySelector<HTMLElement>('[data-chip-selected="true"]');
           if (selected) return selected;
-          const first = rail.querySelector<HTMLElement>('button');
+          const first = rail.querySelector<HTMLElement>('[data-chip-option="true"]');
           if (first) return first;
         }
         return setupNoticeRef.current ?? rail;
@@ -1115,12 +1330,139 @@ export function QuickAddSheet(): React.JSX.Element | null {
     form.toAccount,
   ]);
 
+  const openPanelWithFocus = useCallback(
+    (panel: QuickAddPanel) => {
+      clearPanelQueries();
+      setActivePanel(panel);
+      scheduleFrame(() => {
+        let target: HTMLElement | null = null;
+        let panelId = '';
+        if (panel === 'templates') {
+          panelId = 'quick-add-template-picker';
+          target = isCompactOrCoarsePointer()
+            ? templatePickerPanelRef.current
+            : templateSearchInputRef.current;
+        } else if (panel === 'fromAccount') {
+          panelId = 'quick-add-from-account-search-panel';
+          target = fromSearchInputRef.current;
+        } else if (panel === 'toAccount') {
+          panelId = 'quick-add-to-account-search-panel';
+          target = toSearchInputRef.current;
+        } else {
+          panelId = 'quick-add-category-search-panel';
+          target = categorySearchInputRef.current;
+        }
+        focusWithoutScroll(target);
+        const body = scrollBodyRef.current;
+        const panelEl = panelId ? document.getElementById(panelId) : null;
+        if (body && panelEl) {
+          scrollRangeIntoScrollBody(body, panelEl, panelEl, !prefersReducedMotion());
+        }
+      });
+    },
+    [clearPanelQueries],
+  );
+
+  const resetPanelListScroll = useCallback((panel: QuickAddPanel) => {
+    if (panel === 'templates') {
+      if (templatePickerListRef.current) templatePickerListRef.current.scrollTop = 0;
+    } else if (panel === 'fromAccount') {
+      if (fromSearchListRef.current) fromSearchListRef.current.scrollTop = 0;
+    } else if (panel === 'toAccount') {
+      if (toSearchListRef.current) toSearchListRef.current.scrollTop = 0;
+    } else if (categorySearchListRef.current) {
+      categorySearchListRef.current.scrollTop = 0;
+    }
+  }, []);
+
+  const closePanelWithTriggerFocus = useCallback(
+    (panel: QuickAddPanel) => {
+      setActivePanel(null);
+      clearPanelQueries();
+      resetPanelListScroll(panel);
+      if (panel === 'templates') {
+        focusWithoutScroll(templateAllTriggerRef.current);
+      } else if (panel === 'fromAccount') {
+        focusWithoutScroll(fromSearchTriggerRef.current);
+      } else if (panel === 'toAccount') {
+        focusWithoutScroll(toSearchTriggerRef.current);
+      } else {
+        focusWithoutScroll(categorySearchTriggerRef.current);
+      }
+    },
+    [clearPanelQueries, resetPanelListScroll],
+  );
+
+  const handleTogglePanel = useCallback(
+    (panel: QuickAddPanel) => {
+      if (activePanelRef.current === panel) {
+        closePanelWithTriggerFocus(panel);
+        return;
+      }
+      openPanelWithFocus(panel);
+    },
+    [closePanelWithTriggerFocus, openPanelWithFocus],
+  );
+
+  const handleFromAccountSelect = useCallback((accountId: string) => {
+    setError(null);
+    setErrorField(null);
+    setAmountEditing(false);
+    setSelectedTemplateId(null);
+    setForm((prev) => ({ ...prev, fromAccount: accountId }));
+  }, []);
+
+  const handleToAccountSelect = useCallback((accountId: string) => {
+    setError(null);
+    setErrorField(null);
+    setAmountEditing(false);
+    setSelectedTemplateId(null);
+    setForm((prev) => ({ ...prev, toAccount: accountId }));
+  }, []);
+
+  const focusSelectedRailChip = useCallback(
+    (rail: HTMLDivElement | null, value: string) => {
+      if (!rail) return;
+      const chips = Array.from(
+        rail.querySelectorAll<HTMLElement>('[data-chip-option="true"]'),
+      );
+      const selected =
+        chips.find((chip) => chip.getAttribute('data-chip-value') === value) ??
+        rail.querySelector<HTMLElement>('[data-chip-selected="true"]');
+      focusWithoutScroll(selected ?? rail);
+    },
+    [],
+  );
+
+  const handleFromPanelSelect = useCallback(
+    (option: RailSearchOption) => {
+      handleFromAccountSelect(option.key);
+      setActivePanel(null);
+      clearPanelQueries();
+      if (fromSearchListRef.current) fromSearchListRef.current.scrollTop = 0;
+      scheduleFrame(() => focusSelectedRailChip(fromRailRef.current, option.key));
+    },
+    [clearPanelQueries, focusSelectedRailChip, handleFromAccountSelect],
+  );
+
+  const handleToPanelSelect = useCallback(
+    (option: RailSearchOption) => {
+      handleToAccountSelect(option.key);
+      setActivePanel(null);
+      clearPanelQueries();
+      if (toSearchListRef.current) toSearchListRef.current.scrollTop = 0;
+      scheduleFrame(() => focusSelectedRailChip(toRailRef.current, option.key));
+    },
+    [clearPanelQueries, focusSelectedRailChip, handleToAccountSelect],
+  );
+
   const handleTypeChange = useCallback(
     (nextType: TransactionType) => {
       setError(null);
       setErrorField(null);
       setAmountEditing(false);
       setSelectedTemplateId(null);
+      closeAllPanels();
       setForm((prev) => {
         if (prev.type === nextType) return prev;
         const cats = getCategoriesByType(nextType);
@@ -1137,7 +1479,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
         };
       });
     },
-    [getCategoriesByType]
+    [closeAllPanels, getCategoriesByType]
   );
 
   const handleToggleRefund = useCallback(() => {
@@ -1145,6 +1487,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
     setErrorField(null);
     setAmountEditing(false);
     setSelectedTemplateId(null);
+    closeAllPanels();
     setForm((prev) => {
       const nextIsRefund = !(
         prev.type === 'expense' && normalizeEntryKind(prev.entryKind) === 'refund'
@@ -1166,7 +1509,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
         toAccount: '',
       };
     });
-  }, []);
+  }, [closeAllPanels]);
 
   const handleToggleFee = useCallback(() => {
     setError(null);
@@ -1209,8 +1552,19 @@ export function QuickAddSheet(): React.JSX.Element | null {
     []
   );
 
+  const handleCategoryPanelSelect = useCallback(
+    (option: RailSearchOption) => {
+      handleCategorySelect(option.key);
+      setActivePanel(null);
+      clearPanelQueries();
+      if (categorySearchListRef.current) categorySearchListRef.current.scrollTop = 0;
+      scheduleFrame(() => focusSelectedRailChip(categoryRailRef.current, option.key));
+    },
+    [clearPanelQueries, focusSelectedRailChip, handleCategorySelect],
+  );
+
   const handleTemplateSelect = useCallback(
-    (template: TransactionTemplate) => {
+    (template: TransactionTemplate, fromPicker = false) => {
       const result = templateToQuickAddForm(template, getToday(), accounts, categories);
       setForm(result.form);
       setSelectedTemplateId(template.id);
@@ -1219,11 +1573,19 @@ export function QuickAddSheet(): React.JSX.Element | null {
       setErrorField(null);
       setTemplateError(null);
       setAmountEditing(false);
+      if (fromPicker) {
+        setActivePanel(null);
+        clearPanelQueries();
+        resetTemplateListScroll();
+        setStatusAnnouncement(`Selected template “${template.name}”.`);
+      }
       if (template.amount === null && !isCompactOrCoarsePointer()) {
-        setTimeout(() => amountInputRef.current?.focus(), 0);
+        scheduleFrame(() => focusWithoutScroll(amountInputRef.current));
+      } else if (fromPicker) {
+        scheduleFrame(() => focusWithoutScroll(templateAllTriggerRef.current));
       }
     },
-    [accounts, categories],
+    [accounts, categories, clearPanelQueries, resetTemplateListScroll],
   );
 
   const handleDetachSuggestion = useCallback(() => {
@@ -1384,6 +1746,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
         })
       : null;
     if (validation && validationError) {
+      closeAllPanels();
       setError(validationError);
       setErrorField(validation.field);
       validationNonceRef.current += 1;
@@ -1483,8 +1846,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
       setTemplateIncludeAmount(true);
       setTemplateError(null);
       setSavedTemplateHint(null);
-      setShowAllTemplates(false);
-      setTemplateSearch('');
+      closeAllPanels();
       setError(null);
       setErrorField(null);
       setAmountEditing(false);
@@ -1563,6 +1925,39 @@ export function QuickAddSheet(): React.JSX.Element | null {
   const filteredTemplatePicker = trimmedTemplateSearch
     ? templates.filter((tpl) => tpl.name.toLowerCase().includes(trimmedTemplateSearch))
     : templates;
+  const trimmedFromSearch = fromSearchQuery.trim().toLowerCase();
+  const trimmedToSearch = toSearchQuery.trim().toLowerCase();
+  const trimmedCategorySearch = categorySearchQuery.trim().toLowerCase();
+  const fromRailSearchEnabled = pickerAccounts.length >= QUICK_ADD_RAIL_SEARCH_THRESHOLD;
+  const toRailSearchEnabled = pickerAccounts.length >= QUICK_ADD_RAIL_SEARCH_THRESHOLD;
+  const categoryRailSearchEnabled =
+    filteredCategories.length >= QUICK_ADD_RAIL_SEARCH_THRESHOLD;
+  const filteredFromAccounts = trimmedFromSearch
+    ? pickerAccounts.filter((acc) => acc.name.toLowerCase().includes(trimmedFromSearch))
+    : pickerAccounts;
+  const filteredToAccounts = trimmedToSearch
+    ? pickerAccounts.filter((acc) => acc.name.toLowerCase().includes(trimmedToSearch))
+    : pickerAccounts;
+  const filteredCategoryOptions = trimmedCategorySearch
+    ? filteredCategories.filter((cat) =>
+        cat.name.toLowerCase().includes(trimmedCategorySearch),
+      )
+    : filteredCategories;
+  const fromSearchOptions: RailSearchOption[] = filteredFromAccounts.map((acc) => ({
+    id: acc.id,
+    key: acc.id,
+    name: acc.name,
+  }));
+  const toSearchOptions: RailSearchOption[] = filteredToAccounts.map((acc) => ({
+    id: acc.id,
+    key: acc.id,
+    name: acc.name,
+  }));
+  const categorySearchOptions: RailSearchOption[] = filteredCategoryOptions.map((cat) => ({
+    id: cat.id,
+    key: cat.name,
+    name: cat.name,
+  }));
   const fromAccountName =
     accounts.find((acc) => acc.id === form.fromAccount)?.name ?? 'From Account';
   const toAccountName =
@@ -1719,27 +2114,29 @@ export function QuickAddSheet(): React.JSX.Element | null {
               className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)] px-3.5 py-2.5 text-xs ink-secondary focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)] focus:ring-offset-2 focus:ring-offset-[var(--surface-card)]"
             >
               <p className="font-medium ink-primary">Finish setting up before saving</p>
-              <ul className="mt-1.5 space-y-1">
+              <ul className="mt-1.5 space-y-2">
                 {missingActiveAccounts && (
-                  <li>
-                    No active accounts yet.{' '}
+                  <li className="flex flex-wrap items-center gap-x-2">
+                    <span>No active accounts yet.</span>
                     <Link
                       href="/settings?section=accounts"
                       onClick={closeQuickAdd}
-                      className="font-semibold text-[var(--accent-text)] underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
+                      className="inline-flex min-h-11 max-w-full items-center break-words rounded-md px-1 -mx-1 text-xs font-semibold text-[var(--accent-text)] underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--surface-subtle)] lg:min-h-9"
                     >
                       Add an account in Settings
                     </Link>
                   </li>
                 )}
                 {missingCategoriesForType && (
-                  <li>
-                    No {form.type === 'expense' ? 'expense' : form.type === 'income' ? 'income' : 'transfer'}{' '}
-                    categories yet.{' '}
+                  <li className="flex flex-wrap items-center gap-x-2">
+                    <span>
+                      No {form.type === 'expense' ? 'expense' : form.type === 'income' ? 'income' : 'transfer'}{' '}
+                      categories yet.
+                    </span>
                     <Link
                       href="/settings?section=categories"
                       onClick={closeQuickAdd}
-                      className="font-semibold text-[var(--accent-text)] underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
+                      className="inline-flex min-h-11 max-w-full items-center break-words rounded-md px-1 -mx-1 text-xs font-semibold text-[var(--accent-text)] underline underline-offset-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--surface-subtle)] lg:min-h-9"
                     >
                       Add categories in Settings
                     </Link>
@@ -1809,9 +2206,11 @@ export function QuickAddSheet(): React.JSX.Element | null {
                     categories,
                   );
                   const broken = brokenWarnings.length > 0;
-                  const accessibleLabel = `${
-                    amountLabel !== null ? `${tpl.name} · ${amountLabel}` : tpl.name
-                  }${broken ? ` · Needs template update: ${brokenWarnings.join(', ')}` : ''}`;
+                  const accessibleLabel = composeTemplateLabel(
+                    tpl.name,
+                    amountLabel,
+                    brokenWarnings,
+                  );
                   return (
                     <button
                       key={tpl.id}
@@ -1820,6 +2219,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
                       data-chip-selected={selected ? 'true' : 'false'}
                       aria-pressed={selected}
                       aria-label={accessibleLabel}
+                      title={accessibleLabel}
                       onClick={() => handleTemplateSelect(tpl)}
                       className={`${chipBase} ${selected ? chipSelected : chipUnselected} max-w-[240px]`}
                     >
@@ -1851,37 +2251,36 @@ export function QuickAddSheet(): React.JSX.Element | null {
                 })}
                 {templates.length > 8 && (
                   <button
+                    ref={templateAllTriggerRef}
                     type="button"
                     data-testid="template-chip-all"
-                    aria-expanded={showAllTemplates}
-                    aria-controls={showAllTemplates ? 'quick-add-template-picker' : undefined}
-                    onClick={() => {
-                      setShowAllTemplates((prev) => {
-                        const next = !prev;
-                        if (next) {
-                          setTimeout(
-                            () =>
-                              document
-                                .getElementById('quick-add-template-search')
-                                ?.focus(),
-                            0,
-                          );
-                        }
-                        return next;
-                      });
-                    }}
-                    className={`${chipBase} ${showAllTemplates ? chipSelected : chipUnselected}`}
+                    aria-expanded={renderablePanel === 'templates'}
+                    aria-controls={
+                      renderablePanel === 'templates'
+                        ? 'quick-add-template-picker'
+                        : undefined
+                    }
+                    onClick={() => handleTogglePanel('templates')}
+                    className={`${chipBase} ${
+                      renderablePanel === 'templates' ? chipSelected : chipUnselected
+                    }`}
                   >
                     All ({templates.length})
                   </button>
                 )}
               </ChipStrip>
-              {templates.length > 8 && showAllTemplates && (
+              {templates.length > 8 && renderablePanel === 'templates' && (
                 <div
+                  ref={templatePickerPanelRef}
                   id="quick-add-template-picker"
-                  className="space-y-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)]/60 p-2.5"
+                  data-testid="quick-add-template-picker"
+                  role="region"
+                  aria-label="Template picker"
+                  tabIndex={-1}
+                  className="space-y-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)]/60 p-2.5 focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)] focus:ring-offset-2 focus:ring-offset-[var(--surface-card)]"
                 >
                   <input
+                    ref={templateSearchInputRef}
                     id="quick-add-template-search"
                     type="search"
                     aria-label="Filter templates"
@@ -1890,9 +2289,15 @@ export function QuickAddSheet(): React.JSX.Element | null {
                     onChange={(e) => setTemplateSearch(e.target.value)}
                     className="min-h-11 w-full rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-2 text-sm text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus-visible:border-[var(--accent-ring)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:min-h-9"
                   />
-                  <div className="max-h-52 space-y-1.5 overflow-y-auto overscroll-contain">
+                  <div
+                    ref={templatePickerListRef}
+                    className="max-h-52 space-y-1.5 overflow-y-auto overscroll-contain"
+                  >
                     {filteredTemplatePicker.length === 0 ? (
-                      <p className="px-1 py-2 text-xs text-[var(--ink-muted)]">
+                      <p
+                        role="status"
+                        className="px-1 py-2 text-xs text-[var(--ink-muted)]"
+                      >
                         No templates match your search.
                       </p>
                     ) : (
@@ -1907,12 +2312,19 @@ export function QuickAddSheet(): React.JSX.Element | null {
                           categories,
                         );
                         const broken = brokenWarnings.length > 0;
+                        const pickerLabel = composeTemplateLabel(
+                          tpl.name,
+                          amountLabel,
+                          brokenWarnings,
+                        );
                         return (
                           <button
                             key={tpl.id}
                             type="button"
                             data-testid={`template-picker-item-${tpl.id}`}
-                            onClick={() => handleTemplateSelect(tpl)}
+                            aria-label={pickerLabel}
+                            title={pickerLabel}
+                            onClick={() => handleTemplateSelect(tpl, true)}
                             className="flex min-h-11 w-full items-center justify-between gap-2 rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-2 text-left text-sm text-[var(--ink-primary)] transition-colors hover:bg-[var(--surface-subtle)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:min-h-9"
                           >
                             <span className="min-w-0 break-words font-medium">
@@ -1934,12 +2346,6 @@ export function QuickAddSheet(): React.JSX.Element | null {
                                 </svg>
                               )}
                               {tpl.name}
-                              {broken && (
-                                <span className="sr-only">
-                                  {' '}
-                                  Needs template update: {brokenWarnings.join(', ')}
-                                </span>
-                              )}
                             </span>
                             <span className="tabular-money shrink-0 whitespace-nowrap text-xs text-[var(--ink-secondary)]">
                               {amountLabel}
@@ -2073,6 +2479,39 @@ export function QuickAddSheet(): React.JSX.Element | null {
                 containerRef={fromRailRef}
                 describedBy={fromRailDescribedBy}
               >
+                {fromRailSearchEnabled && (
+                  <button
+                    ref={fromSearchTriggerRef}
+                    type="button"
+                    data-picker-trigger="true"
+                    data-testid="from-account-search-trigger"
+                    aria-label="Search accounts"
+                    aria-expanded={renderablePanel === 'fromAccount'}
+                    aria-controls={
+                      renderablePanel === 'fromAccount'
+                        ? 'quick-add-from-account-search-panel'
+                        : undefined
+                    }
+                    onClick={() => handleTogglePanel('fromAccount')}
+                    className={`${chipBase} ${chipUnselected}`}
+                  >
+                    <svg
+                      aria-hidden="true"
+                      className="mr-1.5 h-4 w-4 shrink-0"
+                      fill="none"
+                      viewBox="0 0 24 24"
+                      stroke="currentColor"
+                      strokeWidth={2}
+                    >
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        d="M21 21l-4.35-4.35m1.35-5.15a6.5 6.5 0 11-13 0 6.5 6.5 0 0113 0z"
+                      />
+                    </svg>
+                    Search
+                  </button>
+                )}
                 {pickerAccounts.length === 0 ? (
                   <span className="text-xs text-[var(--ink-muted)]">No accounts available</span>
                 ) : (
@@ -2084,13 +2523,9 @@ export function QuickAddSheet(): React.JSX.Element | null {
                         type="button"
                         aria-pressed={selected}
                         data-chip-selected={selected ? 'true' : 'false'}
-                        onClick={() => {
-                          setError(null);
-                          setErrorField(null);
-                          setAmountEditing(false);
-                          setSelectedTemplateId(null);
-                          setForm((prev) => ({ ...prev, fromAccount: acc.id }));
-                        }}
+                        data-chip-option="true"
+                        data-chip-value={acc.id}
+                        onClick={() => handleFromAccountSelect(acc.id)}
                         className={`${chipBase} ${selected ? chipSelected : chipUnselected}`}
                       >
                         {acc.name}
@@ -2099,6 +2534,25 @@ export function QuickAddSheet(): React.JSX.Element | null {
                   })
                 )}
               </ChipStrip>
+              {renderablePanel === 'fromAccount' && (
+                <div className="mt-2">
+                  <RailSearchPanel
+                    panelId="quick-add-from-account-search-panel"
+                    testId="from-account-search-panel"
+                    label="Filter accounts"
+                    placeholder="Search accounts…"
+                    noMatchCopy="No accounts match your search."
+                    query={fromSearchQuery}
+                    onQueryChange={setFromSearchQuery}
+                    inputRef={fromSearchInputRef}
+                    listRef={fromSearchListRef}
+                    options={fromSearchOptions}
+                    selectedKey={form.fromAccount}
+                    itemTestIdPrefix="from-account-search-item-"
+                    onSelect={handleFromPanelSelect}
+                  />
+                </div>
+              )}
             </div>
           )}
 
@@ -2118,6 +2572,39 @@ export function QuickAddSheet(): React.JSX.Element | null {
                 containerRef={toRailRef}
                 describedBy={toRailDescribedBy}
               >
+                {toRailSearchEnabled && (
+                  <button
+                    ref={toSearchTriggerRef}
+                    type="button"
+                    data-picker-trigger="true"
+                    data-testid="to-account-search-trigger"
+                    aria-label="Search accounts"
+                    aria-expanded={renderablePanel === 'toAccount'}
+                    aria-controls={
+                      renderablePanel === 'toAccount'
+                        ? 'quick-add-to-account-search-panel'
+                        : undefined
+                    }
+                    onClick={() => handleTogglePanel('toAccount')}
+                    className={`${chipBase} ${chipUnselected}`}
+                  >
+                    <svg
+                      aria-hidden="true"
+                      className="mr-1.5 h-4 w-4 shrink-0"
+                      fill="none"
+                      viewBox="0 0 24 24"
+                      stroke="currentColor"
+                      strokeWidth={2}
+                    >
+                      <path
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        d="M21 21l-4.35-4.35m1.35-5.15a6.5 6.5 0 11-13 0 6.5 6.5 0 0113 0z"
+                      />
+                    </svg>
+                    Search
+                  </button>
+                )}
                 {pickerAccounts.length === 0 ? (
                   <span className="text-xs text-[var(--ink-muted)]">No accounts available</span>
                 ) : (
@@ -2129,13 +2616,9 @@ export function QuickAddSheet(): React.JSX.Element | null {
                         type="button"
                         aria-pressed={selected}
                         data-chip-selected={selected ? 'true' : 'false'}
-                        onClick={() => {
-                          setError(null);
-                          setErrorField(null);
-                          setAmountEditing(false);
-                          setSelectedTemplateId(null);
-                          setForm((prev) => ({ ...prev, toAccount: acc.id }));
-                        }}
+                        data-chip-option="true"
+                        data-chip-value={acc.id}
+                        onClick={() => handleToAccountSelect(acc.id)}
                         className={`${chipBase} ${selected ? chipSelected : chipUnselected}`}
                       >
                         {acc.name}
@@ -2144,6 +2627,25 @@ export function QuickAddSheet(): React.JSX.Element | null {
                   })
                 )}
               </ChipStrip>
+              {renderablePanel === 'toAccount' && (
+                <div className="mt-2">
+                  <RailSearchPanel
+                    panelId="quick-add-to-account-search-panel"
+                    testId="to-account-search-panel"
+                    label="Filter accounts"
+                    placeholder="Search accounts…"
+                    noMatchCopy="No accounts match your search."
+                    query={toSearchQuery}
+                    onQueryChange={setToSearchQuery}
+                    inputRef={toSearchInputRef}
+                    listRef={toSearchListRef}
+                    options={toSearchOptions}
+                    selectedKey={form.toAccount}
+                    itemTestIdPrefix="to-account-search-item-"
+                    onSelect={handleToPanelSelect}
+                  />
+                </div>
+              )}
             </div>
           )}
 
@@ -2294,6 +2796,39 @@ export function QuickAddSheet(): React.JSX.Element | null {
               containerRef={categoryRailRef}
               describedBy={categoryRailDescribedBy}
             >
+              {categoryRailSearchEnabled && (
+                <button
+                  ref={categorySearchTriggerRef}
+                  type="button"
+                  data-picker-trigger="true"
+                  data-testid="category-search-trigger"
+                  aria-label="Search categories"
+                  aria-expanded={renderablePanel === 'category'}
+                  aria-controls={
+                    renderablePanel === 'category'
+                      ? 'quick-add-category-search-panel'
+                      : undefined
+                  }
+                  onClick={() => handleTogglePanel('category')}
+                  className={`${chipBase} ${chipUnselected}`}
+                >
+                  <svg
+                    aria-hidden="true"
+                    className="mr-1.5 h-4 w-4 shrink-0"
+                    fill="none"
+                    viewBox="0 0 24 24"
+                    stroke="currentColor"
+                    strokeWidth={2}
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      d="M21 21l-4.35-4.35m1.35-5.15a6.5 6.5 0 11-13 0 6.5 6.5 0 0113 0z"
+                    />
+                  </svg>
+                  Search
+                </button>
+              )}
               {filteredCategories.length === 0 ? (
                 <span className="text-xs text-[var(--ink-muted)]">
                   {categoriesLoading ? 'Loading categories…' : 'No categories for this type'}
@@ -2307,6 +2842,8 @@ export function QuickAddSheet(): React.JSX.Element | null {
                       type="button"
                       aria-pressed={selected}
                       data-chip-selected={selected ? 'true' : 'false'}
+                      data-chip-option="true"
+                      data-chip-value={cat.name}
                       onClick={() => handleCategorySelect(cat.name)}
                       className={`${chipBase} ${selected ? chipSelected : chipUnselected}`}
                     >
@@ -2316,6 +2853,25 @@ export function QuickAddSheet(): React.JSX.Element | null {
                 })
               )}
             </ChipStrip>
+            {renderablePanel === 'category' && (
+              <div className="mt-2">
+                <RailSearchPanel
+                  panelId="quick-add-category-search-panel"
+                  testId="category-search-panel"
+                  label="Filter categories"
+                  placeholder="Search categories…"
+                  noMatchCopy="No categories match your search."
+                  query={categorySearchQuery}
+                  onQueryChange={setCategorySearchQuery}
+                  inputRef={categorySearchInputRef}
+                  listRef={categorySearchListRef}
+                  options={categorySearchOptions}
+                  selectedKey={form.category}
+                  itemTestIdPrefix="category-search-item-"
+                  onSelect={handleCategoryPanelSelect}
+                />
+              </div>
+            )}
           </div>
 
           {/* Compact Date & Note Row */}

@@ -1,6 +1,6 @@
 # Spec: UI Accessibility & Empty-State Onboarding
 
-**Status:** ✅ Done (updated `v0.37.0`: retention/first-run checklist, QuickAdd setup guidance, Settings Categories label)
+**Status:** ✅ Done (updated `v0.37.0`: retention/first-run checklist, QuickAdd setup guidance, Settings Categories label; `v0.38.2`: QuickAdd focus/keypad/masking/validation; `v0.39.0`: setup-notice links as 44px atomic rows DD-130, picker/rail search accessibility DD-128/DD-129, Expense/Income terminology DD-127 — see [`quick-add-polish-pass.md`](quick-add-polish-pass.md))
 **Version:** 0.37.0
 
 ---
@@ -82,6 +82,7 @@ Disabled controls and placeholder text keep their existing styling. Inactive con
 - **hideAmounts active editing:** keypad/native editing reveals raw Amount + `₱` prefix only during the active session; Done (including zero prior keypad interactions), Hide pad, outside focus or pointer/touch interaction (independent of blur), close, and hideAmounts toggle-on re-mask and hide the prefix; preview stays `= ****`; fee/template masking intact.
 - **Validation:** client-side submit failure links `#quick-add-error` (`aria-describedby`, `aria-invalid` on inputs; `aria-describedby` on rail groups), scrolls inside the body, and focuses the invalid input/chip or focusable setup notice fallback; same-account → To rail, both-accounts → From rail. Programmatic focus targets (heading, setup notice, rail wrapper fallback) show a visible token focus ring. Neutral due/source guidance and async save errors never steal focus; alert/status roles preserved.
 - **Hierarchy:** keypad `Done` uses neutral operator styling; footer Save remains the single primary action. Broken-template chips never widen/pan the scroll body. See [`quick-add-ux-pass.md`](quick-add-ux-pass.md) and `e2e/quick-add-ux-pass.spec.ts`.
+- **v0.39.0 polish (DD-127–DD-130):** QuickAdd/Templates entry labels use `Expense`/`Income`/`Transfer` while account-flow metrics stay `Inflow`/`Outflow`; template picker item selection closes/clears/focuses per fixed-variable/desktop-compact rules with a polite `Selected template “<name>”.` announcement and first-Escape picker collapse; compact picker open focuses a labeled region not search; template chips stay single-line truncated with masked `title` matching `aria-label`; ≥7-option account/category rails gain a leading Search chip + inline searchable panel (one panel at a time, ARIA IDREFs only while open, no-match status, selected-chip focus, Escape hierarchy, validation ignores Search trigger); setup-notice links are atomic ≥44×44 below `lg`/compact desktop rows with ≥8px gaps and preserved focus fallback. See [`quick-add-polish-pass.md`](quick-add-polish-pass.md).
 
 ### Empty states
 

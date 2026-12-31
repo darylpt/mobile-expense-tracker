@@ -343,7 +343,7 @@ test.describe('QuickAdd UX pass geometry and disclosure', () => {
     expect(doneClass).not.toContain('var(--accent-primary)');
     expect(doneClass).toContain('var(--surface-subtle)');
     const submitClass =
-      (await dialog.getByRole('button', { name: 'Save Outflow' }).getAttribute('class')) ?? '';
+      (await dialog.getByRole('button', { name: 'Save Expense' }).getAttribute('class')) ?? '';
     expect(submitClass).toContain('var(--accent-primary)');
 
     // Done collapses the keyboard and moves focus to the Keypad toggle inside dialog.
@@ -453,7 +453,7 @@ test.describe('QuickAdd UX pass geometry and disclosure', () => {
       // Keypad toggle + footer Save + chips meet >=44px touch targets.
       for (const control of [
         toggle,
-        dialog.getByRole('button', { name: 'Save Outflow' }),
+        dialog.getByRole('button', { name: 'Save Expense' }),
         dialog.getByRole('group', { name: 'Category' }).getByRole('button').first(),
         dialog.getByRole('button', { name: 'Done' }),
       ]) {
@@ -793,7 +793,7 @@ test.describe('QuickAdd validation targeting and ARIA', () => {
     await seedIndexedDB(page, { accounts: ACCOUNTS, categories: CATEGORIES, transactions: [] });
     await page.goto('/');
     const dialog = await openQuickAdd(page);
-    const submit = dialog.getByRole('button', { name: 'Save Outflow' });
+    const submit = dialog.getByRole('button', { name: 'Save Expense' });
     const amountInput = dialog.getByLabel('Amount', { exact: true });
     const alert = dialog.locator('#quick-add-error');
 
@@ -875,8 +875,8 @@ test.describe('QuickAdd validation targeting and ARIA', () => {
     await amountInput.fill('10');
 
     // Inflow destination
-    await typeGroup.getByRole('button', { name: 'Inflow' }).click();
-    await dialog.getByRole('button', { name: 'Save Inflow' }).click();
+    await typeGroup.getByRole('button', { name: 'Income' }).click();
+    await dialog.getByRole('button', { name: 'Save Income' }).click();
     await expect(dialog.getByRole('alert')).toHaveText(
       'Please select a destination account (To Account).',
     );
@@ -885,9 +885,9 @@ test.describe('QuickAdd validation targeting and ARIA', () => {
     await expect(toGroup.getByRole('button', { name: 'Bank A' })).toBeFocused();
 
     // Refund destination
-    await typeGroup.getByRole('button', { name: 'Outflow' }).click();
+    await typeGroup.getByRole('button', { name: 'Expense' }).click();
     await dialog.getByTestId('toggle-refund-mode').click();
-    await dialog.getByRole('button', { name: 'Save Outflow' }).click();
+    await dialog.getByRole('button', { name: 'Save Expense' }).click();
     await expect(dialog.getByRole('alert')).toHaveText(
       'Please select a refund destination account (Refund To Account).',
     );
@@ -927,13 +927,13 @@ test.describe('QuickAdd validation targeting and ARIA', () => {
     await expect(dialog.getByRole('button', { name: 'Keypad' })).toBeFocused();
     await dialog.getByRole('button', { name: 'Keypad' }).click();
     await expect(dialog.getByRole('group', { name: 'Numeric keypad' })).toBeVisible();
-    await dialog.getByRole('button', { name: 'Save Outflow' }).click();
+    await dialog.getByRole('button', { name: 'Save Expense' }).click();
     await expect(dialog.getByRole('alert')).toHaveText('Please enter a valid positive amount.');
     await expect(amountInput).toBeFocused();
     await expect(dialog.getByRole('button', { name: 'Keypad' })).not.toBeFocused();
     await expect(dialog.getByRole('group', { name: 'Numeric keypad' })).toHaveCount(0);
     await amountInput.fill('10');
-    await dialog.getByRole('button', { name: 'Save Outflow' }).click();
+    await dialog.getByRole('button', { name: 'Save Expense' }).click();
     const categoryChip = dialog
       .getByRole('group', { name: 'Category' })
       .getByRole('button', { name: 'Food' });
@@ -1012,7 +1012,7 @@ test.describe('QuickAdd validation targeting and ARIA', () => {
     await page.goto('/');
     const dialog = await openQuickAdd(page);
     await dialog.getByLabel('Amount', { exact: true }).fill('10');
-    await dialog.getByRole('button', { name: 'Save Outflow' }).click();
+    await dialog.getByRole('button', { name: 'Save Expense' }).click();
     await expect(dialog.getByRole('alert')).toContainText('Please select a category.');
     await expect(dialog.getByRole('alert')).toContainText('Add one in Settings');
     await expect(dialog.getByTestId('quick-add-setup-notice')).toBeFocused();
@@ -1046,7 +1046,7 @@ test.describe('QuickAdd validation targeting and ARIA', () => {
         await expectNoOverflow(page, dialog);
         await expectDialogContrast(dialog);
 
-        await dialog.getByRole('button', { name: 'Save Outflow' }).click();
+        await dialog.getByRole('button', { name: 'Save Expense' }).click();
         await expect(dialog.getByRole('alert')).toBeVisible();
         await expectNoOverflow(page, dialog);
         await expectDialogContrast(dialog);

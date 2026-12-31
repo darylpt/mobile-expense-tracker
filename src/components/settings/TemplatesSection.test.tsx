@@ -587,6 +587,65 @@ describe('TemplatesSection', () => {
     });
   });
 
+  test('uses Expense/Income/Transfer labels for badges and modal type options with Refund badge handling', () => {
+    renderSection({
+      templates: [
+        makeTemplate({ id: 'tpl-expense', name: 'Coffee', type: 'expense', entryKind: 'standard' }),
+        makeTemplate({
+          id: 'tpl-income',
+          name: 'Payday',
+          type: 'income',
+          entryKind: 'standard',
+          category: 'Salary',
+          categoryId: 'cat-salary',
+          fromAccount: null,
+          toAccount: 'acc-bank',
+        }),
+        makeTemplate({
+          id: 'tpl-refund',
+          name: 'Reimbursement',
+          type: 'expense',
+          entryKind: 'refund',
+          category: 'Food & Dining',
+          fromAccount: null,
+          toAccount: 'acc-bank',
+        }),
+        makeTemplate({
+          id: 'tpl-transfer',
+          name: 'Move Money',
+          type: 'transaction',
+          entryKind: 'standard',
+          category: 'Bank Transfer',
+          categoryId: 'cat-transfer',
+          toAccount: 'acc-gcash',
+        }),
+      ],
+    });
+    const section = screen.getByTestId('templates-section');
+    const rowExpense = within(section).getByTestId('template-row-tpl-expense');
+    const rowIncome = within(section).getByTestId('template-row-tpl-income');
+    const rowRefund = within(section).getByTestId('template-row-tpl-refund');
+    const rowTransfer = within(section).getByTestId('template-row-tpl-transfer');
+    expect(rowExpense.textContent).toContain('Expense');
+    expect(rowExpense.textContent).not.toMatch(/Outflow|Inflow/);
+    expect(rowIncome.textContent).toContain('Income');
+    expect(rowIncome.textContent).not.toMatch(/Outflow|Inflow/);
+    expect(rowRefund.textContent).toContain('Refund');
+    expect(rowTransfer.textContent).toContain('Transfer');
+
+    const cardExpense = screen.getByTestId('template-card-tpl-expense');
+    expect(cardExpense.textContent).toContain('Expense');
+    expect(cardExpense.textContent).not.toMatch(/Outflow|Inflow/);
+
+    fireEvent.click(screen.getByTestId('btn-new-template'));
+    const dialog = screen.getByRole('dialog');
+    const typeGroup = within(dialog).getByRole('group', { name: 'Template type' });
+    for (const label of ['Expense', 'Income', 'Transfer']) {
+      expect(within(typeGroup).getByRole('button', { name: label })).toBeTruthy();
+    }
+    expect(within(typeGroup).queryByRole('button', { name: /Outflow|Inflow/ })).toBeNull();
+  });
+
   test('masks amounts and fee figures with hideAmounts and disables controls when locked', () => {
     mockHideAmounts = true;
     mockIsScopeVerified = false;

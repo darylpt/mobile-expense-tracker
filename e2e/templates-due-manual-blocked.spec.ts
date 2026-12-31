@@ -121,7 +121,7 @@ test('offline-pending: confirming a due item persists locally and leaves a pendi
     .click();
   const dialog = page.getByRole('dialog', { name: 'Quick Add Transaction' });
   await expect(dialog.getByTestId('quick-add-due-banner')).toBeVisible();
-  await dialog.getByRole('button', { name: 'Save Outflow', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Save Expense', exact: true }).click();
   await expect(dialog).toBeHidden();
   await expect(row).toHaveCount(0);
 
@@ -212,7 +212,7 @@ test('duplicate-synced-occurrence: a concurrent sync pull blocks duplicate save 
   });
   const before = await readCounts(page);
 
-  await dialog.getByRole('button', { name: 'Save Outflow', exact: true }).click();
+  await dialog.getByRole('button', { name: 'Save Expense', exact: true }).click();
   const alert = dialog.getByRole('alert');
   await expect(alert).toBeVisible();
   await expect(alert).toHaveText(

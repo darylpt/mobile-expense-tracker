@@ -659,6 +659,41 @@ do not renumber or delete entries (mark them `Superseded`).
 - **Source:** `specs/quick-add-ux-pass.md`; `src/components/forms/QuickAddSheet.tsx`,
   `NumericKeypad.tsx`, `TransactionFormFields.tsx`.
 
+### DD-127 — Entry transaction-type vocabulary (`Expense`/`Income`/`Transfer`) vs account-flow metrics
+- **Status:** Accepted (2026-12-31, v0.39.0)
+- **Scope:** QuickAdd type tabs/submit CTA, Settings Templates type labels/options/badges, shared entry-surface label helper; account-flow metrics unchanged
+- **Decision:** Entry surfaces use `Expense`/`Income`/`Transfer` (shared `TRANSACTION_TYPE_LABELS`/`getTransactionTypeLabel` from `TransactionFormFields`) and QuickAdd submit labels `Save Expense`/`Save Income`/`Save Transfer`. Settings Templates shows `Expense`/`Income`/`Transfer` type options/badges and `Refund` for refund templates (refund remains under Expense; stored enum values `expense`/`income`/`transaction` and `entryKind: refund` semantics unchanged). Account-flow accounting metrics remain `Inflow`/`Outflow` (and liability `Payments`/`Charges`), passbook OUT/IN headers, and aggregation/passbook math/comments untouched.
+- **Rationale:** Entry users think in personal budgeting terms (`Expense`/`Income`) while account statements retain accounting flow terminology (`Inflow`/`Outflow`).
+- **Clarifies/extends:** DD-001/DD-009; no supersession of accepted decisions.
+- **Source:** `specs/quick-add-polish-pass.md`; `QuickAddSheet.tsx`, `TransactionFormFields.tsx`, `TemplatesSection.tsx`.
+
+### DD-128 — Template picker close-on-select/focus/Escape/status; single-line chip truncation with masked `title`
+- **Status:** Accepted (2026-12-31, v0.39.0)
+- **Scope:** QuickAdd `All (N)` template picker and template chips
+- **Decision:**
+  - Selecting a picker item applies the template, closes/unmounts the picker, clears search, resets list scroll, removes `aria-controls`, announces `Selected template “<name>”.` via the polite status region, and moves focus one-shot inside the dialog: fixed-amount template → `All (N)` trigger; variable-amount (`amount === null`) template → Amount on desktop/non-compact fine pointer, `All (N)` trigger on compact `<md` or coarse pointer. Manual toggle-off closes/clears/resets and keeps focus on `All (N)`.
+  - Opening focuses the search input on desktop/fine pointer; on compact/coarse pointer focuses the picker panel container (`tabIndex={-1}`, region label, visible token focus ring) instead of opening the OS keyboard. First Escape collapses the picker, clears search, restores `All (N)` focus, and stops propagation; second Escape closes QuickAdd per DD-007. Search resets on every other close/open/prefill/submit/scope path.
+  - Template chips retain single-line truncation (`truncate`, `max-w-[240px]`, name `max-w-[220px]`, amount `shrink-0 whitespace-nowrap`, 44px below `lg` / 36px compact desktop, rail height unchanged). Do not adopt `line-clamp-2`/wrapping (rendered evaluation found ragged vertical chrome and little extra visible text at 240px). Each chip (and picker item) carries `title` equal to its composed accessible label (full name + formatted/masked amount + broken warning), respecting `hideAmounts`; full names remain in picker rows (`break-words`) and Settings Templates.
+- **Rationale:** Prevents the picker lingering after selection/search, avoids mobile keyboard/panel focus loss, and makes truncated chip identity available without wrapping regression.
+- **Clarifies/extends:** DD-002/DD-003/DD-007/DD-008/DD-009/DD-115/DD-118/DD-122/DD-126; wrapping explicitly evaluated and rejected.
+- **Source:** `specs/quick-add-polish-pass.md`; `QuickAddSheet.tsx`.
+
+### DD-129 — Searchable QuickAdd account/category rails
+- **Status:** Accepted (2026-12-31, v0.39.0)
+- **Scope:** QuickAdd From/To Account and Category chip rails
+- **Decision:** When selectable options count is `>= 7` (`QUICK_ADD_RAIL_SEARCH_THRESHOLD`), the rail leads with a `Search` chip inside the existing `ChipStrip` (same chip height, magnifier `aria-hidden`, accessible name `Search accounts`/`Search categories`, `data-picker-trigger`, never selected, `aria-expanded`/`aria-controls` only while open). Opening renders an inline panel below the rail inside `quick-add-scroll-body` with unique panel id/testid, `type="search"` input (`Filter accounts`/`Filter categories`, `Search accounts…`/`Search categories…`), `max-h-52 overflow-y-auto overscroll-contain` result list, full-width result buttons (`min-h-11 lg:min-h-9 break-words aria-pressed` + visible selected token/check), case-insensitive trimmed substring filtering over the same options (archived accounts excluded, categories filtered by current type), and polite `role="status"` no-match copy. At most one picker/search panel (template All, From, To, Category) is open at a time; opening clears/closes others. Open focuses the search input and scrolls the panel into the body view (reduced-motion aware, no page/rail horizontal scroll); toggle-off closes/clears/restores trigger; selecting applies chip handler semantics, closes/clears/resets scroll, and focuses the selected rail chip; first Escape closes only the panel and restores trigger focus, second Escape closes QuickAdd; type/refund/sheet/scope transitions clear panels; validation collapses the panel and targets the selected/first option chip (`data-chip-option`), never the Search trigger. Options below threshold leave rail geometry unchanged.
+- **Rationale:** Active pickers with many accounts/categories become unwieldy on a horizontal rail; search stays in-flow and keyboard/touch accessible without a nested modal.
+- **Clarifies/extends:** DD-003/DD-007/DD-009/DD-122/DD-126; no supersession.
+- **Source:** `specs/quick-add-polish-pass.md`; `QuickAddSheet.tsx`.
+
+### DD-130 — QuickAdd setup-notice links as atomic 44px action rows
+- **Status:** Accepted (2026-12-31, v0.39.0)
+- **Scope:** QuickAdd missing-setup notice (`quick-add-setup-notice`)
+- **Decision:** Keep exact copy, link labels (`Add an account in Settings`, `Add categories in Settings`), hrefs (`/settings?section=accounts`, `/settings?section=categories`), notice testid, list semantics, and focusable `tabIndex={-1}` notice ring. Each list item is a wrapping action row (sentence span + atomic `inline-flex` link control) with `space-y-2` (≥8px gap), link `min-h-11 lg:min-h-9` (≥44×44 below `lg`, compact desktop), tokens `--accent-text` + `--surface-subtle` ring offset, underline-offset, AA contrast, and no mid-label orphan at 320px. Notice height may grow only in missing-setup state; populated geometry/sticky Save/body scroll remain intact; validation fallback focus to the notice is preserved.
+- **Rationale:** Inline prose links were under 44px touch targets and could break labels across lines.
+- **Clarifies/extends:** DD-003/DD-009/DD-116; no supersession.
+- **Source:** `specs/quick-add-polish-pass.md`; `QuickAddSheet.tsx`.
+
 ---
 
 ## Superseded decisions (history retained)
@@ -682,3 +717,4 @@ do not renumber or delete entries (mark them `Superseded`).
 | 2026-12-30 | Retention/discoverability UX pass (Builder) | DD-001–DD-009, DD-101–DD-122 | None: first-run checklist, aggregate pacing, scoped QuickAdd defaults + Repeat, month continuity, budget bootstrap, plain-cash/opt-in reconciliation + schema guard, and mobile polish add UX rules without reversing any accepted decision; DD-004/DD-110/DD-111 locked Overview order/density preserved | DD-116–DD-122 (no supersession; DD-001–DD-115 remain Accepted; cashDenominations per-account schema parked) |
 | 2026-12-31 | Cash scope, Pay Card & PWA pass (Builder) | DD-001–DD-009, DD-101–DD-122 | Yes, explicitly approved in plan: Overview liability Pay action touches DD-110/DD-111 deferred density scope; per-account cash scope retires DD-121 single-cash guard; service worker/install hint was previously parked and push was parked/declined | DD-123 (narrow inline Pay exception preserving DD-004/110/111 order/density), DD-124 (retires only DD-121 single-cash guard; other DD-121 clauses remain Accepted), DD-125 (install hint + offline app shell; push notifications remain declined/not implemented). No renumbering/deletion; read-first protocol preserved. |
 | 2026-12-31 | QuickAdd UX pass (Builder) | DD-001–DD-009, DD-101–DD-125 | None: active amount-edit reveal, hidden prefix, compact keypad/focus mutual exclusion, validation targeting, and disclosure ARIA clarify/extend the existing masking, dialog, guidance, and sticky-default contracts without reversing accepted decisions | DD-126 (clarifies/extends DD-002/003/007/008/009/115/116/118; no supersession; all earlier accepted decisions remain Accepted; Outflow/Inflow rename, template picker shapes, chip wrap/search deferred) |
+| 2026-12-31 | QuickAdd deferred polish pass (Builder) | DD-001–DD-009, DD-101–DD-126 | None: entry-surface Expense/Income terminology while account-flow metrics stay Inflow/Outflow, template picker close/focus/Escape/status + truncation/title, in-flow searchable rails with one-open/ARIA/focus rules, and 44px atomic setup links implement the DD-126 deferred items without reversing any accepted decision; DD-126 historical deferred text preserved | DD-127, DD-128, DD-129, DD-130 (no supersession; all earlier accepted decisions remain Accepted) |

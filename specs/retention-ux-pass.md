@@ -1,6 +1,6 @@
 # Retention & Discoverability UX Pass
 
-**Status:** Implemented locally at `v0.37.0` (2026-12-30) — Builder verified; Lead review/commit pending
+**Status:** Implemented locally at `v0.37.0` (2026-12-30) — Builder verified; Lead review/commit pending. Follow-up `v0.39.0` (DD-130) makes QuickAdd setup-notice links atomic 44px action rows with ≥8px gaps — see [`quick-add-polish-pass.md`](quick-add-polish-pass.md).
 **Target version:** `v0.37.0` (minor: retention/discoverability UX additions and defects; no schema/IDB version/migration/sync/writer/API change)
 **Base:** `5abb098` (`feat/ux-gap-pass-3`, v0.36.0) → worktree branch `feat/retention-pass`
 **Source:** Architect + Scout source scan + Design Checker full retention/nook audit (2026-12-30)

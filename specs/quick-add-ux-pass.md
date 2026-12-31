@@ -19,7 +19,7 @@ Fix the QuickAdd UX/accessibility defects found in the Design Checker review wit
 
 Keep: explicit Save / no silent writes, raw drafts & validation/save payloads, non-monetary sticky persistence (DD-118), templates/due/Pay/Repeat prefills/safeguards, tokens-only, AA contrast, 44px below `lg` / compact desktop, no raw palette/opacity, DD-115 masking and computed-preview masking, modal focus trap/restore/body scroll lock, zero horizontal overflow.
 
-**Non-goals / deferred:** Outflow/Inflow label rename, template picker close-on-select redesign, template chip wrapping, account/category rail search, any schema/IDB/migration/sync/writer/API/Supabase change, push/offline/PWA changes.
+**Non-goals / deferred:** Outflow/Inflow label rename, template picker close-on-select redesign, template chip wrapping, account/category rail search, any schema/IDB/migration/sync/writer/API/Supabase change, push/offline/PWA changes. *(Deferred QuickAdd items implemented in `v0.39.0`: terminology, picker close/focus/Escape/status, chip single-line title, rail search, setup-link touch targets — see [`quick-add-polish-pass.md`](quick-add-polish-pass.md), DD-127–DD-130.)*
 
 ---
 
@@ -89,7 +89,7 @@ Keep: explicit Save / no silent writes, raw drafts & validation/save payloads, n
 ### W4 — Keypad disclosure ARIA & minor visual hierarchy
 
 - Add `id="quick-add-keypad"` to the keypad wrapper; set `aria-controls={showKeypad ? 'quick-add-keypad' : undefined}` on the toggle (matching Save-as-template/All pattern; no dangling IDREF). Add unit assertion and include in existing `expectValidAriaControls` style E2E checks.
-- **Low-risk polish:** de-emphasize the keypad `Done` button from primary purple (`--accent-primary`) to neutral operator styling so the sticky footer Submit remains the only primary action; keep visible text/accessibility name `Done` and all keypad behavior/tests. No label changes (Outflow/Inflow deferred).
+- **Low-risk polish:** de-emphasize the keypad `Done` button from primary purple (`--accent-primary`) to neutral operator styling so the sticky footer Submit remains the only primary action; keep visible text/accessibility name `Done` and all keypad behavior/tests. No label changes in this pass (Outflow/Inflow rename completed in `v0.39.0`, DD-127).
 - **Templates picker, long chips, account/category scale:** keep current behavior (deferred); do not alter template/sticky contracts in this pass.
 
 ### W5 — Tests, docs, governance, version
