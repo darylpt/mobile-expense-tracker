@@ -5,7 +5,7 @@
 // ============================================================
 
 import React from 'react';
-import { render, screen, fireEvent, waitFor, within } from '@testing-library/react';
+import { act, render, screen, fireEvent, waitFor, within } from '@testing-library/react';
 import { QuickAddProvider, useQuickAdd, type QuickAddPrefill } from '@/context/QuickAddContext';
 import { QuickAddSheet, QUICK_ADD_DEFAULTS_STORAGE_KEY } from './QuickAddSheet';
 import type { Account, Category, TransactionTemplate, TransactionType } from '@/types';
@@ -1620,7 +1620,7 @@ describe('QuickAddSheet templates and due confirmation', () => {
     await waitFor(() => expect(mockAddTransaction).toHaveBeenCalledTimes(1));
   });
 
-  test('masks transfer fee preview and inline keypad evaluation under hideAmounts and masks unfocused amount/fee inputs until focus', () => {
+  test('masks transfer fee preview and inline keypad evaluation under hideAmounts, keeps prefilled amount masked on open, and reveals only during active editing', () => {
     mockHideAmounts = true;
     render(
       <QuickAddProvider>
@@ -1641,12 +1641,33 @@ describe('QuickAddSheet templates and due confirmation', () => {
     expect(evaluated.textContent).toBe('= ****');
 
     const amountInput = screen.getByLabelText('Amount') as HTMLInputElement;
-    // Initial focus moved into the sheet amount input: raw draft is revealed
-    // for editing while focused.
-    expect(amountInput).toBe(document.activeElement);
-    expect(amountInput.value).toBe('100+50');
-    fireEvent.change(amountInput, { target: { value: '500' } });
-    expect(amountInput.value).toBe('500');
+    const amountCard = amountInput.parentElement?.parentElement as HTMLElement;
+    // Non-empty hidden prefill does not autofocus/reveal the amount; focus goes
+    // to the dialog heading inside the focus trap instead.
+    expect(amountInput).not.toBe(document.activeElement);
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Quick Add' }));
+    expect(amountInput.value).toBe('');
+    expect(amountInput.placeholder).toBe('****');
+    expect(amountCard.textContent).not.toContain('₱');
+
+    // Active keypad editing reveals the raw draft + ₱ prefix while the inline
+    // evaluated preview stays masked.
+    fireEvent.click(screen.getByRole('button', { name: '1' }));
+    expect(amountInput.value).toBe('100+501');
+    expect(amountCard.textContent).toContain('₱');
+    expect(evaluated.textContent).toBe('= ****');
+
+    // Done evaluates, collapses the keypad, and re-masks.
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    expect(screen.queryByRole('button', { name: 'Done' })).toBeNull();
+    expect(amountInput.value).toBe('');
+    expect(amountInput.placeholder).toBe('****');
+    expect(amountCard.textContent).not.toContain('₱');
+
+    // Native input focus starts an active editing session; blur re-masks.
+    fireEvent.focus(amountInput);
+    expect(amountInput.value).toBe('601');
+    expect(amountCard.textContent).toContain('₱');
     fireEvent.blur(amountInput);
     expect(amountInput.value).toBe('');
     expect(amountInput.placeholder).toBe('****');
@@ -2103,5 +2124,754 @@ describe('QuickAdd retention follow-up regressions', () => {
         feeAmount: 25,
       }),
     );
+  });
+});
+
+function mockMediaQueries(options: {
+  compact?: boolean;
+  coarse?: boolean;
+  reduced?: boolean;
+}): () => void {
+  const original = window.matchMedia;
+  window.matchMedia = jest.fn().mockImplementation((query: string) => ({
+    matches: query.includes('prefers-reduced-motion')
+      ? Boolean(options.reduced)
+      : query.includes('max-width: 767px')
+        ? Boolean(options.compact)
+        : query.includes('pointer: coarse')
+          ? Boolean(options.coarse)
+          : false,
+    media: query,
+    onchange: null,
+    addListener: jest.fn(),
+    removeListener: jest.fn(),
+    addEventListener: jest.fn(),
+    removeEventListener: jest.fn(),
+    dispatchEvent: jest.fn(() => false),
+  })) as unknown as typeof window.matchMedia;
+  return () => {
+    if (original) window.matchMedia = original;
+    else delete (window as unknown as { matchMedia?: unknown }).matchMedia;
+  };
+}
+
+describe('QuickAddSheet active amount editing and masking session', () => {
+  test('remasks on Hide pad, outside focus/selection, and hideAmounts toggle-on while keeping preview masked', () => {
+    mockHideAmounts = true;
+    const prefill: QuickAddPrefill = {
+      type: 'expense',
+      category: 'Food',
+      fromAccount: 'acc-cash',
+      amount: '250',
+    };
+    const renderTree = () => (
+      <QuickAddProvider>
+        <TestHarness prefill={prefill} />
+      </QuickAddProvider>
+    );
+    const { rerender } = render(renderTree());
+    fireEvent.click(screen.getByRole('button', { name: 'Open Prefilled' }));
+
+    const amountInput = screen.getByLabelText('Amount') as HTMLInputElement;
+    const amountCard = amountInput.parentElement?.parentElement as HTMLElement;
+    expect(amountInput.value).toBe('');
+    expect(amountInput.placeholder).toBe('****');
+    expect(amountCard.textContent).not.toContain('₱');
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Quick Add' }));
+
+    // Hide pad collapses and remasks even after keypad interaction revealed raw.
+    fireEvent.click(screen.getByRole('button', { name: '5' }));
+    expect(amountInput.value).toBe('2505');
+    expect(amountCard.textContent).toContain('₱');
+    const toggle = screen.getByRole('button', { name: 'Hide pad' });
+    expect(toggle.getAttribute('aria-controls')).toBe('quick-add-keypad');
+    expect(document.getElementById('quick-add-keypad')).toBeTruthy();
+    fireEvent.click(toggle);
+    expect(screen.queryByRole('group', { name: 'Numeric keypad' })).toBeNull();
+    expect(toggle.getAttribute('aria-controls')).toBeNull();
+    expect(toggle.getAttribute('aria-expanded')).toBe('false');
+    expect(amountInput.value).toBe('');
+    expect(amountCard.textContent).not.toContain('₱');
+
+    // Native focus reveals; moving to a chip outside the amount group remasks.
+    fireEvent.focus(amountInput);
+    expect(amountInput.value).toBe('2505');
+    expect(amountCard.textContent).toContain('₱');
+    const categoryGroup = screen.getByRole('group', { name: 'Category' });
+    fireEvent.blur(amountInput, { relatedTarget: within(categoryGroup).getByRole('button', { name: 'Transport' }) });
+    expect(amountInput.value).toBe('');
+    expect(amountInput.placeholder).toBe('****');
+
+    // Closing clears the session; reopening a prefill starts masked again.
+    fireEvent.focus(amountInput);
+    expect(amountInput.value).toBe('2505');
+    fireEvent.click(screen.getByRole('button', { name: 'Force Close' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open Prefilled' }));
+    expect((screen.getByLabelText('Amount') as HTMLInputElement).value).toBe('');
+
+    // Toggling hideAmounts on clears an active reveal (via on->off->on rerender).
+    const reopenedAmount = screen.getByLabelText('Amount') as HTMLInputElement;
+    fireEvent.focus(reopenedAmount);
+    expect(reopenedAmount.value).toBe('250');
+    mockHideAmounts = false;
+    rerender(renderTree());
+    mockHideAmounts = true;
+    rerender(renderTree());
+    expect((screen.getByLabelText('Amount') as HTMLInputElement).value).toBe('');
+    expect((screen.getByLabelText('Amount') as HTMLInputElement).placeholder).toBe('****');
+  });
+
+  test('prefilled Repeat/template/due amount remains masked and never auto-reveals on open', () => {
+    mockHideAmounts = true;
+    render(
+      <QuickAddProvider>
+        <TestHarness
+          prefill={{
+            type: 'expense',
+            fromAccount: 'acc-cash',
+            category: 'Food',
+            amount: '125',
+            description: 'Coffee run',
+          }}
+        />
+      </QuickAddProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Open Prefilled' }));
+    const amountInput = screen.getByLabelText('Amount') as HTMLInputElement;
+    expect(amountInput.value).toBe('');
+    expect(amountInput.placeholder).toBe('****');
+    expect(amountInput).not.toBe(document.activeElement);
+    expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Quick Add' }));
+  });
+
+  test('hideAmounts on empty desktop open focuses heading (not Amount) with visible focus ring', () => {
+    mockHideAmounts = true;
+    render(
+      <QuickAddProvider>
+        <TestHarness />
+      </QuickAddProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Open Empty' }));
+    const heading = screen.getByRole('heading', { name: 'Quick Add' });
+    const amountInput = screen.getByLabelText('Amount') as HTMLInputElement;
+    expect(document.activeElement).toBe(heading);
+    expect(heading.className).toContain('focus:ring-2');
+    expect(heading.className).toContain('focus:ring-[var(--accent-ring)]');
+    expect(amountInput.value).toBe('');
+    expect(amountInput.placeholder).toBe('****');
+    const amountCard = amountInput.parentElement?.parentElement as HTMLElement;
+    expect(amountCard.textContent).not.toContain('₱');
+  });
+
+  test('Done with zero prior keypad interaction remasks hidden prefilled expression and keeps focus on Keypad toggle', async () => {
+    mockHideAmounts = true;
+    render(
+      <QuickAddProvider>
+        <TestHarness
+          prefill={{
+            type: 'expense',
+            category: 'Food',
+            fromAccount: 'acc-cash',
+            amount: '100+50',
+          }}
+        />
+      </QuickAddProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Open Prefilled' }));
+    const amountInput = screen.getByLabelText('Amount') as HTMLInputElement;
+    const amountCard = amountInput.parentElement?.parentElement as HTMLElement;
+    expect(screen.getByTestId('amount-evaluated-preview').textContent).toBe('= ****');
+    expect(amountInput.value).toBe('');
+    expect(amountCard.textContent).not.toContain('₱');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+    expect(screen.queryByRole('group', { name: 'Numeric keypad' })).toBeNull();
+    expect(amountInput.value).toBe('');
+    expect(amountInput.placeholder).toBe('****');
+    expect(amountCard.textContent).not.toContain('₱');
+    const toggle = screen.getByRole('button', { name: 'Keypad' });
+    await waitFor(() => expect(document.activeElement).toBe(toggle));
+    expect(screen.getByRole('dialog').contains(document.activeElement)).toBe(true);
+  });
+
+  test('outside pointerdown/focusin remasks without relying on blur, including Date/Note/template controls', () => {
+    mockHideAmounts = true;
+    render(
+      <QuickAddProvider>
+        <TestHarness
+          prefill={{
+            type: 'expense',
+            category: 'Food',
+            fromAccount: 'acc-cash',
+            amount: '99',
+          }}
+        />
+      </QuickAddProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Open Prefilled' }));
+    const amountInput = screen.getByLabelText('Amount') as HTMLInputElement;
+    const amountCard = amountInput.parentElement?.parentElement as HTMLElement;
+    const revealViaKeypad = () => {
+      fireEvent.click(screen.getByRole('button', { name: '7' }));
+      expect(amountInput.value).toContain('7');
+      expect(amountCard.textContent).toContain('₱');
+    };
+
+    revealViaKeypad();
+    fireEvent.pointerDown(screen.getByLabelText('Date'));
+    expect(amountInput.value).toBe('');
+    expect(amountInput.placeholder).toBe('****');
+    expect(amountCard.textContent).not.toContain('₱');
+
+    revealViaKeypad();
+    fireEvent.focusIn(screen.getByLabelText('Note'));
+    expect(amountInput.value).toBe('');
+    expect(amountInput.placeholder).toBe('****');
+    expect(amountCard.textContent).not.toContain('₱');
+
+    revealViaKeypad();
+    fireEvent.pointerDown(screen.getByTestId('btn-open-save-template'));
+    expect(amountInput.value).toBe('');
+    expect(amountCard.textContent).not.toContain('₱');
+  });
+});
+
+describe('QuickAddSheet compact keypad defaults and mutual exclusion', () => {
+  test('desktop keeps keypad expanded, amount initial focus, and valid aria-controls IDREF', () => {
+    const restore = mockMediaQueries({});
+    try {
+      render(
+        <QuickAddProvider>
+          <TestHarness />
+        </QuickAddProvider>,
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Open Empty' }));
+      const toggle = screen.getByRole('button', { name: 'Hide pad' });
+      expect(toggle.getAttribute('aria-expanded')).toBe('true');
+      expect(toggle.getAttribute('aria-controls')).toBe('quick-add-keypad');
+      expect(document.getElementById('quick-add-keypad')?.querySelector('[role="group"][aria-label="Numeric keypad"]')).toBeTruthy();
+      expect(document.activeElement).toBe(screen.getByLabelText('Amount'));
+    } finally {
+      restore();
+    }
+  });
+
+  test('compact defaults keypad collapsed, focuses heading, toggles valid IDREF, and blurs native input when opening pad', () => {
+    mockHideAmounts = true;
+    const restore = mockMediaQueries({ compact: true });
+    try {
+      render(
+        <QuickAddProvider>
+          <TestHarness prefill={{ type: 'expense', amount: '99' }} />
+        </QuickAddProvider>,
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Open Prefilled' }));
+      const amountInput = screen.getByLabelText('Amount') as HTMLInputElement;
+      expect(screen.queryByRole('group', { name: 'Numeric keypad' })).toBeNull();
+      const toggle = screen.getByRole('button', { name: 'Keypad' });
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+      expect(toggle.getAttribute('aria-controls')).toBeNull();
+      expect(document.getElementById('quick-add-keypad')).toBeNull();
+      expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Quick Add' }));
+      expect(amountInput.value).toBe('');
+
+      // Focusing native Amount reveals under hideAmounts; opening the keypad
+      // blurs it and keeps the prefilled amount masked until keypad interaction.
+      fireEvent.focus(amountInput);
+      expect(amountInput.value).toBe('99');
+      fireEvent.click(toggle);
+      expect(toggle.textContent).toBe('Hide pad');
+      expect(toggle.getAttribute('aria-controls')).toBe('quick-add-keypad');
+      expect(document.getElementById('quick-add-keypad')).toBeTruthy();
+      expect(amountInput).not.toBe(document.activeElement);
+      expect(amountInput.value).toBe('');
+      expect(amountInput.placeholder).toBe('****');
+
+      // Keypad interaction reveals; focusing native Amount collapses custom pad.
+      fireEvent.click(screen.getByRole('button', { name: '7' }));
+      expect(amountInput.value).toBe('997');
+      fireEvent.focus(amountInput);
+      expect(screen.queryByRole('group', { name: 'Numeric keypad' })).toBeNull();
+      expect(toggle.getAttribute('aria-expanded')).toBe('false');
+      expect(toggle.getAttribute('aria-controls')).toBeNull();
+      expect(amountInput.value).toBe('997');
+    } finally {
+      restore();
+    }
+  });
+
+  test('compact toggle-opened masked prefill Done with zero keypad keys remasks and focuses Keypad toggle', async () => {
+    mockHideAmounts = true;
+    const restore = mockMediaQueries({ compact: true });
+    try {
+      render(
+        <QuickAddProvider>
+          <TestHarness prefill={{ type: 'expense', amount: '99' }} />
+        </QuickAddProvider>,
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Open Prefilled' }));
+      const amountInput = screen.getByLabelText('Amount') as HTMLInputElement;
+      const amountCard = amountInput.parentElement?.parentElement as HTMLElement;
+      expect(amountInput.value).toBe('');
+      fireEvent.click(screen.getByRole('button', { name: 'Keypad' }));
+      expect(screen.getByRole('group', { name: 'Numeric keypad' })).toBeTruthy();
+      expect(amountInput.value).toBe('');
+      expect(amountCard.textContent).not.toContain('₱');
+
+      fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+      expect(screen.queryByRole('group', { name: 'Numeric keypad' })).toBeNull();
+      expect(amountInput.value).toBe('');
+      expect(amountInput.placeholder).toBe('****');
+      expect(amountCard.textContent).not.toContain('₱');
+      const toggle = screen.getByRole('button', { name: 'Keypad' });
+      await waitFor(() => expect(document.activeElement).toBe(toggle));
+      expect(screen.getByRole('dialog').contains(document.activeElement)).toBe(true);
+    } finally {
+      restore();
+    }
+  });
+
+  test('after Done, reopening keypad then focusing Amount collapses keypad without stealing focus and keeps hideAmounts reveal active', async () => {
+    mockHideAmounts = true;
+    const restore = mockMediaQueries({ compact: true });
+    try {
+      render(
+        <QuickAddProvider>
+          <TestHarness prefill={{ type: 'expense', amount: '99' }} />
+        </QuickAddProvider>,
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Open Prefilled' }));
+      const amountInput = screen.getByLabelText('Amount') as HTMLInputElement;
+      const amountCard = amountInput.parentElement?.parentElement as HTMLElement;
+      const toggle = screen.getByRole('button', { name: 'Keypad' });
+      fireEvent.click(toggle);
+      expect(screen.getByRole('group', { name: 'Numeric keypad' })).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+      await waitFor(() => expect(document.activeElement).toBe(toggle));
+      expect(amountInput.value).toBe('');
+      expect(amountCard.textContent).not.toContain('₱');
+
+      fireEvent.click(toggle);
+      expect(screen.getByRole('group', { name: 'Numeric keypad' })).toBeTruthy();
+      act(() => {
+        amountInput.focus();
+      });
+      expect(screen.queryByRole('group', { name: 'Numeric keypad' })).toBeNull();
+      expect(document.activeElement).toBe(amountInput);
+      expect(document.activeElement).not.toBe(toggle);
+      expect(amountInput.value).toBe('99');
+      expect(amountCard.textContent).toContain('₱');
+    } finally {
+      restore();
+    }
+  });
+
+  test('after prior Done, reopening keypad then invalid submit focuses Amount instead of stealing focus to toggle', async () => {
+    const restore = mockMediaQueries({ compact: true });
+    try {
+      render(
+        <QuickAddProvider>
+          <TestHarness />
+        </QuickAddProvider>,
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Open Empty' }));
+      const toggle = screen.getByRole('button', { name: 'Keypad' });
+      fireEvent.click(toggle);
+      expect(screen.getByRole('group', { name: 'Numeric keypad' })).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+      await waitFor(() => expect(document.activeElement).toBe(toggle));
+
+      fireEvent.click(toggle);
+      expect(screen.getByRole('group', { name: 'Numeric keypad' })).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: 'Save Outflow' }));
+      expect(screen.getByRole('alert').textContent).toBe(
+        'Please enter a valid positive amount.',
+      );
+      const amountInput = screen.getByLabelText('Amount');
+      await waitFor(() => expect(document.activeElement).toBe(amountInput));
+      expect(document.activeElement).not.toBe(toggle);
+      expect(screen.queryByRole('group', { name: 'Numeric keypad' })).toBeNull();
+    } finally {
+      restore();
+    }
+  });
+
+  test('coarse pointer on wider viewports avoids Amount autofocus and collapses keypad on native focus', () => {
+    const restore = mockMediaQueries({ coarse: true });
+    try {
+      render(
+        <QuickAddProvider>
+          <TestHarness />
+        </QuickAddProvider>,
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Open Empty' }));
+      expect(screen.getByRole('group', { name: 'Numeric keypad' })).toBeTruthy();
+      expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Quick Add' }));
+      const amountInput = screen.getByLabelText('Amount');
+      fireEvent.focus(amountInput);
+      expect(screen.queryByRole('group', { name: 'Numeric keypad' })).toBeNull();
+    } finally {
+      restore();
+    }
+  });
+
+  test('opening the keypad scrolls Amount + keypad inside the scroll body and respects reduced motion', async () => {
+    const restore = mockMediaQueries({ compact: true, reduced: true });
+    const originalRect = HTMLElement.prototype.getBoundingClientRect;
+    try {
+      render(
+        <QuickAddProvider>
+          <TestHarness />
+        </QuickAddProvider>,
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Open Empty' }));
+      const scrollBody = screen.getByTestId('quick-add-scroll-body');
+      const amountInput = screen.getByLabelText('Amount');
+      const amountCard = amountInput.parentElement?.parentElement as HTMLElement;
+      const scrollTo = jest.fn();
+      Object.defineProperty(scrollBody, 'scrollTo', {
+        configurable: true,
+        value: scrollTo,
+      });
+      Object.defineProperty(scrollBody, 'scrollHeight', {
+        configurable: true,
+        value: 800,
+      });
+      Object.defineProperty(scrollBody, 'clientHeight', {
+        configurable: true,
+        value: 300,
+      });
+      const rect = (top: number, bottom: number) => ({
+        top,
+        bottom,
+        left: 0,
+        right: 300,
+        width: 300,
+        height: bottom - top,
+        x: 0,
+        y: top,
+        toJSON: () => ({}),
+      }) as DOMRect;
+      HTMLElement.prototype.getBoundingClientRect = function fakeRect(this: HTMLElement) {
+        if (this === scrollBody) return rect(0, 300);
+        if (this === amountCard) return rect(80, 150);
+        if (this.id === 'quick-add-keypad') return rect(160, 420);
+        return originalRect.call(this);
+      };
+
+      fireEvent.click(screen.getByRole('button', { name: 'Keypad' }));
+      await waitFor(() => expect(scrollTo).toHaveBeenCalled());
+      expect(scrollTo).toHaveBeenCalledWith({ top: 72, behavior: 'auto' });
+    } finally {
+      HTMLElement.prototype.getBoundingClientRect = originalRect;
+      restore();
+    }
+  });
+});
+
+describe('QuickAddSheet validation targeting and ARIA wiring', () => {
+  test('amount validation focuses input, links error id, and sets aria-invalid/describedby', async () => {
+    render(
+      <QuickAddProvider>
+        <TestHarness />
+      </QuickAddProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Open Empty' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save Outflow' }));
+    const alert = screen.getByRole('alert');
+    expect(alert.id).toBe('quick-add-error');
+    expect(alert.textContent).toBe('Please enter a valid positive amount.');
+    const amountInput = screen.getByLabelText('Amount');
+    expect(amountInput.getAttribute('aria-invalid')).toBe('true');
+    expect(amountInput.getAttribute('aria-describedby')).toBe('quick-add-error');
+    await waitFor(() => expect(document.activeElement).toBe(amountInput));
+  });
+
+  test('date validation focuses date input and wires aria attributes', async () => {
+    render(
+      <QuickAddProvider>
+        <TestHarness />
+      </QuickAddProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Open Empty' }));
+    fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '10' } });
+    const dateInput = screen.getByLabelText('Date');
+    fireEvent.change(dateInput, { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Outflow' }));
+    expect(screen.getByRole('alert').textContent).toBe('Please select a date.');
+    expect(dateInput.getAttribute('aria-invalid')).toBe('true');
+    expect(dateInput.getAttribute('aria-describedby')).toBe('quick-add-error');
+    expect(screen.getByLabelText('Amount').getAttribute('aria-invalid')).toBeNull();
+    await waitFor(() => expect(document.activeElement).toBe(dateInput));
+  });
+
+  test('category validation focuses first chip and links the rail group', async () => {
+    render(
+      <QuickAddProvider>
+        <TestHarness />
+      </QuickAddProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Open Empty' }));
+    fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '10' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Outflow' }));
+    const categoryGroup = screen.getByRole('group', { name: 'Category' });
+    expect(categoryGroup.getAttribute('aria-describedby')).toBe('quick-add-error');
+    expect(categoryGroup.getAttribute('aria-invalid')).toBeNull();
+    const firstChip = within(categoryGroup).getByRole('button', { name: 'Food' });
+    await waitFor(() => expect(document.activeElement).toBe(firstChip));
+  });
+
+  test('missing-source validation focuses first From Account chip and links the rail', async () => {
+    render(
+      <QuickAddProvider>
+        <TestHarness />
+      </QuickAddProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Open Empty' }));
+    fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '10' } });
+    fireEvent.click(
+      within(screen.getByRole('group', { name: 'Category' })).getByRole('button', { name: 'Food' }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Save Outflow' }));
+    const fromGroup = screen.getByRole('group', { name: 'From Account' });
+    expect(fromGroup.getAttribute('aria-describedby')).toBe('quick-add-error');
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        within(fromGroup).getByRole('button', { name: 'Cash' }),
+      ),
+    );
+  });
+
+  test('income destination validation focuses first To Account chip', async () => {
+    render(
+      <QuickAddProvider>
+        <TestHarness />
+      </QuickAddProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Open Empty' }));
+    const typeGroup = screen.getByRole('group', { name: 'Transaction type' });
+    fireEvent.click(within(typeGroup).getByRole('button', { name: 'Inflow' }));
+    fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '10' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Inflow' }));
+    expect(screen.getByRole('alert').textContent).toBe(
+      'Please select a destination account (To Account).',
+    );
+    const toGroup = screen.getByRole('group', { name: 'To Account' });
+    expect(toGroup.getAttribute('aria-describedby')).toBe('quick-add-error');
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        within(toGroup).getByRole('button', { name: 'Cash' }),
+      ),
+    );
+  });
+
+  test('refund destination validation focuses the Refund To Account rail', async () => {
+    render(
+      <QuickAddProvider>
+        <TestHarness />
+      </QuickAddProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Open Empty' }));
+    fireEvent.click(screen.getByTestId('toggle-refund-mode'));
+    fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '10' } });
+    fireEvent.click(
+      within(screen.getByRole('group', { name: 'Category' })).getByRole('button', { name: 'Food' }),
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Save Outflow' }));
+    expect(screen.getByRole('alert').textContent).toBe(
+      'Please select a refund destination account (Refund To Account).',
+    );
+    const refundGroup = screen.getByRole('group', { name: 'Refund To Account' });
+    expect(refundGroup.getAttribute('aria-describedby')).toBe('quick-add-error');
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        within(refundGroup).getByRole('button', { name: 'Cash' }),
+      ),
+    );
+  });
+
+  test('transfer missing-account validation focuses From rail; same-account focuses To rail selected chip', async () => {
+    render(
+      <QuickAddProvider>
+        <TestHarness />
+      </QuickAddProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Open Empty' }));
+    const typeGroup = screen.getByRole('group', { name: 'Transaction type' });
+    fireEvent.click(within(typeGroup).getByRole('button', { name: 'Transfer' }));
+    fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '10' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Transfer' }));
+    expect(screen.getByRole('alert').textContent).toBe(
+      'Please select both From Account and To Account.',
+    );
+    const fromGroup = screen.getByRole('group', { name: 'From Account' });
+    expect(fromGroup.getAttribute('aria-describedby')).toBe('quick-add-error');
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        within(fromGroup).getByRole('button', { name: 'Cash' }),
+      ),
+    );
+
+    // Now select the same account in both rails.
+    const toGroup = screen.getByRole('group', { name: 'To Account' });
+    fireEvent.click(within(fromGroup).getByRole('button', { name: 'Cash' }));
+    fireEvent.click(within(toGroup).getByRole('button', { name: 'Cash' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save Transfer' }));
+    expect(screen.getByRole('alert').textContent).toBe(
+      'From Account and To Account must be different.',
+    );
+    expect(toGroup.getAttribute('aria-describedby')).toBe('quick-add-error');
+    expect(fromGroup.getAttribute('aria-describedby')).toBeNull();
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        within(toGroup).getByRole('button', { name: 'Cash' }),
+      ),
+    );
+  });
+
+  test('fee validation focuses fee input with aria wiring', async () => {
+    render(
+      <QuickAddProvider>
+        <TestHarness />
+      </QuickAddProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Open Empty' }));
+    const typeGroup = screen.getByRole('group', { name: 'Transaction type' });
+    fireEvent.click(within(typeGroup).getByRole('button', { name: 'Transfer' }));
+    fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '10' } });
+    const fromGroup = screen.getByRole('group', { name: 'From Account' });
+    const toGroup = screen.getByRole('group', { name: 'To Account' });
+    fireEvent.click(within(fromGroup).getByRole('button', { name: 'BPI' }));
+    fireEvent.click(within(toGroup).getByRole('button', { name: 'GCash' }));
+    fireEvent.click(screen.getByTestId('toggle-transfer-fee'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save Transfer' }));
+    expect(screen.getByRole('alert').textContent).toBe(
+      'Please enter a valid fee amount (0 or greater).',
+    );
+    const feeInput = screen.getByTestId('input-transfer-fee');
+    expect(feeInput.getAttribute('aria-invalid')).toBe('true');
+    expect(feeInput.getAttribute('aria-describedby')).toBe('quick-add-error');
+    await waitFor(() => expect(document.activeElement).toBe(feeInput));
+  });
+
+  test('empty-rail validation falls back to the setup notice and appends setup hint', async () => {
+    mockAccounts = [];
+    mockCategories = [];
+    render(
+      <QuickAddProvider>
+        <TestHarness />
+      </QuickAddProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Open Empty' }));
+    fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '10' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Outflow' }));
+    const alert = screen.queryByRole('alert');
+    expect(alert?.textContent).toContain('Please select a category.');
+    expect(alert?.textContent).toContain('Add one in Settings');
+    const notice = screen.getByTestId('quick-add-setup-notice');
+    expect(notice.getAttribute('tabindex')).toBe('-1');
+    expect(notice.className).toContain('focus:ring-2');
+    expect(notice.className).toContain('focus:ring-[var(--accent-ring)]');
+    const categoryRailWrapper = screen
+      .getByRole('group', { name: 'Category' })
+      .parentElement as HTMLElement;
+    expect(categoryRailWrapper.className).toContain('focus:ring-2');
+    await waitFor(() => expect(document.activeElement).toBe(notice));
+  });
+
+  test('neutral due/source guidance does not steal focus and async save errors do not refocus', async () => {
+    const suggestion = {
+      occurrenceKey: 'liability-cycle:acc-card:2026-12',
+      sourceKind: 'liability_bill' as const,
+      sourceId: 'acc-card',
+      title: 'Credit Card Bill',
+      dueDate: '2026-12-30',
+      expectedAmount: 1500,
+    };
+    const { unmount } = render(
+      <QuickAddProvider>
+        <TestHarness
+          prefill={{
+            type: 'transaction',
+            amount: '1500',
+            date: '2026-12-30',
+            toAccount: 'acc-card',
+            description: 'Credit Card Bill',
+            entryKind: 'standard',
+            suggestionContext: suggestion,
+          }}
+        />
+      </QuickAddProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Open Prefilled' }));
+    expect(screen.getByTestId('quick-add-guidance').textContent).toBe(
+      'Choose a source account to continue.',
+    );
+    expect(screen.getByLabelText('Amount').getAttribute('aria-invalid')).toBeNull();
+    expect(document.activeElement).toBe(screen.getByLabelText('Amount'));
+    unmount();
+    window.localStorage.clear();
+
+    mockAddTransaction.mockRejectedValueOnce(new Error('Network unavailable'));
+    render(
+      <QuickAddProvider>
+        <TestHarness />
+      </QuickAddProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Open Empty' }));
+    fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '10' } });
+    fireEvent.click(
+      within(screen.getByRole('group', { name: 'Category' })).getByRole('button', { name: 'Food' }),
+    );
+    fireEvent.click(
+      within(screen.getByRole('group', { name: 'From Account' })).getByRole('button', { name: 'Cash' }),
+    );
+    const noteInput = screen.getByLabelText('Note');
+    noteInput.focus();
+    fireEvent.click(screen.getByRole('button', { name: 'Save Outflow' }));
+    expect((await screen.findByRole('alert')).textContent).toBe('Network unavailable');
+    expect(document.activeElement).toBe(noteInput);
+  });
+
+  test('validation scroll respects reduced motion and scrolls the invalid target inside the body', async () => {
+    const restore = mockMediaQueries({ reduced: true });
+    const originalRect = HTMLElement.prototype.getBoundingClientRect;
+    try {
+      render(
+        <QuickAddProvider>
+          <TestHarness />
+        </QuickAddProvider>,
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Open Empty' }));
+      const scrollBody = screen.getByTestId('quick-add-scroll-body');
+      const amountInput = screen.getByLabelText('Amount') as HTMLInputElement;
+      const scrollTo = jest.fn();
+      Object.defineProperty(scrollBody, 'scrollTo', { configurable: true, value: scrollTo });
+      Object.defineProperty(scrollBody, 'scrollHeight', { configurable: true, value: 800 });
+      Object.defineProperty(scrollBody, 'clientHeight', { configurable: true, value: 300 });
+      const rect = (top: number, bottom: number) => ({
+        top,
+        bottom,
+        left: 0,
+        right: 300,
+        width: 300,
+        height: bottom - top,
+        x: 0,
+        y: top,
+        toJSON: () => ({}),
+      }) as DOMRect;
+      HTMLElement.prototype.getBoundingClientRect = function fakeRect(this: HTMLElement) {
+        if (this === scrollBody) return rect(0, 300);
+        if (this === amountInput) return rect(250, 310);
+        return originalRect.call(this);
+      };
+      fireEvent.click(screen.getByRole('button', { name: 'Save Outflow' }));
+      await waitFor(() => expect(scrollTo).toHaveBeenCalled());
+      expect(scrollTo).toHaveBeenCalledWith({ top: 18, behavior: 'auto' });
+      await waitFor(() => expect(document.activeElement).toBe(amountInput));
+    } finally {
+      HTMLElement.prototype.getBoundingClientRect = originalRect;
+      restore();
+    }
   });
 });

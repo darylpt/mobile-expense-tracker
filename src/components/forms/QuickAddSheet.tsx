@@ -20,12 +20,13 @@ import { useDialogBehavior } from '@/hooks/useDialogBehavior';
 import { NumericKeypad, evaluateAmountExpression } from './NumericKeypad';
 import { MaskedInput } from '@/components/common/MaskedInput';
 import {
-  validateTransactionForm,
+  validateTransactionFormWithField,
   normalizeEntryKind,
   getFeeCategoryOptions,
   formatTransferFeePreview,
   REFUND_HELPER_HINT,
   type FormState,
+  type TransactionFormField,
 } from './TransactionFormFields';
 import { getToday } from '@/lib/utils';
 import { DEFAULT_TRANSFER_FEE_CATEGORY } from '@/lib/constants';
@@ -56,6 +57,109 @@ const SOURCE_ACCOUNT_GUIDANCE = 'Choose a source account to continue.';
 const DESTINATION_ACCOUNT_GUIDANCE = 'Choose a destination account to continue.';
 
 export const QUICK_ADD_DEFAULTS_STORAGE_KEY = 'expense_tracker_quick_add_defaults_v1';
+export const QUICK_ADD_COMPACT_QUERY = '(max-width: 767px)';
+export const QUICK_ADD_COARSE_POINTER_QUERY = '(pointer: coarse)';
+
+function mediaQueryMatches(query: string): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return false;
+  }
+  try {
+    return window.matchMedia(query).matches;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Default custom keypad visibility when QuickAdd opens or its prefill changes.
+ * Compact bottom-sheet layouts (<md) default collapsed; tablet/desktop keep the
+ * expanded keypad. SSR/jsdom without matchMedia falls back to the desktop default.
+ */
+export function getDefaultKeypadOpen(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return true;
+  }
+  return !mediaQueryMatches(QUICK_ADD_COMPACT_QUERY);
+}
+
+/** True on compact phone layouts or coarse-pointer/touch devices. */
+export function isCompactOrCoarsePointer(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return false;
+  }
+  return (
+    mediaQueryMatches(QUICK_ADD_COMPACT_QUERY) ||
+    mediaQueryMatches(QUICK_ADD_COARSE_POINTER_QUERY)
+  );
+}
+
+function prefersReducedMotion(): boolean {
+  return mediaQueryMatches('(prefers-reduced-motion: reduce)');
+}
+
+function scheduleFrame(callback: () => void): () => void {
+  if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+    const id = window.requestAnimationFrame(callback);
+    return () => window.cancelAnimationFrame(id);
+  }
+  const id = setTimeout(callback, 0);
+  return () => clearTimeout(id);
+}
+
+function scrollBodyTo(body: HTMLElement, nextTop: number, smooth: boolean): void {
+  if (typeof body.scrollTo === 'function') {
+    try {
+      body.scrollTo({ top: nextTop, behavior: smooth ? 'smooth' : 'auto' });
+      return;
+    } catch {
+      // Fall through to direct scrollTop assignment.
+    }
+  }
+  body.scrollTop = nextTop;
+}
+
+function scrollRangeIntoScrollBody(
+  body: HTMLElement | null,
+  first: HTMLElement | null,
+  last: HTMLElement | null,
+  smooth: boolean,
+): void {
+  if (!body || !first || !last) return;
+  const bodyRect = body.getBoundingClientRect();
+  const firstRect = first.getBoundingClientRect();
+  const lastRect = last.getBoundingClientRect();
+  if (bodyRect.width === 0 && bodyRect.height === 0) return;
+  const margin = 8;
+  const availTop = bodyRect.top + margin;
+  const availBottom = bodyRect.bottom - margin;
+  const contentTop = Math.min(firstRect.top, lastRect.top);
+  const contentBottom = Math.max(firstRect.bottom, lastRect.bottom);
+  let delta = 0;
+  if (contentBottom - contentTop <= availBottom - availTop) {
+    if (contentTop < availTop) delta = contentTop - availTop;
+    else if (contentBottom > availBottom) delta = contentBottom - availBottom;
+  } else {
+    delta = contentTop - availTop;
+  }
+  if (delta === 0) return;
+  const maxTop = Math.max(0, body.scrollHeight - body.clientHeight);
+  const nextTop = Math.max(0, Math.min(maxTop, body.scrollTop + delta));
+  scrollBodyTo(body, nextTop, smooth);
+}
+
+function focusWithoutScroll(element: HTMLElement | null | undefined): void {
+  if (!element || typeof element.focus !== 'function') return;
+  try {
+    element.focus({ preventScroll: true });
+  } catch {
+    try {
+      element.focus();
+    } catch {
+      // Ignore environments that cannot focus the target.
+    }
+  }
+}
 
 interface PersistedQuickAddDefaults {
   type: TransactionType;
@@ -382,14 +486,17 @@ function ChipStrip({
   label,
   selectedKey = null,
   testId,
+  containerRef,
+  describedBy,
   children,
 }: {
   label: string;
   selectedKey?: string | null;
   testId?: string;
+  containerRef?: React.RefObject<HTMLDivElement | null>;
+  describedBy?: string;
   children: React.ReactNode;
 }): React.JSX.Element {
-  const wrapperRef = useRef<HTMLDivElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
   const [fades, setFades] = useState({ left: false, right: false });
 
@@ -453,13 +560,18 @@ function ChipStrip({
   }, [selectedKey, updateFades]);
 
   return (
-    <div ref={wrapperRef} className="relative min-w-0 max-w-full">
+    <div
+      ref={containerRef}
+      tabIndex={-1}
+      className="relative min-w-0 max-w-full rounded-sm focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)] focus:ring-offset-2 focus:ring-offset-[var(--surface-card)]"
+    >
       <div
         ref={trackRef}
         role="group"
         aria-label={label}
+        aria-describedby={describedBy}
         data-testid={testId}
-        className="flex max-w-full snap-x snap-proximity gap-2 overflow-x-auto overscroll-x-contain pb-1"
+        className="relative flex max-w-full snap-x snap-proximity gap-2 overflow-x-auto overscroll-x-contain pb-1"
       >
         {children}
       </div>
@@ -512,8 +624,19 @@ export function QuickAddSheet(): React.JSX.Element | null {
 
   const [form, setForm] = useState<FormState>(createInitialFormState);
   const [error, setError] = useState<string | null>(null);
+  const [errorField, setErrorField] = useState<TransactionFormField | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [showKeypad, setShowKeypad] = useState(true);
+  const [amountEditing, setAmountEditing] = useState(false);
+  const [prevHideAmounts, setPrevHideAmounts] = useState(hideAmounts);
+  const [keypadScrollNonce, setKeypadScrollNonce] = useState(0);
+  const [focusKeypadToggleNonce, setFocusKeypadToggleNonce] = useState(0);
+  const [validationFocusRequest, setValidationFocusRequest] = useState<{
+    field: TransactionFormField;
+    nonce: number;
+  } | null>(null);
+  const validationNonceRef = useRef(0);
+  const handledKeypadFocusNonceRef = useRef(0);
   const [selectedTemplateId, setSelectedTemplateId] = useState<string | null>(null);
   const [activeSuggestion, setActiveSuggestion] = useState<QuickAddSuggestionContext | null>(null);
   const [statusAnnouncement, setStatusAnnouncement] = useState('');
@@ -529,9 +652,36 @@ export function QuickAddSheet(): React.JSX.Element | null {
   const savingTemplateRef = useRef(false);
   const dialogRef = useRef<HTMLDivElement>(null);
   const scrollBodyRef = useRef<HTMLDivElement>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
   const amountInputRef = useRef<HTMLInputElement>(null);
+  const amountGroupRef = useRef<HTMLDivElement>(null);
+  const amountCardRef = useRef<HTMLDivElement>(null);
+  const keypadWrapperRef = useRef<HTMLDivElement>(null);
+  const keypadToggleRef = useRef<HTMLButtonElement>(null);
+  const setupNoticeRef = useRef<HTMLDivElement>(null);
+  const fromRailRef = useRef<HTMLDivElement>(null);
+  const toRailRef = useRef<HTMLDivElement>(null);
+  const categoryRailRef = useRef<HTMLDivElement>(null);
   const templateNameInputRef = useRef<HTMLInputElement>(null);
   const saveTemplateButtonRef = useRef<HTMLButtonElement>(null);
+
+  const clearError = () => {
+    setError(null);
+    setErrorField(null);
+  };
+  const setFormError = (
+    message: string | null,
+    field: TransactionFormField | null = null,
+  ) => {
+    setError(message);
+    setErrorField(field);
+  };
+
+  // Toggling hideAmounts on clears any active amount reveal immediately.
+  if (hideAmounts !== prevHideAmounts) {
+    setPrevHideAmounts(hideAmounts);
+    if (hideAmounts && amountEditing) setAmountEditing(false);
+  }
 
   // Reset sticky form state and close sheet on auth/scope transitions
   const [hydratedScope, setHydratedScope] = useState<string | null>(null);
@@ -540,7 +690,9 @@ export function QuickAddSheet(): React.JSX.Element | null {
     setPrevScopeKey(scopeKey);
     setHydratedScope(null);
     setForm(createInitialFormState());
-    setError(null);
+    clearError();
+    setAmountEditing(false);
+    setValidationFocusRequest(null);
     setSelectedTemplateId(null);
     setActiveSuggestion(null);
     setStatusAnnouncement('');
@@ -756,7 +908,9 @@ export function QuickAddSheet(): React.JSX.Element | null {
     if (openingOrPrefillChanged) {
       setPrevOpen(true);
       setPrevPrefill(prefill);
-      setShowKeypad(true);
+      setShowKeypad(getDefaultKeypadOpen());
+      setAmountEditing(false);
+      setValidationFocusRequest(null);
       setForm(nextForm);
       setSelectedTemplateId(prefill?.templateId ?? null);
       setActiveSuggestion(prefill?.suggestionContext ?? null);
@@ -773,11 +927,11 @@ export function QuickAddSheet(): React.JSX.Element | null {
         : categoryCleared
           ? 'This category was removed. Choose a category below.'
           : nextAlert;
-      setError(combinedAlert);
+      setFormError(combinedAlert);
     } else if (stickyHydrated || accountCleared || categoryCleared) {
       setForm(nextForm);
       if (accountCleared || categoryCleared) {
-        setError(
+        setFormError(
           accountCleared
             ? ARCHIVED_ACCOUNT_ERROR
             : 'This category was removed. Choose a category below.',
@@ -794,6 +948,8 @@ export function QuickAddSheet(): React.JSX.Element | null {
   } else if (!isOpen && prevOpen) {
     setPrevOpen(false);
     setPrevPrefill(null);
+    setAmountEditing(false);
+    setValidationFocusRequest(null);
     setSelectedTemplateId(null);
     setActiveSuggestion(null);
     setShowAllTemplates(false);
@@ -806,12 +962,131 @@ export function QuickAddSheet(): React.JSX.Element | null {
     setSavedTemplateHint(null);
   }
 
+  const compactOrCoarse = isCompactOrCoarsePointer();
+  const shouldFocusAmountOnOpen = !compactOrCoarse && !hideAmounts;
+
   useDialogBehavior(dialogRef, {
     isOpen,
     onClose: closeQuickAdd,
     canClose: !isSubmitting,
-    initialFocusRef: amountInputRef,
+    initialFocusRef: shouldFocusAmountOnOpen ? amountInputRef : headingRef,
   });
+
+  // Outside-interaction remask independent of wrapper blur (Safari/touch taps
+  // on buttons do not move focus, so blur alone can leave the raw amount open).
+  useEffect(() => {
+    if (!isOpen || !amountEditing) return;
+    if (typeof document === 'undefined') return;
+    const handleOutsideInteraction = (event: Event) => {
+      const group = amountGroupRef.current;
+      const target = event.target;
+      if (group && target instanceof Node && group.contains(target)) return;
+      setAmountEditing(false);
+    };
+    document.addEventListener('pointerdown', handleOutsideInteraction, true);
+    document.addEventListener('focusin', handleOutsideInteraction, true);
+    return () => {
+      document.removeEventListener('pointerdown', handleOutsideInteraction, true);
+      document.removeEventListener('focusin', handleOutsideInteraction, true);
+    };
+  }, [isOpen, amountEditing]);
+
+  // Keypad Done unmounts the focused keypad button; keep focus inside the
+  // dialog on the Keypad toggle (never on the masked Amount input). Consume the
+  // one-shot request so later keypad collapses (Amount focus, validation, Hide
+  // pad) never steal focus back to the toggle.
+  useEffect(() => {
+    if (!isOpen || focusKeypadToggleNonce === 0 || showKeypad) return;
+    if (handledKeypadFocusNonceRef.current === focusKeypadToggleNonce) return;
+    handledKeypadFocusNonceRef.current = focusKeypadToggleNonce;
+    const toggle = keypadToggleRef.current;
+    if (toggle && toggle.isConnected) {
+      focusWithoutScroll(toggle);
+    }
+  }, [isOpen, showKeypad, focusKeypadToggleNonce]);
+
+  // Scroll the Amount card + custom keypad into view when the keypad is opened.
+  useEffect(() => {
+    if (!isOpen || !showKeypad || keypadScrollNonce === 0) return;
+    if (typeof window === 'undefined') return;
+    let cancelled = false;
+    const cancelFrame = scheduleFrame(() => {
+      if (cancelled) return;
+      const body = scrollBodyRef.current;
+      const amountCard = amountCardRef.current;
+      const keypad = keypadWrapperRef.current;
+      if (!body || !amountCard || !keypad) return;
+      scrollRangeIntoScrollBody(
+        body,
+        amountCard,
+        keypad,
+        !prefersReducedMotion(),
+      );
+    });
+    return () => {
+      cancelled = true;
+      cancelFrame();
+    };
+  }, [isOpen, showKeypad, keypadScrollNonce]);
+
+  // Client-side validation failure: scroll the invalid target inside the sheet
+  // body (reduced-motion aware) and move focus to it after the footer renders.
+  useEffect(() => {
+    if (!isOpen || !validationFocusRequest) return;
+    if (typeof window === 'undefined') return;
+    let cancelled = false;
+    const cancelFrame = scheduleFrame(() => {
+      if (cancelled) return;
+      const dialog = dialogRef.current;
+      if (!dialog) return;
+      const field = validationFocusRequest.field;
+      const resolveRailTarget = (rail: HTMLDivElement | null): HTMLElement | null => {
+        if (rail) {
+          const selected = rail.querySelector<HTMLElement>('[data-chip-selected="true"]');
+          if (selected) return selected;
+          const first = rail.querySelector<HTMLElement>('button');
+          if (first) return first;
+        }
+        return setupNoticeRef.current ?? rail;
+      };
+      let target: HTMLElement | null = null;
+      switch (field) {
+        case 'amount':
+          target = amountInputRef.current;
+          break;
+        case 'date':
+          target = dialog.querySelector<HTMLElement>('#quick-add-date');
+          break;
+        case 'feeAmount':
+          target = dialog.querySelector<HTMLElement>('#quick-add-fee-amount');
+          break;
+        case 'category':
+          target = resolveRailTarget(categoryRailRef.current);
+          break;
+        case 'fromAccount':
+        case 'bothAccounts':
+          target = resolveRailTarget(fromRailRef.current);
+          break;
+        case 'toAccount':
+        case 'refundToAccount':
+        case 'sameAccount':
+          target = resolveRailTarget(toRailRef.current);
+          break;
+      }
+      if (!target) return;
+      scrollRangeIntoScrollBody(
+        scrollBodyRef.current,
+        target,
+        target,
+        !prefersReducedMotion(),
+      );
+      focusWithoutScroll(target);
+    });
+    return () => {
+      cancelled = true;
+      cancelFrame();
+    };
+  }, [isOpen, validationFocusRequest]);
 
   // Persist only non-monetary sticky selections per verified auth scope.
   // Amount, fee, date, description, and template selection never enter storage.
@@ -843,6 +1118,8 @@ export function QuickAddSheet(): React.JSX.Element | null {
   const handleTypeChange = useCallback(
     (nextType: TransactionType) => {
       setError(null);
+      setErrorField(null);
+      setAmountEditing(false);
       setSelectedTemplateId(null);
       setForm((prev) => {
         if (prev.type === nextType) return prev;
@@ -865,6 +1142,8 @@ export function QuickAddSheet(): React.JSX.Element | null {
 
   const handleToggleRefund = useCallback(() => {
     setError(null);
+    setErrorField(null);
+    setAmountEditing(false);
     setSelectedTemplateId(null);
     setForm((prev) => {
       const nextIsRefund = !(
@@ -891,6 +1170,8 @@ export function QuickAddSheet(): React.JSX.Element | null {
 
   const handleToggleFee = useCallback(() => {
     setError(null);
+    setErrorField(null);
+    setAmountEditing(false);
     setSelectedTemplateId(null);
     setForm((prev) => {
       const enabled = prev.feeEnabled === 'true';
@@ -913,6 +1194,8 @@ export function QuickAddSheet(): React.JSX.Element | null {
   const handleCategorySelect = useCallback(
     (categoryName: string) => {
       setError(null);
+      setErrorField(null);
+      setAmountEditing(false);
       setSelectedTemplateId(null);
       setForm((prev) => ({
         ...prev,
@@ -933,8 +1216,10 @@ export function QuickAddSheet(): React.JSX.Element | null {
       setSelectedTemplateId(template.id);
       setActiveSuggestion(null);
       setError(result.alertMessage);
+      setErrorField(null);
       setTemplateError(null);
-      if (template.amount === null) {
+      setAmountEditing(false);
+      if (template.amount === null && !isCompactOrCoarsePointer()) {
         setTimeout(() => amountInputRef.current?.focus(), 0);
       }
     },
@@ -1062,6 +1347,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
       return;
     }
     setError(null);
+    setErrorField(null);
 
     if (!accountsLoading) {
       const accountCheck = sanitizeAccountSlots(form, accounts);
@@ -1088,17 +1374,23 @@ export function QuickAddSheet(): React.JSX.Element | null {
       toAccount: hasTo ? form.toAccount : '',
     };
 
-    const validationError = appendSetupHint(
-      validateTransactionForm(sanitizedForm),
-      {
-        accounts: getAccountPickerAccounts(accounts).length === 0,
-        categories:
-          categories.filter((category) => category.type === sanitizedForm.type)
-            .length === 0,
-      },
-    );
-    if (validationError) {
+    const validation = validateTransactionFormWithField(sanitizedForm);
+    const validationError = validation
+      ? appendSetupHint(validation.message, {
+          accounts: getAccountPickerAccounts(accounts).length === 0,
+          categories:
+            categories.filter((category) => category.type === sanitizedForm.type)
+              .length === 0,
+        })
+      : null;
+    if (validation && validationError) {
       setError(validationError);
+      setErrorField(validation.field);
+      validationNonceRef.current += 1;
+      setValidationFocusRequest({
+        field: validation.field,
+        nonce: validationNonceRef.current,
+      });
       return;
     }
 
@@ -1194,14 +1486,18 @@ export function QuickAddSheet(): React.JSX.Element | null {
       setShowAllTemplates(false);
       setTemplateSearch('');
       setError(null);
+      setErrorField(null);
+      setAmountEditing(false);
       closeQuickAdd();
     } catch (err) {
       if (err instanceof DuplicateOccurrenceError) {
         setError(err.message);
+        setErrorField(null);
       } else {
         const message =
           err instanceof Error ? err.message : 'Failed to add transaction';
         setError(message);
+        setErrorField(null);
       }
     } finally {
       submittingRef.current = false;
@@ -1278,6 +1574,61 @@ export function QuickAddSheet(): React.JSX.Element | null {
     'bg-[var(--accent-primary)] text-white shadow-xs';
   const chipUnselected =
     'bg-[var(--surface-subtle)] text-[var(--ink-secondary)] hover:bg-[var(--border-hairline)] hover:text-[var(--ink-primary)]';
+  const amountHidden = hideAmounts && !amountEditing;
+  const fromRailDescribedBy =
+    errorField === 'fromAccount' || errorField === 'bothAccounts'
+      ? 'quick-add-error'
+      : undefined;
+  const toRailDescribedBy =
+    errorField === 'toAccount' ||
+    errorField === 'refundToAccount' ||
+    errorField === 'sameAccount'
+      ? 'quick-add-error'
+      : undefined;
+  const categoryRailDescribedBy =
+    errorField === 'category' ? 'quick-add-error' : undefined;
+
+  const handleAmountGroupBlur = (event: React.FocusEvent<HTMLDivElement>) => {
+    const next = event.relatedTarget as Node | null;
+    if ((!next || !event.currentTarget.contains(next)) && amountEditing) {
+      setAmountEditing(false);
+    }
+  };
+
+  const handleAmountFocus = () => {
+    if (hideAmounts) setAmountEditing(true);
+    if (showKeypad && isCompactOrCoarsePointer()) {
+      setShowKeypad(false);
+    }
+  };
+
+  const handleToggleKeypad = () => {
+    if (showKeypad) {
+      setShowKeypad(false);
+      setAmountEditing(false);
+      return;
+    }
+    if (isCompactOrCoarsePointer()) {
+      amountInputRef.current?.blur();
+      setAmountEditing(false);
+    }
+    setShowKeypad(true);
+    setKeypadScrollNonce((nonce) => nonce + 1);
+  };
+
+  const handleKeypadChange = (next: string) => {
+    setError(null);
+    setErrorField(null);
+    setSelectedTemplateId(null);
+    if (hideAmounts) setAmountEditing(true);
+    setForm((prev) => ({ ...prev, amount: next }));
+  };
+
+  const handleKeypadDone = () => {
+    setShowKeypad(false);
+    setAmountEditing(false);
+    setFocusKeypadToggleNonce((nonce) => nonce + 1);
+  };
 
   return (
     <div
@@ -1299,10 +1650,14 @@ export function QuickAddSheet(): React.JSX.Element | null {
           {statusAnnouncement}
         </div>
         {/* Fixed header: drag handle, title/close, type tabs */}
-        <div className="shrink-0 px-5 pt-4 md:px-6 md:pt-5">
+        <div className="shrink-0 px-4 pt-3 md:px-6 md:pt-5">
           <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-[var(--border-hairline)] md:hidden" />
           <div className="flex items-center justify-between">
-            <h2 className="text-base font-semibold text-[var(--ink-primary)]">
+            <h2
+              ref={headingRef}
+              tabIndex={-1}
+              className="rounded-sm text-base font-semibold text-[var(--ink-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)] focus:ring-offset-2 focus:ring-offset-[var(--surface-card)] focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--surface-card)]"
+            >
               Quick Add
             </h2>
             <button
@@ -1354,12 +1709,14 @@ export function QuickAddSheet(): React.JSX.Element | null {
           <div
             ref={scrollBodyRef}
             data-testid="quick-add-scroll-body"
-            className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-5 py-4 md:px-6"
+            className="min-h-0 flex-1 space-y-3 overflow-x-hidden overflow-y-auto overscroll-contain px-4 py-3 md:space-y-4 md:px-6 md:py-4"
           >
           {(missingActiveAccounts || missingCategoriesForType) && (
             <div
+              ref={setupNoticeRef}
+              tabIndex={-1}
               data-testid="quick-add-setup-notice"
-              className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)] px-3.5 py-2.5 text-xs ink-secondary"
+              className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)] px-3.5 py-2.5 text-xs ink-secondary focus:outline-none focus:ring-2 focus:ring-[var(--accent-ring)] focus:ring-offset-2 focus:ring-offset-[var(--surface-card)]"
             >
               <p className="font-medium ink-primary">Finish setting up before saving</p>
               <ul className="mt-1.5 space-y-1">
@@ -1487,11 +1844,6 @@ export function QuickAddSheet(): React.JSX.Element | null {
                       {amountLabel !== null && (
                         <span className="tabular-money ml-1 shrink-0 text-xs font-normal">
                           · {amountLabel}
-                        </span>
-                      )}
-                      {broken && (
-                        <span className="sr-only">
-                          Needs template update ({brokenWarnings.join(', ')})
                         </span>
                       )}
                     </button>
@@ -1633,61 +1985,81 @@ export function QuickAddSheet(): React.JSX.Element | null {
             </div>
           )}
 
-          {/* Amount Display + Direct Input */}
-          <div className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)]/60 px-4 py-3 transition focus-within:border-[var(--accent-ring)] focus-within:ring-2 focus-within:ring-[var(--accent-ring)]">
-            <div className="flex items-baseline gap-2">
-              <span className="font-mono text-2xl font-semibold text-[var(--ink-muted)]">
-                ₱
-              </span>
-              <MaskedInput
-                ref={amountInputRef}
-                masked={hideAmounts}
-                type="text"
-                inputMode="decimal"
-                aria-label="Amount"
-                placeholder="0.00"
-                value={form.amount}
-                onChange={(e) => {
-                  setError(null);
-                  setSelectedTemplateId(null);
-                  setForm((prev) => ({ ...prev, amount: e.target.value }));
-                }}
-                className="min-h-11 w-full bg-transparent font-mono text-3xl font-semibold tabular-nums text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:outline-none lg:min-h-0"
-              />
-              <button
-                type="button"
-                onClick={() => setShowKeypad((prev) => !prev)}
-                aria-expanded={showKeypad}
-                className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-lg px-2 py-1 text-xs font-medium text-[var(--ink-secondary)] hover:bg-[var(--surface-card)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:min-h-9 lg:min-w-9"
-              >
-                {showKeypad ? 'Hide pad' : 'Keypad'}
-              </button>
+          {/* Amount Display + Direct Input + Inline Numeric Keypad */}
+          <div ref={amountGroupRef} onBlur={handleAmountGroupBlur} className="space-y-3 md:space-y-4">
+            <div
+              ref={amountCardRef}
+              className="rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)]/60 px-4 py-3 transition focus-within:border-[var(--accent-ring)] focus-within:ring-2 focus-within:ring-[var(--accent-ring)]"
+            >
+              <div className="flex items-baseline gap-2">
+                {!amountHidden && (
+                  <span className="font-mono text-2xl font-semibold text-[var(--ink-muted)]">
+                    ₱
+                  </span>
+                )}
+                <input
+                  ref={amountInputRef}
+                  type="text"
+                  inputMode="decimal"
+                  aria-label="Amount"
+                  aria-invalid={errorField === 'amount' ? true : undefined}
+                  aria-describedby={
+                    errorField === 'amount' ? 'quick-add-error' : undefined
+                  }
+                  placeholder={amountHidden ? '****' : '0.00'}
+                  value={amountHidden ? '' : form.amount}
+                  onFocus={handleAmountFocus}
+                  onPointerDown={() => {
+                    if (hideAmounts) setAmountEditing(true);
+                  }}
+                  onChange={(e) => {
+                    setError(null);
+                    setErrorField(null);
+                    setSelectedTemplateId(null);
+                    if (hideAmounts) setAmountEditing(true);
+                    setForm((prev) => ({ ...prev, amount: e.target.value }));
+                  }}
+                  className="min-h-11 w-full bg-transparent font-mono text-3xl font-semibold tabular-nums text-[var(--ink-primary)] placeholder:text-[var(--ink-muted)] focus:outline-none lg:min-h-0"
+                />
+                <button
+                  ref={keypadToggleRef}
+                  type="button"
+                  onClick={handleToggleKeypad}
+                  aria-expanded={showKeypad}
+                  aria-controls={showKeypad ? 'quick-add-keypad' : undefined}
+                  className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-lg px-2 py-1 text-xs font-medium text-[var(--ink-secondary)] hover:bg-[var(--surface-card)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:min-h-9 lg:min-w-9"
+                >
+                  {showKeypad ? 'Hide pad' : 'Keypad'}
+                </button>
+              </div>
+
+              {evaluated.hasOperator && evaluated.value !== null && (
+                <div
+                  data-testid="amount-evaluated-preview"
+                  className="mt-1 font-mono text-sm font-medium tabular-nums text-[var(--ink-secondary)]"
+                >
+                  = {formatSignedPhp(evaluated.value, { hideAmounts })}
+                </div>
+              )}
             </div>
 
-            {evaluated.hasOperator && evaluated.value !== null && (
+            {showKeypad && (
               <div
-                data-testid="amount-evaluated-preview"
-                className="mt-1 font-mono text-sm font-medium tabular-nums text-[var(--ink-secondary)]"
+                ref={keypadWrapperRef}
+                id="quick-add-keypad"
+                className="rounded-xl bg-[var(--surface-subtle)]/70 p-2"
               >
-                = {formatSignedPhp(evaluated.value, { hideAmounts })}
+                <NumericKeypad
+                  value={form.amount}
+                  onInteraction={() => {
+                    if (hideAmounts) setAmountEditing(true);
+                  }}
+                  onChange={handleKeypadChange}
+                  onDone={handleKeypadDone}
+                />
               </div>
             )}
           </div>
-
-          {/* Inline Numeric Keypad */}
-          {showKeypad && (
-            <div className="rounded-xl bg-[var(--surface-subtle)]/70 p-2">
-              <NumericKeypad
-                value={form.amount}
-                onChange={(next) => {
-                  setError(null);
-                  setSelectedTemplateId(null);
-                  setForm((prev) => ({ ...prev, amount: next }));
-                }}
-                onDone={() => setShowKeypad(false)}
-              />
-            </div>
-          )}
 
           {/* Account Chips */}
           {showFromAccount && (
@@ -1695,7 +2067,12 @@ export function QuickAddSheet(): React.JSX.Element | null {
               <div className="mb-1.5 text-xs font-medium text-[var(--ink-muted)]">
                 From Account
               </div>
-              <ChipStrip label="From Account" selectedKey={form.fromAccount || null}>
+              <ChipStrip
+                label="From Account"
+                selectedKey={form.fromAccount || null}
+                containerRef={fromRailRef}
+                describedBy={fromRailDescribedBy}
+              >
                 {pickerAccounts.length === 0 ? (
                   <span className="text-xs text-[var(--ink-muted)]">No accounts available</span>
                 ) : (
@@ -1709,6 +2086,8 @@ export function QuickAddSheet(): React.JSX.Element | null {
                         data-chip-selected={selected ? 'true' : 'false'}
                         onClick={() => {
                           setError(null);
+                          setErrorField(null);
+                          setAmountEditing(false);
                           setSelectedTemplateId(null);
                           setForm((prev) => ({ ...prev, fromAccount: acc.id }));
                         }}
@@ -1733,7 +2112,12 @@ export function QuickAddSheet(): React.JSX.Element | null {
                   </span>
                 )}
               </div>
-              <ChipStrip label={toAccountLabel} selectedKey={form.toAccount || null}>
+              <ChipStrip
+                label={toAccountLabel}
+                selectedKey={form.toAccount || null}
+                containerRef={toRailRef}
+                describedBy={toRailDescribedBy}
+              >
                 {pickerAccounts.length === 0 ? (
                   <span className="text-xs text-[var(--ink-muted)]">No accounts available</span>
                 ) : (
@@ -1747,6 +2131,8 @@ export function QuickAddSheet(): React.JSX.Element | null {
                         data-chip-selected={selected ? 'true' : 'false'}
                         onClick={() => {
                           setError(null);
+                          setErrorField(null);
+                          setAmountEditing(false);
                           setSelectedTemplateId(null);
                           setForm((prev) => ({ ...prev, toAccount: acc.id }));
                         }}
@@ -1797,6 +2183,10 @@ export function QuickAddSheet(): React.JSX.Element | null {
                         masked={hideAmounts}
                         id="quick-add-fee-amount"
                         data-testid="input-transfer-fee"
+                        aria-invalid={errorField === 'feeAmount' ? true : undefined}
+                        aria-describedby={
+                          errorField === 'feeAmount' ? 'quick-add-error' : undefined
+                        }
                         type="number"
                         inputMode="decimal"
                         step="0.01"
@@ -1805,6 +2195,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
                         value={form.feeAmount ?? ''}
                         onChange={(e) => {
                           setError(null);
+                          setErrorField(null);
                           setSelectedTemplateId(null);
                           setForm((prev) => ({
                             ...prev,
@@ -1818,6 +2209,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
                           type="button"
                           onClick={() => {
                             setError(null);
+                            setErrorField(null);
                             setSelectedTemplateId(null);
                             setForm((prev) => ({ ...prev, feeAmount: '15' }));
                           }}
@@ -1829,6 +2221,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
                           type="button"
                           onClick={() => {
                             setError(null);
+                            setErrorField(null);
                             setSelectedTemplateId(null);
                             setForm((prev) => ({ ...prev, feeAmount: '25' }));
                           }}
@@ -1853,6 +2246,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
                         value={feeCategoryValue}
                         onChange={(e) => {
                           setError(null);
+                          setErrorField(null);
                           setSelectedTemplateId(null);
                           setForm((prev) => ({
                             ...prev,
@@ -1894,7 +2288,12 @@ export function QuickAddSheet(): React.JSX.Element | null {
             <div className="mb-1.5 text-xs font-medium text-[var(--ink-muted)]">
               Category
             </div>
-            <ChipStrip label="Category" selectedKey={form.category || null}>
+            <ChipStrip
+              label="Category"
+              selectedKey={form.category || null}
+              containerRef={categoryRailRef}
+              describedBy={categoryRailDescribedBy}
+            >
               {filteredCategories.length === 0 ? (
                 <span className="text-xs text-[var(--ink-muted)]">
                   {categoriesLoading ? 'Loading categories…' : 'No categories for this type'}
@@ -1931,9 +2330,14 @@ export function QuickAddSheet(): React.JSX.Element | null {
               <input
                 id="quick-add-date"
                 type="date"
+                aria-invalid={errorField === 'date' ? true : undefined}
+                aria-describedby={
+                  errorField === 'date' ? 'quick-add-error' : undefined
+                }
                 value={form.date}
                 onChange={(e) => {
                   setError(null);
+                  setErrorField(null);
                   setSelectedTemplateId(null);
                   setForm((prev) => ({ ...prev, date: e.target.value }));
                 }}
@@ -2078,6 +2482,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
                 error === DESTINATION_ACCOUNT_GUIDANCE;
               return (
                 <div
+                  id="quick-add-error"
                   role={isNeutralGuidance ? 'status' : 'alert'}
                   data-testid={isNeutralGuidance ? 'quick-add-guidance' : undefined}
                   className={

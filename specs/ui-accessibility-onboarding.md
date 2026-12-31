@@ -75,6 +75,14 @@ Disabled controls and placeholder text keep their existing styling. Inactive con
 - Open: renders an accessible dialog (`role="dialog"`, `aria-modal="true"`) supporting `Escape` and backdrop dismissal, `Ctrl/Cmd+Enter` submit, and `isScopeVerified` fail-closed dismissal.
 - Verification lives in `e2e/quick-add-summary.spec.ts` (`Quick Add sheet accessibility & focus behavior`).
 
+### QuickAdd focus, keypad, masking & validation (v0.38.2, DD-126)
+
+- **Initial focus:** only desktop/fine-pointer with `hideAmounts` off focuses the Amount input on open (empty or raw prefill allowed); compact `<md` / coarse-pointer opens and **any** `hideAmounts` on open (empty or prefilled) focus the dialog heading inside the focus trap (no OS keyboard, no auto-reveal). Tab trap/Escape/focus restore/body scroll lock remain `useDialogBehavior`.
+- **Keypad & focus:** `<md` defaults the custom keypad collapsed (`Keypad` toggle, `aria-controls="quick-add-keypad"` only while open); `md+` keeps it expanded. Compact/coarse: no Amount autofocus; focusing Amount collapses an open custom keypad; opening keypad blurs Amount and waits for keypad interaction before revealing masked prefill; opening scrolls Amount+keypad into the body view (reduced motion aware); collapsed keypad is unmounted. `Done` moves focus to the Keypad toggle inside the trap after unmounting the keypad button.
+- **hideAmounts active editing:** keypad/native editing reveals raw Amount + `₱` prefix only during the active session; Done (including zero prior keypad interactions), Hide pad, outside focus or pointer/touch interaction (independent of blur), close, and hideAmounts toggle-on re-mask and hide the prefix; preview stays `= ****`; fee/template masking intact.
+- **Validation:** client-side submit failure links `#quick-add-error` (`aria-describedby`, `aria-invalid` on inputs; `aria-describedby` on rail groups), scrolls inside the body, and focuses the invalid input/chip or focusable setup notice fallback; same-account → To rail, both-accounts → From rail. Programmatic focus targets (heading, setup notice, rail wrapper fallback) show a visible token focus ring. Neutral due/source guidance and async save errors never steal focus; alert/status roles preserved.
+- **Hierarchy:** keypad `Done` uses neutral operator styling; footer Save remains the single primary action. Broken-template chips never widen/pan the scroll body. See [`quick-add-ux-pass.md`](quick-add-ux-pass.md) and `e2e/quick-add-ux-pass.spec.ts`.
+
 ### Empty states
 
 Dashboard, Transactions, and Available Balance each show `No data yet`, setup guidance for the screen's actual prerequisite, and one `Open Settings` link to `/settings`.

@@ -184,4 +184,21 @@ describe('NumericKeypad', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Equals' }));
     expect(screen.getByTestId('keypad-value').textContent).toBe('100+');
   });
+
+  test('Done uses neutral operator styling while remaining labeled Done, and onInteraction fires for keypad keys', () => {
+    const onInteraction = jest.fn();
+    render(<NumericKeypad value="" onChange={jest.fn()} onInteraction={onInteraction} />);
+    const done = screen.getByRole('button', { name: 'Done' });
+    expect(done.className).toContain('bg-[var(--surface-subtle)]');
+    expect(done.className).not.toContain('var(--accent-primary)');
+    expect(done.className).toContain('h-12');
+
+    fireEvent.click(screen.getByRole('button', { name: '7' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Decimal point' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Backspace' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Equals' }));
+    fireEvent.click(done);
+    expect(onInteraction).toHaveBeenCalledTimes(6);
+  });
 });

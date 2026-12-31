@@ -1,6 +1,6 @@
 # Spec: QuickAdd Templates & Due/Payday Suggestions (`v0.34.0`)
 
-**Status:** ✅ Done locally (`v0.34.0`, IDB `v21`, local/reviewable migration `021`)
+**Status:** ✅ Done locally (`v0.34.0`, IDB `v21`, local/reviewable migration `021`; QuickAdd masking/keypad refinements `v0.38.2` DD-126 did not change template strip/picker behavior)
 **Scope:** Slice A (user-defined QuickAdd transaction templates) + Slice B (derived due/payday suggestions with explicit confirmation). **No silent or automatic ledger writes.**
 
 ---
@@ -89,7 +89,7 @@ interface OccurrenceResolution {
 | Due card placement | Full-width conditional `DueSuggestionsCard` directly below `OverviewHero` above the 12-col grid, only when current month has active or handled suggestions. Updated locked Overview order: **Hero → Due & Payday (conditional) → Budget/editor → Cash Flow Trend → Recent → Balance Sheet → Accounts → Breakdown**. No new Plan tab, Header pill, or BottomNav slot. |
 | Confirmation & decoupling | `Review & Log` opens QuickAdd prefilled with `date: getToday()` + `suggestionContext` banner; `addConfirmedDueTransaction` atomically writes transaction + queue + occurrence resolution (updates existing skipped row if present; rejects already-logged `occurrenceKey` with `DuplicateOccurrenceError`). Payout/Installment checkmarks are not mutated. `Skip` stores `status: 'skipped'` only for that occurrence; Undo/Restore deletes resolution(s). |
 | Template management | `Save as template` inline disclosure in QuickAdd (non-posting, stays open) + `Settings → Templates` (`/settings?section=templates`) with desktop table/mobile cards, keyboard reorder, ConfirmDialog delete, read-only lock, broken-reference warnings; QuickAdd shows template `ChipStrip` only when ≥1 template (first 8 + `All (N)` searchable picker). |
-| Safety & privacy | Archived/missing account and missing category clear affected slot with inline `role="alert"`; category rename propagates to templates via `updateCategory`; `hideAmounts` masks every amount including aria labels; scope-locked read-only disables mutations with token disabled classes; no raw palette/opacity dimming; ≥44px controls below `lg`; focus/live-region/touch/reduced-motion compliance. |
+| Safety & privacy | Archived/missing account and missing category clear affected slot with inline `role="alert"`; category rename propagates to templates via `updateCategory`; `hideAmounts` masks every amount including aria labels; scope-locked read-only disables mutations with token disabled classes; no raw palette/opacity dimming; ≥44px controls below `lg`; focus/live-region/touch/reduced-motion compliance. **v0.38.2 (DD-126):** QuickAdd template strip/picker behavior is unchanged (picker close-on-select, chip wrapping, and search remain deferred); selecting a template with a non-empty amount keeps the amount masked until deliberate focus/keypad editing, and broken-template chips never widen/pan the scroll body (relative scroll track, combined `aria-label`, clipped scroll body) — see [`quick-add-ux-pass.md`](quick-add-ux-pass.md). |
 
 ---
 

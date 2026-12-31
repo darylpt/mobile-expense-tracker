@@ -63,8 +63,9 @@ value; blur re-masks; parent state/save payloads/validation stay unchanged.
 **Required input behavior (reusable helper/component preferred):**
 - Unfocused + `hideAmounts`: rendered input value is empty (`''`) with placeholder `****` (and no
   raw amount in DOM `value` attributes/innerHTML/aria text). Do not leak via formatted
-  leading/trailing amount suffix or title/aria-label; currency prefix may hide or remain as
-  static symbol (prefer hiding numeric value only; avoid literal amount copy).
+  leading/trailing amount suffix or title/aria-label; currency prefix is hidden
+  (aligned with DESIGN.md/DD-115 and DD-126 QuickAdd active-editing clarification;
+  prefer hiding numeric value only; avoid literal amount copy).
 - Focused: shows the actual draft value with normal placeholder/suffix for editing.
 - Blur: re-masks to empty/`****`.
 - When `hideAmounts` toggles on while any field is focused, clear its revealed state/mask (via
