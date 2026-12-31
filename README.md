@@ -170,8 +170,14 @@ amounts respect the header hide-amounts toggle. See the
 Accounts hub with `?tab=accounts|reconcile|stocks` roving-keyboard tabs: account
 cards with links to derived passbook statements, inline reconciliation list and
 drawer, and an embedded Portfolio summary driven by Stocks holdings. Historical
-accounts stay visible (including archived cards); detail pages show the
-per-account passbook with consumer/accounting header modes.
+accounts stay visible (including archived cards); account-scoped `+ Add` / Pay
+shortcuts lock the target account across Outflow/Inflow/Refund/Transfer. Detail
+pages show the per-account passbook with consumer/accounting header modes and
+an explicit Edit action in expanded row/card details using the shared
+`EditTransactionModal` (archived accounts stay editable while new entries stay
+disabled); `View in Ledger →` opens `/transactions` filtered to that account
+across all months. See the
+[account entry & passbook editing spec](specs/account-ledger-entry-and-edit.md).
 
 ### `/plan` (`?tab=budgets|payout|bills`) — Plan Hub
 

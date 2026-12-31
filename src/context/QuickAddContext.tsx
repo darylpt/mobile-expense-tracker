@@ -8,6 +8,9 @@
 
 import React, { createContext, useCallback, useContext, useMemo, useState } from 'react';
 import type { DueSourceKind, TransactionEntryKind, TransactionType } from '@/types';
+import type { QuickAddAccountContext } from '@/lib/account-entry';
+
+export type { AccountEntryDirection, QuickAddAccountContext } from '@/lib/account-entry';
 
 export interface QuickAddSuggestionContext {
   occurrenceKey: string;
@@ -31,6 +34,8 @@ export interface QuickAddPrefill {
   feeCategory?: string;
   templateId?: string;
   suggestionContext?: QuickAddSuggestionContext;
+  /** Ephemeral account shortcut context; wins over conflicting account fields. */
+  accountContext?: QuickAddAccountContext;
 }
 
 export interface QuickAddContextValue {

@@ -1,6 +1,6 @@
 # Spec: Transaction Editing
 
-**Status:** Done (v0.17.1)
+**Status:** Done (v0.17.1; account passbook entry point added `v0.39.0`)
 **Scope:** Add edit capability to existing transactions and keep the responsive create-entry action from re-rendering the full transaction list. Delete already exists in `TransactionList.tsx`.
 
 ---
@@ -98,6 +98,16 @@ New file: `src/components/summary/AddTransactionButton.tsx`
 
 The search draft tracks the last observed URL `q` value. A guarded render-time adjustment resets the draft only when `q` changes externally, preserving local typing without a state-setting effect. Enter or blur commits the draft to the URL; the committed query is mirrored with the other allowlisted filters. Persistence is owned by the transaction-filter contract, not by the draft synchronization itself. The regression contract is covered by `TransactionList.test.tsx` (search draft sync).
 
+### 3.7 Account passbook entry point (v0.39.0)
+
+The account passbook reuses the same `EditTransactionModal` without creating a second form:
+
+- `AccountPassbookTable` accepts optional `onEditTransaction?: (transaction: Transaction) => void`; it does not embed the modal. Expanded desktop row details and expanded mobile card details render an explicit **Edit** action alongside `View in Ledger →` only when the callback is present. Row click/expand remains inspection and Edit never toggles expansion.
+- The mobile passbook card outer element is not `role="button"`; the summary is a real `<button type="button" aria-expanded aria-controls>` with keyboard activation/focus ring/44px target, and Edit / `View in Ledger` live in the expanded details sibling (no nested interactive controls).
+- `AccountDetailContent` owns `editingTx` state and mounts one `<EditTransactionModal transaction={editingTx} onClose={() => setEditingTx(null)} />`; saving goes through existing `TransactionContext.updateTransaction` and refreshes row/running balance/ending balance/open Reconcile expected/difference in-session without reload or snapshot rewrite. Transfers stay a single row updating both derived account passbooks; reconciliation adjustment edits keep immutable type/account/kind fields; archived-account edit stays available while Add Entry is disabled.
+- Both `View in Ledger →` links use `/transactions?account=<encoded account id>&month=all` with existing allowlisted filter params via plain document navigation (so a detail `?id=` query cannot race filter hydration).
+- No Delete action or adjustment-history/edit UI was added to `ReconcileDrawer` or `/available-balance`. See [`account-ledger-entry-and-edit.md`](account-ledger-entry-and-edit.md).
+
 ## 4. Files to modify
 
 | File | Change |
@@ -108,6 +118,9 @@ The search draft tracks the last observed URL `q` value. A guarded render-time a
 | `src/components/summary/AddTransactionButton.tsx` | **New** — leaf Add button owning the create modal state |
 | `src/components/summary/TransactionList.tsx` | Add Edit button + modal; render leaf Add buttons |
 | `src/components/summary/TransactionList.test.tsx` | **New** — Add toggle does not re-invoke `useTransactionContext` |
+| `src/components/accounts/AccountPassbookTable.tsx` | `v0.39.0` — optional `onEditTransaction`, desktop/mobile Edit actions, accessible mobile card, filtered Ledger deep link |
+| `src/app/accounts/detail/page.tsx` | `v0.39.0` — owns `editingTx` + `EditTransactionModal`, passes callback to passbook |
+| `src/components/accounts/AccountPassbookTable.test.tsx`, `src/app/accounts/detail/page.test.tsx`, `e2e/account-ledger-entry-edit.spec.ts` | `v0.39.0` — passbook Edit/callback/mobile a11y/modal save-refresh/archived/ledger link coverage |
 
 ## 5. Accessibility requirements
 

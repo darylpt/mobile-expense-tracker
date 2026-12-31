@@ -3375,3 +3375,368 @@ describe('QuickAdd polish pass W1-W5', () => {
     await waitFor(() => expect(document.activeElement).toBe(notice));
   });
 });
+
+describe('QuickAddSheet account-scoped entry', () => {
+  function makeScopedTemplate(): TransactionTemplate {
+    return {
+      id: 'tpl-scoped',
+      name: 'Scoped Template',
+      type: 'expense',
+      entryKind: 'standard',
+      amount: 99,
+      category: 'Food',
+      categoryId: 'cat-food',
+      fromAccount: 'acc-cash',
+      toAccount: null,
+      description: '',
+      feeAmount: 0,
+      feeCategory: null,
+      feeCategoryId: null,
+      schedule: null,
+      sortOrder: 0,
+      createdAt: 1,
+      updatedAt: 1,
+    };
+  }
+
+  beforeEach(() => {
+    mockTransactionsLoading = false;
+    mockAccountsLoading = false;
+    mockAccounts = BASE_MOCK_ACCOUNTS;
+    mockCategories = BASE_MOCK_CATEGORIES;
+    mockTemplates = [];
+    mockHideAmounts = false;
+    mockAddTransaction.mockReset();
+    mockAddTransaction.mockResolvedValue('tx-new');
+    mockAddTemplate.mockReset();
+    mockAddTemplate.mockImplementation(async (input: Partial<TransactionTemplate>) => ({
+      ...input,
+      id: `tpl-${Math.random().toString(36).slice(2, 8)}`,
+      sortOrder: 0,
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    }));
+    mockAddConfirmedDueTransaction.mockReset();
+    mockAddConfirmedDueTransaction.mockResolvedValue({
+      transactionId: 'tx-confirmed',
+      resolution: { id: 'occ-1', status: 'logged' },
+    });
+    mockGetAllOccurrenceResolutions.mockReset();
+    mockGetAllOccurrenceResolutions.mockResolvedValue([]);
+    mockRefreshTransactions.mockClear();
+  });
+
+  test('outflow submits the locked account as fromAccount and hides the locked account chip rail', async () => {
+    render(
+      <QuickAddProvider>
+        <TestHarness
+          prefill={{
+            accountContext: { accountId: 'acc-bpi' },
+            category: 'Food',
+          }}
+        />
+      </QuickAddProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Open Prefilled' }));
+
+    expect(screen.getByTestId('quick-add-account-context-label').textContent).toBe('From BPI');
+    expect(screen.queryByRole('group', { name: 'From Account' })).toBeNull();
+    expect(screen.queryByRole('group', { name: 'To Account' })).toBeNull();
+
+    fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '250' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Expense' }));
+    await waitFor(() => expect(mockAddTransaction).toHaveBeenCalledTimes(1));
+    expect(mockAddTransaction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'expense',
+        entryKind: 'standard',
+        fromAccount: 'acc-bpi',
+        toAccount: null,
+      }),
+    );
+  });
+
+  test('switching Outflow <-> Inflow keeps the locked account on the correct side', async () => {
+    render(
+      <QuickAddProvider>
+        <TestHarness
+          prefill={{
+            accountContext: { accountId: 'acc-bpi' },
+            category: 'Food',
+          }}
+        />
+      </QuickAddProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Open Prefilled' }));
+
+    const typeGroup = screen.getByRole('group', { name: 'Transaction type' });
+    fireEvent.click(within(typeGroup).getByRole('button', { name: 'Income' }));
+    expect(screen.getByTestId('quick-add-account-context-label').textContent).toBe('To BPI');
+    expect(screen.queryByRole('group', { name: 'To Account' })).toBeNull();
+
+    fireEvent.click(within(typeGroup).getByRole('button', { name: 'Expense' }));
+    expect(screen.getByTestId('quick-add-account-context-label').textContent).toBe('From BPI');
+
+    fireEvent.click(within(typeGroup).getByRole('button', { name: 'Income' }));
+    fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '300' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Income' }));
+    await waitFor(() => expect(mockAddTransaction).toHaveBeenCalledTimes(1));
+    expect(mockAddTransaction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'income',
+        fromAccount: null,
+        toAccount: 'acc-bpi',
+      }),
+    );
+  });
+
+  test('refund toggle maps the locked account to toAccount and switching back restores fromAccount', async () => {
+    render(
+      <QuickAddProvider>
+        <TestHarness
+          prefill={{
+            accountContext: { accountId: 'acc-bpi' },
+            category: 'Food',
+          }}
+        />
+      </QuickAddProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Open Prefilled' }));
+    const refundToggle = screen.getByTestId('toggle-refund-mode');
+
+    fireEvent.click(refundToggle);
+    expect(screen.getByTestId('quick-add-account-context-label').textContent).toBe(
+      'Refund to BPI',
+    );
+    fireEvent.click(refundToggle);
+    expect(screen.getByTestId('quick-add-account-context-label').textContent).toBe('From BPI');
+
+    fireEvent.click(refundToggle);
+    fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '80' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Expense' }));
+    await waitFor(() => expect(mockAddTransaction).toHaveBeenCalledTimes(1));
+    expect(mockAddTransaction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'expense',
+        entryKind: 'refund',
+        fromAccount: null,
+        toAccount: 'acc-bpi',
+      }),
+    );
+  });
+
+  test('transfer direction control flips the locked leg, preserves counterparty, and excludes locked/archived accounts', async () => {
+    render(
+      <QuickAddProvider>
+        <TestHarness
+          prefill={{
+            type: 'transaction',
+            accountContext: { accountId: 'acc-bpi' },
+            category: 'Transfer',
+          }}
+        />
+      </QuickAddProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Open Prefilled' }));
+
+    expect(screen.getByTestId('quick-add-account-context-label').textContent).toBe('From BPI');
+    const outButton = screen.getByRole('button', { name: 'Out of BPI' });
+    const inButton = screen.getByRole('button', { name: 'Into BPI' });
+    expect(outButton.getAttribute('aria-pressed')).toBe('true');
+    expect(inButton.getAttribute('aria-pressed')).toBe('false');
+
+    const toGroup = screen.getByRole('group', { name: 'To Account' });
+    expect(within(toGroup).queryByRole('button', { name: 'BPI' })).toBeNull();
+    expect(within(toGroup).queryByRole('button', { name: /Old GoTyme/ })).toBeNull();
+    fireEvent.click(within(toGroup).getByRole('button', { name: 'GCash' }));
+
+    fireEvent.click(inButton);
+    expect(screen.getByTestId('quick-add-account-context-label').textContent).toBe('Into BPI');
+    expect(screen.getByRole('button', { name: 'Into BPI' }).getAttribute('aria-pressed')).toBe(
+      'true',
+    );
+    const fromGroup = screen.getByRole('group', { name: 'From Account' });
+    expect(
+      within(fromGroup).getByRole('button', { name: 'GCash' }).getAttribute('aria-pressed'),
+    ).toBe('true');
+
+    fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '400' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Transfer' }));
+    await waitFor(() => expect(mockAddTransaction).toHaveBeenCalledTimes(1));
+    expect(mockAddTransaction).toHaveBeenCalledWith(
+      expect.objectContaining({
+        type: 'transaction',
+        fromAccount: 'acc-gcash',
+        toAccount: 'acc-bpi',
+      }),
+    );
+  });
+
+  test('rejects a self-transfer and clears an archived counterparty while open', () => {
+    const scopedTransfer: QuickAddPrefill = {
+      type: 'transaction',
+      accountContext: { accountId: 'acc-bpi' },
+      toAccount: 'acc-bpi',
+      category: 'Transfer',
+    };
+    const renderTree = () => (
+      <QuickAddProvider>
+        <TestHarness prefill={scopedTransfer} />
+      </QuickAddProvider>
+    );
+    const { rerender } = render(renderTree());
+    fireEvent.click(screen.getByRole('button', { name: 'Open Prefilled' }));
+    fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '100' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Transfer' }));
+    expect(mockAddTransaction).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert').textContent).toBe(
+      'Please select both From Account and To Account.',
+    );
+
+    // Switch to choosing GCash then archive that counterparty while open.
+    const toGroup = screen.getByRole('group', { name: 'To Account' });
+    fireEvent.click(within(toGroup).getByRole('button', { name: 'GCash' }));
+    expect(
+      within(toGroup).getByRole('button', { name: 'GCash' }).getAttribute('aria-pressed'),
+    ).toBe('true');
+
+    mockAccounts = mockAccounts.map((account) =>
+      account.id === 'acc-gcash' ? { ...account, archived: true } : account,
+    );
+    rerender(renderTree());
+
+    expect(screen.getByRole('alert').textContent).toBe(
+      'One or more selected accounts are archived or unavailable. Choose an active account.',
+    );
+    const nextToGroup = screen.getByRole('group', { name: 'To Account' });
+    expect(within(nextToGroup).queryByRole('button', { name: 'GCash' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Save Transfer' }));
+    expect(mockAddTransaction).not.toHaveBeenCalled();
+  });
+
+  test('keeps the archived counterparty error visible across field edits until an active counterparty is chosen', () => {
+    const scopedTransfer: QuickAddPrefill = {
+      type: 'transaction',
+      accountContext: { accountId: 'acc-bpi' },
+      category: 'Transfer',
+    };
+    const renderTree = () => (
+      <QuickAddProvider>
+        <TestHarness prefill={scopedTransfer} />
+      </QuickAddProvider>
+    );
+    const { rerender } = render(renderTree());
+    fireEvent.click(screen.getByRole('button', { name: 'Open Prefilled' }));
+    const toGroup = screen.getByRole('group', { name: 'To Account' });
+    fireEvent.click(within(toGroup).getByRole('button', { name: 'GCash' }));
+
+    mockAccounts = mockAccounts.map((account) =>
+      account.id === 'acc-gcash' ? { ...account, archived: true } : account,
+    );
+    rerender(renderTree());
+    expect(screen.getByRole('alert').textContent).toBe(
+      'One or more selected accounts are archived or unavailable. Choose an active account.',
+    );
+    fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '75' } });
+    expect(screen.getByRole('alert').textContent).toBe(
+      'One or more selected accounts are archived or unavailable. Choose an active account.',
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Save Transfer' }));
+    expect(mockAddTransaction).not.toHaveBeenCalled();
+
+    const nextToGroup = screen.getByRole('group', { name: 'To Account' });
+    fireEvent.click(within(nextToGroup).getByRole('button', { name: 'Cash' }));
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+
+  test('archived locked account blocks submit and keeps the inline archived error', () => {
+    render(
+      <QuickAddProvider>
+        <TestHarness
+          prefill={{
+            accountContext: { accountId: 'acc-archived' },
+            category: 'Food',
+          }}
+        />
+      </QuickAddProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Open Prefilled' }));
+
+    expect(screen.getByTestId('quick-add-account-context-label').textContent).toBe(
+      'From Old GoTyme',
+    );
+    expect(screen.getByRole('alert').textContent).toBe(
+      'One or more selected accounts are archived or unavailable. Choose an active account.',
+    );
+    fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '50' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Expense' }));
+    expect(mockAddTransaction).not.toHaveBeenCalled();
+    expect(screen.getByRole('dialog')).toBeTruthy();
+  });
+
+  test('hides templates and Save as template while scoped, restores them globally, and clears the lock after submit', async () => {
+    mockTemplates = [makeScopedTemplate()];
+    render(
+      <QuickAddProvider>
+        <TestHarness
+          prefill={{
+            accountContext: { accountId: 'acc-bpi' },
+            category: 'Food',
+          }}
+        />
+      </QuickAddProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Open Prefilled' }));
+
+    expect(screen.queryByTestId('quick-add-templates-strip')).toBeNull();
+    expect(screen.queryByTestId('btn-open-save-template')).toBeNull();
+
+    fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '60' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save Expense' }));
+    await waitFor(() => expect(mockAddTransaction).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+    // Next global Quick Add is unlocked, shows templates/chips, and did not persist account-context mode.
+    expect(window.localStorage.getItem(QUICK_ADD_DEFAULTS_STORAGE_KEY)).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Open Empty' }));
+    expect(screen.queryByTestId('quick-add-account-context')).toBeNull();
+    expect(screen.getByTestId('quick-add-templates-strip')).toBeTruthy();
+    expect(screen.getByTestId('btn-open-save-template')).toBeTruthy();
+    const fromGroup = screen.getByRole('group', { name: 'From Account' });
+    expect(
+      within(fromGroup).getByRole('button', { name: 'BPI' }).getAttribute('aria-pressed'),
+    ).toBe('false');
+    expect(within(fromGroup).getByRole('button', { name: 'Cash' })).toBeTruthy();
+    expect(
+      within(screen.getByRole('group', { name: 'Category' }))
+        .getByRole('button', { name: 'Food' })
+        .getAttribute('aria-pressed'),
+    ).toBe('false');
+  });
+
+  test('clears the ephemeral lock on close and maps a conflicting prefill account field through the context', () => {
+    mockTemplates = [makeScopedTemplate()];
+    render(
+      <QuickAddProvider>
+        <TestHarness
+          prefill={{
+            accountContext: { accountId: 'acc-bpi' },
+            fromAccount: 'acc-cash',
+            toAccount: 'acc-gcash',
+            category: 'Food',
+          }}
+        />
+      </QuickAddProvider>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Open Prefilled' }));
+    expect(screen.getByTestId('quick-add-account-context-label').textContent).toBe('From BPI');
+    expect(screen.queryByRole('group', { name: 'From Account' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Force Close' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Open Empty' }));
+    expect(screen.queryByTestId('quick-add-account-context')).toBeNull();
+    expect(screen.getByRole('group', { name: 'From Account' })).toBeTruthy();
+    expect(screen.queryByRole('group', { name: 'To Account' })).toBeNull();
+    expect(screen.getByTestId('quick-add-templates-strip')).toBeTruthy();
+  });
+});

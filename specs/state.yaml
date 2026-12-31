@@ -1,9 +1,9 @@
 project: "mobile-expense-tracker"
-version: "0.39.0"
+version: "0.40.0"
 phase: "build"
 current_epic: "personal-expense-bot-cutover"
-current_story: "quick-add-polish-pass"
-last_action: "2026-12-31 — v0.39.0 QuickAdd deferred polish pass (DD-127–DD-130; unchanged IDB v22/schema/migration/sync/writer/API/dependencies): entry-surface Expense/Income/Transfer vocabulary (shared TRANSACTION_TYPE_LABELS/getTransactionTypeLabel in TransactionFormFields, Save Expense/Save Income/Save Transfer in QuickAdd, Expense/Income/Transfer/Refund in TemplatesSection) while account-flow metrics stay Inflow/Outflow; template picker closes/unmounts/clears on item select with polite status announcement, fixed/variable desktop/compact focus handoff, compact region focus (no OS keyboard), and capture-phase Escape collapsing picker before sheet; template chips remain single-line truncated with masked title matching aria-label (wrapping evaluated and rejected); searchable From/To/Category rails at >=7 options with leading Search chip, inline panel, one-open-at-a-time, ARIA IDREFs only while open, no-match status, selected-chip focus, Escape hierarchy, and validation ignoring Search trigger; setup-notice links as atomic >=44px rows below lg / lg:min-h-9 with >=8px gaps and preserved validation focus fallback. New e2e/quick-add-polish-pass.spec.ts, expanded QuickAddSheet.test.tsx/TemplatesSection.test.tsx, label updates in affected E2E specs, DD-127–DD-130 + conflict log + DESIGN/specs/ARCHITECTURE_MAP/docs/design-audit/README/state/version 0.39.0. Prior v0.38.2 QuickAdd UX pass, v0.38.1 deployment/build patch, and v0.38.0 cash scope/Pay Card/PWA offline pass unchanged."
+current_story: "account-ledger-entry-and-edit"
+last_action: "2026-12-31 — v0.40.0 account-scoped Quick Add + account passbook editing rebased onto origin/main v0.39.0 (7074c58, PR #28; IDB v22 / migrations 001–022 unchanged): preserved PR #28 deferred polish pass (DD-127–DD-130 Expense/Income/Transfer entry labels, searchable chip rails, masking/keypad/validation focus) and restored exact hydrateStickyDefaults clear behavior; kept accountContext isolated from persisted global defaults; gates: full Jest 107 suites/1373 tests (QuickAddSheet 88/88 re-verified after sticky-clear restore), lint 0/0, tsc clean, check:version/docs pass, blank-env build 13 routes + out/sw.js (55 precached URLs), dev E2E quick-add-polish-pass + account-ledger-entry-edit 28/28 chromium+mobile, static-export E2E 10/10."
 story_end: "2026-12-31T00:00:00Z"
 stories:
   - "stock-schema"
@@ -38,11 +38,12 @@ stories:
   - "cash-scope-paycard-pwa-pass"
   - "quick-add-ux-pass"
   - "quick-add-polish-pass"
+  - "account-ledger-entry-and-edit"
   - "personal-writer-single-principal-verify"
 metrics:
   total_skills_simulated: 97
   lifecycle_strictness: "maximum"
-  tests_passing: "1346/1346 Jest tests in 105 suites passed (v0.39.0 QuickAdd deferred polish pass, --runInBand); lint 0 errors/0 warnings and tsc clean; check:version passes (0.39.0 across 5 files) and check:docs passes (136 local targets, 3 workspace-sibling skipped, migrations 001–022, DB v22); blank-env static build success (13 routes; explicit npm run build chain node scripts/generate-sw.mjs emits out/sw.js with versioned expense-tracker-shell-0.39.0-2c6bff8df4495561 cache and 55 precached URLs); targeted Playwright suite (chromium+mobile, workers=1, retries=0, port 3009 because another worktree occupied 3000; testIgnore-d templates-due-manual-blocked.spec.ts excluded) 219 passed / 1 pre-existing viewport-conditional skip / 0 failures (7.7m); rendered Design Checker audit PASS at 1280x900/768x1024/390x844/320x640 Light & Twilight (0 overflow, 0 console errors); migration 022 operator-reported applied live 2026-12-31 (not locally re-verified)."
+  tests_passing: "1373/1373 Jest tests in 107 suites passed (v0.40.0, --runInBand; QuickAddSheet.test.tsx 88/88 re-run after sticky-clear restore); lint 0 errors/0 warnings and tsc clean; check:version passes (0.40.0 across 5 files) and check:docs passes (migrations 001–022, DB v22); blank-env static build success (13 routes; out/sw.js 55 precached URLs); targeted dev Playwright quick-add-polish-pass + account-ledger-entry-edit 28/28 passed across chromium/mobile; static-export E2E account-ledger-entry-edit + offline-app-shell 10/10 passed (production-chromium, 2026-12-31). Previous: v0.39.0 1346/1346 Jest tests in 105 suites, targeted Playwright 219 passed / 1 skip."
   eslint_errors: 0
   eslint_warnings: 0
   ts_errors: 0
