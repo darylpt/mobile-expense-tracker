@@ -59,7 +59,7 @@ import {
 } from '@/lib/account-types';
 import { toDisplayLiabilityBalance } from '@/lib/passbook';
 import { getPayLiabilityLabel } from '@/lib/account-labels';
-import { buildLiabilityPayPrefill, getTransferCategoryName } from '@/lib/pay-prefill';
+import { getTransferCategoryName } from '@/lib/pay-prefill';
 import {
   formatMonthYear,
   getNextMonthYear,
@@ -712,7 +712,7 @@ function AccountsHubContent() {
   const handleQuickAddAccount = useCallback(
     (account: Account) => {
       if (isArchivedAccount(account)) return;
-      openQuickAdd({ fromAccount: account.id });
+      openQuickAdd({ accountContext: { accountId: account.id } });
     },
     [openQuickAdd]
   );
@@ -720,7 +720,12 @@ function AccountsHubContent() {
   const handlePayCard = useCallback(
     (account: Account) => {
       if (isArchivedAccount(account)) return;
-      openQuickAdd(buildLiabilityPayPrefill(account, transferCategory));
+      openQuickAdd({
+        type: 'transaction',
+        accountContext: { accountId: account.id, direction: 'in' },
+        category: transferCategory,
+        description: `Pay ${account.name}`,
+      });
     },
     [openQuickAdd, transferCategory]
   );

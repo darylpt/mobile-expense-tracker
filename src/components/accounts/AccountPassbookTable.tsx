@@ -9,7 +9,6 @@
 // ============================================================
 
 import React, { useMemo, useState } from 'react';
-import Link from 'next/link';
 import type { Account, Category, MonthYear, Transaction } from '@/types';
 import {
   buildAccountPassbook,
@@ -50,6 +49,8 @@ export interface AccountPassbookTableProps {
   initialScope?: PassbookScopeFilter;
   /** Optional callback invoked when a passbook row is clicked */
   onRowClick?: (row: PassbookRow) => void;
+  /** Optional callback invoked when the expanded row's Edit action is used */
+  onEditTransaction?: (transaction: Transaction) => void;
 }
 
 const SHORT_MONTHS = [
@@ -149,6 +150,7 @@ export function AccountPassbookTable({
   isLiability = false,
   initialScope = 'month',
   onRowClick,
+  onEditTransaction,
 }: AccountPassbookTableProps) {
   const txHook = useTransactions();
   const txCtx = useTransactionContext();
@@ -183,6 +185,8 @@ export function AccountPassbookTable({
     setExpandedRowId((prev) => (prev === row.id ? null : row.id));
     onRowClick?.(row);
   };
+
+  const ledgerHref = `/transactions?account=${encodeURIComponent(account.id)}&month=all`;
 
   const openingCaption =
     scope === 'month'
@@ -598,13 +602,28 @@ export function AccountPassbookTable({
                                   </span>
                                 )}
                               </div>
-                              <Link
-                                href="/transactions"
-                                onClick={(e) => e.stopPropagation()}
-                                className="inline-flex min-h-11 items-center rounded-sm font-semibold text-[var(--accent-text)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
-                              >
-                                View in Ledger →
-                              </Link>
+                              <div className="flex flex-wrap items-center gap-2">
+                                {onEditTransaction && (
+                                  <button
+                                    type="button"
+                                    data-testid={`passbook-edit-${row.id}`}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      onEditTransaction(row.transaction);
+                                    }}
+                                    className="inline-flex min-h-11 items-center rounded-md border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-1 text-xs font-semibold text-[var(--ink-primary)] transition-colors hover:bg-[var(--surface-subtle)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:min-h-9"
+                                  >
+                                    Edit
+                                  </button>
+                                )}
+                                <a
+                                  href={ledgerHref}
+                                  onClick={(e) => e.stopPropagation()}
+                                  className="inline-flex min-h-11 items-center rounded-sm font-semibold text-[var(--accent-text)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
+                                >
+                                  View in Ledger →
+                                </a>
+                              </div>
                             </div>
                           </td>
                         )}
@@ -699,35 +718,18 @@ export function AccountPassbookTable({
             return (
               <div
                 key={row.id}
-                onClick={() => handleRowSelect(row)}
-                className="passbook-card cursor-pointer p-3.5 transition-colors hover:border-[var(--accent-ring)]/40 hover:bg-[var(--surface-subtle)]/70 active:bg-[var(--surface-subtle)]/70"
+                data-testid={`passbook-mobile-card-${row.id}`}
+                className="passbook-card overflow-hidden transition-colors hover:border-[var(--accent-ring)]/40"
               >
-                <div className="flex items-start gap-2">
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      handleRowSelect(row);
-                    }}
-                    aria-expanded={isExpanded}
-                    aria-controls={mobileDetailsId}
-                    aria-label={`Toggle details for ${headline}`}
-                    className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-subtle)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
-                  >
-                    <svg
-                      xmlns="http://www.w3.org/2000/svg"
-                      viewBox="0 0 20 20"
-                      fill="currentColor"
-                      aria-hidden="true"
-                      className={`h-4 w-4 ${isExpanded ? 'rotate-180' : ''}`}
-                    >
-                      <path
-                        fillRule="evenodd"
-                        d="M5.23 7.21a.75.75 0 011.06.02L10 11.17l3.71-3.94a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z"
-                        clipRule="evenodd"
-                      />
-                    </svg>
-                  </button>
+                <button
+                  type="button"
+                  data-testid={`passbook-mobile-toggle-${row.id}`}
+                  onClick={() => handleRowSelect(row)}
+                  aria-expanded={isExpanded}
+                  aria-controls={mobileDetailsId}
+                  className="flex min-h-11 w-full items-start justify-between gap-3 p-3.5 text-left transition-colors hover:bg-[var(--surface-subtle)]/70 active:bg-[var(--surface-subtle)]/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent-ring)]"
+                >
+                  <span className="sr-only">Toggle details for </span>
                   <div className="min-w-0 flex-1">
                     <div className="text-xs font-medium text-[var(--ink-muted)]">
                       {formatPassbookDate(row.date)}
@@ -798,20 +800,15 @@ export function AccountPassbookTable({
                       )}
                     </div>
                   </div>
-                </div>
+                </button>
 
-                <div
-                  id={mobileDetailsId}
-                  hidden={!isExpanded}
-                  className={
-                    isExpanded
-                      ? 'mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-hairline)] pt-2.5 text-xs text-[var(--ink-secondary)]'
-                      : 'hidden'
-                  }
-                >
-                  {isExpanded && (
-                    <>
-                      <span>
+                {isExpanded && (
+                  <div
+                    id={mobileDetailsId}
+                    className="border-t border-[var(--border-hairline)] px-3.5 py-2.5 text-xs text-[var(--ink-secondary)]"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="min-w-0 break-words">
                         {row.entryKind === 'refund'
                           ? 'Refund'
                           : row.entryKind === 'reconciliation_adjustment'
@@ -822,16 +819,27 @@ export function AccountPassbookTable({
                           ? ` · Fee ${formatSignedPhp(row.feeAmount, { hideAmounts })}${row.feeCategory ? ` (${row.feeCategory})` : ''}`
                           : ''}
                       </span>
-                      <Link
-                        href="/transactions"
-                        onClick={(e) => e.stopPropagation()}
-                        className="inline-flex min-h-11 items-center rounded-sm font-semibold text-[var(--accent-text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
-                      >
-                        View in Ledger →
-                      </Link>
-                    </>
-                  )}
-                </div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {onEditTransaction && (
+                          <button
+                            type="button"
+                            data-testid={`passbook-mobile-edit-${row.id}`}
+                            onClick={() => onEditTransaction(row.transaction)}
+                            className="inline-flex min-h-11 items-center rounded-md border border-[var(--border-hairline)] bg-[var(--surface-card)] px-3 py-1 text-xs font-semibold text-[var(--ink-primary)] transition-colors hover:bg-[var(--surface-subtle)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:min-h-9"
+                          >
+                            Edit
+                          </button>
+                        )}
+                        <a
+                          href={ledgerHref}
+                          className="inline-flex min-h-11 items-center rounded-sm font-semibold text-[var(--accent-text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)]"
+                        >
+                          View in Ledger →
+                        </a>
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
             );
           })

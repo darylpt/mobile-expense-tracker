@@ -536,16 +536,16 @@ describe('AccountPassbookTable', () => {
     expect(toggle.tagName).toBe('BUTTON');
     expect(toggle.getAttribute('type')).toBe('button');
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
-    expect(toggle.className).toContain('h-11 w-11');
+    expect(toggle.className).toContain('min-h-11');
     expect(toggle.querySelector('a')).toBeNull();
     const controlsId = toggle.getAttribute('aria-controls');
     expect(controlsId).toBeTruthy();
-    expect(document.getElementById(controlsId!)?.hidden).toBe(true);
+    expect(document.getElementById(controlsId!)).toBeNull();
 
     fireEvent.click(toggle);
     expect(toggle.getAttribute('aria-expanded')).toBe('true');
     const details = document.getElementById(controlsId!);
-    expect(details?.hidden).toBe(false);
+    expect(details).toBeTruthy();
     const link = within(details as HTMLElement).getByRole('link', {
       name: 'View in Ledger →',
     });
@@ -555,6 +555,113 @@ describe('AccountPassbookTable', () => {
     fireEvent.click(toggle);
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
   });
+  it('desktop expanded row shows Edit, calls onEditTransaction once without collapsing, and links filtered Ledger', () => {
+    const onEditTransaction = jest.fn();
+    render(
+      <AccountPassbookTable
+        account={BPI_ACCOUNT}
+        onEditTransaction={onEditTransaction}
+      />,
+    );
+
+    const table = screen.getByRole('table');
+    const editButtons = within(table).queryAllByRole('button', { name: 'Edit' });
+    expect(editButtons).toHaveLength(0);
+
+    const toggle = within(table).getByRole('button', {
+      name: 'Toggle details for Top up wallet',
+    });
+    fireEvent.click(toggle);
+    const edit = within(table).getByTestId('passbook-edit-tx-dec-10-b');
+    expect(edit.textContent).toBe('Edit');
+    fireEvent.click(edit);
+
+    expect(onEditTransaction).toHaveBeenCalledTimes(1);
+    expect(onEditTransaction.mock.calls[0][0].id).toBe('tx-dec-10-b');
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    expect(document.getElementById(toggle.getAttribute('aria-controls')!)).toBeTruthy();
+
+    const links = within(table).getAllByRole('link', { name: /View in Ledger/ });
+    expect(links.length).toBeGreaterThan(0);
+    for (const link of links) {
+      expect(link.getAttribute('href')).toBe(
+        `/transactions?account=${encodeURIComponent(BPI_ACCOUNT.id)}&month=all`,
+      );
+    }
+  });
+
+  it('hides Edit when onEditTransaction is absent and still uses the filtered Ledger deep link', () => {
+    render(<AccountPassbookTable account={BPI_ACCOUNT} />);
+    const table = screen.getByRole('table');
+    fireEvent.click(
+      within(table).getByRole('button', { name: 'Toggle details for Top up wallet' }),
+    );
+    expect(within(table).queryByRole('button', { name: 'Edit' })).toBeNull();
+    expect(
+      within(table).getByRole('link', { name: /View in Ledger/ }).getAttribute('href'),
+    ).toBe(`/transactions?account=${encodeURIComponent(BPI_ACCOUNT.id)}&month=all`);
+  });
+
+  it('mobile card is not role=button, has a real expand button, no nested controls, and accessible Edit/View actions', () => {
+    const onEditTransaction = jest.fn();
+    render(
+      <AccountPassbookTable
+        account={BPI_ACCOUNT}
+        onEditTransaction={onEditTransaction}
+      />,
+    );
+
+    const card = screen.getByTestId('passbook-mobile-card-tx-dec-10-b');
+    expect(card.getAttribute('role')).toBeNull();
+    expect(card.getAttribute('tabindex')).toBeNull();
+
+    const summary = within(card).getByTestId('passbook-mobile-toggle-tx-dec-10-b');
+    expect(summary.tagName).toBe('BUTTON');
+    expect(summary.getAttribute('type')).toBe('button');
+    // Keep the visible row details in the accessible name instead of
+    // overriding them with an aria-label that would hide date/amount/balance.
+    expect(summary.getAttribute('aria-label')).toBeNull();
+    // Accessible name keeps visible date/headline/amount/balance text and adds
+    // the toggle instruction without overriding descendant text.
+    const namedSummary = within(card).getByRole('button', {
+      name: /Toggle details for Dec 10, 2026.*Top up wallet.*₱1,300\.00/,
+    });
+    expect(namedSummary).toBe(summary);
+    expect(summary.getAttribute('aria-expanded')).toBe('false');
+    const detailsId = summary.getAttribute('aria-controls');
+    expect(detailsId).toBeTruthy();
+    expect(document.getElementById(detailsId!)).toBeNull();
+    expect(summary.className).toContain('min-h-11');
+    expect(summary.className).toContain('focus-visible:ring-2');
+    // No interactive elements nested inside the summary button.
+    expect(summary.querySelector('a, button, input, select, textarea')).toBeNull();
+
+    fireEvent.click(summary);
+    expect(summary.getAttribute('aria-expanded')).toBe('true');
+    const details = document.getElementById(detailsId!);
+    expect(details).toBeTruthy();
+    expect(details?.contains(summary)).toBe(false);
+
+    const mobileEdit = within(card).getByTestId('passbook-mobile-edit-tx-dec-10-b');
+    expect(mobileEdit.textContent).toBe('Edit');
+    expect(mobileEdit.className).toContain('min-h-11');
+    expect(mobileEdit.className).toContain('lg:min-h-9');
+    fireEvent.click(mobileEdit);
+    expect(onEditTransaction).toHaveBeenCalledTimes(1);
+    expect(onEditTransaction.mock.calls[0][0].id).toBe('tx-dec-10-b');
+    expect(summary.getAttribute('aria-expanded')).toBe('true');
+
+    const mobileLink = within(card).getByRole('link', { name: /View in Ledger/ });
+    expect(mobileLink.getAttribute('href')).toBe(
+      `/transactions?account=${encodeURIComponent(BPI_ACCOUNT.id)}&month=all`,
+    );
+    expect(mobileLink.className).toContain('min-h-11');
+
+    fireEvent.click(summary);
+    expect(summary.getAttribute('aria-expanded')).toBe('false');
+    expect(document.getElementById(detailsId!)).toBeNull();
+  });
+
   it('keeps statement summary values nowrap with single-column 320px layout and 44px expand toggles below lg', () => {
     render(<AccountPassbookTable account={BPI_ACCOUNT} />);
     for (const label of ['Opening Balance', 'Inflow', 'Outflow', 'Closing Balance']) {

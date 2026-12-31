@@ -27,6 +27,15 @@ Three options were considered:
 
 **Chosen: Option 3** — covers 90% of repetitive entries alongside 1-tap account/category chips in `QuickAddSheet`.
 
+## Account-Scoped Entry Context (v0.39.0)
+
+- Accounts hub `+ Add` / account detail `Add Entry` open Quick Add with an **ephemeral** `accountContext: { accountId }`; liability pay shortcuts pass `{ accountId, direction: 'in' }` with `type: 'transaction'`. The context is never persisted into sticky defaults.
+- The pure `src/lib/account-entry.ts` resolver maps the locked account + current/sticky type/entry kind/transfer direction onto canonical slots: Outflow locks `fromAccount` (`From <account>`), Inflow locks `toAccount` (`To <account>`), Refund locks `toAccount` (`Refund to <account>`), and Transfer locks one leg with an active non-self counterparty (`From <account>` / `Into <account>` with `aria-pressed` `Out of`/`Into` direction control).
+- While account-scoped the locked account chip rail is hidden (read-only context label shown), the counterparty rail excludes the locked and archived accounts, and the templates strip/template picker/Save-as-template controls are hidden because templates carry their own accounts and must not silently replace the locked account. Global Quick Add keeps editable chip rails and templates.
+- Context wins over conflicting prefill account fields, re-runs on type/refund/direction/account-list refresh and submit sanitization, preserves valid counterparty across changes, clears archived/missing/self counterparties with the existing inline archived error, and blocks submit when the locked account is archived/missing.
+- **Close or submit clears the context** (and direction state): the next global Quick Add shows normal editable chips, templates, and the existing sticky type/category/account behavior. This is a lock for the open sheet only, not a persisted mode.
+- Tests: `src/lib/account-entry.test.ts`, `QuickAddSheet.test.tsx` account-scoped suite, `accounts/page.test.tsx`, `accounts/detail/page.test.tsx`, `e2e/account-ledger-entry-edit.spec.ts`.
+
 ## Sheet Accessibility
 
 Legacy inline `QuickAddForm` (`#quick-add-panel`) was retired in `v0.28.1`. See [`ui-accessibility-onboarding.md`](ui-accessibility-onboarding.md#quick-add-accessibility-updated-v0281--superseded-mobile-inline-disclosure) for the unified `QuickAddSheet` modal/sheet contract.
@@ -44,8 +53,11 @@ Legacy inline `QuickAddForm` (`#quick-add-panel`) was retired in `v0.28.1`. See 
 
 | File | Role |
 |------|------|
-| `src/components/forms/QuickAddSheet.tsx` | Sticky defaults after submit, `Ctrl/Cmd+Enter` submit, Phase 3 Refund & Transfer Fee support, `scopeKey` reset |
-| `src/components/forms/QuickAddSheet.test.tsx` | Sticky-default, Refund, Transfer Fee, and `Ctrl/Cmd+Enter` unit tests |
+| `src/components/forms/QuickAddSheet.tsx` | Sticky defaults after submit, `Ctrl/Cmd+Enter` submit, Phase 3 Refund & Transfer Fee support, `scopeKey` reset; v0.39.0 ephemeral account-scoped context, direction control/counterparty rail, template hiding, archived guards |
+| `src/lib/account-entry.ts` | v0.39.0 pure account-context resolver for Outflow/Inflow/Refund/Transfer slots and labels |
+| `src/context/QuickAddContext.tsx` | v0.39.0 `QuickAddPrefill.accountContext` contract |
+| `src/components/forms/QuickAddSheet.test.tsx` | Sticky-default, Refund, Transfer Fee, `Ctrl/Cmd+Enter`, and v0.39.0 account-scoped entry tests |
+| `src/lib/account-entry.test.ts` | v0.39.0 resolver table/self-transfer/archived/counterparty tests |
 | `e2e/quick-add-summary.spec.ts` | Unified `QuickAddSheet` → Summary sync & sheet accessibility E2E coverage |
 
 

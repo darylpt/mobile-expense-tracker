@@ -13,6 +13,7 @@ const mockGetAllDividends = jest.fn();
 const mockUseTransactionContext = jest.fn();
 const mockUseAuth = jest.fn();
 const mockUseTransactions = jest.fn();
+const mockOpenQuickAdd = jest.fn();
 
 jest.mock('next/navigation', () => ({
   useRouter: () => ({ replace: mockReplace, push: jest.fn(), back: jest.fn() }),
@@ -37,7 +38,7 @@ jest.mock('@/components/summary/PortfolioSummaryCard', () => ({
 }));
 
 jest.mock('@/context/QuickAddContext', () => ({
-  useQuickAdd: () => ({ openQuickAdd: jest.fn() }),
+  useQuickAdd: () => ({ openQuickAdd: mockOpenQuickAdd }),
 }));
 
 jest.mock('@/context/TransactionContext', () => ({
@@ -159,6 +160,7 @@ function setup(overrides?: {
 beforeEach(() => {
   mockSearchParams = new URLSearchParams();
   mockReplace.mockReset();
+  mockOpenQuickAdd.mockReset();
   mockGetBalanceSnapshots.mockReset().mockResolvedValue({});
   mockGetAllStockTransactions.mockReset().mockResolvedValue([]);
   mockGetAllDividends.mockReset().mockResolvedValue([]);
@@ -381,4 +383,27 @@ test('mobile reconcile selection opens an accessible sheet immediately and resto
       value: originalMatchMedia,
     });
   }
+});
+
+test('hub Add and Pay shortcuts pass ephemeral account context into Quick Add', () => {
+  render(<AccountsPage />);
+
+  const checkingCard = screen
+    .getByRole('heading', { name: 'BPI Checking' })
+    .closest('article') as HTMLElement;
+  fireEvent.click(within(checkingCard).getByRole('button', { name: '+ Add' }));
+  expect(mockOpenQuickAdd).toHaveBeenLastCalledWith({
+    accountContext: { accountId: CHECKING.id },
+  });
+
+  const cardArticle = screen
+    .getByRole('heading', { name: 'BPI Credit Card' })
+    .closest('article') as HTMLElement;
+  fireEvent.click(within(cardArticle).getByRole('button', { name: 'Pay Card' }));
+  expect(mockOpenQuickAdd).toHaveBeenLastCalledWith({
+    type: 'transaction',
+    accountContext: { accountId: CARD.id, direction: 'in' },
+    category: 'Transfer',
+    description: 'Pay BPI Credit Card',
+  });
 });

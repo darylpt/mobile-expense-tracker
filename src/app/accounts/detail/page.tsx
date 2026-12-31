@@ -14,6 +14,7 @@ import { useSearchParams } from 'next/navigation';
 import { Header } from '@/components/layout/Header';
 import { AccountPassbookTable } from '@/components/accounts/AccountPassbookTable';
 import { ReconcileDrawer } from '@/components/accounts/ReconcileDrawer';
+import { EditTransactionModal } from '@/components/forms/EditTransactionModal';
 import { useTransactionContext } from '@/context/TransactionContext';
 import { useAuth } from '@/context/AuthContext';
 import { useQuickAdd } from '@/context/QuickAddContext';
@@ -21,13 +22,14 @@ import { buildAccountPassbook, toDisplayLiabilityBalance } from '@/lib/passbook'
 import { isCashAccount } from '@/lib/reconciliation';
 import { formatSignedPhp } from '@/lib/money';
 import { getPayLiabilityLabel } from '@/lib/account-labels';
-import { buildLiabilityPayPrefill, getTransferCategoryName } from '@/lib/pay-prefill';
+import { getTransferCategoryName } from '@/lib/pay-prefill';
 import {
   ACCOUNT_TYPE_LABELS,
   isArchivedAccount,
   isLiabilityAccount,
   normalizeAccountMetadata,
 } from '@/lib/account-types';
+import type { Transaction } from '@/types';
 
 function DetailLoadingFallback() {
   return (
@@ -66,6 +68,7 @@ function AccountDetailContent() {
   const { openQuickAdd } = useQuickAdd();
 
   const [showReconcile, setShowReconcile] = useState(initialReconcile);
+  const [editingTx, setEditingTx] = useState<Transaction | null>(null);
 
   const canReadLocalData =
     isScopeVerified &&
@@ -244,7 +247,12 @@ function AccountDetailContent() {
                 disabled={archived}
                 onClick={() => {
                   if (archived) return;
-                  openQuickAdd(buildLiabilityPayPrefill(account, transferCategory));
+                  openQuickAdd({
+                    type: 'transaction',
+                    accountContext: { accountId: account.id, direction: 'in' },
+                    category: transferCategory,
+                    description: `Pay ${account.name}`,
+                  });
                 }}
                 className="inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-[var(--accent-primary)] px-3.5 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[var(--accent-primary-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--surface-card)] disabled:cursor-not-allowed disabled:bg-[var(--surface-disabled)] disabled:text-[var(--ink-disabled)] disabled:opacity-100"
               >
@@ -257,7 +265,7 @@ function AccountDetailContent() {
               disabled={archived}
               onClick={() => {
                 if (archived) return;
-                openQuickAdd({ fromAccount: account.id });
+                openQuickAdd({ accountContext: { accountId: account.id } });
               }}
               className={
                 liability
@@ -308,7 +316,15 @@ function AccountDetailContent() {
       )}
 
       {/* Main Passbook Statement */}
-      <AccountPassbookTable account={account} />
+      <AccountPassbookTable
+        account={account}
+        onEditTransaction={(transaction) => setEditingTx(transaction)}
+      />
+
+      <EditTransactionModal
+        transaction={editingTx}
+        onClose={() => setEditingTx(null)}
+      />
     </div>
   );
 }

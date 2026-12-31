@@ -42,6 +42,12 @@ import {
   templateToQuickAddForm,
   validateTransactionTemplate,
 } from '@/lib/templates';
+import {
+  resolveAccountEntry,
+  type AccountEntryDirection,
+  type AccountEntryResolution,
+  type QuickAddAccountContext,
+} from '@/lib/account-entry';
 import { DuplicateOccurrenceError } from '@/lib/idb';
 import type {
   Account,
@@ -388,10 +394,16 @@ function applyPrefill(
   prefill: QuickAddPrefill | null,
   getCategoriesByType: (type: TransactionType) => Category[]
 ): FormState {
-  // If prefill passes fromAccount without an explicit type while sticky type is 'income',
-  // switch to 'expense' so fromAccount is valid and visible.
+  // If free-form prefill passes fromAccount without an explicit type while sticky
+  // type is 'income', switch to 'expense' so fromAccount is valid and visible.
+  // Account-scoped context owns the account slots and never flips the type.
   let nextType: TransactionType = prefill?.type ?? prev.type;
-  if (prefill?.fromAccount !== undefined && prefill?.type === undefined && nextType === 'income') {
+  if (
+    !prefill?.accountContext &&
+    prefill?.fromAccount !== undefined &&
+    prefill?.type === undefined &&
+    nextType === 'income'
+  ) {
     nextType = 'expense';
   }
   if (prefill?.entryKind === 'refund' && prefill?.type === undefined) {
@@ -740,6 +752,8 @@ export function QuickAddSheet(): React.JSX.Element | null {
   }`;
 
   const [form, setForm] = useState<FormState>(createInitialFormState);
+  const [accountDirection, setAccountDirection] =
+    useState<AccountEntryDirection>('out');
   const [error, setError] = useState<string | null>(null);
   const [errorField, setErrorField] = useState<TransactionFormField | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -913,12 +927,18 @@ export function QuickAddSheet(): React.JSX.Element | null {
     accountsChangedWhileOpen ||
     referencesChangedWhileOpen
   ) {
+    const nextAccountContext = prefill?.accountContext ?? null;
+    const nextDirection: AccountEntryDirection = openingOrPrefillChanged
+      ? nextAccountContext?.direction === 'in'
+        ? 'in'
+        : 'out'
+      : accountDirection;
     let nextForm = form;
     let nextAlert: string | null = null;
     let stickyHydrated = false;
     const openingFromClosed = openingOrPrefillChanged && !prevOpen;
     if (openingOrPrefillChanged) {
-      if (openingFromClosed && referencesReady) {
+      if (!nextAccountContext && openingFromClosed && referencesReady) {
         const hydrated = hydrateStickyDefaults(scopeKey, accounts, categories);
         if (hydrated) {
           const nextType = hydrated.type ?? form.type;
@@ -937,31 +957,54 @@ export function QuickAddSheet(): React.JSX.Element | null {
             fromAccount: nextType === 'income' ? '' : hydrated.fromAccount ?? '',
             toAccount: nextType === 'expense' ? '' : hydrated.toAccount ?? '',
           };
+          stickyHydrated = true;
           setHydratedScope(scopeKey);
         }
       }
       nextForm = applyPrefill(nextForm, prefill, getCategoriesByType);
-      const prefillTemplate =
-        prefill?.templateId !== undefined
-          ? templates.find((tpl) => tpl.id === prefill.templateId)
-          : undefined;
-      if (prefillTemplate && referencesReady) {
-        const templateResult = templateToQuickAddForm(
-          prefillTemplate,
-          getToday(),
-          accounts,
-          categories,
-        );
-        nextAlert = templateResult.alertMessage;
+      if (!nextAccountContext) {
+        const prefillTemplate =
+          prefill?.templateId !== undefined
+            ? templates.find((tpl) => tpl.id === prefill.templateId)
+            : undefined;
+        if (prefillTemplate && referencesReady) {
+          const templateResult = templateToQuickAddForm(
+            prefillTemplate,
+            getToday(),
+            accounts,
+            categories,
+          );
+          nextAlert = templateResult.alertMessage;
+        }
       }
     }
     let accountCleared = false;
-    if (!accountsLoading) {
+    if (nextAccountContext) {
+      const resolution = resolveAccountEntry({
+        context: nextAccountContext,
+        type: nextForm.type,
+        entryKind: nextForm.entryKind,
+        accounts,
+        fromAccount: nextForm.fromAccount,
+        toAccount: nextForm.toAccount,
+        direction: nextDirection,
+        validateAccounts: !accountsLoading,
+      });
+      nextForm = {
+        ...nextForm,
+        fromAccount: resolution.fromAccount,
+        toAccount: resolution.toAccount,
+      };
+      accountCleared =
+        !accountsLoading &&
+        (resolution.lockedAccountUnavailable || resolution.counterpartyCleared);
+    } else if (!accountsLoading) {
       const sanitized = sanitizeAccountSlots(nextForm, accounts);
       nextForm = sanitized.form;
       accountCleared = sanitized.cleared;
     }
     if (
+      !nextAccountContext &&
       !openingOrPrefillChanged &&
       referencesReady &&
       hydratedScope !== scopeKey &&
@@ -1063,7 +1106,8 @@ export function QuickAddSheet(): React.JSX.Element | null {
       setAmountEditing(false);
       setValidationFocusRequest(null);
       setForm(nextForm);
-      setSelectedTemplateId(prefill?.templateId ?? null);
+      setAccountDirection(nextDirection);
+      setSelectedTemplateId(nextAccountContext ? null : prefill?.templateId ?? null);
       setActiveSuggestion(prefill?.suggestionContext ?? null);
       closeAllPanels();
       setSaveTemplateOpen(false);
@@ -1100,6 +1144,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
     setPrevPrefill(null);
     setAmountEditing(false);
     setValidationFocusRequest(null);
+    setAccountDirection('out');
     setSelectedTemplateId(null);
     setActiveSuggestion(null);
     closeAllPanels();
@@ -1303,13 +1348,19 @@ export function QuickAddSheet(): React.JSX.Element | null {
     };
   }, [isOpen, validationFocusRequest]);
 
+  const accountContext: QuickAddAccountContext | null = isOpen
+    ? prefill?.accountContext ?? null
+    : null;
+
   // Persist only non-monetary sticky selections per verified auth scope.
-  // Amount, fee, date, description, and template selection never enter storage.
+  // Amount, fee, date, description, template selection, and ephemeral
+  // account-context mode/slots never enter storage.
   useEffect(() => {
     if (
       !isScopeVerified ||
       !referencesReady ||
-      hydratedScope !== scopeKey
+      hydratedScope !== scopeKey ||
+      accountContext
     ) {
       return;
     }
@@ -1324,6 +1375,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
     hydratedScope,
     isScopeVerified,
     referencesReady,
+    accountContext,
     form.type,
     form.category,
     form.fromAccount,
@@ -1456,17 +1508,52 @@ export function QuickAddSheet(): React.JSX.Element | null {
     [clearPanelQueries, focusSelectedRailChip, handleToAccountSelect],
   );
 
-  const handleTypeChange = useCallback(
-    (nextType: TransactionType) => {
+  const clearFieldError = useCallback(() => {
+    const keepArchivedError = (() => {
+      if (error !== ARCHIVED_ACCOUNT_ERROR || !accountContext) return false;
+      if (accountsLoading) return true;
+      const resolution = resolveAccountEntry({
+        context: accountContext,
+        type: form.type,
+        entryKind: form.entryKind,
+        accounts,
+        fromAccount: form.fromAccount,
+        toAccount: form.toAccount,
+        direction: accountDirection,
+        validateAccounts: true,
+      });
+      const missingCounterparty =
+        form.type === 'transaction' && !resolution.counterpartyId;
+      return resolution.lockedAccountUnavailable || missingCounterparty;
+    })();
+    if (!keepArchivedError) {
       setError(null);
       setErrorField(null);
+    }
+    setAmountEditing(false);
+  }, [error, accountContext, accounts, accountsLoading, form, accountDirection]);
+
+  const handleTypeChange = useCallback(
+    (nextType: TransactionType) => {
+      const keepArchivedError = (() => {
+        if (error !== ARCHIVED_ACCOUNT_ERROR || !accountContext) return false;
+        const locked = accounts.find(
+          (account) => account.id === accountContext.accountId,
+        );
+        if (!locked || locked.archived === true) return true;
+        return nextType === 'transaction';
+      })();
+      if (!keepArchivedError) {
+        setError(null);
+        setErrorField(null);
+      }
       setAmountEditing(false);
       setSelectedTemplateId(null);
       closeAllPanels();
       setForm((prev) => {
         if (prev.type === nextType) return prev;
         const cats = getCategoriesByType(nextType);
-        return {
+        const base: FormState = {
           ...prev,
           type: nextType,
           entryKind: 'standard',
@@ -1477,44 +1564,99 @@ export function QuickAddSheet(): React.JSX.Element | null {
           feeAmount: '',
           feeCategory: prev.feeCategory?.trim() || DEFAULT_TRANSFER_FEE_CATEGORY,
         };
+        if (!accountContext) return base;
+        const resolution = resolveAccountEntry({
+          context: accountContext,
+          type: nextType,
+          entryKind: 'standard',
+          accounts,
+          fromAccount: base.fromAccount,
+          toAccount: base.toAccount,
+          direction: accountDirection,
+          validateAccounts: !accountsLoading,
+        });
+        return {
+          ...base,
+          fromAccount: resolution.fromAccount,
+          toAccount: resolution.toAccount,
+        };
       });
     },
-    [closeAllPanels, getCategoriesByType]
+    [closeAllPanels, getCategoriesByType, accountContext, accountDirection, accounts, accountsLoading, error]
   );
 
   const handleToggleRefund = useCallback(() => {
-    setError(null);
-    setErrorField(null);
-    setAmountEditing(false);
+    clearFieldError();
     setSelectedTemplateId(null);
     closeAllPanels();
     setForm((prev) => {
       const nextIsRefund = !(
         prev.type === 'expense' && normalizeEntryKind(prev.entryKind) === 'refund'
       );
-      if (nextIsRefund) {
-        return {
-          ...prev,
-          entryKind: 'refund',
-          toAccount: prev.toAccount || prev.fromAccount,
-          fromAccount: '',
-          feeEnabled: 'false',
-          feeAmount: '',
-        };
-      }
+      const base: FormState = nextIsRefund
+        ? {
+            ...prev,
+            entryKind: 'refund',
+            toAccount: prev.toAccount || prev.fromAccount,
+            fromAccount: '',
+            feeEnabled: 'false',
+            feeAmount: '',
+          }
+        : {
+            ...prev,
+            entryKind: 'standard',
+            fromAccount: prev.fromAccount || prev.toAccount,
+            toAccount: '',
+          };
+      if (!accountContext || base.type !== 'expense') return base;
+      const resolution = resolveAccountEntry({
+        context: accountContext,
+        type: base.type,
+        entryKind: base.entryKind,
+        accounts,
+        fromAccount: base.fromAccount,
+        toAccount: base.toAccount,
+        direction: accountDirection,
+        validateAccounts: !accountsLoading,
+      });
       return {
-        ...prev,
-        entryKind: 'standard',
-        fromAccount: prev.fromAccount || prev.toAccount,
-        toAccount: '',
+        ...base,
+        fromAccount: resolution.fromAccount,
+        toAccount: resolution.toAccount,
       };
     });
-  }, [closeAllPanels]);
+  }, [closeAllPanels, accountContext, accountDirection, accounts, accountsLoading, clearFieldError]);
+
+  const handleDirectionChange = useCallback(
+    (nextDirection: AccountEntryDirection) => {
+      clearFieldError();
+      setSelectedTemplateId(null);
+      setAccountDirection(nextDirection);
+      if (!accountContext) return;
+      setForm((prev) => {
+        if (prev.type !== 'transaction') return prev;
+        const resolution = resolveAccountEntry({
+          context: accountContext,
+          type: prev.type,
+          entryKind: prev.entryKind,
+          accounts,
+          fromAccount: prev.fromAccount,
+          toAccount: prev.toAccount,
+          direction: nextDirection,
+          validateAccounts: !accountsLoading,
+        });
+        return {
+          ...prev,
+          fromAccount: resolution.fromAccount,
+          toAccount: resolution.toAccount,
+        };
+      });
+    },
+    [accountContext, accounts, accountsLoading, clearFieldError]
+  );
 
   const handleToggleFee = useCallback(() => {
-    setError(null);
-    setErrorField(null);
-    setAmountEditing(false);
+    clearFieldError();
     setSelectedTemplateId(null);
     setForm((prev) => {
       const enabled = prev.feeEnabled === 'true';
@@ -1532,13 +1674,11 @@ export function QuickAddSheet(): React.JSX.Element | null {
         feeCategory: prev.feeCategory?.trim() || DEFAULT_TRANSFER_FEE_CATEGORY,
       };
     });
-  }, []);
+  }, [clearFieldError]);
 
   const handleCategorySelect = useCallback(
     (categoryName: string) => {
-      setError(null);
-      setErrorField(null);
-      setAmountEditing(false);
+      clearFieldError();
       setSelectedTemplateId(null);
       setForm((prev) => ({
         ...prev,
@@ -1549,7 +1689,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
             : prev.toAccount,
       }));
     },
-    []
+    [clearFieldError]
   );
 
   const handleCategoryPanelSelect = useCallback(
@@ -1565,6 +1705,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
 
   const handleTemplateSelect = useCallback(
     (template: TransactionTemplate, fromPicker = false) => {
+      if (accountContext) return;
       const result = templateToQuickAddForm(template, getToday(), accounts, categories);
       setForm(result.form);
       setSelectedTemplateId(template.id);
@@ -1585,7 +1726,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
         scheduleFrame(() => focusWithoutScroll(templateAllTriggerRef.current));
       }
     },
-    [accounts, categories, clearPanelQueries, resetTemplateListScroll],
+    [accounts, categories, clearPanelQueries, resetTemplateListScroll, accountContext],
   );
 
   const handleDetachSuggestion = useCallback(() => {
@@ -1711,7 +1852,36 @@ export function QuickAddSheet(): React.JSX.Element | null {
     setError(null);
     setErrorField(null);
 
-    if (!accountsLoading) {
+    let workingForm = form;
+    if (accountContext) {
+      const resolution = resolveAccountEntry({
+        context: accountContext,
+        type: form.type,
+        entryKind: form.entryKind,
+        accounts,
+        fromAccount: form.fromAccount,
+        toAccount: form.toAccount,
+        direction: accountDirection,
+        validateAccounts: !accountsLoading,
+      });
+      const resolvedForm: FormState = {
+        ...form,
+        fromAccount: resolution.fromAccount,
+        toAccount: resolution.toAccount,
+      };
+      if (resolution.lockedAccountUnavailable || resolution.counterpartyCleared) {
+        setForm(resolvedForm);
+        setError(ARCHIVED_ACCOUNT_ERROR);
+        return;
+      }
+      if (
+        resolvedForm.fromAccount !== form.fromAccount ||
+        resolvedForm.toAccount !== form.toAccount
+      ) {
+        workingForm = resolvedForm;
+        setForm(resolvedForm);
+      }
+    } else if (!accountsLoading) {
       const accountCheck = sanitizeAccountSlots(form, accounts);
       if (accountCheck.cleared) {
         setForm(accountCheck.form);
@@ -1720,20 +1890,20 @@ export function QuickAddSheet(): React.JSX.Element | null {
       }
     }
 
-    const evaluated = evaluateAmountExpression(form.amount);
+    const evaluated = evaluateAmountExpression(workingForm.amount);
     const resolvedAmountStr = evaluated.value !== null ? String(evaluated.value) : '';
 
-    const entryKind = normalizeEntryKind(form.entryKind);
-    const isRefund = form.type === 'expense' && entryKind === 'refund';
-    const hasFrom = (form.type === 'expense' && !isRefund) || form.type === 'transaction';
-    const hasTo = form.type === 'income' || form.type === 'transaction' || isRefund;
+    const entryKind = normalizeEntryKind(workingForm.entryKind);
+    const isRefund = workingForm.type === 'expense' && entryKind === 'refund';
+    const hasFrom = (workingForm.type === 'expense' && !isRefund) || workingForm.type === 'transaction';
+    const hasTo = workingForm.type === 'income' || workingForm.type === 'transaction' || isRefund;
 
     const sanitizedForm: FormState = {
-      ...form,
+      ...workingForm,
       amount: resolvedAmountStr,
       entryKind: isRefund ? 'refund' : 'standard',
-      fromAccount: hasFrom ? form.fromAccount : '',
-      toAccount: hasTo ? form.toAccount : '',
+      fromAccount: hasFrom ? workingForm.fromAccount : '',
+      toAccount: hasTo ? workingForm.toAccount : '',
     };
 
     const validation = validateTransactionFormWithField(sanitizedForm);
@@ -1850,6 +2020,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
       setError(null);
       setErrorField(null);
       setAmountEditing(false);
+      setAccountDirection('out');
       closeQuickAdd();
     } catch (err) {
       if (err instanceof DuplicateOccurrenceError) {
@@ -1902,6 +2073,23 @@ export function QuickAddSheet(): React.JSX.Element | null {
   const missingActiveAccounts = !accountsLoading && pickerAccounts.length === 0;
   const missingCategoriesForType =
     !categoriesLoading && filteredCategories.length === 0;
+  const accountResolution: AccountEntryResolution | null = accountContext
+    ? resolveAccountEntry({
+        context: accountContext,
+        type: form.type,
+        entryKind: form.entryKind,
+        accounts,
+        fromAccount: form.fromAccount,
+        toAccount: form.toAccount,
+        direction: accountDirection,
+        validateAccounts: !accountsLoading,
+      })
+    : null;
+  const lockedAccountName =
+    accounts.find((acc) => acc.id === accountContext?.accountId)?.name ??
+    accountContext?.accountId ??
+    '';
+  const contextCounterpartyAccounts = accountResolution?.counterpartyAccounts ?? [];
 
   const selectedToAccount = accounts.find((acc) => acc.id === form.toAccount);
   const isLiabilityPayment =
@@ -2023,6 +2211,39 @@ export function QuickAddSheet(): React.JSX.Element | null {
     setShowKeypad(false);
     setAmountEditing(false);
     setFocusKeypadToggleNonce((nonce) => nonce + 1);
+  };
+
+  const selectContextCounterparty = (accountId: string) => {
+    if (!accountContext) return;
+    setError((prev) => {
+      if (prev !== ARCHIVED_ACCOUNT_ERROR) return null;
+      const locked = accounts.find(
+        (account) => account.id === accountContext.accountId,
+      );
+      return !locked || locked.archived === true ? prev : null;
+    });
+    setSelectedTemplateId(null);
+    setForm((prev) => {
+      const base: FormState =
+        accountDirection === 'out'
+          ? { ...prev, toAccount: accountId }
+          : { ...prev, fromAccount: accountId };
+      const resolution = resolveAccountEntry({
+        context: accountContext,
+        type: base.type,
+        entryKind: base.entryKind,
+        accounts,
+        fromAccount: base.fromAccount,
+        toAccount: base.toAccount,
+        direction: accountDirection,
+        validateAccounts: !accountsLoading,
+      });
+      return {
+        ...base,
+        fromAccount: resolution.fromAccount,
+        toAccount: resolution.toAccount,
+      };
+    });
   };
 
   return (
@@ -2175,7 +2396,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
             </div>
           )}
 
-          {!templatesLoading && templates.length > 0 && (
+          {!accountContext && !templatesLoading && templates.length > 0 && (
             <div className="space-y-1.5">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-medium text-[var(--ink-muted)]">
@@ -2419,8 +2640,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
                     if (hideAmounts) setAmountEditing(true);
                   }}
                   onChange={(e) => {
-                    setError(null);
-                    setErrorField(null);
+                    clearFieldError();
                     setSelectedTemplateId(null);
                     if (hideAmounts) setAmountEditing(true);
                     setForm((prev) => ({ ...prev, amount: e.target.value }));
@@ -2467,6 +2687,137 @@ export function QuickAddSheet(): React.JSX.Element | null {
             )}
           </div>
 
+          {/* Account Chips (global/free prefill) or locked account context */}
+          {accountContext ? (
+            <div className="space-y-2.5">
+              <div
+                data-testid="quick-add-account-context"
+                className="flex flex-wrap items-center gap-2 rounded-xl border border-[var(--border-hairline)] bg-[var(--surface-subtle)]/60 px-3.5 py-2.5"
+              >
+                <span className="text-xs font-medium uppercase tracking-wider text-[var(--ink-muted)]">
+                  Account
+                </span>
+                <span
+                  data-testid="quick-add-account-context-label"
+                  className="min-w-0 break-words text-sm font-semibold text-[var(--ink-primary)]"
+                >
+                  {accountResolution?.label ?? ''}
+                </span>
+                {isLiabilityPayment && (
+                  <span className="rounded-full bg-[var(--surface-subtle)] px-2 py-0.5 text-xs font-semibold ink-secondary">
+                    Pay Card / Debt
+                  </span>
+                )}
+              </div>
+
+              {form.type === 'transaction' && (
+                <>
+                  <div
+                    role="group"
+                    aria-label="Transfer direction"
+                    data-testid="quick-add-transfer-direction"
+                    className="inline-flex max-w-full flex-wrap rounded-lg border border-[var(--border-hairline)] bg-[var(--surface-subtle)] p-0.5"
+                  >
+                    <button
+                      type="button"
+                      data-testid="quick-add-direction-out"
+                      aria-pressed={accountDirection === 'out'}
+                      onClick={() => handleDirectionChange('out')}
+                      className={`min-h-11 min-w-0 flex-1 break-words rounded-md px-3 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:min-h-9 ${
+                        accountDirection === 'out'
+                          ? 'bg-[var(--accent-soft)] text-[var(--accent-text)] shadow-xs'
+                          : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+                      }`}
+                    >
+                      Out of {lockedAccountName}
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="quick-add-direction-in"
+                      aria-pressed={accountDirection === 'in'}
+                      onClick={() => handleDirectionChange('in')}
+                      className={`min-h-11 min-w-0 flex-1 break-words rounded-md px-3 py-1.5 text-xs font-semibold transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-ring)] lg:min-h-9 ${
+                        accountDirection === 'in'
+                          ? 'bg-[var(--accent-soft)] text-[var(--accent-text)] shadow-xs'
+                          : 'text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]'
+                      }`}
+                    >
+                      Into {lockedAccountName}
+                    </button>
+                  </div>
+
+                  {accountDirection === 'out' ? (
+                    <div>
+                      <div className="mb-1.5 text-xs font-medium text-[var(--ink-muted)]">
+                        To Account
+                      </div>
+                      <ChipStrip
+                        label="To Account"
+                        testId="quick-add-counterparty-strip"
+                        selectedKey={form.toAccount || null}
+                      >
+                        {contextCounterpartyAccounts.length === 0 ? (
+                          <span className="text-xs text-[var(--ink-muted)]">
+                            No accounts available
+                          </span>
+                        ) : (
+                          contextCounterpartyAccounts.map((acc) => {
+                            const selected = form.toAccount === acc.id;
+                            return (
+                              <button
+                                key={acc.id}
+                                type="button"
+                                aria-pressed={selected}
+                                data-chip-selected={selected ? 'true' : 'false'}
+                                onClick={() => selectContextCounterparty(acc.id)}
+                                className={`${chipBase} ${selected ? chipSelected : chipUnselected}`}
+                              >
+                                {acc.name}
+                              </button>
+                            );
+                          })
+                        )}
+                      </ChipStrip>
+                    </div>
+                  ) : (
+                    <div>
+                      <div className="mb-1.5 text-xs font-medium text-[var(--ink-muted)]">
+                        From Account
+                      </div>
+                      <ChipStrip
+                        label="From Account"
+                        testId="quick-add-counterparty-strip"
+                        selectedKey={form.fromAccount || null}
+                      >
+                        {contextCounterpartyAccounts.length === 0 ? (
+                          <span className="text-xs text-[var(--ink-muted)]">
+                            No accounts available
+                          </span>
+                        ) : (
+                          contextCounterpartyAccounts.map((acc) => {
+                            const selected = form.fromAccount === acc.id;
+                            return (
+                              <button
+                                key={acc.id}
+                                type="button"
+                                aria-pressed={selected}
+                                data-chip-selected={selected ? 'true' : 'false'}
+                                onClick={() => selectContextCounterparty(acc.id)}
+                                className={`${chipBase} ${selected ? chipSelected : chipUnselected}`}
+                              >
+                                {acc.name}
+                              </button>
+                            );
+                          })
+                        )}
+                      </ChipStrip>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          ) : (
+            <>
           {/* Account Chips */}
           {showFromAccount && (
             <div>
@@ -2648,6 +2999,8 @@ export function QuickAddSheet(): React.JSX.Element | null {
               )}
             </div>
           )}
+            </>
+          )}
 
           {/* + Fee chip on standard transfers */}
           {isStandardTransfer && (
@@ -2696,8 +3049,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
                         placeholder="15"
                         value={form.feeAmount ?? ''}
                         onChange={(e) => {
-                          setError(null);
-                          setErrorField(null);
+                          clearFieldError();
                           setSelectedTemplateId(null);
                           setForm((prev) => ({
                             ...prev,
@@ -2710,8 +3062,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
                         <button
                           type="button"
                           onClick={() => {
-                            setError(null);
-                            setErrorField(null);
+                            clearFieldError();
                             setSelectedTemplateId(null);
                             setForm((prev) => ({ ...prev, feeAmount: '15' }));
                           }}
@@ -2722,8 +3073,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
                         <button
                           type="button"
                           onClick={() => {
-                            setError(null);
-                            setErrorField(null);
+                            clearFieldError();
                             setSelectedTemplateId(null);
                             setForm((prev) => ({ ...prev, feeAmount: '25' }));
                           }}
@@ -2747,8 +3097,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
                         aria-label="Fee Category"
                         value={feeCategoryValue}
                         onChange={(e) => {
-                          setError(null);
-                          setErrorField(null);
+                          clearFieldError();
                           setSelectedTemplateId(null);
                           setForm((prev) => ({
                             ...prev,
@@ -2892,8 +3241,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
                 }
                 value={form.date}
                 onChange={(e) => {
-                  setError(null);
-                  setErrorField(null);
+                  clearFieldError();
                   setSelectedTemplateId(null);
                   setForm((prev) => ({ ...prev, date: e.target.value }));
                 }}
@@ -2922,6 +3270,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
             </div>
           </div>
 
+          {!accountContext && (
           <div className="space-y-2">
             <button
               ref={saveTemplateButtonRef}
@@ -3024,6 +3373,7 @@ export function QuickAddSheet(): React.JSX.Element | null {
               </p>
             )}
           </div>
+          )}
 
           </div>
 
